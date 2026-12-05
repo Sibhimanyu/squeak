@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.43.2
+
+**In the Room, a Duck always opens right where you are, and your old Duck updates are now cards.**
+
+- Click any Duck in the Room (sidebar, avatar, name or People) and its chat opens in place, whether or not it has a card. Esc brings you back. "Open as tab" still opens it in a tab.
+- The Room has no right-hand panel. People and Invite live under a People icon in the toolbar, and what the Ducks made is under the canvas icon.
+- Old "Duck update" posts are now finished cards, one per piece of work, with the full text inside. Your messages are unchanged, and the database is backed up first.
+- Finished cards stay in the Room at any age instead of turning back into plain posts after a day.
+
 ## 2.43.1
 
 **Duck chats that are open in more than one place stay live, and Room cards keep proper names.**

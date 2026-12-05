@@ -123,6 +123,9 @@ export {
 /** The id prefix of the one Room post an outside turn's card replaces; `onPost` never reads it as a request. */
 export const OUTSIDE_POST_PREFIX = "ot:";
 
+/** At most this many settled cards older than the listing window come with one page of the Room. */
+const SETTLED_CARDS_MAX = 200;
+
 /** Card events for a Task's ambient progress go out at most this often per chat. */
 const AMBIENT_MS = 1000;
 /** How long a chat's settled caption is reused when no Task write cleared it (a pull request can merge outside Squeak). */
@@ -314,15 +317,23 @@ export class RoomTasks extends EventEmitter {
   }
 
   /** Open Tasks (waiting, working, blocked) plus those updated in the last 24 h, oldest first (newest last). */
-  list(projectId: string): RoomTaskItem[] {
+  list(projectId: string, window?: { from: number; to: number }): RoomTaskItem[] {
     const cutoff = this.now() - TASK_LISTED_MS;
-    return this.o.store
-      .roomTaskRows(projectId)
-      .map((r) => JSON.parse(r.data) as RoomTask)
-      .filter((j) => j.state === "waiting" || j.state === "working" || j.state === "blocked" || j.updatedAt >= cutoff)
-      .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
-      .slice(-50)
-      .map((j) => this.item(j.state === "working" ? this.reconcileTask(projectId, j) : j));
+    const all = this.o.store.roomTaskRows(projectId).map((r) => JSON.parse(r.data) as RoomTask);
+    const byAge = (a: RoomTask, b: RoomTask): number => a.createdAt - b.createdAt || a.id.localeCompare(b.id);
+    const isLive = (j: RoomTask): boolean =>
+      j.state === "waiting" || j.state === "working" || j.state === "blocked" || j.updatedAt >= cutoff;
+    const live = all.filter(isLive).sort(byAge).slice(-50);
+    // One rule for every settled card (an outside turn's, a migrated Duck update): served at any age, so its post never
+    // comes back as a plain message. Only the cards that began inside the page's window (the posts it holds), newest
+    // `SETTLED_CARDS_MAX` of them; the Mac's next older page brings the older ones.
+    const old = window
+      ? all
+          .filter((j) => !isLive(j) && j.handedTo && j.createdAt >= window.from && j.createdAt < window.to)
+          .sort(byAge)
+          .slice(-SETTLED_CARDS_MAX)
+      : [];
+    return [...old, ...live].map((j) => this.item(j.state === "working" ? this.reconcileTask(projectId, j) : j));
   }
 
   /** The feed item of a Task: the Task, its owner Duck by its current name, where to open it, and on done its summary. */

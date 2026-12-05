@@ -166,47 +166,87 @@ struct RailContextTests {
         #expect(RailContext.for(roomZoom: zoomed(), duckView: key("tab"), onPondPage: false) == .duck(key("tab")))
         #expect(RailContext.for(roomZoom: zoomed(), duckView: nil, onPondPage: false) == .none)
     }
+}
 
-    @Test func theRoomsOwnColumnIsAwayWhileZoomedAndBackAfter() {
+@Suite("Room zoom: a session target")
+struct RoomZoomSessionTargetTests {
+    private let feed = RoomFeedPosition(rowIds: ["g:1"], anchorId: "g:1")
+
+    @Test func zoomsInAndEscClosesIt() {
         var z = RoomZoom()
-        #expect(RoomRailColumn.shows(roomShown: true, wanted: true, zoom: z))
-        #expect(!RoomRailColumn.shows(roomShown: true, wanted: false, zoom: z))
-        #expect(!RoomRailColumn.shows(roomShown: false, wanted: true, zoom: z))
-        z = zoomed()
-        #expect(!RoomRailColumn.shows(roomShown: true, wanted: true, zoom: z))
-        #expect(!RoomRailColumn.hasToggle(roomShown: true, zoom: z))
-        z.zoomOut(); z.settle()
-        #expect(RoomRailColumn.shows(roomShown: true, wanted: true, zoom: z))
-        #expect(RoomRailColumn.hasToggle(roomShown: true, zoom: z))
+        let outcome = z.zoomIn(target: .session, sessionKey: key("s-idle"), feed: feed)
+        #expect(outcome == .zoomed)
+        #expect(z.phase == .zoomingIn && z.target == .session && z.cardId == nil && z.sessionKey == key("s-idle"))
+        // No card row is hidden for a session zoom.
+        #expect(z.presence(of: "t1") == .shown)
+        #expect(z.escape == .zoomOut)
+        z.settle()
+        let closing = z.zoomOut()
+        #expect(closing)
+        z.settle()
+        #expect(!z.isActive && z.target == nil && z.layerId == nil)
+    }
+
+    @Test func railFollowsTheZoomedSession() {
+        var z = RoomZoom()
+        z.zoomIn(target: .session, sessionKey: key("s-idle"), feed: feed); z.settle()
+        #expect(RailContext.for(roomZoom: z, duckView: nil, onPondPage: true) == .duck(key("s-idle")))
+    }
+
+    @Test func switchingDucksLeavesThenZoomsTheOther() {
+        var z = RoomZoom()
+        z.zoomIn(target: .session, sessionKey: key("a"), feed: feed); z.settle()
+        // A zoom in flight ignores a second one; the app dismisses first, as it does between cards.
+        let second = z.zoomIn(target: .session, sessionKey: key("b"), feed: feed)
+        #expect(second == .ignored)
+        z.dismiss()
+        let third = z.zoomIn(target: .card("t2"), sessionKey: key("b"), feed: feed)
+        #expect(third == .zoomed)
+        #expect(z.sessionKey == key("b") && z.cardId == "t2" && z.presence(of: "t2") == .placeholder)
+    }
+
+    @Test func aCardArrivingForTheZoomedSessionKeepsTheLayerAndChat() {
+        var z = RoomZoom()
+        z.zoomIn(target: .session, sessionKey: key("a"), feed: feed); z.settle()
+        let layer = z.layerId, phase = z.phase
+        let adopted = z.adoptCard("t9", forSession: key("a"))
+        #expect(adopted)
+        #expect(z.target == .card("t9") && z.cardId == "t9")
+        #expect(z.layerId == layer && z.sessionKey == key("a") && z.phase == phase)
+        // The card has no frame to land on: its row is not hidden.
+        #expect(z.presence(of: "t9") == .shown)
+    }
+
+    @Test func aCardForAnotherSessionOrWhileClosingIsNotAdopted() {
+        var z = RoomZoom()
+        let idle = z.adoptCard("t9", forSession: key("a"))
+        z.zoomIn(target: .session, sessionKey: key("a"), feed: feed); z.settle()
+        let other = z.adoptCard("t9", forSession: key("b"))
+        z.zoomOut()
+        let closing = z.adoptCard("t9", forSession: key("a"))
+        #expect(!idle && !other && !closing)
+        #expect(z.target == .session)
     }
 }
 
-@Suite("Room rail column: toggle placement")
-struct RoomRailToggleTests {
-    @Test func theToggleClearsTheIconRailAndTheHeaderMenuWhileClosed() {
-        #expect(RoomRailColumn.toggleInset(open: true) == WorkPaneMetrics.railWidth)
-        #expect(RoomRailColumn.toggleInset(open: false) > RoomRailColumn.toggleInset(open: true))
-        // The closed toggle's right edge stays left of the bar's menu (28 wide, endInset from the centre's edge).
-        let window = 1400.0
-        let x = PaneToggle.x(.right, open: false, window: window - RoomRailColumn.toggleInset(open: false), inspectorWidth: 0)
-        let menuLeft = window - WorkPaneMetrics.railWidth - PondBarMetrics.endInset - 28
-        #expect(x + PaneToggle.size <= menuLeft)
-    }
-}
-
-@Suite("Room zoom: a Duck clicked in the sidebar")
+@Suite("Room zoom: a Duck clicked")
 struct DuckClickRouteTests {
     @Test func zoomsItsCardWhenTheRoomShows() {
         let cards = [card("t1", session: "s-pip", status: .working, started: 100), card("t2", session: "s-bean", started: 200)]
-        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-pip", cards: cards) == .zoom(cardId: "t1"))
-        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-bean", cards: cards) == .zoom(cardId: "t2"))
+        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-pip", cards: cards) == .zoom(.card("t1")))
+        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-bean", cards: cards) == .zoom(.card("t2")))
     }
 
-    @Test func opensItsTabOtherwise() {
+    @Test func zoomsTheBareSessionWhenItHoldsNoCard() {
+        let cards = [card("t1", session: "s-pip")]
+        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-other", cards: cards) == .zoom(.session))
+        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-pip", cards: []) == .zoom(.session))
+    }
+
+    @Test func opensItsTabOutsideTheRoom() {
         let cards = [card("t1", session: "s-pip")]
         #expect(DuckClickRoute.decide(roomShown: false, sessionId: "s-pip", cards: cards) == .openTab)
-        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-other", cards: cards) == .openTab)
-        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-pip", cards: []) == .openTab)
+        #expect(DuckClickRoute.decide(roomShown: false, sessionId: "s-other", cards: []) == .openTab)
         #expect(DuckClickRoute.decide(roomShown: true, sessionId: "", cards: cards) == .openTab)
     }
 
@@ -215,9 +255,9 @@ struct DuckClickRouteTests {
             card("old", session: "s-pip", status: .working, started: 100),
             card("new", session: "s-pip", status: .done, started: 900, ended: 950, outcome: "PR #1 merged"),
         ]
-        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-pip", cards: cards) == .zoom(cardId: "old"))
+        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-pip", cards: cards) == .zoom(.card("old")))
         let settledOnly = [card("a", session: "s-pip", status: .done, started: 100, ended: 150, outcome: "Done"), card("b", session: "s-pip", status: .done, started: 300, ended: 350, outcome: "Done")]
-        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-pip", cards: settledOnly) == .zoom(cardId: "b"))
+        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-pip", cards: settledOnly) == .zoom(.card("b")))
     }
 }
 

@@ -27,8 +27,10 @@ extension AppModel {
     /// What a click in the room opens: a duck's tab, or a duck's tab with its ducklings' tabs. False when no chat is known
     /// for the duck (nothing opened); a closed duck is the caller's to reopen.
     @discardableResult
-    func openFromPond(_ target: PondOpenTarget, pond: String?, page: PondPage) -> Bool {
+    func openFromPond(_ target: PondOpenTarget, pond: String?, page: PondPage, zoomInRoom: Bool = true) -> Bool {
         guard let s = pondDuckSession(target.duck) else { return false }
+        // With the Room showing, a plain click on a Duck zooms into its chat in place instead of opening the tab.
+        if zoomInRoom, case .duck = target, zoomDuckInRoom(s) { return true }
         if let pond {
             // One source of truth: the deep link is an event on the pond's centre (PondCentre), which opens the Duck's chat.
             Navigator.shared.send(.deepLink(duck: s.duckId ?? s.key.stringValue), pond: pond, openDuck: { _ in openFromPond(s.key, pond: pond, page: page) })

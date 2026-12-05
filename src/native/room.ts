@@ -50,6 +50,7 @@ import type { TimelineEvent } from "./timeline.js";
 import type { MessageAuthor, SessionRow } from "./types.js";
 import { authorOfPost } from "./chat-author.js";
 import { captionOf } from "./room-caption.js";
+import { migrateDuckUpdatesToCards } from "./room-duck-update-cards.js";
 import type { StepFacts } from "./room-work-card.js";
 
 /**
@@ -513,6 +514,8 @@ export class Room extends EventEmitter {
       this.store.backfillPostThreads();
       this.store.backfillAuthorKinds();
       this.duckEveryPondChat();
+      const cards = migrateDuckUpdatesToCards(this.store);
+      if (cards) logger.info("duck updates became work cards", { ...cards });
     } catch (error) {
       logger.warn("duck migration failed", { error: String(error) });
     }
@@ -1160,7 +1163,10 @@ export class Room extends EventEmitter {
    * and only for a turn sent from the Room. Everything stays in storage for the code that reads it.
    */
   feedRows(rows: RoomPostRow[]): RoomPostRow[] {
+    // A line a settled work card replaced (the Duck-update migration) is that card now, not a row.
+    const absorbed = this.store.absorbedPostIds(rows.map((r) => r.id));
     return rows.filter((r) => {
+      if (absorbed.has(r.id)) return false;
       if (isSqueakLine(r) || (r.authorKind === "squeak" && !isPondLine(r))) return false;
       if (r.kind === "working") return false;
       // 19.2: a Duck's update in a Task's thread is not a main-Room line (the card shows its latest state).

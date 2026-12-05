@@ -22,20 +22,26 @@ extension EnvironmentValues {
 // MARK: Driving the state
 
 extension PondRoomModel {
-    /// A card was pressed or pinched: it zooms into its Duck's chat. With no chat for it on this Mac nothing zooms and the caller opens
+    /// A card (or a Duck) was pressed or pinched: it zooms into its Duck's chat. With no chat for it on this Mac nothing zooms and the caller opens
     /// the chat instead (`.openChat`).
     @discardableResult
     func zoomIn(card: WorkCard, app: AppModel) -> RoomZoom.Outcome {
+        zoomIn(.card(card.id), sessionId: card.duck.sessionId, app: app)
+    }
+
+    /// A Duck zooms into its chat: onto its card, or as a bare session when it holds none.
+    @discardableResult
+    func zoomIn(_ target: RoomZoom.Target, sessionId: String, app: AppModel) -> RoomZoom.Outcome {
         guard zoom.phase == .idle else { return .ignored }
         let known = app.allSessions.filter { $0.source == .squeak }.map { (id: NativeAdapter.nativeId($0) ?? $0.key.hostSessionId, key: $0.key) }
-        let key = RoomZoomTarget.sessionKey(forCardSession: card.duck.sessionId, known: known)
-            ?? app.pondDuckSession(card.duck.sessionId)?.key
+        let key = RoomZoomTarget.sessionKey(forCardSession: sessionId, known: known)
+            ?? app.pondDuckSession(sessionId)?.key
         guard let key else { return .openChat }
         // The chat loads first (a cached timeline paints at once), then the layer grows over the feed.
         zoomResume = app.lastChat
         app.beginRoomZoomChat(key)
         let feed = feedPosition()
-        withAnimation(Motion.standard) { _ = zoom.zoomIn(cardId: card.id, sessionKey: key, feed: feed) }
+        withAnimation(Motion.standard) { _ = zoom.zoomIn(target: target, sessionKey: key, feed: feed) }
         scheduleZoomSettle(app: app)
         return .zoomed
     }
@@ -102,7 +108,7 @@ struct RoomZoomLayer: View {
 
     var body: some View {
         let zoom = room.zoom
-        if let key = zoom.sessionKey, let cardId = zoom.cardId, let session = model.session(key) {
+        if let key = zoom.sessionKey, let layerId = zoom.layerId, let session = model.session(key) {
             GeometryReader { geo in
                 ZStack(alignment: .top) {
                     Theme.surfaceRaised
@@ -115,7 +121,7 @@ struct RoomZoomLayer: View {
                     .opacity(chatShown ? 1 : 0)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-                .matchedGeometryEffect(id: RoomZoomID.layer(cardId), in: namespace, properties: .frame, isSource: zoom.layerIsSource)
+                .matchedGeometryEffect(id: layerId, in: namespace, properties: .frame, isSource: zoom.layerIsSource)
             }
             .simultaneousGesture(MagnifyGesture().onEnded { value in
                 if RoomZoom.pinch(scale: Double(value.magnification), onCard: false) == .zoomOut { room.zoomOut(app: model) }
@@ -125,11 +131,37 @@ struct RoomZoomLayer: View {
                 if phase == .zoomingOut { withAnimation(reduceMotion ? nil : Motion.standard) { chatShown = false } }
             }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("\(card?.duck.name ?? "Duck") chat, zoomed from the Room")
+            .onChange(of: cardIds) { _, _ in adoptArrivedCard(session: session) }
+            .accessibilityLabel("\(shownCard?.duck.name ?? duckLine(session)?.name ?? "Duck") chat, zoomed from the Room")
         } else {
             // The chat is gone (the Duck was removed): the card comes back.
             Color.clear.frame(width: 0, height: 0).onAppear { room.zoomOut(app: model) }
         }
+    }
+
+    /// The cards the Room holds now; a change is how a card arriving for the zoomed Duck is noticed.
+    private var cardIds: [String] { room.feed.jobs.compactMap(\.card).map(\.id) }
+
+    /// The card the header names: the one handed in, else the zoom's own card.
+    private var shownCard: WorkCard? {
+        card ?? room.zoom.cardId.flatMap { id in room.feed.jobs.compactMap(\.card).first { $0.id == id } }
+    }
+
+    /// The Duck's roster row (name and status) for a zoom with no card.
+    private func duckLine(_ session: HostSession) -> RosterDuck? {
+        let sessionId = NativeAdapter.nativeId(session) ?? session.key.hostSessionId
+        let ducks = RoomRosterStore.shared.model(for: room.projectId).list
+        let roster = RoomRoster.roster(ducks, threads: room.feed.threads)
+        return (roster.open + roster.closed).first { $0.sessionId == sessionId }
+    }
+
+    /// A session zoom whose Duck just got a card becomes that card's zoom: same chat, same layer, nothing remounts.
+    private func adoptArrivedCard(session: HostSession) {
+        guard room.zoom.target == .session else { return }
+        let sessionId = NativeAdapter.nativeId(session) ?? session.key.hostSessionId
+        let mine = room.feed.jobs.compactMap(\.card).filter { $0.duck.sessionId == sessionId }
+        guard case .zoom(.card(let id)) = DuckClickRoute.decide(roomShown: true, sessionId: sessionId, cards: mine) else { return }
+        _ = room.zoom.adoptCard(id, forSession: session.key)
     }
 
     /// The only chrome the zoom adds to the chat: a way back and "Open as tab".
@@ -144,9 +176,20 @@ struct RoomZoomLayer: View {
             }
             .buttonStyle(.squeakPlain)
             .help("Back to the card (Esc)").accessibilityLabel("Back to the Room card")
-            if let card {
+            if let card = shownCard {
                 DuckAvatar(sessionId: card.duck.sessionId, size: 18)
                 Text(verbatim: card.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
+            } else {
+                // No card: the Duck's name, its chat title and its status.
+                let line = duckLine(session)
+                DuckAvatar(sessionId: NativeAdapter.nativeId(session) ?? session.key.hostSessionId, size: 18)
+                Text(verbatim: line?.name ?? session.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1)
+                if line != nil, !session.title.isEmpty {
+                    Text(verbatim: session.title).font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
+                }
+                if let status = line?.presenceLine, !status.isEmpty {
+                    Text(verbatim: status).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1)
+                }
             }
             Spacer(minLength: 8)
             Button(action: openAsTab) { Text("Open as tab") }

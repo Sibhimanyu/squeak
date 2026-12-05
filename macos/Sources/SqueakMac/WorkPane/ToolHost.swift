@@ -27,7 +27,7 @@ struct ToolHost: View {
 
     var body: some View {
         Group {
-            if tool == .notebook { notebook } else { listAndPreview }
+            if tool == .notebook { notebook } else if tool == .people { people } else { listAndPreview }
         }
         .frame(maxHeight: .infinity)
         .background(Theme.bg)
@@ -40,6 +40,13 @@ struct ToolHost: View {
             PondMemoryView(project: workspace.project, canEdit: pondsModel.chrome(key: workspace.pond).can.allows(.editMemory))
                 .frame(maxWidth: container == .tab ? 640 : .infinity, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .top)
+        }
+    }
+
+    /// The Pond's People and Invite: the one existing view, in the popout's list width.
+    @ViewBuilder private var people: some View {
+        if case .pond(let p) = scope {
+            RoomPeopleView(key: pondsModel.key(forProject: p.projectId)).frame(width: CGFloat(ToolPopoutMetrics.listWidth)).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -61,7 +68,7 @@ struct ToolHost: View {
         case .artifacts: RailArtifactsPopover(scope: scope, pick: pick)
         case .tasks: RailTasksPopover(pick: pick)
         case .terminal: TerminalToolView(scope: scope)
-        case .notebook: EmptyView()
+        case .notebook, .people: EmptyView()
         }
     }
 

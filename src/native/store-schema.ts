@@ -469,6 +469,10 @@ export const ONCE_FLAGS_DDL = "CREATE TABLE IF NOT EXISTS once_flags (key TEXT P
 export const ROOM_BACKFILL_DDL =
   "CREATE TABLE IF NOT EXISTS room_backfill (project_id TEXT PRIMARY KEY, at INTEGER NOT NULL)";
 
+/** Posts a settled work card replaced (the old Duck-update migration): created on first use, never dropped. */
+export const ROOM_POST_ABSORBED_DDL =
+  "CREATE TABLE IF NOT EXISTS room_post_absorbed (post_id TEXT PRIMARY KEY, task_id TEXT NOT NULL)";
+
 /** Task rows (JSON the room-tasks module owns), made on first use. */
 export const ROOM_TASKS_DDL = `CREATE TABLE IF NOT EXISTS room_tasks (
          id TEXT PRIMARY KEY, project_id TEXT NOT NULL, message_id TEXT NOT NULL,
