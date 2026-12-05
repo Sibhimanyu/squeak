@@ -10,8 +10,8 @@ import SwiftUI
 
 extension AppModel {
     /// Opens a chat from a Pond page: a Duck's chat zooms in its own Pond's Room (`openDuck`), any other chat keeps the chat page.
-    func openFromPond(_ key: SessionKey, pond: String?, page: PondPage, from entry: String = "pond") {
-        openChat(key, from: entry)
+    func openFromPond(_ key: SessionKey, pond: String?, page: PondPage, from entry: DuckOpenEntry = "pond") {
+        openDuck(key, from: entry)
     }
 
     /// The chat a clicked duck id names (a turn id is read as its session), among the Squeak chats the host lists.
@@ -26,9 +26,9 @@ extension AppModel {
     /// What a click in the room opens: the duck's chat zoomed in its Room (a duckling's click opens its Duck the same way). False when
     /// no chat is known for the duck (nothing opened); a closed duck is opened by the zoom.
     @discardableResult
-    func openFromPond(_ target: PondOpenTarget, pond: String?, page: PondPage, from entry: String = "pond") -> Bool {
+    func openFromPond(_ target: PondOpenTarget, pond: String?, page: PondPage, from entry: DuckOpenEntry = "pond") -> Bool {
         guard let s = pondDuckSession(target.duck) else { return false }
-        openDuck(s, from: entry)
+        openDuck(s.key, from: entry)
         if let request = ChatTurnJump.request(for: target, chat: s.key.stringValue, previous: turnJump) { turnJump = request }
         return true
     }
@@ -66,14 +66,11 @@ final class PondPanState {
     /// The position the top bar's switch follows while the strip moves; nil at rest (it then follows `PondCentre`).
     var moving: Double? { mode == .rest ? nil : position }
 
-    /// True between the pond page appearing and leaving; while false the state may be stale against the page preference.
-    var isMounted = false
-
     func mount() { stopSpring(); mode = .rest }
 
     /// The pond page left the screen (a pond page mounts only while shown, this state outlives it): whatever was in flight
     /// can never finish, so rest on `page`, or the next mount finds the Room slid off screen.
-    func unmount() { mount(); isMounted = false }
+    func unmount() { mount(); PondPanStore.mounts.markUnmounted(key) }
 
     /// The fingers moved the strip to `p`: it follows at once, and a spring still in flight stops where it is.
     func track(_ p: Double) {
@@ -154,6 +151,8 @@ final class PondPanState {
 enum PondPanStore {
     private static let states = PondKeyed { PondPanState(key: $0) }
     static func state(for key: String) -> PondPanState { states.value(for: key) }
+    /// Which Ponds' pages are on screen: `DuckOpener` waits on it after switching Pond, instead of polling.
+    static let mounts = MountLatch()
 }
 
 /// Places one page on the strip. It alone reads the position, so a scroll tick re-runs this small body and not the page.
@@ -227,7 +226,7 @@ struct PondSpace<Dashboard: View>: View {
             current: { Navigator.shared.page(of: key) }, pan: pan,
             trackingEnabled: !reduceMotion, update: { if visible { update($0) } }))
         .onDisappear { pan.unmount() }
-        .onAppear { pan.mount(); pan.isMounted = true }
+        .onAppear { pan.mount(); PondPanStore.mounts.markMounted(key) }
         .task { await runHint() }
     }
 

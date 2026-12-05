@@ -32,6 +32,7 @@ final class AppModel {
     var permissionSheet: PermissionKind?
     let broker: Broker
     /// Squeak's own chats: the session host's client and controls (AppModel+Native.swift).
+    @ObservationIgnored lazy var duckOpener = DuckOpener(host: self, mounts: PondPanStore.mounts)
     @ObservationIgnored lazy var nativeHost = NativeHostClient.beside(client)
     @ObservationIgnored lazy var nativeAdapter = NativeAdapter(host: nativeHost, daemon: client)
     let native = NativeChatModel()
@@ -1389,7 +1390,7 @@ final class AppModel {
         switch place {
         case .home: WorkbenchNav.goHome(self)
         case .chat(let key):
-            if session(key) != nil { openChat(key, from: "backForward") } else { WorkbenchNav.goHome(self) }
+            if session(key) != nil { openDuck(key, from: "backForward") } else { WorkbenchNav.goHome(self) }
         case .pondHome, .pondThread, .pondSettings, .archived, .usage, .artifact:
             location = place
         case .compose(let page, let pond, let workspace):
@@ -1411,7 +1412,7 @@ final class AppModel {
     /// (the backstop for any call site that still names a Duck's key). Every other chat (a Claude Code or Codex add-on session,
     /// Other) keeps the plain chat page. `nil` shows the Dashboard.
     func select(_ key: SessionKey?) {
-        if let key, let s = session(key), isDuckChat(s) { openDuck(s, from: "select"); return }
+        if let key, let s = session(key), isDuckChat(s) { openDuck(key, from: "select"); return }
         selectChatPage(key)
     }
 
@@ -2308,7 +2309,7 @@ final class AppModel {
 
     func open(_ key: SessionKey) {
         dismissMenuBar?()
-        openChat(key, from: "open")
+        openDuck(key, from: "open")
         showConversationWindow()
     }
 
@@ -2416,7 +2417,7 @@ final class AppModel {
         guard let marker = marker?.usable(currentVersion: current), marker.window != .none else { return }
         let place = marker.restoredLocation
         if let place, !place.isSettings, place.composePage == nil { restoreLocation(place) }
-        else if marker.window == .settings, let raw = marker.session, let key = SessionKey(stringValue: raw) { openChat(key, from: "restore") }
+        else if marker.window == .settings, let raw = marker.session, let key = SessionKey(stringValue: raw) { openDuck(key, from: "restore") }
         // The window action is wired by the menu-bar label a moment after launch.
         for _ in 0..<20 where openConversationWindow == nil { try? await Task.sleep(for: .milliseconds(100)) }
         switch marker.window {
@@ -2431,7 +2432,7 @@ final class AppModel {
     /// Puts a saved location back (a chat, a pond page, Usage); pages that need their own state to exist are not restored.
     private func restoreLocation(_ place: WorkbenchLocation) {
         switch place {
-        case .chat(let key): openChat(key, from: "restore")
+        case .chat(let key): openDuck(key, from: "restore")
         case .home: break
         default: location = place
         }

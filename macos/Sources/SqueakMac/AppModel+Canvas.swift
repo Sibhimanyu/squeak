@@ -20,7 +20,7 @@ extension AppModel {
             let text = saved.hasPrefix(prefill) ? saved : prefill + saved
             await broker.setDraft(text, for: key)
             // A Duck zooms in its Pond's Room; the chat loads its draft from the store as it opens.
-            openChat(key, from: "askDuck")
+            openDuck(key, from: "askDuck")
             if lastChat == key { setDraft(text) }
         }
     }
