@@ -3,9 +3,10 @@ import Testing
 
 @Suite struct PondCentreTests {
     let notebook = TabItem(.notebook, "n1")
+    let artifact = TabItem.artifact(pond: "p", path: "/p/canvas.html")
 
-    @Test func roomWhileItemSelectedThenDashboardThenDuckThenEscThenSwipeThenDeepLink() {
-        var c = PondCentre(page: .dashboard, duck: nil, item: notebook)
+    @Test func roomWhileItemSelectedThenDashboardThenEscThenSwipe() {
+        var c = PondCentre(page: .dashboard, item: notebook)
         #expect(c.shows == .item(notebook)); #expect(c.switchSelection == nil)
 
         c.switchTo(.room)
@@ -14,51 +15,44 @@ import Testing
         c.switchTo(.dashboard)
         #expect(c.shows == .page(.dashboard)); #expect(c.stripPage == .dashboard)
 
-        c.selectDuck("dhol")
-        #expect(c.shows == .duck("dhol")); #expect(c.switchSelection == nil); #expect(c.selectedTab == .duck("dhol"))
-
-        c.escape()   // Duck: Esc goes to the Room
-        #expect(c.shows == .page(.room)); #expect(c.stripPage == .room)
-
-        c.swipe(to: .dashboard)
-        #expect(c.shows == .page(.dashboard)); #expect(c.switchSelection == .dashboard)
-
         c.switchTo(.room)
-        c.deepLink(duck: "dhol")
-        #expect(c.shows == .duck("dhol")); #expect(c.page == .room)
+        c.escape()   // Room: Esc goes to the Dashboard
+        #expect(c.shows == .page(.dashboard)); #expect(c.stripPage == .dashboard)
+
+        c.swipe(to: .room)
+        #expect(c.shows == .page(.room)); #expect(c.switchSelection == .room)
     }
 
-    @Test func switchFromADuckWithRoomSelectedDrawsTheRoomNotAStaleDashboard() {
+    @Test func switchFromAnItemWithRoomSelectedDrawsTheRoomNotAStaleDashboard() {
         // The live bug: the pref said Room, the strip had rested on Dashboard while unmounted.
-        var c = PondCentre(page: .dashboard, duck: "dhol")
+        var c = PondCentre(page: .dashboard, item: notebook)
         c.switchTo(.room)
         #expect(c.stripPage == .room)
         #expect(c.switchSelection == .room)
     }
 
     @Test func escapeStepsBackOneLayerAtATime() {
-        var c = PondCentre(page: .room, duck: "dhol", item: notebook)
+        var c = PondCentre(page: .room, item: notebook)
         #expect(c.escapeStep == .deselectItem)
-        c.escape(); #expect(c.shows == .duck("dhol"))
         c.escape(); #expect(c.shows == .page(.room))
         c.escape(); #expect(c.shows == .page(.dashboard))
         c.escape(); #expect(c.shows == .page(.dashboard)); #expect(c.escapeStep == .nothing)
     }
 
-    @Test func swipeIsIgnoredWhileAnItemOrDuckCoversThePages() {
+    @Test func swipeIsIgnoredWhileAnItemCoversThePages() {
         var c = PondCentre(page: .dashboard, item: notebook)
         c.swipe(to: .room); #expect(c.page == .dashboard)
-        var d = PondCentre(page: .room, duck: "x")
-        d.swipe(to: .dashboard); #expect(d.page == .room)
     }
 
-    @Test func itemTabKeepsTheDuckAndPageUnderneath() {
-        var c = PondCentre(page: .room, duck: "dhol")
+    @Test func anItemOverThePageKeepsThePageUnderneath() {
+        var c = PondCentre(page: .room)
         c.selectItem(notebook)
-        #expect(c.shows == .item(notebook))
+        #expect(c.shows == .item(notebook)); #expect(c.selectedTab == notebook)
         c.escape()
-        #expect(c.shows == .duck("dhol")); #expect(c.page == .room)
-        c.selectItem(.duck("other")); #expect(c.shows == .duck("other"))
+        #expect(c.shows == .page(.room)); #expect(c.page == .room)
+        // An artifact opened over the Room shows over it, and selecting another item swaps them.
+        c.selectItem(artifact); #expect(c.shows == .item(artifact))
+        c.selectItem(notebook); #expect(c.shows == .item(notebook))
     }
 
     @Test func theSwipeCommitIsOneEventThatOnlySetsThePage() {
@@ -68,64 +62,32 @@ import Testing
         #expect(next.effects(from: old) == PondCentre.Effects(page: .room))
     }
 
-    @Test func aDeepLinkOpensTheDuckAndKeepsThePageUnderneath() {
-        let old = PondCentre(page: .room, item: notebook)
-        var next = old
-        next.deepLink(duck: "dhol")
-        let e = next.effects(from: old)
-        #expect(e.openDuck == "dhol"); #expect(e.deselectItem); #expect(e.page == nil); #expect(!e.leaveDuck)
-        // The same Duck again opens nothing new.
-        var again = next
-        again.deepLink(duck: "dhol")
-        #expect(again.effects(from: next).isEmpty)
-    }
-
-    @Test func theSwitchFromADuckGoesToThePageAndLeavesTheDuck() {
-        let old = PondCentre(page: .dashboard, duck: "dhol")
+    @Test func theSwitchFromAnItemGoesToThePageAndDeselectsIt() {
+        let old = PondCentre(page: .dashboard, item: notebook)
         var next = old
         next.switchTo(.room)
-        #expect(next.effects(from: old) == PondCentre.Effects(page: .room, deselectItem: false, openDuck: nil, leaveDuck: true))
+        #expect(next.effects(from: old) == PondCentre.Effects(page: .room, deselectItem: true))
     }
 
-    @Test func escFromADuckIsTheSameEventAsTheSwitchToRoom() {
-        let old = PondCentre(page: .dashboard, duck: "dhol")
-        var viaEsc = old; viaEsc.escape()
-        var viaSwitch = old; viaSwitch.switchTo(.room)
-        #expect(viaEsc == viaSwitch)
-    }
-
-    @Test func thePondMenuIsNeverStackedWithTheDucksOwnMenu() {
-        #expect(PondCentre(page: .room).showsPondMenu)
-        #expect(PondCentre(page: .room, item: notebook).showsPondMenu)
-        #expect(!PondCentre(page: .room, duck: "dhol").showsPondMenu)
-    }
-
-    /// The 2.34.8 bug: "New duck" opened from Pickle's chat still showed Pickle's subheader, branch chip and tab.
-    @Test func newDuckPageIsItsOwnStateAndNeverTheLastDucksSubheader() {
-        var c = PondCentre(page: .room, duck: "pickle")
-        #expect(c.showsDuckSubheader)
+    @Test func newDuckPageIsItsOwnStateAndNeverTheLastItem() {
+        var c = PondCentre(page: .room, item: notebook)
         c.startNewDuck()
         #expect(c.shows == .newDuck)
-        #expect(!c.showsDuckSubheader)
         #expect(c.selectedTab == nil)
         #expect(c.switchSelection == nil)
-        #expect(c.showsPondMenu)
         #expect(c.page == .room)
-        // Built from live state where the last Duck is still the selected session: the Duck and item do not leak in.
-        let live = PondCentre(page: .room, duck: "pickle", item: notebook, newDuck: true)
-        #expect(live.shows == .newDuck); #expect(!live.showsDuckSubheader); #expect(live.selectedTab == nil)
+        // Built from live state where an item is still selected: it does not leak in.
+        let live = PondCentre(page: .room, item: notebook, newDuck: true)
+        #expect(live.shows == .newDuck); #expect(live.selectedTab == nil)
     }
 
-    @Test func newDuckPageLeavesOnTheSwitchADuckTabAnItemAndEsc() {
+    @Test func newDuckPageLeavesOnTheSwitchAnItemAndEsc() {
         var c = PondCentre(page: .dashboard, newDuck: true)
         #expect(c.escapeStep == .closeNewDuck)
         c.escape(); #expect(c.shows == .page(.dashboard))
 
         c = PondCentre(page: .room, newDuck: true); c.switchTo(.dashboard)
         #expect(c.shows == .page(.dashboard)); #expect(c.switchSelection == .dashboard)
-
-        c = PondCentre(page: .room, newDuck: true); c.selectDuck("dhol")
-        #expect(c.shows == .duck("dhol")); #expect(c.showsDuckSubheader)
 
         c = PondCentre(page: .room, newDuck: true); c.selectItem(notebook)
         #expect(c.shows == .item(notebook))
@@ -135,10 +97,9 @@ import Testing
     }
 
     @Test func newDuckPageEffects() {
-        let old = PondCentre(page: .room, duck: "pickle")
+        let old = PondCentre(page: .room, item: notebook)
         var c = old; c.startNewDuck()
         #expect(c.effects(from: old).openNewDuck)
-        #expect(!c.effects(from: old).leaveDuck)
         var back = c; back.switchTo(.room)
         #expect(back.effects(from: c).closeNewDuck)
     }

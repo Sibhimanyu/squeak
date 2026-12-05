@@ -185,7 +185,7 @@ final class AppModel {
     var screen: Screen {
         let focusPond = focus.pond
         let chat = selectedSession.map { s in
-            ScreenInputs.Chat(key: s.key, duck: s.duckId ?? s.key.stringValue, pond: PondsModel.shared.key(of: s), isDuckView: WorkPaneActions.isDuckView(s))
+            ScreenInputs.Chat(key: s.key, pond: PondsModel.shared.key(of: s))
         }
         let facts = focusPond.map { pond -> ScreenInputs.PondFacts in
             let workspace = PondWorkspace(pond: pond)
@@ -217,7 +217,7 @@ final class AppModel {
         derivedRevision &+= 1
     }
     /// Retained when Dashboard clears the selection, so its Continue action returns to the same work.
-    private(set) var lastWorkspaceSession: SessionKey?
+    var lastWorkspaceSession: SessionKey?
 
     var dashboardResumeSession: HostSession? {
         session(lastWorkspaceSession) ?? visibleSessions.min(by: HomeProjects.before)
@@ -374,8 +374,7 @@ final class AppModel {
         set { publishIfChanged(chatStore, \.liveSteps, newValue) }
     }
     /// Every Pond's file, artifact and item tabs: app state owned by `TabStore` alone, so they survive Home, the Dashboard,
-    /// other ponds, Settings and a relaunch. A tab exists because the person opened it; Squeak adds none. Duck tabs are not here:
-    /// they are the daemon's Open Ducks, composed with these by `WorkbenchTabs` (the one place a strip is computed).
+    /// other ponds, Settings and a relaunch. A tab exists because the person opened it; Squeak adds none. A Duck is never a tab.
     private(set) var tabStore = TabStore() { didSet { if tabStore != oldValue { settleSeen() } } }
 
     /// The key of a Pond's tab list: the Pond's id (its native project id, the directory key), read from the placement every
@@ -386,75 +385,6 @@ final class AppModel {
     }
 
     func tabPond(of session: HostSession) -> String { PondsModel.shared.tabPond(of: session) }
-
-    /// Chats opened before their Pond's id was known: opened as soon as it is (never under a name).
-    @ObservationIgnored private var pendingTabOpens: [SessionKey] = []
-    func flushPendingTabs() {
-        let keys = pendingTabOpens
-        pendingTabOpens = []
-        for k in keys { registerTab(k) }
-    }
-
-    /// The chat a Duck tab shows: the Duck's newest chat, or the chat itself for a tab no Duck owns. Nil while the list does
-    /// not carry it (the tab stays saved and shows again when it does).
-    func chat(for tab: TabItem) -> HostSession? {
-        guard tab.kind == .duck else { return nil }
-        if let key = tab.chatKey { return SessionKey(stringValue: key).flatMap { session($0) } }
-        var best: HostSession?
-        for s in allSessions where s.duckId == tab.id && s.archivedAt == nil {
-            if let b = best, (b.lastActivityAt ?? .distantPast) >= (s.lastActivityAt ?? .distantPast) { continue }
-            best = s
-        }
-        return best
-    }
-
-    /// The Duck identity a chat key stands for in a tab (its Duck id, else `chat:<key>`).
-    func duckIdentity(ofChat key: String) -> String {
-        SessionKey(stringValue: key).flatMap { session($0) }.map(TabItem.duckID(of:)) ?? TabItem.chatPrefix + key
-    }
-
-    /// A close just asked of the daemon, hiding that Duck's tab until `/state` agrees or the request fails (`WorkbenchTabs.Overlay`).
-    /// Memory only: it never adds, opens or reorders a tab.
-    private(set) var duckCloseOverlay = WorkbenchTabs.Overlay()
-    private var hintSweep: Task<Void, Never>?
-
-    /// The Duck ids of a Pond's Duck tabs: the daemon's Open Ducks in the strip's order (`WorkbenchTabs.duckIds`), less any whose
-    /// close was just asked. Nothing is saved; nothing is added by the Mac.
-    func openDuckIds(pond: String) -> [String] {
-        guard let project = PondsModel.shared.native(key: pond), !project.id.isEmpty else { return [] }
-        return WorkbenchTabs.duckIds(open: RoomRoster.roster(RoomRosterStore.shared.model(for: project.id).list).open, overlay: duckCloseOverlay)
-    }
-
-    /// Whether the chat's Duck has a tab: the roster lists it Open and its tab was not closed this run.
-    func hasDuckTab(_ s: HostSession) -> Bool {
-        guard let duck = s.duckId else { return false }
-        return openDuckIds(pond: tabPond(of: s)).contains(duck)
-    }
-
-    /// The tab row for a Pond: its Open Ducks as their newest chats, in the roster's order. A Duck whose chat the list does not
-    /// carry yet is not drawn (its tab shows again when it does).
-    func streamThreads(_ workspace: SidebarWorkspace) -> [HostSession] {
-        openDuckIds(pond: tabPond(workspace)).compactMap { chat(for: .duck($0)) }
-    }
-
-    /// The one way into a thread from anywhere (Dashboard, sidebar, Needs you, pond page, search, notifications, the
-    /// menu-bar panel, a new thread's result): its Duck's tab opens (or is switched to) and is selected.
-    func openInStream(_ key: SessionKey) {
-        // Ducks mode: a duck's tab is its current chat, so a click on any of its chats opens that one.
-        if ducksMode, let s = session(key) { select(DuckOpen.target(s, ducksMode: true, pool: allSessions).key); return }
-        select(key)
-    }
-
-    /// Opens the tab of the chat the person chose: a Duck closed this run shows again, and a Closed Duck of this Mac's own Pond
-    /// is set Open (`openDuckOnShow`, 08.4). Nothing is saved (the Open Ducks are the tabs).
-    private func registerTab(_ key: SessionKey) {
-        guard let s = session(key) else { return }
-        let pond = tabPond(of: s)
-        guard !pond.isEmpty else { if !pendingTabOpens.contains(key) { pendingTabOpens.append(key) }; return }
-        openDuckOnShow(s)
-        if let duck = s.duckId { duckCloseOverlay.cancel(duck) }
-        tabStore.open(.of(s), in: pond)
-    }
 
     /// A file tab opened in the Pond joins its list where it was opened (after the current tab), once; a tab restored from
     /// the list is already there and is left alone.
@@ -505,62 +435,13 @@ final class AppModel {
         saveTabs(tabStore.prune(exists: { $0.kind != .file || !gone.contains($0.id) }))
     }
 
-    /// Asks the daemon to close the Duck (`setOpen`); the tab goes when `/state` says so (the overlay hides it meanwhile).
-    /// Returns the chat of the neighbouring Duck tab, if any.
-    func closeDuckTab(_ s: HostSession, in workspace: SidebarWorkspace) -> SessionKey? {
-        let id = TabItem.duckID(of: s)
-        let next = WorkbenchTabs.neighbour(of: id, in: openDuckIds(pond: tabPond(of: s)))
-        if s.duckId != nil { setOpen(s, open: false) } else { duckCloseOverlay.closeRequested(id) }
-        sweepCloseHints()
-        return next.flatMap { chat(for: .duck($0))?.key }
-    }
-
-    /// Puts a chat, file or artifact tab where a drop (or the keyboard) landed it in the Pond's strip.
+    /// Puts a file or artifact tab where a drop (or the keyboard) landed it in the Pond's strip.
     @discardableResult
     func moveTab(_ source: TabItem, to landing: TabDrop.Landing<TabItem>, workspace: SidebarWorkspace) -> Bool {
         let pond = tabPond(workspace)
         let moved = tabStore.move(source, to: landing, in: pond)
         if moved { saveTabs(pond) }
         return moved
-    }
-
-    /// Spends the close hints the daemon has answered (a Duck it no longer lists Open). A Duck's tab itself needs no pruning: the
-    /// roster is the list.
-    func pruneTabs() {
-        flushPendingTabs()
-        var open = Set<String>()
-        for pond in PondsModel.shared.liveKeys ?? [] {
-            guard let project = PondsModel.shared.native(key: pond), !project.id.isEmpty else { continue }
-            // A roster the daemon has not answered yet says nothing: nothing is forgotten until every one has.
-            guard let ducks = RoomRosterStore.shared.model(for: project.id).ducks else { return }
-            open.formUnion(ducks.lazy.filter(\.isOpen).map(\.id))
-        }
-        duckCloseOverlay.reconcile(open: open)
-    }
-
-    /// A Duck was deleted: its tab goes at once, before the roster's next answer.
-    func closeTabs(ofDuck id: String) { duckCloseOverlay.closeRequested(id) }
-
-    /// A Duck's tab shows again (it was opened, or the host refused its close).
-    func showTab(ofDuck id: String) { duckCloseOverlay.cancel(id) }
-
-    /// The daemon answered a close and the roster was read after it: spend the hint now, then keep sweeping so a hint left by a
-    /// request that never gets an answer ends at its lifetime.
-    func closeAnswered(ofDuck id: String) {
-        duckCloseOverlay.answered(id)
-        pruneTabs()
-        sweepCloseHints()
-    }
-
-    private func sweepCloseHints() {
-        guard hintSweep == nil, !duckCloseOverlay.isEmpty else { return }
-        hintSweep = Task { @MainActor [weak self] in
-            while let self, !duckCloseOverlay.isEmpty, !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                pruneTabs()
-            }
-            self?.hintSweep = nil
-        }
     }
 
     private func saveTabs(_ pond: String) { saveTabs([pond]) }
@@ -1299,13 +1180,10 @@ final class AppModel {
         scheduleHistoryRecord()
     }
 
-    /// A pond's page (home, a thread, settings, Archived). Opening a pond's home on its own forgets where a pond opened
-    /// from a thread should return to; a `.goBack` Centre event is the way back that keeps it (`keepOrigin`).
-    func openPond(_ route: PondRoute, keepOrigin: Bool = false) {
-        let old = location
+    /// A pond's page (home, a thread, settings, Archived).
+    func openPond(_ route: PondRoute) {
         if case .home(let key) = route { leavePondItem(pond: key) }
         location = route.location
-        if case .pondHome = location, location != old, !keepOrigin { Navigator.shared.clearOrigin() }
     }
 
     func openPondHome(_ key: String) { openPond(.home(project: key)) }
@@ -1345,7 +1223,7 @@ final class AppModel {
                 if let replaced, replaced.kind == .file { files?.close(replaced.id, force: true) }
             }
             saveTabs(pondTabs)
-            if lastChat != ctx.key { select(ctx.key) }
+            if lastChat != ctx.key { selectChatPage(ctx.key) }
             // Nothing else is the shown tab, so clicking any of them is a change the strip can see.
             for f in filesModels.values { f.showChat() }
             DockStore.shared.deselectTerminals(.centre); DockStore.shared.deselectDucklings(.centre)
@@ -1417,8 +1295,7 @@ final class AppModel {
         case .refuse(let why): return .refused(why)
         case .open(let tab):
             if let workspace {
-                let afterDuck = pondWorkspace?.project.id == workspace.project.id && location.chatKey != nil
-                Navigator.shared.addItemInBackground(.pondFile(root: cwd, path: tab), pond: workspace.project.id, afterDuck: afterDuck)
+                Navigator.shared.addItemInBackground(.pondFile(root: cwd, path: tab), pond: workspace.project.id)
                 return .opened
             }
             showConversationWindow()
@@ -1426,7 +1303,7 @@ final class AppModel {
             let files = filesModel(root: cwd)
             tabStore.open(.file(tab), in: pondTabs)
             saveTabs(pondTabs)
-            select(chat.key)
+            selectChatPage(chat.key)
             DockStore.shared.deselectTerminals(.centre); DockStore.shared.deselectDucklings(.centre)
             DockStore.shared.update { $0.selectChats() }
             if tab.hasPrefix("/") { files.openOutside(URL(fileURLWithPath: tab)) } else { files.openFile(tab) }
@@ -1445,7 +1322,7 @@ final class AppModel {
     /// Leaves the artifact on screen for the chat whose strip holds it (else the page under the layer).
     func leaveArtifact() {
         guard case .artifact(let pond, _) = location else { return }
-        if let ctx = artifactContext(pond: pond) { select(ctx.key) } else { location = artifactBase }
+        if let ctx = artifactContext(pond: pond) { selectChatPage(ctx.key) } else { location = artifactBase }
     }
 
     /// Closes the artifact viewer, back to the page or chat under it.
@@ -1491,14 +1368,6 @@ final class AppModel {
         placeMemory.lastChat(pond: key).flatMap { session($0) != nil ? $0 : nil }
     }
 
-    /// The remembered chat of a pond when it still has its tab open: opening a pond returns to what was left open, and never
-    /// opens a tab the person closed (or never opened); a pond with no such tab opens on its Dashboard.
-    func resumableOpenChat(pond key: String) -> SessionKey? {
-        guard let chat = resumableChat(pond: key), let s = session(chat), let place = stripPlace(of: chat),
-              hasDuckTab(s) else { return nil }
-        return chat
-    }
-
     /// Visits are recorded once per turn of the run loop, so a page that is cleared on the way to another is not a stop.
     func recordLocation() { scheduleHistoryRecord() }
 
@@ -1520,7 +1389,7 @@ final class AppModel {
         switch place {
         case .home: WorkbenchNav.goHome(self)
         case .chat(let key):
-            if session(key) != nil { select(key) } else { WorkbenchNav.goHome(self) }
+            if session(key) != nil { openChat(key, from: "backForward") } else { WorkbenchNav.goHome(self) }
         case .pondHome, .pondThread, .pondSettings, .archived, .usage, .artifact:
             location = place
         case .compose(let page, let pond, let workspace):
@@ -1538,21 +1407,49 @@ final class AppModel {
 
     // MARK: Selection
 
+    /// Puts a chat on screen. A Duck's chat is shown one way, zoomed in its own Pond's Room, so a Duck key is handed to `openDuck`
+    /// (the backstop for any call site that still names a Duck's key). Every other chat (a Claude Code or Codex add-on session,
+    /// Other) keeps the plain chat page. `nil` shows the Dashboard.
     func select(_ key: SessionKey?) {
+        if let key, let s = session(key), isDuckChat(s) { openDuck(s, from: "select"); return }
+        selectChatPage(key)
+    }
+
+    /// The chat page for `key`, never the Room zoom: for the artifact and file flows that hold their item strip on a chat, and
+    /// for `select` itself once it knows the chat is not a Duck.
+    func selectChatPage(_ key: SessionKey?) {
         Signposts.interval(Signposts.Name.tabSwitch) { selectUnmeasured(key) }
+    }
+
+    /// A Duck's chat: a Squeak chat the directory places in a Pond.
+    func isDuckChat(_ s: HostSession) -> Bool { s.source == .squeak && PondsModel.shared.key(of: s) != nil }
+
+    /// The short line a Duck click that cannot zoom shows over the centre; it clears itself.
+    private(set) var duckOpenNote: String?
+    @ObservationIgnored private var duckOpenNoteTask: Task<Void, Never>?
+
+    func showDuckOpenNote(_ text: String) {
+        duckOpenNote = text
+        duckOpenNoteTask?.cancel()
+        duckOpenNoteTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { self?.duckOpenNote = nil }
+        }
     }
 
     private func selectUnmeasured(_ key: SessionKey?) {
         guard let key else { location = .home; return }
         lastWorkspaceSession = key
         if let pond = session(key).flatMap({ PondsModel.shared.key(of: $0) }) { leavePondItem(pond: pond) }
-        registerTab(key)
         location = .chat(key)
     }
 
     /// Room v3 zoom: the chat a layer above the Room is showing (`RoomZoomLayer`). The location stays the Room, so the page stays
     /// the visible page; the chat's state (transcript, draft, composer) is loaded as if it were open, and read as looked at.
     private(set) var roomZoomChat: SessionKey?
+
+    /// The chat on screen: a chat page, or the Duck zoomed over the Room. Nil on a Pond page with no zoom.
+    var shownChatKey: SessionKey? { location.chatKey ?? roomZoomChat }
 
     /// Loads `key` for the zoom layer. No tab is opened and nothing navigates.
     func beginRoomZoomChat(_ key: SessionKey) {
@@ -1621,12 +1518,6 @@ final class AppModel {
         guard let key = lastChat, !demoMode, paging.canLoad else { return }
         if usesTimeline(key) { loadEarlierTurns(key); return }
         Task { [broker] in await broker.loadEarlier(for: key) }
-    }
-
-    func selectIndex(_ i: Int) {
-        let list = ordered.flattened
-        guard list.indices.contains(i) else { return }
-        select(list[i].key)
     }
 
     /// The open chat's step feed: one append-only merge of the transcript read and the stream's live step, so a read that
@@ -2417,7 +2308,7 @@ final class AppModel {
 
     func open(_ key: SessionKey) {
         dismissMenuBar?()
-        select(key)
+        openChat(key, from: "open")
         showConversationWindow()
     }
 
@@ -2525,7 +2416,7 @@ final class AppModel {
         guard let marker = marker?.usable(currentVersion: current), marker.window != .none else { return }
         let place = marker.restoredLocation
         if let place, !place.isSettings, place.composePage == nil { restoreLocation(place) }
-        else if marker.window == .settings, let raw = marker.session, let key = SessionKey(stringValue: raw) { select(key) }
+        else if marker.window == .settings, let raw = marker.session, let key = SessionKey(stringValue: raw) { openChat(key, from: "restore") }
         // The window action is wired by the menu-bar label a moment after launch.
         for _ in 0..<20 where openConversationWindow == nil { try? await Task.sleep(for: .milliseconds(100)) }
         switch marker.window {
@@ -2540,7 +2431,7 @@ final class AppModel {
     /// Puts a saved location back (a chat, a pond page, Usage); pages that need their own state to exist are not restored.
     private func restoreLocation(_ place: WorkbenchLocation) {
         switch place {
-        case .chat(let key): select(key)
+        case .chat(let key): openChat(key, from: "restore")
         case .home: break
         default: location = place
         }

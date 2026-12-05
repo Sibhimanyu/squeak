@@ -287,7 +287,7 @@ final class FilesModel {
     func showReview(file: String? = nil) {
         let model = AppModel.shared
         if let workspace = model.pondWorkspace {
-            let session = model.location.chatKey.flatMap { model.session($0) }
+            let session = model.shownChatKey.flatMap { model.session($0) }
                 ?? PondWorkScope(key: workspace.pond, projectId: workspace.project.id, name: workspace.project.name,
                                  root: workspace.project.rootPath).changesSession(in: model.allSessions)
             let stream = session.flatMap { model.defaultStream(of: $0, path: file) }

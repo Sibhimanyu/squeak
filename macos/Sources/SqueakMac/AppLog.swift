@@ -17,10 +17,11 @@ enum AppLog {
         logger.info("\(line, privacy: .private)")
     }
 
-    /// A timing or counter line, never message content: public in the unified log so `log show` can read it.
+    /// A timing or counter line, never message content: public, at notice so the unified log keeps it (info is discarded) and
+    /// `log show` can read it after the fact. The ring buffer "Copy diagnostics" reads gets it too.
     static func timing(_ line: String) {
         buffer.append(line)
-        logger.info("\(line, privacy: .public)")
+        logger.notice("\(line, privacy: .public)")
     }
 
     static func error(_ line: String) {

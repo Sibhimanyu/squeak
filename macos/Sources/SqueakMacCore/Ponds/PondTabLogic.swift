@@ -1,7 +1,6 @@
 import Foundation
 
-// The Pond tab in ducks mode (DESIGN.md "Pond tab"): who is open right now, what is worth reading in Recent, and which
-// chat a duck's click opens. Pure; the view only draws.
+// The Pond tab in ducks mode (DESIGN.md "Pond tab"): who is open right now, and what is worth reading in Recent. Pure; the view only draws.
 
 /// The ducks to show under "Open now": working or needing the person, each with its branch label.
 public enum PondOpenDucks {
@@ -56,14 +55,5 @@ public enum PondRecent {
 
     public static func actionable(_ list: [PondRipple], cap: Int = PondGlance.recentCap) -> [PondRipple] {
         Array(list.filter(isActionable).prefix(max(0, cap)))
-    }
-}
-
-/// The chat a click on a duck opens. A duck's tab is its current chat, so a click on one of its older chats lands there
-/// (otherwise the strip collapses the clicked chat into the current one and nothing looks selected).
-public enum DuckOpen {
-    public static func target(_ s: HostSession, ducksMode: Bool, pool: [HostSession]) -> HostSession {
-        guard ducksMode, s.source == .squeak, s.duckId != nil else { return s }
-        return DuckList.current(s, in: pool)
     }
 }

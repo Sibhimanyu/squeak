@@ -55,8 +55,8 @@ public enum PondGitHubLine {
     public static let dismiss = "Not now"
 
     /// True once any duck has finished a turn or a Task in the Pond.
-    public static func firstDuckFinished(turns: [RoomTurn], tasks: [RoomTask]) -> Bool {
-        turns.contains { $0.outcome == .finished } || tasks.contains { $0.state == .done }
+    public static func firstDuckFinished(threads: [RoomThread], tasks: [RoomTask]) -> Bool {
+        threads.contains { $0.lastState == "finished" } || tasks.contains { $0.state == .done }
     }
 
     /// One quiet line, once per Pond: a folder Pond on this Mac, after the first duck finished, not yet dismissed or acted on.

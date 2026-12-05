@@ -65,23 +65,8 @@ private enum Fixtures {
     static let pip = DuckRowAvatar(
         id: "pip", name: "Pip", colourSeed: "pip", presence: .working, presenceLine: "Working", sessionId: "s2", title: "Fix login redirect")
 
-    static func tabs(withPip: Bool = false, duckling: Bool = false) -> [PondStripTab] {
-        var out = [PondStripTab(item: .duck("dhol"), duck: dhol, closable: false, title: PondTabStatus.title(for: dhol),
-                                status: PondTabStatus.fullLine(for: dhol))]
-        if withPip {
-            out.append(PondStripTab(item: .duck("pip"), duck: pip, closable: false, title: PondTabStatus.title(for: pip),
-                                    status: PondTabStatus.fullLine(for: pip, status: ChatStatus(working: true, busy: true, recent: true), activity: "editing auth.ts")))
-        }
-        if duckling {
-            let tab = TabItem.duckling(session: "s1", task: "t1", parentDuck: "dhol")
-            let record = Duckling(id: "t1", title: "Review the diff", status: .running, startedAt: Date().addingTimeInterval(-38))
-            out += PondWorkspaceStrip(roster: RoomRoster.roster([PondDuck(id: "dhol", name: "Dhol", currentSessionId: "s1")]),
-                                      place: .dashboard, items: [tab], current: nil)
-                .tabs(ducklings: [tab: record]).filter { $0.item == tab }
-        }
-        out.append(PondStripTab(item: TabItem(.notebook, "nb"), duck: nil, closable: true, title: nil, status: nil))
-        return out
-    }
+    /// The strip holds items only: a Duck is never a tab.
+    static func tabs() -> [PondStripTab] { [PondStripTab(item: TabItem(.notebook, "nb"))] }
 
     static func tile(_ name: String, seed: PondSeed) -> some View {
         Text(String(name.prefix(1)).uppercased()).font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.ink)
@@ -90,8 +75,8 @@ private enum Fixtures {
     }
 
     /// The real top bar from fixture data. `selected` is what the centre shows.
-    static func bar(width: Double, centre: PondCentre, progress: Double? = nil, withPip: Bool = false, duckling: Bool = false, name: String = "greenroom", seed: PondSeed = greenroom) -> some View {
-        let tabs = tabs(withPip: withPip, duckling: duckling)
+    static func bar(width: Double, centre: PondCentre, progress: Double? = nil, name: String = "greenroom", seed: PondSeed = greenroom) -> some View {
+        let tabs = tabs()
         return PondTopBar(
             name: name, subtitle: "2 people, 2 ducks open", leadingInset: 0,
             switchSelection: centre.switchSelection, switchProgress: progress, pick: { _ in }, hasTabs: true,
@@ -101,7 +86,7 @@ private enum Fixtures {
                     tabs: tabs, selected: centre.selectedTab, label: { _ in PondItemLabel(title: "Memory", symbol: "book.closed") },
                     overflow: .constant(PondStripOverflow(contentStart: 0, contentEnd: 0, viewport: 0)))
             },
-            trailing: { if centre.showsPondMenu { Image(systemName: "ellipsis").foregroundStyle(Theme.muted).frame(width: 28, height: 28) } })
+            trailing: { Image(systemName: "ellipsis").foregroundStyle(Theme.muted).frame(width: 28, height: 28) })
         .frame(width: width)
     }
 
@@ -135,7 +120,7 @@ private enum Fixtures {
 
     static func duckPage(width: Double, seed: PondSeed, dark: Bool) -> some View {
         let chrome = DuckHeaderChrome.of(branch: "sibhimanyu/hi", isMain: false, membership: .git)
-        return page(width: width, height: 640, centre: PondCentre(page: .room, duck: "dhol"), seed: seed, dark: dark) {
+        return page(width: width, height: 640, centre: PondCentre(page: .room), seed: seed, dark: dark) {
             VStack(spacing: 0) {
                 HStack(spacing: Space.m) {
                     DuckBranchChip(chrome: chrome, ghost: true).fixedSize()
@@ -143,7 +128,7 @@ private enum Fixtures {
                     Text("Create PR").font(Typo.label).foregroundStyle(Theme.ink).padding(.horizontal, 12).frame(height: 26)
                     Image(systemName: "ellipsis").foregroundStyle(Theme.muted)
                 }
-                .padding(.horizontal, Space.xl).frame(height: DuckSubheader.height)
+                .padding(.horizontal, Space.xl).frame(height: CGFloat(PondBarMetrics.subheaderHeight))
                 VStack(alignment: .leading, spacing: Space.l) {
                     Text("hi there").padding(.horizontal, Space.m).padding(.vertical, Space.s)
                         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -193,7 +178,7 @@ private enum Fixtures {
                         HStack(spacing: Space.s) {
                             ThreadDuckView(id: d.colourSeed, size: 24)
                             Text(d.name).foregroundStyle(Theme.ink)
-                            Text(PondTabStatus.line(for: d)).foregroundStyle(Theme.muted).font(Typo.footnote)
+                            Text(d.presenceLine).foregroundStyle(Theme.muted).font(Typo.footnote)
                         }
                     }
                 }
@@ -216,7 +201,7 @@ private enum Fixtures {
         var pond = PondThreadContext(pondId: "p", pondName: "greenroom", projectId: "proj", choice: .new, showsPicker: false)
         pond.pondWide = true
         state.pond = pond
-        return page(width: width, height: 560, centre: PondCentre(page: .room, duck: "dhol", newDuck: true), dark: dark) {
+        return page(width: width, height: 560, centre: PondCentre(page: .room, newDuck: true), dark: dark) {
             NewDuckCentred {
                 VStack(alignment: .leading, spacing: Space.l) {
                     Text("New duck").font(.system(size: 26, weight: .semibold)).foregroundStyle(Theme.ink)
@@ -241,11 +226,6 @@ private enum Fixtures {
                 for pond in ponds {
                     add("duck-\(pond.name)-\(n)-\(label)", w, 640, dark: dark, duckPage(width: w, seed: pond.seed, dark: dark))
                 }
-                add("bar-duck-and-notebook-\(n)-\(label)", w, 56, dark: dark,
-                    barOnSurface(width: w, centre: PondCentre(page: .room, duck: "dhol"), withPip: true, dark: dark))
-                add("bar-duckling-tab-selected-\(n)-\(label)", w, 56, dark: dark,
-                    barOnSurface(width: w, centre: PondCentre(page: .room, duck: "dhol", item: TabItem.duckling(session: "s1", task: "t1", parentDuck: "dhol")),
-                                 duckling: true, dark: dark))
                 add("bar-notebook-selected-\(n)-\(label)", w, 56, dark: dark,
                     barOnSurface(width: w, centre: PondCentre(page: .room, item: TabItem(.notebook, "nb")), dark: dark))
             }
@@ -261,8 +241,8 @@ private enum Fixtures {
     }
 
     /// The bar alone, on the top surface's tint (as it sits in the app).
-    static func barOnSurface(width: Double, centre: PondCentre, progress: Double? = nil, withPip: Bool = false, duckling: Bool = false, seed: PondSeed = greenroom, dark: Bool) -> some View {
-        bar(width: width, centre: centre, progress: progress, withPip: withPip, duckling: duckling, seed: seed)
+    static func barOnSurface(width: Double, centre: PondCentre, progress: Double? = nil, seed: PondSeed = greenroom, dark: Bool) -> some View {
+        bar(width: width, centre: centre, progress: progress, seed: seed)
             .frame(width: width, height: 56)
             .background(alignment: .top) { DuckPondGradient(colour: gradientColour(seed: seed, dark: dark)) }
             .background(Theme.bg)

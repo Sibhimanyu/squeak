@@ -64,55 +64,6 @@ struct PondFlowTests {
         #expect(s.feed(dx: -50, dy: 0, phase: .began, momentum: false, current: .dashboard) == nil)
     }
 
-    // MARK: Origin
-
-    @Test func closingTheLastTabOpenedFromAPondGoesBackToTheViewItCameFrom() {
-        var o = PondOriginStack()
-        o.opened(tab: "a", pond: "squeak", page: .room)
-        o.opened(tab: "b", pond: "squeak", page: .room)
-        #expect(o.closed(tab: "a") == nil)
-        #expect(o.closed(tab: "b") == .init(pond: "squeak", page: .room))
-        #expect(o.origin == nil)
-        #expect(o.closed(tab: "b") == nil)
-    }
-
-    @Test func theDashboardIsRememberedToo() {
-        var o = PondOriginStack()
-        o.opened(tab: "a", pond: "squeak", page: .dashboard)
-        #expect(o.closed(tab: "a") == .init(pond: "squeak", page: .dashboard))
-    }
-
-    @Test func aTabNotOpenedFromThePondChangesNothing() {
-        var o = PondOriginStack()
-        o.opened(tab: "a", pond: "squeak", page: .room)
-        #expect(o.closed(tab: "other") == nil)
-        #expect(o.has(tab: "a"))
-    }
-
-    @Test func openingFromAnotherPondOrOpeningAPondClearsIt() {
-        var o = PondOriginStack()
-        o.opened(tab: "a", pond: "squeak", page: .room)
-        o.opened(tab: "b", pond: "blume", page: .dashboard)
-        #expect(o.closed(tab: "a") == nil)
-        #expect(o.closed(tab: "b") == .init(pond: "blume", page: .dashboard))
-        o.opened(tab: "c", pond: "blume", page: .room)
-        o.pondOpened("squeak")
-        #expect(o.origin == nil && o.tabs.isEmpty)
-        o.opened(tab: "d", pond: "squeak", page: .room)
-        o.pondOpened("squeak")
-        #expect(o.has(tab: "d"))
-        o.clear()
-        #expect(o.closed(tab: "d") == nil)
-    }
-
-    @Test func theLatestViewIsTheOneComeBackTo() {
-        var o = PondOriginStack()
-        o.opened(tab: "a", pond: "squeak", page: .room)
-        o.opened(tab: "b", pond: "squeak", page: .dashboard)
-        _ = o.closed(tab: "a")
-        #expect(o.closed(tab: "b")?.page == .dashboard)
-    }
-
     // MARK: Click targets
 
     private func message(_ author: RoomMessageAuthor, goesTo: String? = nil, parts: [RoomPart] = [.text("hi", .normal)]) -> RoomMessage {
@@ -151,11 +102,10 @@ struct PondFlowTests {
         #expect(PondClick.target(job: job) == .duck("s4"))
     }
 
-    @Test func aPersonsTurnMessageRecordsTheDuckItWentTo() {
+    @Test func aPersonsMessageToADuckRecordsTheDuckItWentTo() {
         var f = RoomFeed()
-        let turn = RoomTurn(id: "s1:1", sessionId: "s1", threadTitle: "T", agent: "claude", startedAt: 1_780_000_000_000, endedAt: 1_780_000_100_000, outcome: .finished,
-                            prompt: "fix it", author: RoomTurnAuthor(name: "Sibhi", me: true), outcomeText: "ok")
-        f.apply(page: RoomPage(posts: [], latestSeq: 0, threads: [], turns: [turn], tasks: []))
+        let post = RoomPost(seq: 1, id: "p1", author: RoomAuthor(kind: .person, id: "me", name: "Sibhi"), text: "fix it", toSessionId: "s1", at: 1_780_000_000_000)
+        f.apply(page: RoomPage(posts: [post], latestSeq: 1, threads: [], turns: nil, tasks: []))
         let items = RoomMessages.build(feed: f)
         // Typed step by step: older Swift (CI's runner) could not infer the one-line chain.
         let groups: [RoomMessageGroup] = items.compactMap { item -> RoomMessageGroup? in

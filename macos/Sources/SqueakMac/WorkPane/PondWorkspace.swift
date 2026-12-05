@@ -1,6 +1,6 @@
 import SqueakMacCore
 
-/// The local project whose Duck, Dashboard or Room is under the strip.
+/// The local project whose Dashboard or Room is under the strip.
 @MainActor struct PondWorkspace {
     let pond: String
     let project: NativeProject
@@ -16,27 +16,18 @@ import SqueakMacCore
     var roster: RoomRosterModel { RoomRosterStore.shared.model(for: project.id) }
     var threads: [RoomThread] { PondRoomStore.shared.model(for: project.id).feed.threads }
 
-    /// `newDuck`: the New duck page is the centre, so no tab is selected (neither a Duck nor an item).
-    func strip(place: DuckRowPlace, store: TabStore, newDuck: Bool = false) -> PondWorkspaceStrip {
-        PondWorkspaceStrip(
-            roster: RoomRoster.roster(roster.list, threads: threads),
-            place: newDuck ? .dashboard : place, items: store.pondItems(project.id), current: newDuck ? nil : Navigator.shared.item(of: pond))
+    /// `newDuck`: the New duck page is the centre, so no item is selected.
+    func strip(store: TabStore, newDuck: Bool = false) -> PondWorkspaceStrip {
+        PondWorkspaceStrip(items: store.pondItems(project.id), current: newDuck ? nil : Navigator.shared.item(of: pond))
     }
 }
 
 extension AppModel {
-    /// The workspace of the Pond on screen (its page, a Duck, an item over either, or the New duck page): `Screen.workspacePond`.
+    /// The workspace of the Pond on screen (its page, an item over it, or the New duck page): `Screen.workspacePond`.
     var pondWorkspace: PondWorkspace? { screen.workspacePond.flatMap { PondWorkspace(pond: $0) } }
 
     var pondWorkspaceStrip: PondWorkspaceStrip? {
-        guard let workspace = pondWorkspace else { return nil }
-        let place = location.chatKey.flatMap { session($0) }.map(Self.duckRowPlace)
-            ?? PondPageChrome.rowPlace(page: Navigator.shared.page(of: workspace.pond))
-        return workspace.strip(place: place, store: tabStore)
-    }
-
-    static func duckRowPlace(_ session: HostSession) -> DuckRowPlace {
-        .chat(sessionId: NativeAdapter.nativeId(session) ?? session.key.hostSessionId, duckId: session.duckId)
+        pondWorkspace.map { $0.strip(store: tabStore) }
     }
 
     @discardableResult
@@ -44,69 +35,36 @@ extension AppModel {
 
     func closePondItem(_ item: TabItem) { Navigator.shared.closeItem(item) }
 
-    /// Closing a Duckling's tab shows its parent Duck's chat again.
-    func returnToParent(of item: TabItem, pond: String) {
-        guard let source = item.ducklingSource, let key = SessionKey(stringValue: source.session), session(key) != nil else { return }
-        openFromPond(key, pond: pond, page: Navigator.shared.page(of: pond))
-    }
-
-    /// Opens a Duckling as a tab right after its parent Duck's, over the parent's chat. False when the new layout has no Pond
-    /// for the chat (the classic dock then shows it).
+    /// Opens a Duckling: the chat that holds it is a Duck, so it zooms (bare session) in its own Pond's Room (`openDuck`), the way any
+    /// Duck click does. False for a chat that is not a Duck (the classic dock then shows it).
     @discardableResult
     func openDuckling(_ ref: DucklingRef) -> Bool {
-        guard let parent = session(ref.session), let pond = PondsModel.shared.key(of: parent), let workspace = PondWorkspace(pond: pond),
-              WorkPaneActions.isDuckView(parent) else { return false }
-        let page = Navigator.shared.page(of: pond)
-        let tab = TabItem.duckling(session: ref.session.stringValue, task: ref.taskId, parentDuck: parent.duckId ?? parent.key.stringValue)
-        // The parent's chat first (the Centre event opens it), then the pill over it; the chat is opened once, by whichever applies.
-        var opened = false
-        Navigator.shared.send(.deepLink(duck: tab.parentDuck ?? ""), pond: pond, openDuck: { _ in
-            opened = true
-            openFromPond(ref.session, pond: pond, page: page)
-        })
-        if !opened, selectedSession?.key != ref.session { openFromPond(ref.session, pond: pond, page: page) }
-        Navigator.shared.openDucklingItem(tab, pond: workspace.project.id)
+        guard let parent = session(ref.session), isDuckChat(parent) else { return false }
+        openDuck(parent, from: "duckling")
         return true
     }
 
-    /// Opens a Duckling in the new layout's strip, else in the classic dock.
+    /// Opens a Duckling in its Duck's zoomed Room, else in the classic dock.
     func openDucklingAnywhere(_ ref: DucklingRef) {
         if !openDuckling(ref) { DockStore.shared.openDuckling(ref) }
     }
 
     func isDucklingOpen(_ ref: DucklingRef) -> Bool {
-        guard let parent = session(ref.session), let pond = PondsModel.shared.key(of: parent), let workspace = PondWorkspace(pond: pond) else {
-            return DockStore.shared.ducklings.selected[DockStore.shared.ducklings.zone(of: ref) ?? .centre] == ref
-        }
-        return Navigator.shared.item(of: pond)?.ducklingSource.map { $0.session == ref.session.stringValue && $0.task == ref.taskId } == true
+        DockStore.shared.ducklings.selected[DockStore.shared.ducklings.zone(of: ref) ?? .centre] == ref
     }
 
-    /// Esc on a Duckling's tab: back to the chat of the Duck that started it.
-    func escapeCentre(pond: String) {
-        let item = Navigator.shared.item(of: pond)
-        Navigator.shared.send(.escape, pond: pond, openDuck: { _ in
-            if let item { returnToParent(of: item, pond: pond) }
-        })
-    }
+    /// Esc on a Pond's centre: an item goes back to the page, the Room to the Dashboard.
+    func escapeCentre(pond: String) { Navigator.shared.send(.escape, pond: pond) }
 
-    /// Return to the Pond page or Duck underneath and keep the item open.
+    /// Return to the Pond page underneath and keep the item open.
     func leavePondItem(pond: String) { Navigator.shared.deselectItem(pond: pond) }
 
     @discardableResult
     func closeCurrentPondItem() -> Bool { Navigator.shared.closeCurrentItem() }
 
-    func selectPondTab(_ tab: TabItem, in workspace: PondWorkspace, strip: PondWorkspaceStrip) {
-        if tab.kind == .duck {
-            guard let duck = strip.row.ducks.first(where: { $0.id == tab.id }), let sessionId = duck.sessionId else { return }
-            openFromPond(.duck(sessionId), pond: workspace.pond, page: Navigator.shared.page(of: workspace.pond))
-        } else {
-            openPondItem(tab)
-        }
-    }
-
     func selectPondTab(_ tab: TabItem?) {
-        guard let tab, let workspace = pondWorkspace, let strip = pondWorkspaceStrip else { return }
-        selectPondTab(tab, in: workspace, strip: strip)
+        guard let tab else { return }
+        openPondItem(tab)
     }
 
     @discardableResult
@@ -119,7 +77,7 @@ extension AppModel {
     @discardableResult
     func openPondFile(root: String, path: String) -> Bool {
         guard let workspace = pondWorkspace else { return false }
-        let currentRoot = location.chatKey.flatMap { session($0)?.cwd } ?? workspace.project.rootPath
+        let currentRoot = shownChatKey.flatMap { session($0)?.cwd } ?? workspace.project.rootPath
         guard root == currentRoot else { return false }
         return openPondItem(.pondFile(root: root, path: path))
     }

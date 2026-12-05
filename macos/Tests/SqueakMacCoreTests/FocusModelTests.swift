@@ -48,12 +48,9 @@ import Testing
         #expect(ShortcutFocus.action(.leaveTerminal, in: .terminal) == .focusComposer)
         #expect(ShortcutFocus.action(.leaveTerminal, in: .composer) == .passThrough)
         #expect(ShortcutFocus.action(.escape, in: .terminal) == .passThrough)
-        #expect(ShortcutFocus.action(.session(3), in: .terminal) == .openSession(3))
-        #expect(ShortcutFocus.action(.session(0), in: .composer) == .passThrough)
         #expect(ShortcutFocus.action(.back, in: .fileViewer) == .passThrough)
         #expect(ShortcutFocus.action(.back, in: .terminal) == .navigateBack)
-        #expect(ShortcutFocus.action(.reopenTab, in: .terminal) == .reopenChatTab)
-        for c in [FocusChord.newTab, .newTerminalTab, .close, .palette, .focusComposer, .session(1), .back, .reopenTab] {
+        for c in [FocusChord.newTab, .newTerminalTab, .close, .palette, .focusComposer, .back] {
             #expect(ShortcutFocus.action(c, in: .quickComposer) == .passThrough)
         }
     }

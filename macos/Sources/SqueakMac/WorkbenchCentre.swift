@@ -66,25 +66,19 @@ struct WorkbenchCentre: View {
         model.titleBarInset(sidebarHidden: sidebarHidden)
     }
 
-    /// What the one top bar needs, from `Screen.bar`: a Pond's Dashboard or Room, the Pond of the Duck whose chat is showing, or
-    /// the New duck page (the Pond the screen names, never the Pond of the chat selected before it); nil elsewhere.
+    /// What the one top bar needs, from `Screen.bar`: a Pond's Dashboard or Room (with its item tabs), or the New duck page (the Pond
+    /// the screen names, never the Pond of the chat selected before it); nil elsewhere.
     private func barContext(_ screen: Screen) -> BarContext? {
         guard screen.bar != .none, let key = screen.workspacePond, let workspace = PondWorkspace(pond: key) else { return nil }
         switch screen.bar {
         case .none: return nil
         case .pond:
             guard let room = PondRouteView.roomProject(key, in: pondsModel) else { return nil }
-            let strip = workspace.strip(place: PondPageChrome.rowPlace(page: Navigator.shared.page(of: key)), store: model.tabStore)
+            let strip = workspace.strip(store: model.tabStore)
             return BarContext(workspace: workspace, strip: strip, member: room.member)
         case .newDuck:
-            let shell = screen.shellChat.flatMap { model.session($0) }
-            let place = shell.map(AppModel.duckRowPlace) ?? PondPageChrome.rowPlace(page: Navigator.shared.page(of: key))
-            // No Duck is selected and no subheader follows.
-            let strip = workspace.strip(place: place, store: model.tabStore, newDuck: true)
-            return BarContext(workspace: workspace, strip: strip)
-        case .duck:
-            guard let shell = screen.shellChat.flatMap({ model.session($0) }) else { return nil }
-            let strip = workspace.strip(place: AppModel.duckRowPlace(shell), store: model.tabStore)
+            // No item is selected.
+            let strip = workspace.strip(store: model.tabStore, newDuck: true)
             return BarContext(workspace: workspace, strip: strip)
         }
     }
@@ -114,19 +108,15 @@ struct WorkbenchCentre: View {
         let workspace = shell.flatMap { pondsModel.key(of: $0) }.flatMap { PondWorkspace(pond: $0) }
         let item = model.location.chatKey == nil ? nil : workspace.flatMap { Navigator.shared.item(of: $0.pond) }
         VStack(spacing: 0) {
-            if let shell, duckView, let workspace {
-                // New layout: the one top bar is above (WorkbenchCentre); a selected Duck adds one subheader and the Pond-coloured
-                // gradient. The New duck page is its own centre state (PondCentre.showsDuckSubheader): no subheader, never the last Duck's.
-                if model.screen.showsDuckSubheader {
-                    DuckSubheader(session: shell, workspace: workspace).id(workspace.project.id)
-                }
+            if shell != nil, duckView, workspace != nil {
+                // New layout: the one top bar is above (WorkbenchCentre). A Duck's chat has no header of its own here: it is shown
+                // zoomed in its Pond's Room.
             } else if let shell {
                 WorkbenchHeader(
                     session: shell, project: place?.project.name ?? HomeProjects.projectName(shell), workspace: place?.workspace.displayTitle,
                     sidebarHidden: sidebarHidden, inspectorOpen: inspectorOpen, toggleSidebar: toggleSidebar)
                 if let workspace {
-                    let strip = workspace.strip(place: AppModel.duckRowPlace(shell), store: model.tabStore)
-                    PondWorkspaceTabStrip(workspace: workspace, strip: strip).id(workspace.project.id)
+                    PondWorkspaceTabStrip(workspace: workspace, strip: workspace.strip(store: model.tabStore)).id(workspace.project.id)
                 } else if let workspace = place?.workspace {
                     WorkbenchTabs(workspace: workspace, files: files, artifact: artifactChat != nil ? artifact : nil)
                 }
@@ -141,10 +131,7 @@ struct WorkbenchCentre: View {
             ZStack {
                 // The chat layer: kept mounted under a creation page (not when there is no chat to keep).
                 if !showingCompose || bodyChat != nil {
-                    chatBody(chat: bodyChat, files: bodyFiles, artifact: artifactChat != nil ? artifact : nil, duckView: duckView)
-                        // The chat starts below the subheader and fades in under a soft mask, so text never shows through
-                        // behind the controls.
-                        .modifier(ChatTopFade(active: duckView && workspace != nil))
+                    chatBody(chat: bodyChat, files: bodyFiles, artifact: artifactChat != nil ? artifact : nil)
                         .workbenchLayer(hidden: showingCompose || item != nil)
                 }
                 if !showingCompose, let workspace, let item { PondItemPage(item: item, workspace: workspace) }
@@ -163,6 +150,7 @@ struct WorkbenchCentre: View {
         .modifier(FileCloseGuard(files: files))
         .modifier(TerminalDockSync(cwd: shell?.cwd))
         .modifier(PathToast(files: files))
+        .modifier(DuckOpenNoteToast())
         .modifier(ChatPathLinks(files: files, cwd: shell?.cwd))
         .onReceive(NotificationCenter.default.publisher(for: .squeakShowAllChanges)) { _ in if !focus.isPondPage { files?.showReview() } }
     }
@@ -170,15 +158,12 @@ struct WorkbenchCentre: View {
 
 extension WorkbenchCentre {
     /// What the centre shows for a chat (or the Dashboard, Usage and the empty states when there is none).
-    @ViewBuilder fileprivate func chatBody(chat: HostSession?, files: FilesModel?, artifact: (pond: String, path: String)? = nil, duckView: Bool = false) -> some View {
+    @ViewBuilder fileprivate func chatBody(chat: HostSession?, files: FilesModel?, artifact: (pond: String, path: String)? = nil) -> some View {
         if let artifact {
             ArtifactViewerPage(pond: artifact.pond, path: artifact.path, embedded: true).id(artifact.path)
         } else if let chat, let ref = DockStore.shared.ducklings.selected[.centre], ref.session == chat.key {
             DucklingPanel(session: chat, chip: model.ducklings(for: chat)?.items.first { $0.id == ref.taskId }, taskId: ref.taskId, centred: true)
                 .id(ref.taskId)
-        } else if duckView {
-            // The Pond strip owns the item selection in the new layout.
-            DetailView()
         } else if let chat, let shell = DockStore.shared.activeTerminals.shown(in: .centre) {
             TerminalPanelView(session: chat, shell: shell)
         } else if let chat, let panel = DockStore.shared.layout.centre.selected {
@@ -444,50 +429,43 @@ private struct WorkbenchTabs: View {
     @State private var showHistory = false
 
     private var dock: DockStore { DockStore.shared }
-    /// The strip's threads: one docked in a side zone is not here (a thread is in one place).
-    private var chats: [HostSession] { model.streamThreads(workspace).filter { !dock.threads.isDocked($0.key.stringValue) } }
 
     private enum StripItem: Identifiable {
-        case chat(HostSession), file(OpenFile), duckling(DucklingRef), artifact(pond: String, path: String), placeholder
+        case file(OpenFile), duckling(DucklingRef), artifact(pond: String, path: String), placeholder
         var id: String {
             switch self {
             case .artifact(let pond, let path): "artifact-\(ArtifactTabID.make(pond: pond, path: path))"
             case .placeholder: "placeholder"
             case .duckling(let r): "duckling-\(r.session.stringValue)-\(r.taskId)"
-            case .chat(let s): "chat-\(s.key.stringValue)"
             case .file(let f): "file-\(f.id.uuidString)"
             }
         }
     }
 
-    /// Threads and files in the order they were opened (the saved strip); before the stream has one, threads then files.
+    /// Files and canvases in the order they were opened (the saved strip).
     private var stripItems: [StripItem] {
-        CentreStripOrder.order(baseItems, chatKey: { if case .chat(let s) = $0 { s.key.stringValue } else { nil } },
+        CentreStripOrder.order(baseItems, chatKey: { _ in nil },
                                ducklings: dock.ducklings.ducklings(in: .centre))
             .map { e in switch e { case .item(let i): i; case .duckling(let r): .duckling(r) } }
     }
 
     /// What the strip shows for where the centre is (`StripPlan`): a New thread page is a selected placeholder.
-    private var plan: StripPlan { StripPlan.plan(location: model.baseLocation, previous: model.lastChat?.stringValue, threads: chats.map { $0.key.stringValue }) }
+    private var plan: StripPlan { StripPlan.plan(location: model.baseLocation, previous: model.lastChat?.stringValue, threads: []) }
     /// A New thread page is on screen: the placeholder is the selected tab, so nothing else reads as selected.
     private var composing: Bool { plan.selected == .placeholder && model.location.composePage == .newThread }
-    /// The artifact tabs saved for this stream, after its chats and files.
+    /// The artifact tabs saved for this stream, after its files.
     private var artifactTabs: [(pond: String, path: String)] { model.tabStore.tabs(model.tabPond(workspace)).compactMap { $0.kind == .artifact ? ArtifactTabID.parse($0.id) : nil } }
 
-    /// The New chat placeholder, the one thing the strip shows that is not saved: it sits after the chat the transcript
-    /// follows. Squeak adds no other tab; the open chat has its tab only when the person opened it.
+    /// The New chat placeholder, the one thing the strip shows that is not saved: it sits at the end. Squeak adds no other tab.
     private func applyPlan(_ items: [StripItem]) -> [StripItem] {
         guard plan.entries.contains(.placeholder) else { return items }
-        var out = items
-        let after = out.firstIndex { if case .chat(let s) = $0 { s.key == model.lastChat } else { false } }
-        out.insert(.placeholder, at: after.map { $0 + 1 } ?? out.endIndex)
-        return out
+        return items + [.placeholder]
     }
 
     private var baseItems: [StripItem] { applyPlan(savedItems) }
 
-    /// The Pond's saved tabs as the store has them, unfiltered and unreordered: a Duck as its newest chat, a file where it
-    /// is open, a canvas. A thing the list does not carry yet simply is not drawn (it stays saved).
+    /// The Pond's saved tabs as the store has them, unfiltered and unreordered: a file where it is open, a canvas. A thing the
+    /// list does not carry yet simply is not drawn (it stays saved).
     private var savedItems: [StripItem] {
         let open = files?.open.filter { !$0.isListing } ?? []
         let byPath = Dictionary(open.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
@@ -495,10 +473,9 @@ private struct WorkbenchTabs: View {
         var out: [StripItem] = []
         for t in model.tabStore.tabs(pond) {
             switch t.kind {
-            case .duck: if let s = model.chat(for: t), !dock.threads.isDocked(s.key.stringValue) { out.append(.chat(s)) }
             case .file: if let f = byPath[t.id] { out.append(.file(f)) }
             case .artifact: if let a = ArtifactTabID.parse(t.id) { out.append(.artifact(pond: a.pond, path: a.path)) }
-            case .duckling, .diff, .reviewAll, .notebook, .tool, .task: break
+            case .diff, .reviewAll, .notebook, .tool, .task: break
             }
         }
         // A listing tab is not saved: it sits at the end.
@@ -511,7 +488,6 @@ private struct WorkbenchTabs: View {
     private var streamOrder: [TabItem] {
         stripItems.compactMap { item in
             switch item {
-            case .chat(let s): .of(s)
             case .file(let f): dock.files.zone(of: f.path) == .centre ? .file(f.path) : nil
             case .artifact(let pond, let path): .artifact(pond: pond, path: path)
             case .duckling, .placeholder: nil
@@ -525,16 +501,14 @@ private struct WorkbenchTabs: View {
 
     @State private var stripWidth: Double = 0
     @State private var capMemo = TabCapMemo()
-    @State private var hoveredTab: SessionKey?
     @Namespace private var tabIndicator
     /// The widest any tab may be: infinity while every tab fits at its natural width (see `ChatTabWidth.cap`).
     private var tabCap: CGFloat {
-        var titles = chats.map { model.workbenchTitle($0) }
-        titles += (files?.open ?? []).filter { dock.files.zone(of: $0.path) == .centre }.map(\.name)
+        var titles = (files?.open ?? []).filter { dock.files.zone(of: $0.path) == .centre }.map(\.name)
         titles += dock.ducklings.ducklings(in: .centre).map { r in model.session(r.session).flatMap { model.ducklings(for: $0)?.items.first { $0.id == r.taskId }?.title } ?? "Duckling" }
         titles += artifactTabs.map { ArtifactViewerPage.item(pond: $0.pond, path: $0.path, remote: ArtifactViewerPage.isRemote(pond: $0.pond, in: pondsModel), in: pondsModel, artifacts: artifacts).name }
         titles += dock.layout.centre.panels.filter { $0 != .terminal }.map(\.title)
-        titles += dockTerminalTabs(in: .centre, session: chats.first)?.tabs.map { TerminalHost.shared.tabTitle(of: $0) } ?? []
+        titles += dockTerminalTabs(in: .centre, session: model.selectedSession)?.tabs.map { TerminalHost.shared.tabTitle(of: $0) } ?? []
         // Measuring is the cost: once per (titles, width bucket), not once per body.
         return CGFloat(capMemo.value(titles: titles, width: stripWidth) {
             Double(TabTitleMeasure.cap(titles: titles, available: stripWidth - 120))
@@ -547,7 +521,6 @@ private struct WorkbenchTabs: View {
                 HStack(spacing: 4) {
                     ForEach(stripItems) { item in
                         switch item {
-                        case .chat(let s): tab(s).transition(.opacity)
                         case .placeholder: placeholderTab.transition(.opacity)
                         case .artifact(let pond, let path): artifactTab(pond: pond, path: path)
                         case .duckling(let ref):
@@ -577,7 +550,7 @@ private struct WorkbenchTabs: View {
                             dock.update { $0.select(p) }
                         }
                     }
-                    if let shells = dockTerminalTabs(in: .centre, session: chats.first) {
+                    if let shells = dockTerminalTabs(in: .centre, session: model.selectedSession) {
                         ForEach(shells.tabs) { t in
                             DockTerminalTab(tab: t, folder: shells.folder, zone: .centre, selected: !composing && dock.activeTerminals.shown(in: .centre) == t.id, height: Metrics.tabStrip, indicator: tabIndicator)
                         }
@@ -585,7 +558,7 @@ private struct WorkbenchTabs: View {
                     Button {
                         if case .newTerminal = DockPlusAction.of(zone: .centre, layout: dock.layout, terminals: dock.activeTerminals) {
                             NewTerminalAction.perform(model, in: .centre)
-                        } else if workspace.isDucks, let pid = model.focus.pond.flatMap({ pondsModel.entry($0)?.projectId }) ?? chats.first.flatMap({ model.duckPondKey($0) }).flatMap({ pondsModel.entry($0)?.projectId }) {
+                        } else if workspace.isDucks, let pid = model.focus.pond.flatMap({ pondsModel.entry($0)?.projectId }) {
                             // Ducks mode: a new duck in the pond, started Pond-wide (ADR 0003); it picks its own Streams.
                             model.openStart(pondKey: pondsModel.key(forProject: pid))
                         } else if let native = model.nativeWorkspace(of: workspace) {
@@ -617,12 +590,6 @@ private struct WorkbenchTabs: View {
         .frame(height: Metrics.tabStrip)
         .dockDrop(.centre, wash: false)
         .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { stripWidth = $0 }
-        // The Duck tabs are the daemon's Open Ducks of the Pond: this strip keeps that roster fresh (one poll per Pond).
-        .task(id: pondsModel.native(key: model.tabPond(workspace))?.id) {
-            if let id = pondsModel.native(key: model.tabPond(workspace))?.id, !id.isEmpty {
-                RoomRosterStore.shared.model(for: id).keepFresh(host: model.nativeHost)
-            }
-        }
         // File tabs are saved with the strip: brought back once per run, if the file is still there.
         .task(id: files?.root) {
             guard let files, !files.restoredTabs else { return }
@@ -650,21 +617,11 @@ private struct WorkbenchTabs: View {
             if let artifact { model.closeArtifactTab(pond: artifact.pond, path: artifact.path, in: workspace); box?.handled = true }
             else if let files, files.review.isOpen { files.closeReview(); box?.handled = true }
             else if let files, let path = files.activePath { files.close(path); box?.handled = true }
-            else if let s = chats.first(where: { $0.key == model.lastChat }), ChatTabs.canClose(shown: chats.count) { closeTab(s); box?.handled = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .squeakMoveTab)) { note in
             if visible { moveShownTab(by: (note.object as? Int) ?? 1) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .squeakStepTab)) { note in
-            guard visible else { return }
-            let delta = (note.object as? Int) ?? 1
-            let shown = chats
-            let current = files?.activePath == nil && files?.review.isOpen != true ? model.focus.chat : nil
-            if let next = ChatTabs.step(from: current, in: shown.map(\.key), by: delta) { files?.showChat(); model.select(next) }
-        }
-        // A chat opened some other way (the sidebar, a notification) is no longer in the closed memory (it opened its own tab).
-        .onChange(of: model.lastChat) { _, key in dock.update { $0.selectChats() }; if let key { WorkbenchPrefs.shared.forgetClosed(key, in: workspace.id) } }
-        .animation(Motion.standard, value: ChatTabs.token(chats.lazy.map { $0.key.stringValue }))
+        .onChange(of: model.lastChat) { _, _ in dock.update { $0.selectChats() } }
         .animation(Motion.standard, value: model.lastChat)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
@@ -678,58 +635,15 @@ private struct WorkbenchTabs: View {
             .transition(.opacity)
     }
 
-    /// The keyboard reorder: the tab on screen (a chat, file or canvas) moves one place along the strip.
+    /// The keyboard reorder: the tab on screen (a file or canvas) moves one place along the strip.
     private func moveShownTab(by delta: Int) {
         guard !composing, dock.layout.centre.selected == nil, dock.ducklings.selected[.centre] == nil,
               dock.activeTerminals.shown(in: .centre) == nil else { return }
         var shown: TabItem?
         if let artifact { shown = .artifact(pond: artifact.pond, path: artifact.path) }
         else if let path = files?.activePath { shown = .file(path) }
-        else if let chat = model.focus.chat.flatMap({ model.session($0) }) { shown = .of(chat) }
         guard let shown, let landing = TabDrop.step(in: streamOrder, tab: shown, by: delta) else { return }
         model.moveTab(shown, to: landing, workspace: workspace)
-    }
-
-    /// Hides the tab (the chat is untouched); closing the open one moves to the tab beside it. The last one leaves for
-    /// the pond's overview page, or stays on a file tab open in the stream.
-    /// A Duck's tab is its open flag: closing it closes the Duck (the Host Mac sends it; on a joined Pond the tab only hides).
-    private func closeLabel(_ s: HostSession) -> String { "Close \(model.workbenchTitle(s))" }
-
-    private func closeTab(_ s: HostSession) {
-        let shown = chats
-        guard ChatTabs.canClose(shown: shown.count) else { return }
-        let wasOpen = s.key == model.lastChat
-        // A tab opened from a pond (the room or the dashboard): when it was the last of them, closing it comes back there.
-        var back: PondOriginStack.Origin?
-        for r in dock.ducklings.ducklings(in: .centre) where r.session == s.key {
-            dock.closeDuckling(r)
-            back = back ?? Navigator.shared.closed(tab: Navigator.ducklingTab(r))
-        }
-        back = Navigator.shared.closed(tab: s.key.stringValue) ?? back
-        if s.duckId == nil { WorkbenchPrefs.shared.closeTab(s.key, in: workspace.id) }
-        let next = model.closeDuckTab(s, in: workspace)
-        if let back, wasOpen { Navigator.shared.goBack(to: back); return }
-        if shown.count == 1 {
-            if ChatTabs.afterClosingLast(fileTabOpen: fileShowing) == .pondPage, let pond = pondsModel.key(of: s) {
-                WorkbenchNav.openProject(model, key: pond, resuming: false)
-            }
-            return
-        }
-        if wasOpen, let next { model.select(next) }
-    }
-
-    private func reopenTab() {
-        if let key = WorkbenchPrefs.shared.reopenTab(in: workspace.id, available: workspace.chats.map(\.key)) {
-            model.select(key)
-        }
-    }
-
-    /// A working chat's tab leads with Squeak's matrix glyph; any other tab has no mark (no grip: tabs still drag).
-    /// Completed unread is semibold.
-    /// Just the agent's own logo (Claude's, Codex's), no badge; the duck only for an agent with no logo.
-    @ViewBuilder private func tabIcon(_ s: HostSession) -> some View {
-        if let m = s.agentMark { AgentMark(m, size: 16) }
-        else { ThreadDuckView(id: s.key.stringValue, agent: s.agent, size: ThreadDuck.Size.tab) }
     }
 
     /// The New thread page, as the strip's selected tab: closing it (or Esc) returns to the chat that was open.
@@ -741,54 +655,6 @@ private struct WorkbenchTabs: View {
             .accessibilityLabel("New chat").accessibilityAddTraits([.isButton, .isSelected])
     }
 
-    /// The Conductor source marker remains, but status dots and spinners do not accompany titles.
-    private func tab(_ s: HostSession) -> some View {
-        let selected = !composing && artifact == nil && model.focus.chat == s.key && files?.activePath == nil && files?.review.isOpen != true && dock.layout.centre.selected == nil && dock.ducklings.selected[.centre] == nil
-        let running = s.isWorkingNow
-        let mark = selected || running ? nil : model.mark(for: s)
-        let open = { files?.showChat(); dock.deselectTerminals(.centre); dock.deselectDucklings(.centre); dock.update { $0.selectChats() }; model.select(s.key) }
-        return Group {
-            StripTab(selected: selected, height: Metrics.tabStrip, indicator: tabIndicator, closeLabel: closeLabel(s),
-                     showsClose: !chats.isEmpty,
-                     titleWidth: model.isRenaming(s) ? 160 : TabTitleMeasure.width(model.workbenchTitle(s), semibold: model.isUnread(s)),
-                     titleExtra: s.showsHostBadge ? 18 : 0, activity: TabSlotContent.activity(of: model.mark(for: s)?.kind),
-                     onHover: { inside in
-                         hoveredTab = inside ? s.key : (hoveredTab == s.key ? nil : hoveredTab)
-                         if inside { dock.hoveredTab = .thread(s.key.stringValue) } else if dock.hoveredTab == .thread(s.key.stringValue) { dock.hoveredTab = nil }
-                     }, close: { closeTab(s) },
-                     // Which agent runs the chat, in Squeak's own marks (§3.3), before the title.
-                     icon: { tabIcon(s).help(SessionText.agentName(s.agent) ?? "") },
-                     title: {
-                         HStack(spacing: 4) {
-                             if model.isRenaming(s) {
-                                 InlineTitleEditor(session: s, font: Typo.body)
-                             } else {
-                                 Text(verbatim: model.workbenchTitle(s)).font(Typo.body.weight(model.isUnread(s) ? .semibold : .regular))
-                                     .foregroundStyle(selected || model.isUnread(s) ? Theme.ink : Theme.muted).lineLimit(1).truncationMode(.tail)
-                             }
-                             if s.showsHostBadge { HostMarker().fixedSize() }
-                         }
-                     })
-        }
-        // Not a Button: a Button takes the mouse-down and the drag never starts.
-        .clickable { if !model.isRenaming(s) { open() } }
-        .accessibilityAddTraits(.isButton)
-        .opacity(dock.dragging == .thread(s.key.stringValue) ? 0.35 : 1)
-        .animation(Motion.quick, value: dock.dragging == .thread(s.key.stringValue))
-        .onDrag { dragProvider(DockItemPayload.encode(.thread(s.key.stringValue)), kind: .thread) } preview: { DockTabDragPreview(title: model.workbenchTitle(s)) }
-        .modifier(CentreTabDrop(tab: .of(s)))
-        .accessibilityLabel(SessionText.accessibility(title: model.workbenchTitle(s), mark: mark, last: s.lastActivityAt)
-                            + (running ? ", Running" : ""))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .help(model.workbenchTitle(s))
-        .squeakContextMenu {
-            RenameThreadItem(session: s)
-            DuckMenuItems(session: s)
-            Divider()
-            Button("Close tab") { closeTab(s) }
-            Button("Reopen closed tab") { reopenTab() }.disabled(!WorkbenchPrefs.shared.closed.hasClosed(in: workspace.id))
-        }
-    }
 }
 
 

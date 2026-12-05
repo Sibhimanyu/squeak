@@ -36,8 +36,8 @@ public struct KeyChord: Hashable, Sendable {
 public enum ShortcutID: String, CaseIterable, Sendable, Hashable {
     case palette, settings, shortcutList
     case toggleSidebar, toggleInspector, toggleCode, toggleTerminal, zenMode, fullScreen, minimize, closeWindow, stepBack
-    case newChat, newWorkspace, openSession, home, previousWorkspace, nextWorkspace, pinRow, readRow, movePondUp, movePondDown
-    case newTab, reopenTab, closeTab, nextTab, previousTab, moveTabLeft, moveTabRight, diffView
+    case newChat, newWorkspace, home, previousWorkspace, nextWorkspace, pinRow, readRow, movePondUp, movePondDown
+    case newTab, closeTab, nextTab, previousTab, moveTabLeft, moveTabRight, diffView
     case nextAttention, expandTools, focusComposer, findInRoom
     case forkChat, archiveThread
     case send, newline, steer, cyclePermission, modelPicker, effortPicker, attach, dictate
@@ -104,7 +104,6 @@ public enum ShortcutRegistry {
         e(.zenMode, "Panes", "Zen mode (hide both side panes)", KeyChord(".", [c, s])),
         e(.newChat, "Stream", "New pond", KeyChord("N", c)),
         e(.newWorkspace, "Stream", "New stream", KeyChord("N", [c, s])),
-        e(.openSession, "Stream", "Open session 1–9", KeyChord("1–9", c)),
         e(.home, "Stream", "Dashboard", KeyChord("H", [c, s])),
         e(.previousWorkspace, "Stream", "Previous stream", KeyChord("↑", [c, o])),
         e(.nextWorkspace, "Stream", "Next stream", KeyChord("↓", [c, o])),
@@ -114,7 +113,6 @@ public enum ShortcutRegistry {
         e(.pinRow, "Stream", "Pin or unpin the focused stream", KeyChord("P")),
         e(.readRow, "Stream", "Mark the focused stream read or unread", KeyChord("R")),
         e(.newTab, "Chat tabs", "New chat tab", KeyChord("T", c)),
-        e(.reopenTab, "Chat tabs", "Reopen closed tab", KeyChord("T", [c, s])),
         // ⌘W closes the open tab; with no tab to close it closes the window (CloseRouting).
         e(.closeTab, "Chat tabs", "Close tab", KeyChord("W", c)),
         e(.nextTab, "Chat tabs", "Next tab", KeyChord("Tab", .control)),

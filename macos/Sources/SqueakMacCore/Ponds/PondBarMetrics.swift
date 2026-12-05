@@ -31,8 +31,6 @@ public enum PondBarMetrics {
     public static let tabGap = 8.0
     /// Item tabs size to their content between these.
     public static let itemTabWidth: ClosedRange<Double> = 96...200
-    /// A Duck's tab grows to its natural width up to this, then truncates.
-    public static let duckTabMaxWidth = 280.0
     /// Clearance between the strip's last tab and the bar's menu / the rail.
     public static let trailingGap = 12.0
 
@@ -40,9 +38,6 @@ public enum PondBarMetrics {
     public static func itemTabWidth(content: Double) -> Double {
         min(max(content, itemTabWidth.lowerBound), itemTabWidth.upperBound)
     }
-
-    /// A Duck tab's width: its natural width up to the maximum. The strip only shrinks tabs when the bar is full (`fit`).
-    public static func duckTabWidth(natural: Double) -> Double { min(natural, duckTabMaxWidth) }
 
     /// Tab widths for a bar with `available` room: each at its natural width, shrunk together (never below `floor`) only when
     /// the total would overflow; past that the strip scrolls.

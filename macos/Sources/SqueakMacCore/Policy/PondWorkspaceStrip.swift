@@ -1,48 +1,28 @@
-import Foundation
-
-/// The centre strip in the new layout. The roster owns which Ducks are open and their order. The tab store owns opened items.
+/// The centre strip in the new layout: the Pond's opened items (files, diffs, artifacts, Notebook, rail tools) as oval tabs over its
+/// Dashboard or Room. The tab store owns them. A Duck is never in it: a Duck is shown zoomed in the Room.
 public struct PondWorkspaceStrip: Equatable, Sendable {
-    public let row: DuckRowModel
     public let items: [TabItem]
     public let currentItem: TabItem?
 
-    public init(roster: DuckRoster, place: DuckRowPlace, items: [TabItem], current: TabItem?) {
-        currentItem = current
-        row = DuckAvatarRow.build(roster: Self.inOpenedOrder(roster), place: current == nil ? place : .dashboard)
+    public init(items: [TabItem], current: TabItem?) {
         self.items = items
+        currentItem = current
     }
 
-    /// The strip's order is the daemon's open order (`WorkbenchTabs.ordered`).
-    public static func inOpenedOrder(_ roster: DuckRoster) -> DuckRoster {
-        var out = roster
-        out.open = WorkbenchTabs.ordered(open: roster.open)
-        return out
-    }
+    public var isEmpty: Bool { items.isEmpty }
 
-    public var isEmpty: Bool { row.isEmpty && items.isEmpty }
+    /// Every tab of the one bar, in order.
+    public func tabs() -> [PondStripTab] { items.map { PondStripTab(item: $0) } }
 
-    /// Every tab of the one bar in order: open Ducks first (closable only while idle, see `PondTabStatus.canClose`), then a Closed Duck whose chat is showing,
-    /// then the opened items. `activity` is the open Duck's current step ("editing auth.ts"), which only that Duck knows.
-    /// A Duckling's pill follows its parent Duck's tab (`ducklings` has the host's record of each, by tab); the other items follow all Ducks.
-    public func tabs(activity: String? = nil, ducklings: [TabItem: Duckling] = [:], status: (DuckRowAvatar) -> ChatStatus? = { _ in nil }, now: Date = Date()) -> [PondStripTab] {
-        WorkbenchTabs.tabs(ducks: row.ducks, selectedDuck: row.selectedDuck, items: items, activity: activity, ducklings: ducklings, status: status, now: now)
-    }
-    private var order: [TabItem] { tabs().compactMap { $0.duck.map { !$0.opensChat } == true ? nil : $0.item } }
-    private var selection: TabItem? { currentItem ?? row.selectedDuck.map(TabItem.duck) }
-
-    public func target(at index: Int) -> TabItem? {
-        let tabs = order
-        return tabs.indices.contains(index) ? tabs[index] : nil
-    }
-
+    /// The item ⌃Tab (`delta` 1) or ⌃⇧Tab (-1) lands on: the next or previous item, wrapping. With no item showing (the Room or
+    /// the Dashboard), the first or last one.
     public func step(by delta: Int) -> TabItem? {
-        let tabs = order
-        guard !tabs.isEmpty else { return nil }
-        guard let selection, let index = tabs.firstIndex(of: selection) else {
-            return delta < 0 ? tabs.last : tabs.first
+        guard !items.isEmpty else { return nil }
+        guard let currentItem, let index = items.firstIndex(of: currentItem) else {
+            return delta < 0 ? items.last : items.first
         }
-        let offset = (index + delta % tabs.count + tabs.count) % tabs.count
-        return tabs[offset]
+        let offset = (index + delta % items.count + items.count) % items.count
+        return items[offset]
     }
 }
 
@@ -59,94 +39,9 @@ public struct PondStripOverflow: Equatable, Sendable {
     public var isOverflowing: Bool { leading || trailing }
 }
 
-/// One oval tab of the bar.
+/// One oval tab of the bar: an item, closable.
 public struct PondStripTab: Equatable, Sendable, Identifiable {
     public var item: TabItem
-    /// Set for a Duck's tab.
-    public var duck: DuckRowAvatar?
-    /// Items and a Closed Duck's tab always close; an Open Duck's only while it is idle (`PondTabStatus.canClose`).
-    public var closable: Bool
-    /// A Duck tab's first line: the chat's title (what the Duck is used for), else its name. Nil for an item.
-    public var title: String?
-    /// A Duck tab's second line, beside the glyph: "Pip \u{00B7} Working \u{00B7} editing auth.ts". Nil for an item.
-    public var status: String?
     public var id: TabItem { item }
-    public init(item: TabItem, duck: DuckRowAvatar?, closable: Bool, title: String?, status: String?) {
-        self.item = item; self.duck = duck; self.closable = closable; self.title = title; self.status = status
-    }
-    /// The tab's full text, for its tooltip (labels may shorten, never wrap).
-    public var help: String? { title.map { t in status.map { "\(t)\n\($0)" } ?? t } }
-}
-
-/// The one short line under a Duck's name on its tab, from the host's roster state.
-public enum PondTabStatus {
-    /// Whether an Open Duck's tab offers the close control: only when the daemon's `chatStatus` says it is idle. Working, needing
-    /// the person, an open turn or a running Duckling all hide it (absent, not disabled). Closing runs the Duck's Close.
-    public static func canClose(status: ChatStatus?) -> Bool {
-        guard let status else { return true } // no status: the chat is not on this Mac, which reads as idle
-        return !status.working && status.needsYou == nil && !status.turnOpen && status.ducklingsRunning == 0
-    }
-
-    /// Line 1: the chat's title; a Duck with no title shows its name.
-    public static func title(for duck: DuckRowAvatar) -> String {
-        let title = (duck.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return title.isEmpty ? duck.name : title
-    }
-
-    /// Line 2: the status, prefixed by the Duck's name while it wears one and the title is not already the name. A Closed
-    /// Duck wears none: "Closed".
-    public static func fullLine(for duck: DuckRowAvatar, status: ChatStatus? = nil, activity: String? = nil) -> String {
-        let text = line(for: duck, status: status, activity: activity)
-        let named = duck.wearsName && duck.isOpen && title(for: duck) != duck.name
-        return named ? "\(duck.name) \u{00B7} \(text)" : text
-    }
-
-    /// The pill's status from the session's daemon `chatStatus` (one rule for the tab, the composer and the stall strip):
-    /// needs you, else working (with the Duck's current step only while its own turn is open), else Ready with the
-    /// Ducklings still running, else the host's idle line. A Closed Duck says "Closed". No status (the chat is not on
-    /// this Mac) reads as idle.
-    public static func line(for duck: DuckRowAvatar, status: ChatStatus? = nil, activity: String? = nil) -> String {
-        if !duck.isOpen { return "Closed" }
-        if let needs = status?.needsYou, needs.reason != .failed { return "Needs you" }
-        if let status, status.working {
-            if status.turnOpen, let step = clean(activity) { return "Working \u{00B7} \(step)" }
-            return "Working"
-        }
-        if let running = status?.ducklingsRunning, running > 0, let ready = DucklingWords.readyLine(running: running) { return ready }
-        let line = duck.presenceLine
-        if line.hasPrefix("Working") || line.hasPrefix("Waiting") { return "Ready" }
-        return line.hasSuffix(" ago") ? String(line.dropLast(4)) : line
-    }
-
-    /// "Editing auth.ts\u{2026}" reads as "editing auth.ts": lower-cased first letter, no trailing ellipsis.
-    static func clean(_ activity: String?) -> String? {
-        var text = (activity ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        while text.hasSuffix("\u{2026}") || text.hasSuffix("...") { text = String(text.dropLast(text.hasSuffix("...") ? 3 : 1)) }
-        text = text.trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty, text != "Starting" else { return nil }
-        return text.prefix(1).lowercased() + text.dropFirst()
-    }
-}
-
-/// What a Duckling's pill says, from the host's record of it.
-public enum PondDucklingTab {
-    /// Line 1: the Duckling's task title.
-    public static func title(_ duckling: Duckling?) -> String {
-        let title = (duckling?.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return title.isEmpty ? "Duckling" : title
-    }
-
-    /// Line 2: "<parent> \u{00B7} Working \u{00B7} 38s" while it runs, "<parent> \u{00B7} Done" once it ends. The tab stays after it ends.
-    public static func status(parent: String?, duckling: Duckling?, now: Date = Date()) -> String {
-        let state: String
-        switch duckling?.status {
-        case .running?:
-            state = ["Working", duckling?.elapsed(now: now)].compactMap { $0 }.joined(separator: " \u{00B7} ")
-        case .failed?: state = "Failed"
-        case .stopped?: state = "Stopped"
-        case .unknown?: state = "Unknown"
-        case .done?, nil: state = "Done"
-        }
-        return [parent, state].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
-    }
+    public init(item: TabItem) { self.item = item }
 }

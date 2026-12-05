@@ -9,10 +9,9 @@ import SwiftUI
 // a slide, the two-finger swipe between them, opening a tab from either, and the way back when that tab is closed.
 
 extension AppModel {
-    /// Opens a thread as a tab, remembering the pond page it was opened from so closing it comes back.
-    func openFromPond(_ key: SessionKey, pond: String?, page: PondPage) {
-        if let pond { Navigator.shared.opened(tab: key.stringValue, pond: pond, page: page) }
-        openInStream(key)
+    /// Opens a chat from a Pond page: a Duck's chat zooms in its own Pond's Room (`openDuck`), any other chat keeps the chat page.
+    func openFromPond(_ key: SessionKey, pond: String?, page: PondPage, from entry: String = "pond") {
+        openChat(key, from: entry)
     }
 
     /// The chat a clicked duck id names (a turn id is read as its session), among the Squeak chats the host lists.
@@ -24,30 +23,13 @@ extension AppModel {
         return byId[id]
     }
 
-    /// What a click in the room opens: a duck's tab, or a duck's tab with its ducklings' tabs. False when no chat is known
-    /// for the duck (nothing opened); a closed duck is the caller's to reopen.
+    /// What a click in the room opens: the duck's chat zoomed in its Room (a duckling's click opens its Duck the same way). False when
+    /// no chat is known for the duck (nothing opened); a closed duck is opened by the zoom.
     @discardableResult
-    func openFromPond(_ target: PondOpenTarget, pond: String?, page: PondPage, zoomInRoom: Bool = true) -> Bool {
+    func openFromPond(_ target: PondOpenTarget, pond: String?, page: PondPage, from entry: String = "pond") -> Bool {
         guard let s = pondDuckSession(target.duck) else { return false }
-        // With the Room showing, a plain click on a Duck zooms into its chat in place instead of opening the tab.
-        if zoomInRoom, case .duck = target, zoomDuckInRoom(s) { return true }
-        if let pond {
-            // One source of truth: the deep link is an event on the pond's centre (PondCentre), which opens the Duck's chat.
-            Navigator.shared.send(.deepLink(duck: s.duckId ?? s.key.stringValue), pond: pond, openDuck: { _ in openFromPond(s.key, pond: pond, page: page) })
-        } else {
-            openFromPond(s.key, pond: pond, page: page)
-        }
+        openDuck(s, from: entry)
         if let request = ChatTurnJump.request(for: target, chat: s.key.stringValue, previous: turnJump) { turnJump = request }
-        guard case .ducklings(_, let labels) = target, let items = ducklings(for: s)?.items else { return true }
-        let wanted = labels.isEmpty ? items : items.filter { d in
-            labels.contains { l in d.title.localizedCaseInsensitiveContains(l) || l.localizedCaseInsensitiveContains(d.title) }
-        }
-        for d in wanted {
-            let ref = DucklingRef(session: s.key, taskId: d.id)
-            if openDuckling(ref) { continue }
-            if let pond { Navigator.shared.opened(tab: Navigator.ducklingTab(ref), pond: pond, page: page) }
-            DockStore.shared.openDuckling(ref)
-        }
         return true
     }
 }

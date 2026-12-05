@@ -4,14 +4,13 @@ import Observation
 import SqueakMacCore
 import SwiftUI
 
-/// The person's own marks on the workbench, kept on this Mac: pinned workspaces, tabs they closed, whether every
+/// The person's own marks on the workbench, kept on this Mac: pinned workspaces, whether every
 /// step in the transcript is open. One place, so the sidebar, the tab strip and the shortcuts agree.
 @MainActor @Observable
 final class WorkbenchPrefs {
     static let shared = WorkbenchPrefs()
 
     private(set) var pins: WorkspacePins
-    private(set) var closed: ClosedTabs
     /// ⌃O: every tool row, thinking block and fold open or folded; `generation` makes a repeat press reach rows that
     /// were opened or closed by hand since.
     private(set) var allOpen = false
@@ -20,7 +19,6 @@ final class WorkbenchPrefs {
 
     private init() {
         pins = defaults.data(forKey: "workspacePins").flatMap { try? JSONDecoder().decode(WorkspacePins.self, from: $0) } ?? WorkspacePins()
-        closed = defaults.data(forKey: "closedChatTabs").flatMap { try? JSONDecoder().decode(ClosedTabs.self, from: $0) } ?? ClosedTabs()
     }
 
     func togglePin(_ workspaceId: String) {
@@ -28,27 +26,7 @@ final class WorkbenchPrefs {
         defaults.set(try? JSONEncoder().encode(pins), forKey: "workspacePins")
     }
 
-    func closeTab(_ chat: SessionKey, in workspace: String) {
-        closed.close(chat.stringValue, in: workspace)
-        saveClosed()
-    }
-
-    func reopenTab(in workspace: String, available: [SessionKey]) -> SessionKey? {
-        let keys = Dictionary(available.map { ($0.stringValue, $0) }, uniquingKeysWith: { a, _ in a })
-        let hit = closed.reopen(in: workspace, available: Set(keys.keys))
-        saveClosed()
-        return hit.flatMap { keys[$0] }
-    }
-
-    func forgetClosed(_ chat: SessionKey, in workspace: String) {
-        guard closed.isClosed(chat.stringValue, in: workspace) else { return }
-        closed.forget(chat.stringValue, in: workspace)
-        saveClosed()
-    }
-
     func toggleExpandAll() { allOpen.toggle(); generation += 1 }
-
-    private func saveClosed() { defaults.set(try? JSONEncoder().encode(closed), forKey: "closedChatTabs") }
 }
 
 extension Notification.Name {
@@ -71,12 +49,11 @@ enum WorkbenchNav {
         model.dashboardFilter = filter
     }
 
-    /// A pond: with `resuming`, the chat last open in it when that still exists, else its home (every project is one);
-    /// without, its home, as the breadcrumb and a closed last tab ask.
+    /// A pond: its page. A Duck's chat is never resumed here (a Duck is shown zoomed in the Room, only by clicking it), so `resuming`
+    /// changes nothing and stays for the callers that pass it.
     static func openProject(_ model: AppModel, key: String, resuming: Bool = true) {
         Signposts.interval(Signposts.Name.pondOpen) {
-            if resuming, let chat = model.resumableOpenChat(pond: key) { model.select(chat) }
-            else { model.location = .pondHome(pond: key) }
+            model.location = .pondHome(pond: key)
         }
     }
 
@@ -91,21 +68,15 @@ enum WorkbenchNav {
         let tree = model.sidebarTree
         guard let ws = WorkspaceNavigation.step(from: model.focus.chat, by: delta, in: tree, pins: WorkbenchPrefs.shared.pins.ids),
               let chat = ws.chats.first else { return }
-        model.select(chat.key)
+        model.openDuck(chat.key, from: "stepWorkspace")
     }
 
     static func attention(_ model: AppModel) -> AttentionJump? {
         AttentionJump.make(after: model.focus.chat, in: model.sidebarTree, pins: WorkbenchPrefs.shared.pins.ids, mark: { model.mark(for: $0) })
     }
-
-    static func reopenTab(_ model: AppModel) {
-        guard let selected = model.focus.chat, let place = model.sidebarTree.place(of: selected),
-              let key = WorkbenchPrefs.shared.reopenTab(in: place.workspace.id, available: place.workspace.chats.map(\.key)) else { return }
-        model.select(key)
-    }
 }
 
-/// ⇧⌘H Home, ⌥⌘↑/↓ workspaces, ⌥⌘L next chat that needs you, ⇧⌘T reopen tab, ⌃O every step, ⌘L the message field.
+/// ⇧⌘H Home, ⌥⌘↑/↓ workspaces, ⌥⌘L next chat that needs you, ⌃O every step, ⌘L the message field.
 /// Lives in the window's hidden button stack, so each works wherever focus is.
 struct WorkbenchShortcuts: View {
     @Environment(AppModel.self) private var model
@@ -114,9 +85,8 @@ struct WorkbenchShortcuts: View {
         Button("Dashboard") { WorkbenchNav.goHome(model) }.keyboardShortcut("h", modifiers: [.command, .shift])
         Button("Previous stream") { WorkbenchNav.stepWorkspace(model, by: -1) }.keyboardShortcut(.upArrow, modifiers: [.command, .option])
         Button("Next stream") { WorkbenchNav.stepWorkspace(model, by: 1) }.keyboardShortcut(.downArrow, modifiers: [.command, .option])
-        Button("Next chat that needs you") { if let j = WorkbenchNav.attention(model) { model.select(j.key) } }
+        Button("Next chat that needs you") { if let j = WorkbenchNav.attention(model) { model.openDuck(j.key, from: "needsYouNext") } }
             .keyboardShortcut("l", modifiers: [.command, .option])
-        Button("Reopen closed tab") { WorkbenchNav.reopenTab(model) }.keyboardShortcut("t", modifiers: [.command, .shift])
         Button("Expand or fold every step") { WorkbenchPrefs.shared.toggleExpandAll() }.keyboardShortcut("o", modifiers: .control)
         Button("Focus the message field") { NotificationCenter.default.post(name: .squeakFocusComposer, object: nil) }
             .keyboardShortcut("l", modifiers: .command)
@@ -129,7 +99,7 @@ struct NextAttentionPill: View {
 
     var body: some View {
         if let jump = WorkbenchNav.attention(model) {
-            Button { model.select(jump.key) } label: {
+            Button { model.openDuck(jump.key, from: "needsYouPill") } label: {
                 HStack(spacing: 6) {
                     Text(verbatim: jump.label).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink)
                     Lucide(.chevronRight, size: 12, color: Theme.muted)

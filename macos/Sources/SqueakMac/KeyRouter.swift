@@ -104,11 +104,9 @@ final class KeyRouter {
             case "w": return .close
             case "k": return .palette
             case "l": return .focusComposer
-            case "1", "2", "3", "4", "5", "6", "7", "8", "9": return .session(Int(key)!)
             default: return nil
             }
         }
-        if mods == [.command, .shift], key == "t" { return .reopenTab }
         if mods == .control, key == "`" { return .leaveTerminal }
         if mods == [.control, .shift], event.keyCode == 50 { return .newTerminalTab }
         return nil
@@ -126,10 +124,6 @@ final class KeyRouter {
         }
         guard let chord = chord(event) else { return false }
         if chord == .close, model?.closeCurrentPondItem() == true { return true }
-        if case .session(let slot) = chord, let model, let strip = model.pondWorkspaceStrip {
-            model.selectPondTab(strip.target(at: slot - 1))
-            return true
-        }
         let focus = KeyFocus.shared
         focus.reclassify(window: window)
         if focus.region == .terminal, !focus.terminalOpen { focus.releaseTerminal(); focus.reclassify(window: window) }

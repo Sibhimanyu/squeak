@@ -75,23 +75,4 @@ import Testing
         #expect(PondRowMarks.of(needsYou: 0, unread: 140).badgeText == "99+")
         #expect(PondRowMarks.of(needsYou: 0, unread: 140).needsYou == false)
     }
-
-    @Test func pondPanelGroupsPresentWorkingAndOpenTasks() throws {
-        func member(_ id: String, _ name: String, online: Bool, you: Bool = false) throws -> FlockMember {
-            let json = #"{"id":"\#(id)","name":"\#(name)","role":"owner","online":\#(online),"you":\#(you)}"#
-            return try JSONDecoder().decode(FlockMember.self, from: Data(json.utf8))
-        }
-        let members = [try member("m1", "Zed", online: true), try member("m2", "Amy", online: false), try member("m3", "Me", online: false, you: true)]
-        let tasks = [
-            RoomTask(id: "t1", messageId: "a", state: .waiting), RoomTask(id: "t2", messageId: "b", state: .blocked),
-            RoomTask(id: "t3", messageId: "c", state: .working), RoomTask(id: "t4", messageId: "d", state: .done),
-        ]
-        let p = RoomPondPanel.build(members: members, roster: roster(), tasks: tasks)
-        #expect(p.present.map(\.id) == ["m3", "m1"])
-        #expect(p.working.map(\.id) == ["ada"])
-        #expect(p.waiting.map(\.id) == ["t1"] && p.blocked.map(\.id) == ["t2"] && p.tasksOpen == 2)
-        // A folder Pond with no member list still shows you.
-        let solo = RoomPondPanel.build(members: [], youName: "Sam", roster: roster(), tasks: [])
-        #expect(solo.present.map(\.name) == ["Sam"] && solo.present[0].you)
-    }
 }

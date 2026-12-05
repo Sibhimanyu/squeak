@@ -167,7 +167,7 @@ struct ShortcutCoverageTests {
 
     @Test func theCommonActionsHaveChords() {
         let expected: [ShortcutID: String] = [
-            .toggleSidebar: "⌘B", .toggleInspector: "⌥⌘B", .newTab: "⌘T", .closeTab: "⌘W", .reopenTab: "⇧⌘T",
+            .toggleSidebar: "⌘B", .toggleInspector: "⌥⌘B", .newTab: "⌘T", .closeTab: "⌘W",
             .nextTab: "⌃Tab", .previousTab: "⌃⇧Tab", .home: "⇧⌘H", .palette: "⌘K", .focusComposer: "⌘L",
             .modelPicker: "⌘/", .effortPicker: "⇧⌘E", .attach: "⌘U", .stop: "⌘.", .gitCreatePR: "⇧⌘P",
             .gitCommitPush: "⇧⌘Y", .gitMerge: "⇧⌘M", .gitFixErrors: "⇧⌘X", .gitReview: "⇧⌘R", .gitPullLatest: "⇧⌘L",
@@ -199,7 +199,7 @@ struct ShortcutCoverageTests {
             [chord, chord.replacingOccurrences(of: "⇧⌘", with: "⌘⇧"), chord.replacingOccurrences(of: "⌥⌘", with: "⌘⌥")]
                 .contains { design.contains($0) }
         }
-        for e in ShortcutRegistry.all where e.id != .inspectorTabs && e.id != .openSession {
+        for e in ShortcutRegistry.all where e.id != .inspectorTabs {
             for c in e.chords where c.key.count == 1 || c.key == "Tab" {
                 #expect(listed(c.display), "\(e.id.rawValue) \(c.display) is missing from DESIGN.md's keymap")
             }

@@ -129,12 +129,7 @@ import Testing
         #expect(CloseRouting.route(mainWindowKey: true, tabClosable: ChatTabs.canClose(shown: 1)) == .tab)
     }
 
-    @Test func aClosedStreamTabIsReopenedWithItsChat() {
-        var closed = ClosedTabs()
-        closed.close("a", in: "w")
-        #expect(closed.isClosed("a", in: "w"))
-        #expect(closed.reopen(in: "w", available: ["a"]) == "a" && !closed.isClosed("a", in: "w"))
-    }
+
 }
 
 @Suite struct LiveClockTests {

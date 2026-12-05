@@ -21,13 +21,13 @@ import Testing
         #expect(d.diffSource?.stream == login)
         #expect(d.diffSource?.path == "A.swift")
         #expect(TabItem.reviewAll(session: "chat", stream: fix).diffSource?.stream == fix)
-        #expect(TabItem.duck("x").diffSource == nil)
+        #expect(TabItem.file("x").diffSource == nil)
     }
 
     @Test func everyReaderRoutesByTheStream() {
         #expect(DiffRoute(TabItem.diff(session: "chat", path: "A", stream: login)) == .stream(workspaceId: "ws-login"))
         #expect(DiffRoute(TabItem.reviewAll(session: "chat", stream: fix)) == .stream(workspaceId: "ws-fix"))
-        #expect(DiffRoute(TabItem.duck("x")) == nil)
+        #expect(DiffRoute(TabItem.file("x")) == nil)
         // Two Streams of one Duck never share a read cache, nor with the chat's own.
         #expect(Set([DiffRoute.stream(workspaceId: "ws-login").cacheKey, DiffRoute.stream(workspaceId: "ws-fix").cacheKey,
                      DiffRoute.chat(sessionKey: "chat").cacheKey]).count == 3)

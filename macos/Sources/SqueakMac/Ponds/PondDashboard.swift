@@ -641,7 +641,7 @@ struct PondHomeView: View {
                 .popover(isPresented: Binding(get: { streamOpen == row.id }, set: { if !$0, streamOpen == row.id { streamOpen = nil } }), arrowEdge: .leading) {
                     StreamDucksPopover(
                         ducks: StreamDucks.rows(stream: wire, sessions: model.sessions, roster: roster?.list ?? [], steps: currentSteps()),
-                        title: row.title, onOpen: { duck in streamOpen = nil; if let k = duck.key { model.select(k) } },
+                        title: row.title, onOpen: { duck in streamOpen = nil; if let k = duck.key { model.openDuck(k, from: "dashboardStreamDucks") } },
                         onNewDuck: { streamOpen = nil; newDuck(in: row) })
                 }
         } else {
@@ -694,7 +694,7 @@ struct PondHomeView: View {
 
     private func open(_ r: PondChatRow) {
         if let tab = r.local {
-            model.openFromPond(tab, pond: key, page: .dashboard)
+            model.openFromPond(tab, pond: key, page: .dashboard, from: "dashboardRow")
         } else if let p = pond, let id = r.pondThread {
             AppModel.shared.openPond(.thread(project: key, pondId: p.id, threadId: id))
         }

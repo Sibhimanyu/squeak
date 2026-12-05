@@ -176,15 +176,13 @@ struct ItemComposerTests {
         for item in [file, image, diff, canvas, .reviewAll(session: "s"), .tool(.files), .notebook] {
             #expect(ItemComposerItem.hosts(item))
         }
-        #expect(!ItemComposerItem.hosts(.duck("a")) && !ItemComposerItem.hosts(.task("t")))
-        #expect(ItemComposerItem.chip(for: .duck("a")) == nil)
+        #expect(!ItemComposerItem.hosts(.task("t")))
+        #expect(ItemComposerItem.chip(for: .task("t")) == nil)
     }
 
-    @Test func ownerIsTheDiffsChatDuckOrADucklingsParent() {
+    @Test func ownerIsTheDiffsChatDuck() {
         let map = ["native:s1": "duckA"]
         #expect(ItemComposerItem.owner(of: .diff(session: "native:s1", path: "x"), duckOfSession: { map[$0] }) == "duckA")
-        #expect(ItemComposerItem.owner(of: .duckling(session: "native:s1", task: "t", parentDuck: "duckB"), duckOfSession: { map[$0] }) == "duckB")
-        #expect(ItemComposerItem.owner(of: .duckling(session: "native:s1", task: "t"), duckOfSession: { map[$0] }) == "duckA")
         #expect(ItemComposerItem.owner(of: .pondFile(root: "/r", path: "/r/a"), duckOfSession: { map[$0] }) == nil)
     }
 

@@ -19,12 +19,12 @@ struct RoomChannelTests {
 
     @Test func mockMetricsAndTheOneContentWidth() {
         #expect(RoomChannel.composerRadius == 10)
-        #expect(RoomChannel.taskRadius == 8 && RoomChannel.taskInset == 12 && RoomChannel.updateRule == 2)
+        #expect(RoomChannel.taskRadius == 8 && RoomChannel.taskInset == 12)
         // One width: the chat's token; the Room's feed and composer cap at it plus the side inset, cards and text end with it.
         #expect(Tokens.Workbench.contentWidth == 780)
         #expect(RoomChannel.columnMax(sideInset: 24) == 780 + 48 && RoomChannel.columnMax(sideInset: 20) == 780 + 40)
         #expect(RoomRowPlan.readingWidth + RoomRowPlan.textInset == Tokens.Workbench.contentWidth)
-        #expect(RoomRowPlan.cardWidth == RoomRowPlan.readingWidth && RoomRowPlan.updateWidth == RoomRowPlan.cardWidth)
+        #expect(RoomRowPlan.cardWidth == RoomRowPlan.readingWidth)
     }
 
     @Test func theChannelNameIsThePondsName() {
@@ -53,13 +53,9 @@ struct RoomChannelTests {
         #expect(RoomChannel.hintDuckNames([plain]).isEmpty)
     }
 
-    @Test func lastReplyAndTheRepliesLine() {
+    @Test func lastReply() {
         let posts = [post(1), post(2, threadOf: "p1"), post(3, threadOf: "p1"), post(4, threadOf: "p1", deleted: true)]
         #expect(RoomChannel.lastReplyAt(to: "p1", in: posts) == 3000)
         #expect(RoomChannel.lastReplyAt(to: "p9", in: posts) == nil)
-        let line = RoomChannel.replyLine(count: 2, lastAt: 3000, clock: { "t\($0)" })
-        #expect(line.count == "2 replies" && line.last == "Last reply t3000")
-        let one = RoomChannel.replyLine(count: 1, lastAt: nil, clock: { _ in "" })
-        #expect(one.count == "1 reply" && one.last == nil)
     }
 }

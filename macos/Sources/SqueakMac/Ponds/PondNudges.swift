@@ -24,7 +24,7 @@ struct GitHubLineView: View {
         let plain = ponds.native(key: key)?.isPlainFolder == true
         let show = PondGitHubLine.shows(
             plainFolder: plain, isRemote: ponds.chrome(key: key).isRemote,
-            firstDuckFinished: PondGitHubLine.firstDuckFinished(turns: room.feed.turns, tasks: room.feed.jobs), dismissed: dismissed)
+            firstDuckFinished: PondGitHubLine.firstDuckFinished(threads: room.feed.threads, tasks: room.feed.jobs), dismissed: dismissed)
         Group {
             if show {
                 HStack(spacing: 10) {

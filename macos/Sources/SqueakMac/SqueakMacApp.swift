@@ -141,24 +141,6 @@ struct SqueakCommands: Commands {
             }
         }
         CommandMenu("Sessions") {
-            if let workspace = model.pondWorkspace, let strip = model.pondWorkspaceStrip {
-                ForEach(0..<9, id: \.self) { i in
-                    if let tab = strip.target(at: i) {
-                        let title = strip.row.ducks.first(where: { tab == .duck($0.id) })?.name
-                            ?? PondItemLabel(item: tab, workspace: workspace, model: model, artifacts: .shared).title
-                        Button(title) { model.selectPondTab(tab) }
-                            .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
-                    }
-                }
-            } else {
-                ForEach(0..<9, id: \.self) { i in
-                    let list = model.ordered.flattened
-                    Button(list.indices.contains(i) ? list[i].label : "Session \(i + 1)") { model.selectIndex(i) }
-                        .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
-                        .disabled(!list.indices.contains(i))
-                }
-            }
-            Divider()
             Button("Quick message") { NewChatController.shared.showQuickMessage() }
             Button("Open in \(model.openHostName ?? "app")") { model.openInHost() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])

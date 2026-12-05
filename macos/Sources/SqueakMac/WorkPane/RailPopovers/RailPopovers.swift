@@ -406,7 +406,7 @@ struct RailTaskPreview: View {
 
     private func openDuck(_ row: RailTaskRow) {
         guard let sessionId = RailTasks.duckSessionId(forTask: row.id, in: RailTaskRows.current(model: model, rooms: roomStore)) else { return }
-        _ = model.openFromPond(.duck(sessionId), pond: workspace.pond, page: Navigator.shared.page(of: workspace.pond))
+        _ = model.openFromPond(.duck(sessionId), pond: workspace.pond, page: Navigator.shared.page(of: workspace.pond), from: "railTaskPopover")
         RailPopoverState.shared.close()
     }
 }

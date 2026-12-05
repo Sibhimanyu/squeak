@@ -28,10 +28,6 @@ public enum RoomChannel {
     /// A Task's card keeps a bounded surface (8pt radius, 12pt inner inset, 1pt border).
     public static let taskRadius: Double = 8
     public static let taskInset: Double = 12
-    /// The 2pt rule beside a Duck update.
-    public static let updateRule: Double = 2
-    /// The thread panel's own reply box and rows are smaller than the main conversation's (28pt avatar, 13pt text).
-    public static let panelAvatar: Double = 28
 
     // MARK: Words
 
@@ -80,10 +76,5 @@ public enum RoomChannel {
     /// Time of a message's newest live reply, nil with none.
     public static func lastReplyAt(to root: String, in posts: [RoomPost]) -> Int64? {
         posts.filter { $0.threadOf == root && !$0.deleted }.map(\.at).max()
-    }
-
-    /// The replies line under a message: "2 replies" and, when known, "Last reply 5:25 PM". The count is bold in the view.
-    public static func replyLine(count: Int, lastAt: Int64?, clock: (Int64) -> String) -> (count: String, last: String?) {
-        (count == 1 ? "1 reply" : "\(count) replies", lastAt.map { "Last reply \(clock($0))" })
     }
 }
