@@ -39,7 +39,7 @@ struct ChatRulesButton: View {
     @State private var open = false
 
     var body: some View {
-        if session.source == .squeak, model.native.key == session.key, let rules = model.native.rules, !(hidesWhenEmpty && rules.isEmpty) {
+        if session.source == .squeak, let chat = model.chat(session.key), let rules = chat.rules, !(hidesWhenEmpty && rules.isEmpty) {
             Button { open.toggle() } label: {
                 HStack(spacing: 4) {
                     Lucide(.shield, size: 14, color: rules.isEmpty ? Theme.muted : Theme.ink)
@@ -73,7 +73,7 @@ struct ChatRulesButton: View {
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.control))
                 .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line))
             }
-            if let note = model.native.rulesNote { Text(verbatim: note).font(Typo.meta).foregroundStyle(Theme.muted) }
+            if let note = model.chat(session.key)?.rulesNote { Text(verbatim: note).font(Typo.meta).foregroundStyle(Theme.muted) }
         }
         .frame(width: 320, alignment: .leading).padding(Space.m)
     }

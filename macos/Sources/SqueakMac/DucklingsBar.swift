@@ -305,7 +305,7 @@ struct DucklingPanel: View {
 extension AppModel {
     /// A chat's ducklings as its thread shows them (the session's own, else a Squeak chat's host record).
     func ducklings(for session: HostSession) -> DucklingSet? {
-        session.ducklings ?? (session.source == .squeak && native.key == session.key ? native.info?.ducklings : nil)
+        session.ducklings ?? (session.source == .squeak ? native.followers[session.key]?.info?.ducklings : nil)
     }
 
     /// Cancel on a Duck's own wait: the host stops that one task; the next status event drops the line.

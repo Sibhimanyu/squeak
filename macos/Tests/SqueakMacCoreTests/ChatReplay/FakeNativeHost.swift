@@ -50,6 +50,7 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
     private var _recording = false
     private var _outbox: [NativeEvent] = []
     private var _log: [String] = []
+    private var _queries: [String] = []
     private var _timelineFailures = 0
     private var _streamed: [NativeEvent] = []
     private let clock: any BrokerClock
@@ -76,6 +77,8 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
     }
     /// "METHOD /path" of every request that reached a route.
     var log: [String] { lock.withLock { _log } }
+    /// Every request as `METHOD path?query`, for tests that assert on what was asked for (a `since=`), not just where.
+    var requests: [String] { lock.withLock { _queries } }
 
     func addChat(_ id: String, agent: String = "claude") {
         lock.withLock { chats[id] = Chat(id: id, agent: agent, updatedAt: clock.now()) }
@@ -449,7 +452,7 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
     func send(_ request: HTTPRequest) async throws -> HTTPResponse {
         let path = request.url.path
         let query = request.url.query ?? ""
-        lock.withLock { _log.append("\(request.method) \(path)") }
+        lock.withLock { _log.append("\(request.method) \(path)"); _queries.append("\(request.method) \(path)" + (query.isEmpty ? "" : "?\(query)")) }
         if down { throw TransportError.connectionRefused }
         let parts = path.split(separator: "/").map(String.init)  // native sessions <id> [what] [...]
         func ok(_ object: Any) -> HTTPResponse {

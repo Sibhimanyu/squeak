@@ -176,10 +176,16 @@ import Testing
         rig.host.setTimeline("c1", events: Wire.turns(1))
         let sync = rig.sync()
         _ = await sync.open()
+        // open() leaves a details read in flight: let it land so it cannot interleave with what is asserted below.
+        await sync.settled()
         rig.host.appendTimeline("c1", Wire.turn(4, 2))
         await sync.resync()
+        await sync.settled()
         #expect(texts(sync) == ["question 1", "answer 1", "question 2", "answer 2"])
-        #expect(rig.host.log.last == "GET /native/sessions/c1/timeline")
+        // Two reads of the log: the first page, then only what is after the last seq held (3, the first turn's end).
+        let reads = rig.host.requests.filter { $0.hasPrefix("GET /native/sessions/c1/timeline") }
+        #expect(reads.count == 2)
+        #expect(reads.last?.hasSuffix("?since=3") == true)
     }
 
     @Test func aGapTheHostCannotFillIsSteppedOver() async {

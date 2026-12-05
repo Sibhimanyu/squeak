@@ -28,13 +28,13 @@ struct NativeNeedsYouCard: View {
                 if let m = card.approval {
                     ApprovalCardView(
                         model: m, agent: agent,
-                        actions: model.native.busy ? nil : ApprovalActions(
+                        actions: (model.chat(session.key)?.busy ?? false) ? nil : ApprovalActions(
                             allowOnce: { model.nativeAllow(session) }, deny: { model.nativeDeny(session) },
                             allowSession: { model.nativeAllowForSession(session) },
                             allowEdits: NativeCards.isEditTool(m.tool ?? "") && !model.native.editsForChatUnsupported
                                 ? { model.nativeAllowEditsForChat(session) } : nil),
                         unavailableNote: "Answering…", link: nil, compact: compact)
-                    .cardKeys(.approval, composerHasText: composerHasText, busy: model.native.busy) { action in
+                    .cardKeys(.approval, composerHasText: composerHasText, busy: (model.chat(session.key)?.busy ?? false)) { action in
                         switch action {
                         case .allowOnce: model.nativeAllow(session)
                         case .deny: model.nativeDeny(session)
@@ -46,9 +46,9 @@ struct NativeNeedsYouCard: View {
                 if let m = card.plan {
                     PlanCardView(
                         model: m, agent: agent,
-                        approve: model.native.busy ? nil : { model.nativeApprovePlan(session) },
+                        approve: (model.chat(session.key)?.busy ?? false) ? nil : { model.nativeApprovePlan(session) },
                         keepPlanning: { model.nativeKeepPlanning(session) }, unavailableNote: "Answering…")
-                    .cardKeys(.plan, composerHasText: composerHasText, busy: model.native.busy) { action in
+                    .cardKeys(.plan, composerHasText: composerHasText, busy: (model.chat(session.key)?.busy ?? false)) { action in
                         switch action {
                         case .approvePlan: model.nativeApprovePlan(session)
                         case .keepPlanning: model.nativeKeepPlanning(session)
@@ -57,13 +57,13 @@ struct NativeNeedsYouCard: View {
                     }
                 }
             case .question:
-                if let m = card.questionModels.indices.contains(model.native.flow?.index ?? 0)
-                    ? card.questionModels[model.native.flow?.index ?? 0] : card.question {
+                if let m = card.questionModels.indices.contains(model.chat(session.key)?.flow?.index ?? 0)
+                    ? card.questionModels[model.chat(session.key)?.flow?.index ?? 0] : card.question {
                     QuestionCardView(
                         model: m, agent: agent,
-                        choose: model.native.busy ? nil : { model.nativeAnswer(session, option: $0) },
+                        choose: (model.chat(session.key)?.busy ?? false) ? nil : { model.nativeAnswer(session, option: $0) },
                         other: otherAnswer)
-                    .cardKeys(.question, optionCount: m.options.count, composerHasText: composerHasText, busy: model.native.busy) { action in
+                    .cardKeys(.question, optionCount: m.options.count, composerHasText: composerHasText, busy: (model.chat(session.key)?.busy ?? false)) { action in
                         switch action {
                         case .answer(let i): model.nativeAnswer(session, option: i)
                         case .other: otherAnswer()
