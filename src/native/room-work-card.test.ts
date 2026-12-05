@@ -9,6 +9,7 @@ import {
   buildSplitCard,
   buildWorkCard,
   CARD_FILES_MAX,
+  cardTitle,
   factsFromMilestones,
   plainStep,
   type WorkCard,
@@ -418,5 +419,28 @@ describe("work-cards fixture", () => {
     });
     // no files: the field is absent, not an empty list
     expect(JSON.stringify(items[5]!.card)).not.toContain("artifacts");
+  });
+});
+
+describe("cardTitle", () => {
+  // Real case: pond abhishri-engine, chat "Standardize Interfaces", first turn text "A".
+  it("outside work named by a one-letter answer takes the chat's title", () => {
+    expect(cardTitle({ title: "A", text: "A", sessionTitle: "Standardize Interfaces", outside: true })).toBe(
+      "Standardize Interfaces",
+    );
+  });
+  it("outside work never takes an answer over a real chat title, and keeps a real prompt title without one", () => {
+    expect(cardTitle({ title: "A", text: "A", sessionTitle: "New chat", outside: true })).toBe("A");
+    expect(cardTitle({ title: "Fix the footer cutoff", text: "Fix the footer cutoff.", outside: true })).toBe(
+      "Fix the footer cutoff",
+    );
+  });
+  it("a Room request keeps its meaningful title; an answer-only one yields to the chat title", () => {
+    expect(cardTitle({ title: "Fix the footer", text: "x", sessionTitle: "Other name" })).toBe("Fix the footer");
+    expect(cardTitle({ title: "A", text: "A", sessionTitle: "Standardize Interfaces" })).toBe("Standardize Interfaces");
+  });
+  it("buildWorkCard draws the chosen title", () => {
+    const i = input({ task: task({ title: "A", text: "A" }), sessionTitle: "Standardize Interfaces", outside: true });
+    expect(buildWorkCard(i).title).toBe("Standardize Interfaces");
   });
 });

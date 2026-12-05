@@ -280,4 +280,15 @@ describe("a private Duck", () => {
     expect(r.taskRows()).toHaveLength(1);
     expect(JSON.stringify(r.tasks.item(r.taskRows()[0]!).card)).not.toContain("private.png");
   });
+
+  it("a card for a turn that is only an answer is named by the chat once the chat has its title", () => {
+    const r = rig();
+    r.turn("A");
+    expect(r.tasks.item(r.taskRows()[0]!).card!.title).toBe("A");
+    r.store.setAutoTitle(r.session.id, "Standardize Interfaces");
+    r.settle(r.taskRows()[0]!);
+    const card = r.tasks.item(r.taskRows()[0]!).card!;
+    expect(card.title).toBe("Standardize Interfaces");
+    expect(card.outcome).toBe("Done");
+  });
 });

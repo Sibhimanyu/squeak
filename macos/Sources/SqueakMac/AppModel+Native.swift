@@ -82,7 +82,10 @@ final class NativeChatModel {
     /// What follows the open chat: the stream, the host's record, the card, the queue, the timeline (SqueakMacCore `ChatLive`).
     /// `info`, `card`, `pending`, `timeline` and `details` are the observable copies the views read; `live` publishes them
     /// on every change.
-    @ObservationIgnored var live: ChatLive?
+    /// One follow per chat, shared by every place that shows it (`ChatFollowers`); the app model never starts or ends one itself.
+    @ObservationIgnored let followers = ChatFollowers(log: { AppLog.timing($0) })
+    /// The follow of the open chat, if it is followed.
+    var live: ChatLive? { key.flatMap { followers.live(for: $0) } }
     var timeline = TurnTimeline()
     var details: [String: ToolDetail] = [:]
     /// What this Mac last held of each chat's log, so reopening a chat paints at once and the stream only catches up.
@@ -92,13 +95,11 @@ final class NativeChatModel {
     /// Newest message seq the stream delivered for the open chat.
     var lastSeq: Int { live?.lastSeq ?? 0 }
 
-    /// A chat that is not the open one drops its live; the one that opens paints what this Mac last held of it.
+    /// The chat that opens paints what it already holds (its follow's timeline, else what this Mac last held of it). The
+    /// chat that was open keeps its follow: only its own places ending their claims end it.
     func restoreTimeline(for key: SessionKey) {
-        guard self.key != key || sync?.timeline.turns.isEmpty ?? true else { return }
-        live?.close()
-        live = nil
-        timeline = timelineCache[key] ?? TurnTimeline()
-        details = [:]
+        timeline = followers.live(for: key)?.sync.timeline ?? timelineCache[key] ?? TurnTimeline()
+        details = followers.live(for: key)?.sync.details ?? [:]
     }
 
     /// Changes the queue stack through `live` (which owns it), or directly when no chat is being followed.
@@ -138,14 +139,20 @@ extension AppModel {
     /// connection.
     func runNativeChat(_ s: HostSession) async {
         let key = s.key
-        native.reset(key)
-        if !demoMode, let hid = Self.hostId(key) { nativeAdapter.invalidateRows(hostId: hid) }
+        AppLog.timing("chat mount \(Self.openState(self, key))")
+        defer { AppLog.timing("chat unmount \(Self.openState(self, key))") }
         if demoMode {
+            native.reset(key)
             native.info = DemoData.nativeInfo(for: s)
             native.card = DemoData.nativeCard(for: s)
             if native.card?.kind == .question { native.flow = NativeQuestionFlow(texts: native.card?.questionTexts ?? []) }
             if chatModels.isEmpty { chatModels = DemoData.chatModels }
             return
+        }
+        // A chat another place already follows is shared, not read again: this place takes over what the screens show.
+        if let held = native.followers.live(for: key) { adoptFollowed(key, held) } else {
+            native.reset(key)
+            if let hid = Self.hostId(key) { nativeAdapter.invalidateRows(hostId: hid) }
         }
         // Opening the chat warms its agent, once per opening; a host without the route (404) is ignored.
         if native.warmGate.shouldWarm(key) { Task { await nativeAdapter.warm(s) } }
@@ -158,19 +165,58 @@ extension AppModel {
             }
         }
         defer { keepAlive.cancel() }
+        let claim = native.followers.claim(key, make: { [weak self] in self?.makeLive(for: s) ?? Self.deadLive(s) })
+        defer { native.followers.release(claim.claim) }
+        if claim.fresh {
+            Task { await refreshNativeRules(s) }
+            Task { if chatModels.isEmpty { chatModels = await client.chatModels() } }
+        }
+        // The follow is run by the owner, not by this task: this place only holds the chat while it is on screen.
+        while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+    }
+
+    /// The one follow of a chat: it publishes only while its chat is the open one.
+    private func makeLive(for s: HostSession) -> ChatLive {
+        let key = s.key
         let live = ChatLive(
             key: key, agent: agentName(s), source: NativeChatLiveSource(adapter: nativeAdapter, host: nativeHost, session: s),
             sync: ChatSync(key: key, source: NativeChatSyncSource(adapter: nativeAdapter, host: nativeHost, session: s), cache: native.timelineCache),
             log: { AppLog.timing($0) })
         live.onChange = { [weak self, weak live] change in
-            guard let self, let live, native.live === live else { return }
+            guard let self, let live, native.key == key, native.followers.live(for: key) === live else { return }
             publish(change, of: live, for: s)
         }
-        native.live = live
-        Task { await refreshNativeRules(s) }
-        Task { if chatModels.isEmpty { chatModels = await client.chatModels() } }
-        defer { live.close() }
-        await live.run()
+        return live
+    }
+
+    /// Only for a model that is gone: a follow that never runs.
+    private static func deadLive(_ s: HostSession) -> ChatLive {
+        let host = NativeHostClient(baseURL: URL(string: "http://127.0.0.1:1")!, tokenProvider: { nil })
+        let adapter = NativeAdapter(host: host)
+        let live = ChatLive(
+            key: s.key, agent: "", source: NativeChatLiveSource(adapter: adapter, host: host, session: s),
+            sync: ChatSync(key: s.key, source: NativeChatSyncSource(adapter: adapter, host: host, session: s)))
+        live.close()
+        return live
+    }
+
+    /// The open chat is one that is already followed (another place holds it): the screens take what the follow holds now.
+    func adoptFollowed(_ key: SessionKey, _ live: ChatLive) {
+        if native.key != key { native.reset(key) }
+        native.info = live.info
+        native.take(card: live.card)
+        native.pending = live.pending
+        publishTimeline(.event, of: live.sync)
+        AppLog.timing("chat adopt \(Self.openState(self, key))")
+    }
+
+    /// What the log needs to read an open path: the chat, its follow, what is held and shown, the window gate, the first read.
+    static func openState(_ m: AppModel, _ key: SessionKey) -> String {
+        let live = m.native.followers.live(for: key)
+        let tag = live.map(ChatFollowers.tag) ?? "-"
+        return "key=\(key.hostSessionId.suffix(8)) live=\(tag) refs=\(m.native.followers.claimCount(for: key)) open=\(m.native.key == key) last=\(m.lastChat == key) "
+            + "turns=\(live?.sync.timeline.turns.count ?? m.timeline(for: key).turns.count) messages=\(m.messages.count) "
+            + "windowVisible=\(m.windowVisible) ready=\(live?.sync.ready.description ?? "-")"
     }
 
     /// Puts what `ChatLive` changed where the screens read it.

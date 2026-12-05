@@ -1587,6 +1587,9 @@ final class AppModel {
         paging = EarlierPaging()
         // A Squeak chat's feed is the host's timeline: what this Mac held of it paints at once, so opening a chat is never a swap.
         if let key, usesTimeline(key) { showCachedTimeline(key) }
+        // A chat some place already follows (mounted hidden under a page, or just zoomed out of) takes what its follow holds now.
+        if let key, usesTimeline(key), !demoMode, let held = native.followers.live(for: key) { adoptFollowed(key, held) }
+        AppLog.timing("chat load \(Self.openState(self, key ?? SessionKey(provider: "", workspaceId: nil, hostSessionId: "-")))")
         if demoMode {
             transcriptReadKey = key; activityReadKey = key
             if let key { messages = DemoData.transcript(for: key); activity = DemoData.activity(for: key) }
