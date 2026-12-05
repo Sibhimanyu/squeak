@@ -914,7 +914,7 @@ struct WorkbenchChatRow: View {
         let loud = mark?.kind == .waiting || mark?.kind == .unread
         // The daemon's worded second line (Ducks only). Same row id: it changes in place, only the height follows it.
         let caption = DuckRowCaption.shown(caption: session.caption, isDuck: session.duckId != nil)
-        RowOrButton(editing: model.isRenaming(session), action: { model.openDuck(session, from: "sidebarRow") }) {
+        RowOrButton(editing: model.isRenaming(session), action: { model.openDuck(session.key, from: "sidebarRow") }) {
             HStack(spacing: 6) {
                 ThreadDuckView(id: session.key.stringValue, agent: session.agent, size: ThreadDuck.Size.sidebarRow)
                 if model.isRenaming(session) {

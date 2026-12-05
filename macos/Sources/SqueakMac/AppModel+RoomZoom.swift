@@ -3,39 +3,16 @@ import SqueakMacCore
 import SwiftUI
 
 extension AppModel {
-    /// Opens a chat from a place that has only its key: a Duck's chat zooms in its Pond's Room (`openDuck`), any other chat
-    /// (a Claude Code or Codex add-on session, Other) keeps the plain chat page.
-    func openChat(_ key: SessionKey, from entry: String) {
-        if let s = session(key), isDuckChat(s) { openDuck(s, from: entry) } else { selectChatPage(key) }
-    }
+    /// A Duck was clicked, anywhere: the one verb. `DuckOpener` (Core) owns the sequence: a Duck zooms in its OWN Pond's Room whatever page
+    /// is on screen (never a tab), and a chat that is not a Duck (a Claude Code or Codex add-on session, Other) keeps its plain chat page.
+    /// `entry` names the click for the log.
+    func openDuck(_ key: SessionKey, from entry: DuckOpenEntry) { duckOpener.open(key, from: entry) }
+}
 
-    /// `openChat` under the name call sites that only hold a key read best with: a Duck zooms, a non-Duck chat opens its page.
-    func openDuck(_ key: SessionKey, from entry: String) { openChat(key, from: entry) }
-
-    /// A Duck was clicked, anywhere. It is shown one way: zoomed in its OWN Pond's Room, whatever page is on screen (never a tab,
-    /// never the page's pond). `DuckOpenRoute` decides (Core, pure): the Pond to go to, the card or the bare session to zoom, whether a
-    /// Closed Duck is opened by it, or why it cannot zoom, which is said over the centre and logged. `entry` names the click for the log.
-    func openDuck(_ session: HostSession, from entry: String) {
-        let route = DuckOpenRoute.decide(duckOpenInputs(session))
-        AppLog.timing("duck open from=\(entry) session=\(Self.shortId(session)) route=\(Self.routeWord(route))")
-        switch route {
-        case .cannot(let refusal):
-            AppLog.error("duck open refused from=\(entry) session=\(Self.shortId(session)) why=\(Self.refusalWord(refusal))")
-            showDuckOpenNote(refusal.words)
-        case .zoom(let pond, _, let navigate, let setsOpen):
-            lastWorkspaceSession = session.key
-            if setsOpen { setOpen(session, open: true) }
-            if navigate {
-                showPondRoom(pond)
-                zoomWhenRoomIsUp(session, pond: pond, entry: entry)
-            } else {
-                zoomNow(session, pond: pond, entry: entry)
-            }
-        }
-    }
-
-    /// Everything the route is decided from, read from live state.
-    private func duckOpenInputs(_ session: HostSession) -> DuckOpenInputs {
+/// The adapter `DuckOpener` runs on: live state in, window effects out, no decisions.
+extension AppModel: DuckOpenHost {
+    func duckOpenInputs(for key: SessionKey) -> DuckOpenInputs? {
+        guard let session = session(key), isDuckChat(session) else { return nil }
         let sessionId = NativeAdapter.nativeId(session) ?? session.key.hostSessionId
         let pond = PondsModel.shared.key(of: session)
         let project = pond.flatMap { PondsModel.shared.native(key: $0) }
@@ -49,82 +26,39 @@ extension AppModel {
             shownPond: screen.pagePond, roomShown: screen.shows == .pondPage(.room))
     }
 
+    func showPlainChat(_ key: SessionKey) { selectChatPage(key) }
+
+    func rememberWorkspace(_ key: SessionKey) { lastWorkspaceSession = key }
+
+    func markDuckOpen(_ key: SessionKey) { if let s = session(key) { setOpen(s, open: true) } }
+
     /// The Pond's page, with the Room selected. A tab's item or an open Duck chat never stays over it.
-    private func showPondRoom(_ pond: String) {
-        // The zoom of the Room that was on screen leaves at once: it belongs to that page.
-        if let shown = screen.pagePond, shown != pond, let project = PondsModel.shared.native(key: shown) {
-            PondRoomStore.shared.model(for: project.id).dismissZoom(app: self)
-        }
+    func showRoom(of pond: String) {
         Navigator.shared.deselectItem(pond: pond)
         Navigator.shared.send(.switchTo(.room), pond: pond)
         if case .pondHome(let shown) = location, shown == pond { return }
         openPondHome(pond)
     }
 
-    /// Zooms once the Pond's page is mounted (it mounts the frame after the location changes); a bounded wait on the page's own
-    /// mounted flag, not a fixed sleep. A page that never mounts says so instead of doing nothing.
-    private func zoomWhenRoomIsUp(_ session: HostSession, pond: String, entry: String) {
-        Task { @MainActor [weak self] in
-            var frames = 0
-            while !PondPanStore.state(for: pond).isMounted, frames < 120 {
-                try? await Task.sleep(for: .milliseconds(16))
-                frames += 1
-            }
-            self?.zoomNow(session, pond: pond, entry: entry)
-        }
+    func zoomState(pond: String) -> DuckZoomState? {
+        guard let project = PondsModel.shared.native(key: pond) else { return nil }
+        let zoom = PondRoomStore.shared.model(for: project.id).zoom
+        return DuckZoomState(isActive: zoom.isActive, sessionKey: zoom.sessionKey, phase: zoom.phase)
     }
 
-    /// The zoom itself, decided again from live state: the cards may have arrived while the page mounted.
-    private func zoomNow(_ session: HostSession, pond: String, entry: String) {
-        guard case .zoom(_, let target, _, _) = DuckOpenRoute.decide(duckOpenInputs(session)),
-              let project = PondsModel.shared.native(key: pond) else {
-            AppLog.error("duck open lost its route from=\(entry) session=\(Self.shortId(session))")
-            showDuckOpenNote("\(workbenchTitle(session)) couldn\u{2019}t be opened.")
-            return
-        }
-        let room = PondRoomStore.shared.model(for: project.id)
-        if room.zoom.isActive {
-            // Already zoomed on this Duck and staying: nothing to do. Another Duck, or this one closing: it leaves at once and this opens.
-            if room.zoom.sessionKey == session.key, room.zoom.phase != .zoomingOut { return }
-            room.dismissZoom(app: self)
-        }
-        let sessionId = NativeAdapter.nativeId(session) ?? session.key.hostSessionId
-        let cards = room.feed.jobs.compactMap(\.card)
-        let outcome: RoomZoom.Outcome
-        switch target {
-        case .card(let id):
-            if let card = cards.first(where: { $0.id == id }) { outcome = room.zoomIn(card: card, app: self) }
-            else { outcome = room.zoomIn(.session, sessionId: sessionId, app: self) }
-        case .session:
-            outcome = room.zoomIn(.session, sessionId: sessionId, app: self)
-        }
-        if outcome == .openChat {
-            AppLog.error("duck open could not zoom from=\(entry) session=\(Self.shortId(session))")
-            showDuckOpenNote(DuckOpenRefusal.notOnThisMac(name: workbenchTitle(session)).words)
-        }
+    func dismissZoom(pond: String) {
+        guard let project = PondsModel.shared.native(key: pond) else { return }
+        PondRoomStore.shared.model(for: project.id).dismissZoom(app: self)
     }
 
-    // MARK: Log words (never names or titles)
-
-    private static func shortId(_ s: HostSession) -> String { String((NativeAdapter.nativeId(s) ?? s.key.hostSessionId).prefix(8)) }
-
-    private static func routeWord(_ r: DuckOpenRoute) -> String {
-        switch r {
-        case .zoom(let pond, let target, let navigate, let setsOpen):
-            let t: String
-            switch target { case .card: t = "card"; case .session: t = "session" }
-            return "zoom pond=\(pond.prefix(8)) target=\(t) navigate=\(navigate) opens=\(setsOpen)"
-        case .cannot(let why): return "cannot \(refusalWord(why))"
-        }
+    func zoomIn(pond: String, target: RoomZoom.Target, key: SessionKey, sessionId: String) -> RoomZoom.Outcome {
+        guard let project = PondsModel.shared.native(key: pond) else { return .openChat }
+        return PondRoomStore.shared.model(for: project.id).zoomIn(target, sessionId: sessionId, app: self)
     }
 
-    private static func refusalWord(_ r: DuckOpenRefusal) -> String {
-        switch r {
-        case .notOnThisMac: "notOnThisMac"
-        case .ownerMacOnly: "ownerMacOnly"
-        case .noPond: "noPond"
-        }
-    }
+    func note(_ words: String) { showDuckOpenNote(words) }
+
+    func log(_ line: String, error: Bool) { if error { AppLog.error(line) } else { AppLog.timing(line) } }
 }
 
 /// The short line over the centre when a Duck click could not zoom (`AppModel.showDuckOpenNote`): it clears itself.
