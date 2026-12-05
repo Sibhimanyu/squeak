@@ -272,14 +272,14 @@ describe("the multiplayer journey over the real relay", () => {
   });
 
   it("6. the owner restricts the member live: refused at the starter's Mac even if their client sends it", async () => {
-    await A.service.changeRole(pondId, B.service.me.id, "viewer");
+    await A.service.membership.changeRole(pondId, B.service.me.id, "viewer");
     expect(await B.bridge.message(pondId, shared, "still here")).toMatchObject({ ok: false, state: "refused" });
     await rawCommand(B, pondId, { kind: "message", threadId: shared, text: "forged" });
     expect(await A.bridge.runCommands(pondId)).toEqual([
       expect.objectContaining({ ok: false, reason: "Viewers can read but not send." }),
     ]);
     expect(A.host.sent.map((s) => s.text)).not.toContain("forged");
-    await A.service.changeRole(pondId, B.service.me.id, "member");
+    await A.service.membership.changeRole(pondId, B.service.me.id, "member");
     expect((await B.bridge.message(pondId, shared, "back")).ok).toBe(true);
     await A.bridge.runCommands(pondId);
   });
@@ -323,7 +323,7 @@ describe("the multiplayer journey over the real relay", () => {
 
   it("7. the member leaves; the owner's Mac removes them and the relay turns their token away", async () => {
     oldToken = (B.service as any).activePond(pondId).token?.value as string;
-    await B.service.leave(pondId);
+    await B.service.membership.leave(pondId);
     await A.service.refresh(pondId);
     expect((await A.service.view(pondId)).members.map((m) => m.name)).toEqual(["Sibhi"]);
     const res = await fetch(`${deviceUrl}/list?prefix=${encodeURIComponent(`channels/${pondId}/threads`)}`, {

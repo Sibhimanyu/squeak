@@ -227,7 +227,7 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
   });
   // An invitation of this account changed (the relay's account notice): read the list again, so Join, Decline and a withdrawal
   // show without waiting for the next poll. The live stream is held open for it even before this Mac has a Pond.
-  if (store instanceof CatalystStore) store.watchInvites(() => service.invitationsChanged());
+  if (store instanceof CatalystStore) store.watchInvites(() => service.invites.invitationsChanged());
   const artifactsOf = new Artifacts({ store: deps.store });
   const bridge = new FlotillaBridge(service, hostPortFor(deps), {
     // A Duck closing, opening or renamed in the Room: its thread documents are rewritten.

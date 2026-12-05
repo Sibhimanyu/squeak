@@ -52,7 +52,6 @@ import {
 } from "./permissions.js";
 import { PondRegistry, readPondLocation, type PondLocation, type PondSnapshot } from "./pond-registry.js";
 import { connectionOf, overallConnection, type Connection } from "./connection.js";
-import { type PeopleView } from "./pond-people.js";
 import { INVITATIONS_TTL_MS, Invites, type InvitesHost } from "./invites.js";
 import { LOCAL_ONLY, Membership, type MembershipHost } from "./membership.js";
 import { NAME_REFRESH_MS, Sync, TERMINAL, type SyncHost } from "./sync.js";
@@ -72,7 +71,7 @@ import {
   type EndingView,
   type Sharing,
 } from "./pond-ending.js";
-import { type Invitation, type InviteRecord, type InviteResult, type PondInvites } from "./invites-port.js";
+import { type PondInvites } from "./invites-port.js";
 import { RelayRefused, type AccountDevice, type AccountNames, type PondRelay, type TokenScope } from "./relay.js";
 import { personName } from "../native/room-voice.js";
 import { answerOf, decideStart, type StartAnswer, type StartPath } from "./start-decision.js";
@@ -90,7 +89,6 @@ import {
   readMember,
   keysOfMember,
   memberOfDevice,
-  type MemberDevice,
   type MemberAct,
   type CommandDoc,
   type Hold,
@@ -638,9 +636,9 @@ export class FlotillaService extends EventEmitter {
   /** Every way a Pond ends, and how it becomes shared (pond-ending.ts). It alone decides local versus shared. */
   private readonly endings: PondEnding;
   /** The relay's invite record, both sides: the owner's invites and the invited person's invitations (invites.ts). */
-  private readonly invites: Invites;
+  readonly invites: Invites;
   /** Removals, roles, key rotation, device requests and a member's leave (membership.ts). */
-  private readonly membership: Membership;
+  readonly membership: Membership;
   /** The Members' asks to the Owner's Mac, their queue and the Owner's open requests (start-queue.ts). */
   private readonly startQueue: StartQueue;
   /** The thread read model, the thread and event documents, commands, diffs and files (thread-hub.ts). */
@@ -729,7 +727,7 @@ export class FlotillaService extends EventEmitter {
       listeners: (event) => this.listeners(event),
       accountEmail: (...args) => this.accountEmail(...args),
       accountLabel: (...args) => this.accountLabel(...args),
-      adoptDeviceRequests: (...args) => this.adoptDeviceRequests(...args),
+      adoptDeviceRequests: (pond) => this.membership.adoptDeviceRequests(pond),
       adoptPolicy: (...args) => this.adoptPolicy(...args),
       applyQueuedActs: (...args) => this.applyQueuedActs(...args),
       docPath: (...args) => this.docPath(...args),
@@ -1688,7 +1686,7 @@ export class FlotillaService extends EventEmitter {
     // A pond that is gone (forgotten, left) is gone from the cache too.
     for (const id of this.registry.snapshotIds()) if (!live.has(id)) this.registry.forgetSnapshot(id);
     // Joined in the cloud, not let in yet: a Connecting row from the relay's record, replaced by the real Pond once it arrives.
-    void this.invitations().catch(() => undefined);
+    void this.invites.invitations().catch(() => undefined);
     return [
       ...out.map((row) => this.withConnection(row)),
       ...this.invites.connectingRows().filter((r) => !live.has(r.id)),
@@ -1793,42 +1791,6 @@ export class FlotillaService extends EventEmitter {
     return "removed";
   }
 
-  // invites and joining: Invites (invites.ts) holds the relay's record; these keep the names every caller uses
-
-  prepareFirstInvite(pondId: string): Promise<void> {
-    return this.invites.prepareFirstInvite(pondId);
-  }
-  inviteEmails(pondId: string, emails: string[], role: Role): Promise<{ results: InviteResult[] }> {
-    return this.invites.inviteEmails(pondId, emails, role);
-  }
-  people(pondId: string): Promise<PeopleView> {
-    return this.invites.people(pondId);
-  }
-  resendInvite(pondId: string, inviteId: string): Promise<{ invite: InviteRecord; mailed: boolean }> {
-    return this.invites.resendInvite(pondId, inviteId);
-  }
-  withdrawInvite(pondId: string, inviteId: string): Promise<{ invite: InviteRecord }> {
-    return this.invites.withdrawInvite(pondId, inviteId);
-  }
-  inviteAgain(pondId: string, inviteId: string, role?: Role): Promise<{ invite: InviteRecord; mailed: boolean }> {
-    return this.invites.inviteAgain(pondId, inviteId, role);
-  }
-  invitations(fresh = false): Promise<Invitation[]> {
-    return this.invites.invitations(fresh);
-  }
-  invitationsRead(fresh = false): Promise<{ invitations: Invitation[]; stale: boolean }> {
-    return this.invites.invitationsRead(fresh);
-  }
-  invitationsChanged(): void {
-    this.invites.invitationsChanged();
-  }
-  joinInvitation(inviteId: string): Promise<{ pondId: string; invitation: Invitation }> {
-    return this.invites.joinInvitation(inviteId);
-  }
-  declineInvitation(inviteId: string): Promise<{ invitation: Invitation }> {
-    return this.invites.declineInvitation(inviteId);
-  }
-
   /** What Invites reaches back for: the parts of a Pond it does not own (invites.ts, `InvitesHost`). */
   private invitesHost(): InvitesHost {
     return {
@@ -1856,44 +1818,6 @@ export class FlotillaService extends EventEmitter {
       indexAccounts: (pond, add, remove, invited) => this.indexAccounts(pond, add, remove, invited),
       summary: (pond, m, th, n) => this.summary(pond, m, th, n),
     };
-  }
-
-  // members and keys: Membership (membership.ts) holds the removals, roles, key rotation and device requests; these keep
-  // the names every caller uses (and the names the WRITES patch at the end of this file wraps)
-
-  private tokenFor(pond: LocalPond, member: MemberDoc, device?: MemberDevice): Promise<HeldToken | undefined> {
-    return this.membership.tokenFor(pond, member, device);
-  }
-  private sendKeyTo(pond: LocalPond, member: MemberDoc): Promise<void> {
-    return this.membership.sendKeyTo(pond, member);
-  }
-  private adoptDeviceRequests(pond: LocalPond): Promise<void> {
-    return this.membership.adoptDeviceRequests(pond);
-  }
-  removeMember(pondId: string, memberId: string): Promise<void> {
-    return offlineWrite(() => this.membership.removeMember(pondId, memberId));
-  }
-  removeDevice(pondId: string, memberId: string, deviceKeyId: string): Promise<void> {
-    return offlineWrite(() => this.membership.removeDevice(pondId, memberId, deviceKeyId));
-  }
-  removeOwnDevice(pondId: string, deviceId: string): Promise<void> {
-    return this.membership.removeOwnDevice(pondId, deviceId);
-  }
-  applyAccountGone(pondId: string, accountId: string, reason: "left" | "removed" | "deleted"): Promise<void> {
-    return this.membership.applyAccountGone(pondId, accountId, reason);
-  }
-  /** Whether a removal of this member is running now (the pond view says "Removing..."). */
-  isRemoving(pondId: string, memberId: string): boolean {
-    return this.membership.isRemoving(pondId, memberId);
-  }
-  changeRole(pondId: string, memberId: string, role: Role): Promise<void> {
-    return offlineWrite(() => this.membership.changeRole(pondId, memberId, role));
-  }
-  leave(pondId: string): Promise<void> {
-    return offlineWrite(() => this.membership.leave(pondId));
-  }
-  rotateKey(pondId: string): Promise<void> {
-    return offlineWrite(() => this.membership.rotateKey(pondId));
   }
 
   /** What Membership reaches back for: the parts of a Pond it does not own (membership.ts, `MembershipHost`). */
@@ -3057,7 +2981,7 @@ export class FlotillaService extends EventEmitter {
       startDecision: (pondId, opts) => this.startDecision(pondId, opts),
       setPolicy: (pondId, input, opts) => this.setPolicy(pondId, input, opts),
       ripple: (pondId, text, onBehalf, kind, ref) => this.ripple(pondId, text, onBehalf, kind, ref),
-      removeDevice: (pondId, memberId, deviceKeyId) => this.removeDevice(pondId, memberId, deviceKeyId),
+      removeDevice: (pondId, memberId, deviceKeyId) => this.membership.removeDevice(pondId, memberId, deviceKeyId),
       removeAndRotate: (pondId, memberId, say, leaver) =>
         this.membership.removeAndRotate(pondId, memberId, say, leaver),
       save: () => this.save(),

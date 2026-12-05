@@ -107,12 +107,12 @@ describe("the first invite publishes", () => {
   it("publishes once, then invites; a second invite does not publish again", async () => {
     const { service, docs, state } = make(true);
     const made = service.ensureLocalPond({ name: "Alpha", projectId: "p1", gitRemote: "https://x/y" });
-    await service.prepareFirstInvite(made.id);
+    await service.invites.prepareFirstInvite(made.id);
     const paths = [...docs.keys()];
     expect(paths.some((p) => p.endsWith("/pond/meta"))).toBe(true);
     expect(paths.some((p) => p.includes("/members/"))).toBe(true);
     const writes = docs.size;
-    await service.prepareFirstInvite(made.id);
+    await service.invites.prepareFirstInvite(made.id);
     expect(docs.size).toBe(writes);
     expect((await service.list())[0]!.local).toBeUndefined();
     expect((await service.list()).length).toBe(1);
@@ -122,7 +122,7 @@ describe("the first invite publishes", () => {
   it("a double click makes one pond and one publish", async () => {
     const { service, docs } = make(true);
     const made = service.ensureLocalPond({ name: "Alpha", projectId: "p1" });
-    await Promise.all([service.prepareFirstInvite(made.id), service.prepareFirstInvite(made.id)]);
+    await Promise.all([service.invites.prepareFirstInvite(made.id), service.invites.prepareFirstInvite(made.id)]);
     expect([...docs.keys()].filter((p) => p.endsWith("/pond/meta"))).toHaveLength(1);
     expect(await service.list()).toHaveLength(1);
   });
@@ -131,10 +131,10 @@ describe("the first invite publishes", () => {
     const { service, state, docs } = make(true);
     const made = service.ensureLocalPond({ name: "Alpha", projectId: "p1" });
     state.failWrites = true;
-    await expect(service.prepareFirstInvite(made.id)).rejects.toThrow(/try again/);
+    await expect(service.invites.prepareFirstInvite(made.id)).rejects.toThrow(/try again/);
     expect((await service.list())[0]!.local).toBe(true);
     state.failWrites = false;
-    await service.prepareFirstInvite(made.id);
+    await service.invites.prepareFirstInvite(made.id);
     const list = await service.list();
     expect(list).toHaveLength(1);
     expect(list[0]!.id).toBe(made.id);
@@ -144,15 +144,15 @@ describe("the first invite publishes", () => {
   it("needs a cloud: a plain sentence and nothing changes", async () => {
     const { service } = make(false);
     const made = service.ensureLocalPond({ name: "Alpha", projectId: "p1" });
-    await expect(service.prepareFirstInvite(made.id)).rejects.toThrow(/Connect to the relay/);
+    await expect(service.invites.prepareFirstInvite(made.id)).rejects.toThrow(/Connect to the relay/);
     expect((await service.list())[0]!.local).toBe(true);
   });
 
   it("a person's cloud-only action on a local pond is refused with a plain sentence", async () => {
     const { service } = make(true);
     const made = service.ensureLocalPond({ name: "Alpha", projectId: "p1" });
-    await expect(service.changeRole(made.id, "someone", "member")).rejects.toThrow(/only on this Mac/);
-    await expect(service.rotateKey(made.id)).rejects.toThrow(/only on this Mac/);
+    await expect(service.membership.changeRole(made.id, "someone", "member")).rejects.toThrow(/only on this Mac/);
+    await expect(service.membership.rotateKey(made.id)).rejects.toThrow(/only on this Mac/);
   });
 
   it("presence, sent on its own as the pond opens, is skipped quietly for a local pond", async () => {

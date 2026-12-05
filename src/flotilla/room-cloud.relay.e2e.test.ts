@@ -323,7 +323,7 @@ describe("the Room in the cloud, over the real relay", () => {
     const D = await mac(user("Dana"));
     D.tellOwner(A.service.me.id);
     await admit(A, pondId, D, "dana@example.com");
-    await A.service.removeMember(pondId, D.service.me.id);
+    await A.service.membership.removeMember(pondId, D.service.me.id);
     await B.service.refresh(pondId);
     await C.service.refresh(pondId);
     // Nothing written before the rotation was written again: same boxes, same numbers.

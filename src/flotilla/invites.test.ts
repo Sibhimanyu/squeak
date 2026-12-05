@@ -58,7 +58,7 @@ describe("the invites facade", () => {
   it("a joined invitation waits as a Connecting row, and forgetting that Pond drops the row and the cached invitation", async () => {
     const pondId = "P".repeat(22);
     const service = make([joined(pondId)]);
-    expect((await service.invitations()).map((i) => i.id)).toEqual(["i1"]);
+    expect((await service.invites.invitations()).map((i) => i.id)).toEqual(["i1"]);
     expect((await service.list()).map((r) => [r.id, r.status])).toEqual([[pondId, "pending"]]);
     service.forgetPond(pondId);
     expect((await service.list()).map((r) => r.id)).toEqual([]);
@@ -66,9 +66,9 @@ describe("the invites facade", () => {
 
   it("an Owner-only action on a Pond this Mac does not hold is refused as unknown, not run", async () => {
     const service = make([]);
-    await expect(service.resendInvite("nope", "i1")).rejects.toThrow();
-    await expect(service.withdrawInvite("nope", "i1")).rejects.toThrow();
-    await expect(service.inviteEmails("nope", ["a@example.com"], "member")).rejects.toThrow();
-    await expect(service.people("nope")).rejects.toThrow();
+    await expect(service.invites.resendInvite("nope", "i1")).rejects.toThrow();
+    await expect(service.invites.withdrawInvite("nope", "i1")).rejects.toThrow();
+    await expect(service.invites.inviteEmails("nope", ["a@example.com"], "member")).rejects.toThrow();
+    await expect(service.invites.people("nope")).rejects.toThrow();
   });
 });

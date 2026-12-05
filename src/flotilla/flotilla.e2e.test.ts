@@ -390,7 +390,7 @@ describe("two Macs over one store", () => {
     const oldKey = JSON.parse(fs.readFileSync(path.join(B.dir, "flotilla", "ponds.json"), "utf8")).ponds[pondId].keys[
       "1"
     ];
-    await A.service.removeMember(pondId, B.service.me.id);
+    await A.service.membership.removeMember(pondId, B.service.me.id);
     A.host.sessions.set("s2", session("s2", { title: "After removal" }));
     const t2 = await A.bridge.share(pondId, "s2");
     await A.bridge.flush();

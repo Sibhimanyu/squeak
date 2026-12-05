@@ -171,13 +171,13 @@ export class FlotillaRoutes {
     // Invitations for this Mac's account (#127): read from the relay's record; Join and Decline change state on its answer only.
     if (a === "invitations" && parts.length === 2 && method === "GET") {
       // `stale: true` means the cloud could not be read just now and the list is the last good one ("Couldn't refresh").
-      ctx.json(200, await service.invitationsRead(ctx.url.searchParams.get("fresh") === "1"));
+      ctx.json(200, await service.invites.invitationsRead(ctx.url.searchParams.get("fresh") === "1"));
       return true;
     }
     if (a === "invitations" && b && (c === "join" || c === "decline") && parts.length === 4 && method === "POST") {
       exact(await ctx.body(), []);
-      if (c === "join") ctx.json(200, await service.joinInvitation(b));
-      else ctx.json(200, { ok: true, ...(await service.declineInvitation(b)) });
+      if (c === "join") ctx.json(200, await service.invites.joinInvitation(b));
+      else ctx.json(200, { ok: true, ...(await service.invites.declineInvitation(b)) });
       return true;
     }
     if (a === "account-devices" && parts.length === 2 && method === "GET") {
@@ -238,7 +238,7 @@ export class FlotillaRoutes {
     }
     // People and invitations (#126): the relay's invite record, drawn as it is.
     if (b === "people" && parts.length === 3 && method === "GET") {
-      ctx.json(200, await service.people(pondId));
+      ctx.json(200, await service.invites.people(pondId));
       return true;
     }
     if (b === "invites" && parts.length === 3 && method === "POST") {
@@ -249,7 +249,7 @@ export class FlotillaRoutes {
         throw new FlotillaError("emails must be a list of addresses");
       const role = str(body.role) ?? "member";
       if (role !== "member" && role !== "viewer") throw new FlotillaError("role is member or viewer");
-      ctx.json(200, await service.inviteEmails(pondId, emails as string[], role));
+      ctx.json(200, await service.invites.inviteEmails(pondId, emails as string[], role));
       return true;
     }
     if (
@@ -261,18 +261,18 @@ export class FlotillaRoutes {
     ) {
       const body = await ctx.body();
       exact(body, d === "again" ? ["role"] : []);
-      if (d === "resend") ctx.json(200, await service.resendInvite(pondId, c));
-      else if (d === "withdraw") ctx.json(200, await service.withdrawInvite(pondId, c));
+      if (d === "resend") ctx.json(200, await service.invites.resendInvite(pondId, c));
+      else if (d === "withdraw") ctx.json(200, await service.invites.withdrawInvite(pondId, c));
       else {
         const role = str(body.role);
         if (role !== undefined && role !== "member" && role !== "viewer")
           throw new FlotillaError("role is member or viewer");
-        ctx.json(200, await service.inviteAgain(pondId, c, role));
+        ctx.json(200, await service.invites.inviteAgain(pondId, c, role));
       }
       return true;
     }
     if (b === "members" && c && parts.length === 4 && method === "DELETE") {
-      await service.removeMember(pondId, c);
+      await service.membership.removeMember(pondId, c);
       ctx.json(200, { ok: true });
       return true;
     }
@@ -299,7 +299,7 @@ export class FlotillaRoutes {
       exact(body, ["role"]);
       const role = str(body.role);
       if (role !== "member" && role !== "viewer") throw new FlotillaError("role is member or viewer");
-      await service.changeRole(pondId, c, role);
+      await service.membership.changeRole(pondId, c, role);
       ctx.json(200, { ok: true });
       return true;
     }
@@ -364,7 +364,7 @@ export class FlotillaRoutes {
     }
     if (b === "leave" && parts.length === 3 && method === "POST") {
       this.pondBody(await ctx.body(), pondId);
-      await service.leave(pondId);
+      await service.membership.leave(pondId);
       ctx.json(200, { ok: true });
       return true;
     }
@@ -420,7 +420,7 @@ export class FlotillaRoutes {
       if (Object.keys(body).some((k) => k !== "pondId") || body.pondId !== pondId) {
         throw new FlotillaError("the body is exactly { pondId }, the pond in the path");
       }
-      await service.rotateKey(pondId);
+      await service.membership.rotateKey(pondId);
       ctx.json(200, { ok: true });
       return true;
     }
@@ -431,7 +431,7 @@ export class FlotillaRoutes {
       if (Object.keys(body).some((k) => k !== "memberId" && k !== "deviceKeyId") || !memberId || !deviceKeyId) {
         throw new FlotillaError("the body is exactly { memberId, deviceKeyId }");
       }
-      await service.removeDevice(pondId, memberId, deviceKeyId);
+      await service.membership.removeDevice(pondId, memberId, deviceKeyId);
       ctx.json(200, { ok: true });
       return true;
     }
@@ -440,7 +440,7 @@ export class FlotillaRoutes {
       exact(body, ["deviceKeyId"]);
       const deviceKeyId = str(body.deviceKeyId);
       if (!deviceKeyId) throw new FlotillaError("the body is exactly { deviceKeyId }");
-      await service.removeOwnDevice(pondId, deviceKeyId);
+      await service.membership.removeOwnDevice(pondId, deviceKeyId);
       ctx.json(200, { ok: true });
       return true;
     }

@@ -120,7 +120,7 @@ describe("Only on this Mac -> On my devices", () => {
     const { mac, startChat } = await ownerMac();
     const made = mac.service.ensureLocalPond({ name: "Delta", projectId: "proj-d" });
     await mac.service.shareToDevices(made.id);
-    await mac.service.inviteEmails(made.id, ["asha@example.com"], "member");
+    await mac.service.invites.inviteEmails(made.id, ["asha@example.com"], "member");
     expect((await row(mac, made.id)).audience).toBe("people");
     startChat("late", "proj-d");
     await new Promise((r) => setTimeout(r, 30));
@@ -133,7 +133,7 @@ describe("On my devices -> Only on this Mac", () => {
     const { mac } = await ownerMac();
     const made = mac.service.ensureLocalPond({ name: "Epsilon", projectId: "proj-e" });
     await mac.service.shareToDevices(made.id);
-    await mac.service.inviteEmails(made.id, ["asha@example.com"], "member");
+    await mac.service.invites.inviteEmails(made.id, ["asha@example.com"], "member");
     expect((await row(mac, made.id)).audience).toBe("people");
     await expect(mac.service.unshare(made.id)).rejects.toMatchObject({
       status: 409,
@@ -143,8 +143,8 @@ describe("On my devices -> Only on this Mac", () => {
     expect((await overview()).map((p) => p.pondId)).toContain(made.id);
 
     // Withdrawn: nobody is waiting, so it reads On my devices again and can go back.
-    const [invite] = (await mac.service.people(made.id)).invites;
-    await mac.service.withdrawInvite(made.id, invite!.id);
+    const [invite] = (await mac.service.invites.people(made.id)).invites;
+    await mac.service.invites.withdrawInvite(made.id, invite!.id);
     expect((await row(mac, made.id)).audience).toBe("devices");
     await mac.service.unshare(made.id);
     expect((await row(mac, made.id)).audience).toBe("mac");

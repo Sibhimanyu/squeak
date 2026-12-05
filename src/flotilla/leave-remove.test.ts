@@ -36,7 +36,7 @@ function mac(name: string, nest: string | null = name + "-mac") {
 
 interface Inside {
   pondsFile: { data: { ponds: Record<string, { keys: Record<string, string>; current: number; status: string }> } };
-  sendKeyTo(pond: unknown, member: unknown): Promise<void>;
+  membership: { sendKeyTo(pond: unknown, member: unknown): Promise<void> };
   pond(id: string): unknown;
 }
 const inside = (s: FlotillaService): Inside => s as unknown as Inside;
@@ -55,14 +55,14 @@ describe("someone leaves or is removed", () => {
     const keyBefore = inside(A.service).pondsFile.data.ponds[pond.id]!.current;
     const lines: Array<{ text: string; onBehalf?: { name: string } }> = [];
     A.service.on("line", (_id, r) => lines.push(r));
-    await A.service.applyAccountGone(pond.id, "acct-asha", "left");
+    await A.service.membership.applyAccountGone(pond.id, "acct-asha", "left");
     expect((await A.service.view(pond.id)).members.map((m) => m.name)).toEqual(["Sibhi"]);
     expect(inside(A.service).pondsFile.data.ponds[pond.id]!.current).toBe(keyBefore + 1);
     expect(lines.map((l) => [l.text, l.onBehalf?.name])).toEqual([["left", "Asha"]]);
     expect(A.service.authorStanding("proj-greenroom", asha.id)).toBe("left");
     expect(A.service.authorStanding("proj-greenroom", "someone-else")).toBeUndefined();
     // the cloud saying it twice (the Member's own ask and the relay's note) changes nothing more
-    await A.service.applyAccountGone(pond.id, "acct-asha", "left");
+    await A.service.membership.applyAccountGone(pond.id, "acct-asha", "left");
     expect(inside(A.service).pondsFile.data.ponds[pond.id]!.current).toBe(keyBefore + 1);
     expect(lines).toHaveLength(1);
   });
@@ -71,12 +71,12 @@ describe("someone leaves or is removed", () => {
     const { A, pond, asha } = await twoPeople();
     const lines: string[] = [];
     A.service.on("line", (_id, r) => lines.push(r.text));
-    await A.service.applyAccountGone(pond.id, "acct-asha", "deleted");
+    await A.service.membership.applyAccountGone(pond.id, "acct-asha", "deleted");
     expect(lines).toEqual(["left"]);
     expect(A.service.authorStanding("proj-greenroom", asha.id)).toBe("former");
     const C = mac("Chitra");
     const chitra = await admitMember(A.service, C.service, pond.id, "member", { id: "acct-chitra" });
-    await A.service.applyAccountGone(pond.id, "acct-chitra", "removed");
+    await A.service.membership.applyAccountGone(pond.id, "acct-chitra", "removed");
     expect(lines).toEqual(["left", "joined", "removed Chitra"]);
     expect(A.service.authorStanding("proj-greenroom", chitra.id)).toBe("left");
   });
@@ -105,7 +105,7 @@ describe("someone leaves or is removed", () => {
 
   it("coming back is the same person: the mark goes and every key version is sealed to them", async () => {
     const { A, B, pond, asha } = await twoPeople();
-    await A.service.applyAccountGone(pond.id, "acct-asha", "removed");
+    await A.service.membership.applyAccountGone(pond.id, "acct-asha", "removed");
     const departed: string[] = [];
     A.service.on("departed", (id) => departed.push(id));
     expect(A.service.authorStanding("proj-greenroom", asha.id)).toBe("left");
@@ -122,7 +122,7 @@ describe("someone leaves or is removed", () => {
     const all = { ...mine.keys };
     mine.keys = {};
     mine.current = 0;
-    await owner.sendKeyTo(owner.pond(pond.id), asha);
+    await owner.membership.sendKeyTo(owner.pond(pond.id), asha);
     await B.service.refresh(pond.id);
     expect(Object.keys(mine.keys).sort()).toEqual(Object.keys(all).sort());
     expect(mine.keys).toEqual(all);
@@ -142,7 +142,7 @@ describe("the person's own Mac", () => {
     const wiped: string[] = [];
     B.service.on("wiped", (id) => wiped.push(id));
 
-    await A.service.removeMember(pond.id, asha.id);
+    await A.service.membership.removeMember(pond.id, asha.id);
     await B.service.refresh(pond.id).catch(() => undefined);
     const summary = (await B.service.list()).find((p) => p.id === pond.id)!;
 
@@ -172,7 +172,7 @@ describe("the person's own Mac", () => {
     expect(wiped).toContain(pond.id);
     // a removal is still a removal
     const again = await twoPeople();
-    await again.A.service.removeMember(again.pond.id, again.asha.id);
+    await again.A.service.membership.removeMember(again.pond.id, again.asha.id);
     await again.B.service.refresh(again.pond.id).catch(() => undefined);
     const removed = (await again.B.service.list()).find((p) => p.id === again.pond.id)!;
     expect(removed.deleted).toBeUndefined();
@@ -185,7 +185,7 @@ describe("the person's own Mac", () => {
     const snapshot = path.join(B.dir, "flotilla", "snapshot.json");
     const wiped: string[] = [];
     B.service.on("wiped", (id) => wiped.push(id));
-    await B.service.leave(pond.id);
+    await B.service.membership.leave(pond.id);
     expect(JSON.parse(fs.readFileSync(snapshot, "utf8")).ponds[pond.id]).toBeUndefined();
     expect(wiped).toEqual([pond.id]);
     expect((await B.service.list()).find((p) => p.id === pond.id)).toBeUndefined();
@@ -207,7 +207,7 @@ describe("the relay's note to the Owner's Mac", () => {
     const inner = inside(A.service) as unknown as {
       pond(id: string): { location: unknown };
       storeOf: (p: unknown) => unknown;
-      adoptDeviceRequests(p: unknown): Promise<void>;
+      membership: { adoptDeviceRequests(p: unknown): Promise<void> };
     };
     const local = inner.pond(pond.id);
     const real = inner.storeOf.call(A.service, local) as object;
@@ -232,7 +232,7 @@ describe("the relay's note to the Owner's Mac", () => {
     const before = local.location;
     const realStoreOf = inner.storeOf;
     local.location = { provider: "catalyst" };
-    await inner.adoptDeviceRequests(local);
+    await inner.membership.adoptDeviceRequests(local);
     local.location = before;
     inner.storeOf = realStoreOf;
     expect((await A.service.view(pond.id)).members.map((m) => m.name)).toEqual(["Sibhi"]);

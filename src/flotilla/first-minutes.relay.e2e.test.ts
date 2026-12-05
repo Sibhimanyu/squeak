@@ -147,9 +147,9 @@ describe("a new Pond's first minutes", () => {
   it("the invitation is for that Pond, at the role chosen, and nothing else is invited or shared", async () => {
     const pond = await owner.service.createPond({ name: "site", projectId: ids.site });
     pondId = pond.id;
-    const sent = await owner.service.inviteEmails(pondId, [asha.email], "viewer");
+    const sent = await owner.service.invites.inviteEmails(pondId, [asha.email], "viewer");
     expect(sent.results[0]).toMatchObject({ ok: true });
-    const waiting = await invitee.service.invitations(true);
+    const waiting = await invitee.service.invites.invitations(true);
     expect(waiting).toEqual([
       expect.objectContaining({ pondId, pondName: "site", inviter: "Sibhi", role: "viewer", state: "pending" }),
     ]);
@@ -180,8 +180,10 @@ describe("a new Pond's first minutes", () => {
     // The Duck still works where it was started, and the invitation is as it was.
     expect(store.listSessions().filter((s) => s.cwd === folders.site)).toHaveLength(1);
     expect(store.listSessions().every((s) => s.cwd === folders.site)).toBe(true);
-    expect((await invitee.service.invitations(true)).map((i) => [i.pondId, i.state])).toEqual([[pondId, "pending"]]);
-    expect((await owner.service.people(pondId)).invites.map((i) => [i.email, i.state])).toEqual([
+    expect((await invitee.service.invites.invitations(true)).map((i) => [i.pondId, i.state])).toEqual([
+      [pondId, "pending"],
+    ]);
+    expect((await owner.service.invites.people(pondId)).invites.map((i) => [i.email, i.state])).toEqual([
       [asha.email, "pending"],
     ]);
   });

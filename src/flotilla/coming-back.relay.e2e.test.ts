@@ -23,16 +23,16 @@ async function pondWithAsha() {
   const host = ownerHost(owner.service, "Sibhi", world.dirs);
   const pondId = (await owner.service.createPond({ name: "greenroom", projectId: host.project.id })).id;
   const device = await world.mac(asha, null);
-  await owner.service.inviteEmails(pondId, [asha.email], "member");
-  const [invite] = await device.service.invitations(true);
-  await device.service.joinInvitation(invite!.id);
+  await owner.service.invites.inviteEmails(pondId, [asha.email], "member");
+  const [invite] = await device.service.invites.invitations(true);
+  await device.service.invites.joinInvitation(invite!.id);
   await letIn(owner, device, pondId);
   return { world, owner, device, pondId };
 }
 
 async function letIn(owner: RelayMac, device: RelayMac, pondId: string) {
   await owner.service.refresh(pondId);
-  await device.service.invitations(true);
+  await device.service.invites.invitations(true);
   await new Promise((r) => setTimeout(r, 100));
   await owner.service.refresh(pondId);
   await device.service.refresh(pondId);
@@ -43,14 +43,14 @@ describe("coming back after being removed", () => {
   it("the device that was removed sees the new invitation, joins it and is let in again", async () => {
     const { owner, device, pondId } = await pondWithAsha();
     const member = (await owner.service.view(pondId)).members.find((m) => m.name === "Asha")!;
-    await owner.service.removeMember(pondId, member.id);
+    await owner.service.membership.removeMember(pondId, member.id);
     await device.service.refresh(pondId).catch(() => undefined);
     expect((await device.service.list()).find((p) => p.id === pondId)?.status).toBe("removed");
 
-    await owner.service.inviteEmails(pondId, [asha.email], "member");
-    const waiting = await device.service.invitations(true);
+    await owner.service.invites.inviteEmails(pondId, [asha.email], "member");
+    const waiting = await device.service.invites.invitations(true);
     expect(waiting.map((i) => [i.pondId, i.state])).toEqual([[pondId, "pending"]]);
-    await device.service.joinInvitation(waiting[0]!.id);
+    await device.service.invites.joinInvitation(waiting[0]!.id);
     expect((await device.service.list()).find((p) => p.id === pondId)).toMatchObject({ connecting: true });
     await letIn(owner, device, pondId);
     expect((await device.service.list()).find((p) => p.id === pondId)?.status).toBe("active");
@@ -63,13 +63,13 @@ describe("coming back after being removed", () => {
     await owner.service.refresh(pondId);
     await second.service.refresh(pondId);
     const member = (await owner.service.view(pondId)).members.find((m) => m.name === "Asha")!;
-    await owner.service.removeMember(pondId, member.id);
+    await owner.service.membership.removeMember(pondId, member.id);
     await second.service.refresh(pondId).catch(() => undefined);
     expect((await second.service.list()).find((p) => p.id === pondId)?.status).toBe("removed");
 
-    await owner.service.inviteEmails(pondId, [asha.email], "member");
-    const [again] = await device.service.invitations(true);
-    await device.service.joinInvitation(again!.id);
+    await owner.service.invites.inviteEmails(pondId, [asha.email], "member");
+    const [again] = await device.service.invites.invitations(true);
+    await device.service.invites.joinInvitation(again!.id);
     await letIn(owner, device, pondId);
     expect(await second.service.syncAccountPonds()).toBe(1);
     await owner.service.refresh(pondId);
@@ -81,11 +81,11 @@ describe("coming back after being removed", () => {
 describe("leaving", () => {
   it("the Pond is gone from the device's list, not back as Connecting from an invitation it read earlier", async () => {
     const { owner, device, pondId } = await pondWithAsha();
-    await device.service.invitations(); // the cached read still names the joined invitation
-    await device.service.leave(pondId);
+    await device.service.invites.invitations(); // the cached read still names the joined invitation
+    await device.service.membership.leave(pondId);
     await owner.service.refresh(pondId);
     expect((await device.service.list()).some((p) => p.id === pondId)).toBe(false);
-    expect(await device.service.invitations()).toEqual([]);
+    expect(await device.service.invites.invitations()).toEqual([]);
   });
 });
 
