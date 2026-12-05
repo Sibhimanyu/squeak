@@ -1925,6 +1925,15 @@ export class NativeStore {
     ).map(roomPostRow);
   }
 
+  /** Every agent `message` row, whatever its level or state (the dry run accounts for each one). Oldest first. */
+  agentMessagePosts(): RoomPostRow[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM room_posts WHERE kind='message' AND author_kind='agent' ORDER BY seq ASC")
+        .all() as Row[]
+    ).map(roomPostRow);
+  }
+
   /** The trace cards and finish lines the card migration reads (`traces-to-cards`): ids `fb:trace:...`, not absorbed, oldest first. */
   tracePosts(): RoomPostRow[] {
     this.absorbedTable();

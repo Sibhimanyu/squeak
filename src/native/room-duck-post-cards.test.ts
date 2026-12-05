@@ -103,15 +103,32 @@ describe("planDuckPostCards: which Duck posts a card takes", () => {
     ]);
   });
 
-  it("with no Task a post makes a settled card with a stable id, and the next post within the window joins it", () => {
+  it("with no Task, a Duck's posts within UNIT_GAP_MS are ONE card (id from the first post); one 7 hours on is a second", () => {
     const first = row({ at: T0 });
     const second = row({ at: T0 + 3 * MIN });
-    const far = row({ at: T0 + 3 * MIN + DONE_MERGE_MS + 1 });
-    const plan = planDuckPostCards([first, second, far], ctx());
+    const third = row({ at: T0 + 3 * MIN + 5 * 3_600_000 });
+    const far = row({ at: T0 + 3 * MIN + 5 * 3_600_000 + 7 * 3_600_000 });
+    const other = row({ at: T0 + 4 * MIN, sessionId: "chat-b" });
+    const plan = planDuckPostCards([first, second, third, far, other], ctx());
     expect(plan.steps.map((s) => [s.taskId, s.create])).toEqual([
       [`${DUCK_POST_TASK_PREFIX}${first.id}`, true],
       [`${DUCK_POST_TASK_PREFIX}${first.id}`, false],
+      [`${DUCK_POST_TASK_PREFIX}${first.id}`, false],
       [`${DUCK_POST_TASK_PREFIX}${far.id}`, true],
+      [`${DUCK_POST_TASK_PREFIX}${other.id}`, true],
+    ]);
+  });
+
+  it("a unit ends where a Task of that Duck starts", () => {
+    const a = row({ at: T0 });
+    const b = row({ at: T0 + 2 * 3_600_000 });
+    const plan = planDuckPostCards(
+      [a, b],
+      ctx({ tasks: [cover({ createdAt: T0 + 3_600_000, settledAt: T0 + 1.5 * 3_600_000 })] }),
+    );
+    expect(plan.steps.map((s) => [s.taskId, s.create])).toEqual([
+      [`${DUCK_POST_TASK_PREFIX}${a.id}`, true],
+      [`${DUCK_POST_TASK_PREFIX}${b.id}`, true],
     ]);
   });
 
@@ -269,7 +286,13 @@ describe("migrateDuckPostsToCards", () => {
     });
 
     const report = migrateDuckPostsToCards(r.store, T0 + 600 * MIN)!;
-    expect(report).toMatchObject({ absorbed: 1, created: 1, titles: ["Search ranking cleanup"], left: { reply: 2 } });
+    expect(report).toMatchObject({
+      absorbed: 1,
+      grouped: 1,
+      created: 1,
+      titles: ["Search ranking cleanup"],
+      left: { reply: 2 },
+    });
 
     const tasks = r.tasks();
     expect(tasks).toHaveLength(2);
@@ -313,18 +336,33 @@ describe("migrateDuckPostsToCards", () => {
     expect(r.store.duckMessagePosts()).toEqual([]);
   });
 
-  it("two lines of one Duck close together make one card", () => {
+  it("three posts within 6 hours make ONE card (outcome the latest post's, details every post); one 7 hours later makes a second", () => {
     const r = rig();
-    const pip = r.chat("Pip", "Receipts race");
+    const pip = r.chat("Pip", "Receipts race and webhook cleanup");
+    const H = 3_600_000;
     const a = r.post({ at: T0, sessionId: pip.session.id, text: "Looking into the receipts." });
-    const b = r.post({ at: T0 + 4 * MIN, sessionId: pip.session.id, text: "Found it: a race in the webhook." });
-    const report = migrateDuckPostsToCards(r.store, T0 + 600 * MIN)!;
-    expect(report).toMatchObject({ created: 1, absorbed: 1 });
-    const [task, ...more] = r.tasks();
-    expect(more).toEqual([]);
-    expect(task!.id).toBe(`${DUCK_POST_TASK_PREFIX}${a.id}`);
-    expect(task!.summary).toContain("Found it: a race in the webhook.");
-    expect(r.store.absorbedPostIds([a.id, b.id]).size).toBe(2);
+    const b = r.post({ at: T0 + 2 * H, sessionId: pip.session.id, text: "Found it: a race in the webhook." });
+    const c = r.post({
+      at: T0 + 4 * H,
+      sessionId: pip.session.id,
+      text: "Fix is merged and live.",
+      summary: "Receipts fix merged",
+    });
+    const d = r.post({ at: T0 + 4 * H + 7 * H, sessionId: pip.session.id, text: "Started on the webhook cleanup." });
+    const report = migrateDuckPostsToCards(r.store, T0 + 100 * H)!;
+    expect(report).toMatchObject({ created: 2, grouped: 4, absorbed: 0 });
+    const tasks = r.tasks().sort((x, y) => x.createdAt - y.createdAt);
+    expect(tasks.map((t) => t.id)).toEqual([`${DUCK_POST_TASK_PREFIX}${a.id}`, `${DUCK_POST_TASK_PREFIX}${d.id}`]);
+    expect(tasks[0]).toMatchObject({ state: "done", result: "Receipts fix merged", updatedAt: T0 + 4 * H });
+    expect(tasks[0]!.summary).toBe(
+      "Looking into the receipts.\n\nFound it: a race in the webhook.\n\nFix is merged and live.",
+    );
+    expect(tasks[1]!.result).toBe("Started on the webhook cleanup.");
+    expect(r.store.absorbedPostIds([a.id, b.id, c.id, d.id]).size).toBe(4);
+    // A rerun is a no-op.
+    const before = JSON.stringify(r.tasks());
+    expect(migrateDuckPostsToCards(r.store, T0 + 100 * H)).toBeNull();
+    expect(JSON.stringify(r.tasks())).toBe(before);
   });
 
   it("a post with replies under it, and one that is a Task's own card post, stay posts", () => {
@@ -513,6 +551,33 @@ describe("absorbDuckPost: the rule for a Duck post made now", () => {
     });
     expect(r.store.absorbedPostIds([row.id]).has(row.id)).toBe(true);
     expect(r.events.map((e) => e.task.id)).toEqual([task!.id]);
+  });
+
+  it("a later post of the same unit joins the Duck's latest card (outcome moves on); after 6 hours it makes a new card", () => {
+    const r = live();
+    const pip = r.chat("Pip", "Receipts race and webhook cleanup");
+    const H = 3_600_000;
+    const now = Date.now();
+    const post = (text: string, at: number) => r.duckSays(pip.session.id, text, { at });
+    const first = post("Looking into the receipts.", now - 20 * H);
+    const second = post("Fix is live. Receipts are right.", now - 18 * H);
+    expect(r.tasks()).toHaveLength(1);
+    expect(r.tasks()[0]).toMatchObject({
+      id: `${DUCK_POST_TASK_PREFIX}${first.id}`,
+      result: "Fix is live.",
+      updatedAt: now - 18 * H,
+    });
+    expect(r.tasks()[0]!.summary).toContain("Looking into the receipts.");
+    expect(r.tasks()[0]!.summary).toContain("Fix is live. Receipts are right.");
+    expect(r.store.absorbedPostIds([first.id, second.id]).size).toBe(2);
+    const third = post("Started on the webhook cleanup.", now - 10 * H);
+    expect(r.tasks()).toHaveLength(2);
+    expect(r.store.absorbedPostIds([third.id]).has(third.id)).toBe(true);
+    // A Task of the Duck starting ends the unit: the next post makes its own card.
+    r.holdTask(pip, { id: "task-new", createdAt: now - 9 * H, settledAt: now - 9 * H + 1 });
+    const fourth = post("Wrote the cleanup notes.", now - 8 * H + 20 * 60_000);
+    expect(r.store.absorbedPostIds([fourth.id]).has(fourth.id)).toBe(true);
+    expect(r.tasks().find((t) => t.id === `${DUCK_POST_TASK_PREFIX}${third.id}`)!.summary).not.toContain("notes");
   });
 
   it("the post is still told to listeners (Telegram and Cliq read it from the post event)", () => {
