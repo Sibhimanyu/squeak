@@ -99,3 +99,17 @@ _Avoid_: native slot, NativeChatModel (now cross-chat state only)
 **composeNative** (daemon):
 The one place the native daemon's graph is built, in dependency order: `main.ts` and every test call it, and `NativeServer` receives the result. Flotilla is its one optional dependency; overrides swap true externals only.
 _Avoid_: the server's default graph, a thin test graph
+
+**RoomView** (daemon):
+What is in a Pond's Room, answered once: the feed rule (absorbed posts and Squeak's lines never show) and the settled-card
+window, read by the page, moments, away, the live push and the Member publish.
+_Avoid_: feedRows, a caller's own window
+
+**WorkUnits** (daemon):
+Which posts belong to which work card: the one writer of cards and absorb links (through TaskBook), driven live and by
+the boot back-fill with the same rule.
+_Avoid_: absorbDuckPost, card migration (as the owner of the rule)
+
+**WorkCards** (daemon):
+The work-card projection: a Task and its facts to a versioned card, with "settled" defined once and sent to clients.
+_Avoid_: cardOf, item (as the projection)
