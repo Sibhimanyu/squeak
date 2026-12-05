@@ -303,3 +303,70 @@ struct WorkArtifactTests {
         #expect(found?.artifacts.map(\.id) == ["a"])
     }
 }
+
+@Suite("Room zoom: every Duck click zooms in its own pond")
+struct DuckOpenRouteTests {
+    private func inputs(
+        session: String = "s-pip", pond: String? = "pond-a", native: Bool = true, here: Bool = true, closed: Bool = false,
+        cards: [WorkCard] = [], shown: String? = nil, room: Bool = false
+    ) -> DuckOpenInputs {
+        DuckOpenInputs(sessionId: session, duckName: "Pip", duckPond: pond, pondIsNative: native, chatOnThisMac: here, isClosed: closed, cards: cards, shownPond: shown, roomShown: room)
+    }
+
+    @Test func everyEntryZoomsInTheDucksOwnPond() {
+        // Dashboard, a tab, another pond's Room, its own Room: always a zoom in pond-a, never a tab.
+        let cards = [card("t1", session: "s-pip")]
+        for (shown, room) in [(nil, false), ("pond-a", false), ("pond-b", true), ("pond-a", true)] as [(String?, Bool)] {
+            let r = DuckOpenRoute.decide(inputs(cards: cards, shown: shown, room: room))
+            guard case .zoom(let pond, let target, _, _) = r else { Issue.record("not a zoom: \(r)"); continue }
+            #expect(pond == "pond-a" && target == .card("t1"))
+        }
+    }
+
+    @Test func theMithuCaseAnIdleDuckInAnotherPondsRoom() {
+        #expect(DuckOpenRoute.decide(inputs(shown: "pond-b", room: true)) == .zoom(pond: "pond-a", target: .session, navigate: true, setsOpen: false))
+        #expect(DuckOpenRoute.decide(inputs(shown: nil, room: false)) == .zoom(pond: "pond-a", target: .session, navigate: true, setsOpen: false))
+        // The Dashboard of its own pond is not its Room.
+        #expect(DuckOpenRoute.decide(inputs(shown: "pond-a", room: false)) == .zoom(pond: "pond-a", target: .session, navigate: true, setsOpen: false))
+    }
+
+    @Test func itsOwnRoomShownMeansNoNavigation() {
+        #expect(DuckOpenRoute.decide(inputs(shown: "pond-a", room: true)) == .zoom(pond: "pond-a", target: .session, navigate: false, setsOpen: false))
+    }
+
+    @Test func picksOpenWorkOverSettledThenNewest() {
+        let cards = [
+            card("old", session: "s-pip", status: .working, started: 100),
+            card("new", session: "s-pip", status: .done, started: 900, ended: 950, outcome: "PR #1 merged"),
+            card("other", session: "s-bean", started: 5_000),
+        ]
+        #expect(DuckOpenRoute.decide(inputs(cards: cards)) == .zoom(pond: "pond-a", target: .card("old"), navigate: true, setsOpen: false))
+        let settled = [card("a", status: .done, started: 100, ended: 150, outcome: "Done"), card("b", status: .done, started: 300, ended: 350, outcome: "Done")]
+        #expect(DuckOpenRoute.decide(inputs(cards: settled)) == .zoom(pond: "pond-a", target: .card("b"), navigate: true, setsOpen: false))
+        let two = [card("x", status: .working, started: 100), card("y", status: .working, started: 200)]
+        #expect(DuckOpenRoute.decide(inputs(cards: two)) == .zoom(pond: "pond-a", target: .card("y"), navigate: true, setsOpen: false))
+    }
+
+    @Test func aMemberRemotePondCannotZoom() {
+        let r = DuckOpenRoute.decide(inputs(native: false, here: false))
+        #expect(r == .cannot(.ownerMacOnly(name: "Pip")))
+        guard case .cannot(let why) = r else { return }
+        #expect(why.words.contains("Owner's Mac"))
+    }
+
+    @Test func aChatNotOnThisMacIsRefused() {
+        let r = DuckOpenRoute.decide(inputs(here: false))
+        #expect(r == .cannot(.notOnThisMac(name: "Pip")))
+        #expect(DuckOpenRefusal.notOnThisMac(name: "Mithu").words == "Mithu's chat isn't on this Mac.")
+    }
+
+    @Test func aClosedDuckIsOpenedByZooming() {
+        #expect(DuckOpenRoute.decide(inputs(closed: true)) == .zoom(pond: "pond-a", target: .session, navigate: true, setsOpen: true))
+    }
+
+    @Test func noPondAndEmptySessionAreRefused() {
+        #expect(DuckOpenRoute.decide(inputs(pond: nil)) == .cannot(.noPond(name: "Pip")))
+        #expect(DuckOpenRefusal.noPond(name: "Mithu").words == "Mithu isn't in a pond.")
+        #expect(DuckOpenRoute.decide(inputs(session: "")) == .cannot(.notOnThisMac(name: "Pip")))
+    }
+}

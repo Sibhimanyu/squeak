@@ -181,6 +181,76 @@ public enum RoomZoomTarget {
     }
 }
 
+/// What the window knows when a Duck is clicked, wherever the click came from (sidebar, Room avatar or name, profile popover, People
+/// rail, a card's Open chat). Plain values, so the decision below is pure.
+public struct DuckOpenInputs: Sendable, Equatable {
+    public var sessionId: String
+    public var duckName: String
+    /// The Duck's OWN pond key, from the directory; nil when the directory places it in no pond.
+    public var duckPond: String?
+    /// That pond is a native project on this Mac (false: a Member's remote pond, whose Owner's Mac holds the chats).
+    public var pondIsNative: Bool
+    /// The Duck's chat is held by this Mac.
+    public var chatOnThisMac: Bool
+    /// The Duck is Closed; zooming into it opens it.
+    public var isClosed: Bool
+    /// That pond's Room cards.
+    public var cards: [WorkCard]
+    /// The pond whose page is up, and whether that page is its Room (the Dashboard, a tab or another pond's Room are not).
+    public var shownPond: String?
+    public var roomShown: Bool
+
+    public init(
+        sessionId: String, duckName: String, duckPond: String?, pondIsNative: Bool, chatOnThisMac: Bool, isClosed: Bool = false,
+        cards: [WorkCard] = [], shownPond: String? = nil, roomShown: Bool = false
+    ) {
+        self.sessionId = sessionId; self.duckName = duckName; self.duckPond = duckPond; self.pondIsNative = pondIsNative
+        self.chatOnThisMac = chatOnThisMac; self.isClosed = isClosed; self.cards = cards; self.shownPond = shownPond; self.roomShown = roomShown
+    }
+}
+
+/// Why a Duck click cannot zoom, in the words the window shows.
+public enum DuckOpenRefusal: Sendable, Equatable {
+    /// The Duck's chat is not held by this Mac.
+    case notOnThisMac(name: String)
+    /// The Duck is in a Member's remote pond: its chat lives on the Owner's Mac.
+    case ownerMacOnly(name: String)
+    /// The directory places the Duck in no pond.
+    case noPond(name: String)
+
+    public var words: String {
+        switch self {
+        case .notOnThisMac(let name): "\(name)'s chat isn't on this Mac."
+        case .ownerMacOnly(let name): "\(name)'s chat is on the Owner's Mac. Open it there."
+        case .noPond(let name): "\(name) isn't in a pond."
+        }
+    }
+}
+
+/// A Duck clicked, anywhere: it always zooms into the Duck's own pond Room, never a tab. `navigate` says the window must first go to
+/// that pond's Room (false when that Room is already the page); `setsOpen` says the Duck is Closed and zooming opens it.
+public enum DuckOpenRoute: Sendable, Equatable {
+    case zoom(pond: String, target: RoomZoom.Target, navigate: Bool, setsOpen: Bool)
+    case cannot(DuckOpenRefusal)
+
+    public static func decide(_ i: DuckOpenInputs) -> DuckOpenRoute {
+        guard !i.sessionId.isEmpty else { return .cannot(.notOnThisMac(name: i.duckName)) }
+        guard let pond = i.duckPond, !pond.isEmpty else { return .cannot(.noPond(name: i.duckName)) }
+        guard i.pondIsNative else { return .cannot(.ownerMacOnly(name: i.duckName)) }
+        guard i.chatOnThisMac else { return .cannot(.notOnThisMac(name: i.duckName)) }
+        let mine = i.cards.filter { $0.duck.sessionId == i.sessionId }
+        // Its current card: open work first (newest), else the latest it had; no card: the bare session.
+        let open = mine.filter { !WorkCardPresentation.isSettled($0) }
+        let pick = (open.isEmpty ? mine : open).max { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        let target: RoomZoom.Target = pick.map { .card($0.id) } ?? .session
+        let there = i.roomShown && i.shownPond == pond
+        return .zoom(pond: pond, target: target, navigate: !there, setsOpen: i.isClosed)
+    }
+}
+
+/// Deprecated: use `DuckOpenRoute` (every Duck click zooms in its own pond's Room, never a tab); this goes when the app target stops
+/// calling it.
+///
 /// A Duck clicked (sidebar, Room avatar or name, profile popover, People rail): with the Room showing it zooms in place into the Duck's
 /// chat, onto its card when it holds one and as a bare session when it does not; anywhere else its tab opens as it always did.
 public enum DuckClickRoute: Sendable, Equatable {
