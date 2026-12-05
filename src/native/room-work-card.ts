@@ -8,6 +8,9 @@
 import { looksWeak } from "./auto-title.js";
 import type { WorkArtifact } from "./room-shelf.js";
 import type { RoomTask } from "./room-task-types.js";
+import type { StepFacts } from "./room-turns.js";
+
+export type { StepFacts };
 
 export type { WorkArtifact };
 
@@ -91,19 +94,6 @@ export interface WorkCardChild {
 
 export const CARD_FILES_MAX = 8;
 const STEP_MAX = 80;
-
-/** What the Duck's timeline says about the Task's turns (`Room.cardSteps`). */
-export interface StepFacts {
-  stepCount: number;
-  /** Raw label of the newest still-running tool step, if any. */
-  running?: string;
-  /** Files its Edit / Write / Read steps named, first-touched order (a file edited at all is `edited`). */
-  files: { path: string; edited: boolean }[];
-  /** The first `turn.started` at or after the Task's own turn (ms), when the log has one. */
-  startedAt?: number;
-  /** The label of the newest failed step, for "Retry from ...". */
-  failedStep?: string;
-}
 
 export interface OpenRequestFact {
   kind: "question" | "approval";

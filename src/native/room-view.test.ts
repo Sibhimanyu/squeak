@@ -13,6 +13,7 @@ import { roomMoments } from "./room-moments.js";
 import { RoomTasks, type RoomTask } from "./room-tasks.js";
 import { RoomView } from "./room-view.js";
 import { NativeStore } from "./store.js";
+import { startWorkUnits } from "./work-units.js";
 
 const DAY = 86_400_000;
 
@@ -37,6 +38,7 @@ function rig() {
   });
   const host = new EventEmitter();
   tasks.attach(host as any);
+  startWorkUnits({ store, room, tasks });
   const view = new RoomView({ store, room, tasks });
   const pid = project.id;
   let n = 0;

@@ -31,11 +31,11 @@ import {
   type RoomDucklings,
   type RoomProgress,
   type RoomTurn,
+  type StepFacts,
   type TurnBase,
   TurnReader,
 } from "./room-turns.js";
 import { FINISH_ID_PREFIX } from "./room-finish.js";
-import { absorbDuckPost, migrateDuckPostsToCards, migrateTracesToCards } from "./room-duck-post-cards.js";
 import { readStreamRef, type PostStreamRef } from "./post-stream-ref.js";
 import {
   check as checkVoice,
@@ -51,8 +51,6 @@ import type { TimelineEvent } from "./timeline.js";
 import type { MessageAuthor, SessionRow } from "./types.js";
 import { authorOfPost } from "./chat-author.js";
 import { captionOf } from "./room-caption.js";
-import { migrateDuckUpdatesToCards } from "./room-duck-update-cards.js";
-import type { StepFacts } from "./room-work-card.js";
 
 /**
  * A pond's room: a time-ordered stream of short posts saying what each agent is working on (intent, not every edit),
@@ -518,12 +516,6 @@ export class Room extends EventEmitter {
       this.store.backfillPostThreads();
       this.store.backfillAuthorKinds();
       this.duckEveryPondChat();
-      const cards = migrateDuckUpdatesToCards(this.store);
-      if (cards) logger.info("duck updates became work cards", { ...cards });
-      const traces = migrateTracesToCards(this.store);
-      if (traces) logger.info("traces became work cards", { ...traces, titles: traces.titles.length });
-      const posts = migrateDuckPostsToCards(this.store, this.now());
-      if (posts) logger.info("duck posts became work cards", { ...posts, titles: posts.titles.length });
     } catch (error) {
       logger.warn("duck migration failed", { error: String(error) });
     }
@@ -634,8 +626,9 @@ export class Room extends EventEmitter {
         throw error;
       }
     }
-    // A Duck's post about its work joins its work card (stored, but the feed no longer serves it); then the post is told.
-    if (!input.taskSource) this.absorbIntoCard(row);
+    // `posting`: about to be told. WorkUnits places a Duck's post about its work on its work card here (stored, but the
+    // feed no longer serves it); a post a Task is made from (`taskSource`) is never placed.
+    this.emit("posting", row, { taskSource: !!input.taskSource });
     this.emit("post", row);
     if (duckToDuck && !summary) this.summariseLater(row);
     // A person's post ends the run of Duck-to-Duck wakes (16.6).
@@ -643,17 +636,6 @@ export class Room extends EventEmitter {
     if (!input.noWake) this.wake(row);
     this.noticeOwnerMention(row);
     return row;
-  }
-
-  /** Flag `roomCards`: a Duck's own post about its work is absorbed into its Task card, or makes a settled one. Never throws. */
-  private absorbIntoCard(row: RoomPostRow): void {
-    if (!flag("roomCards")) return;
-    try {
-      const hit = absorbDuckPost(this.store, row, this.now());
-      if (hit) this.emit("duck-card", hit);
-    } catch (error) {
-      logger.warn("duck post card failed", { error: String(error) });
-    }
   }
 
   /** 19.2 (flag `roomPostThreads`): a Duck's reaction replaces its "took it" or "finished" line. True when it was added. */

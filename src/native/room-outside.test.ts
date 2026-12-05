@@ -11,6 +11,7 @@ import { Room } from "./room.js";
 import { RoomTrace } from "./room-trace.js";
 import { OUTSIDE_POST_PREFIX, RoomTasks, type RoomTask } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
+import { startWorkUnits } from "./work-units.js";
 
 beforeEach(() => vi.useFakeTimers({ now: new Date("2026-12-04T10:00:00Z") }));
 afterEach(() => {
@@ -37,6 +38,7 @@ function rig(isPrivate?: (sessionId: string) => boolean) {
   });
   const host = new EventEmitter();
   tasks.attach(host as any);
+  startWorkUnits({ store, room, tasks });
   let n = 0;
   const turn = (text: string, extra: Record<string, unknown> = {}): string => {
     const turnId = `u${++n}`;

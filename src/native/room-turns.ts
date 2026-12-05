@@ -10,6 +10,19 @@ import type { TimelineEvent } from "./timeline.js";
  * `turn.started` (sent from the room, not an agent-run one) to its `turn.ended`, with the reply the agent closed it with.
  */
 
+/** What the Duck's timeline says about a Task's turns (`Room.cardSteps`); the work card reads it. */
+export interface StepFacts {
+  stepCount: number;
+  /** Raw label of the newest still-running tool step, if any. */
+  running?: string;
+  /** Files its Edit / Write / Read steps named, first-touched order (a file edited at all is `edited`). */
+  files: { path: string; edited: boolean }[];
+  /** The first `turn.started` at or after the Task's own turn (ms), when the log has one. */
+  startedAt?: number;
+  /** The label of the newest failed step, for "Retry from ...". */
+  failedStep?: string;
+}
+
 export const TURN_TEXT_MAX = 200;
 /** How far back a chat's turns are read (the page window is 24 h; the extra day finds the options a first turn answers). */
 export const TURN_READ_MS = 48 * 3_600_000;

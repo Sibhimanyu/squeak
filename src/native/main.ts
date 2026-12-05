@@ -30,6 +30,7 @@ import { ShowRelay } from "./show-relay.js";
 import { HandoverNote } from "./handover-note.js";
 import { RoomTasks } from "./room-tasks.js";
 import { RoomView } from "./room-view.js";
+import { startWorkUnits } from "./work-units.js";
 import { RoomTrace } from "./room-trace.js";
 import { defaultTitleCall, type TitleModelCall } from "./auto-title.js";
 import { haikuDecider } from "./decider.js";
@@ -205,6 +206,8 @@ export async function runHost(supportDir: string): Promise<void> {
     },
   });
   tasks.attach(host);
+  // A Duck's room posts about its work become work cards; the legacy migrations still owed run now (once each).
+  startWorkUnits({ store, room, tasks });
   // What is in a Room: the page, the moments, the away list, the live push and the Member publish all read this.
   const view = new RoomView({ store, room, tasks });
   // 19.16b (flag `taskFolder`): folders of Tasks done or dropped over 30 days ago go, at start and then daily.
