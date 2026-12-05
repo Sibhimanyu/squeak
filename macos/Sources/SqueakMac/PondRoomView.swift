@@ -642,9 +642,9 @@ struct PondRoomView: View {
 
     /// The zoom: the zoomed card's Duck chat, a layer above the feed (never inside it), the same frame as the column.
     @ViewBuilder private func zoomLayer(_ room: PondRoomModel, _ items: [RoomItem]) -> some View {
-        if room.zoom.showsLayer, let id = room.zoom.cardId {
+        if room.zoom.showsLayer, room.zoom.sessionKey != nil {
             RoomZoomLayer(
-                room: room, namespace: zoomNamespace, card: RoomWorkFold.card(id, in: items), openAsTab: { openZoomAsTab(room, items) })
+                room: room, namespace: zoomNamespace, card: room.zoom.cardId.flatMap { RoomWorkFold.card($0, in: items) }, openAsTab: { openZoomAsTab(room, items) })
                 .transition(.identity)
         }
     }
@@ -873,11 +873,13 @@ struct PondRoomView: View {
 
     /// A duck's tab, or its tab with its ducklings' tabs (`PondClick` decides which). When no chat is known for the duck
     /// a small note says so instead of nothing happening.
-    private func openTarget(_ target: PondOpenTarget) {
+    private func openTarget(_ target: PondOpenTarget) { openTarget(target, zoomInRoom: true) }
+
+    private func openTarget(_ target: PondOpenTarget, zoomInRoom: Bool) {
         let threads = room.feed.threads
         let plan = PondOpenResolver.plan(target, known: model.allSessions.filter { $0.source == .squeak }.map { NativeAdapter.nativeId($0) ?? $0.key.hostSessionId },
                                          open: { id in threads.first { $0.sessionId == id }?.isOpen })
-        guard plan.sessionId != nil, model.openFromPond(target, pond: key, page: .room) else {
+        guard plan.sessionId != nil, model.openFromPond(target, pond: key, page: .room, zoomInRoom: zoomInRoom) else {
             let name = threads.first { $0.sessionId == target.duck }?.title
             openNote = PondOpenResolver.failureNote(name: name)
             Task { try? await Task.sleep(for: .seconds(4)); openNote = nil }
@@ -905,13 +907,10 @@ struct PondRoomView: View {
 
     /// "Open as tab" on the zoom: the Duck's chat becomes a tab (the existing open path), and the zoom leaves with no animation.
     private func openZoomAsTab(_ room: PondRoomModel, _ items: [RoomItem]) {
-        guard let id = room.zoom.cardId, let card = RoomWorkFold.card(id, in: items) ?? room.feed.jobs.first(where: { $0.id == id })?.card else {
-            room.zoomOut(app: model)
-            return
-        }
+        guard let zoomed = room.zoom.sessionKey else { room.zoomOut(app: model); return }
         // The chat stays loaded: it is the one the tab opens.
         room.dismissZoom(app: model, putBackChat: false)
-        openThread(card.duck.sessionId)
+        openTarget(.duck(model.session(zoomed).flatMap { NativeAdapter.nativeId($0) } ?? zoomed.hostSessionId), zoomInRoom: false)
     }
 
     /// A chip on a result card: the artifact opens in the existing artifact tab of the top strip, never inside the card or the zoom.

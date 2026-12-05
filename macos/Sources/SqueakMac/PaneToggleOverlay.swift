@@ -14,7 +14,6 @@ struct PaneToggleOverlay: View {
     let sidebarWidth: Double
     let inspectorWidth: Double
     /// Room the right toggle leaves at the window's right edge (the Room's icon rail, and its header menu while the column is closed).
-    var rightInset: Double = 0
     let toggleLeft: () -> Void
     let toggleRight: () -> Void
     @Environment(AppModel.self) private var model
@@ -25,7 +24,7 @@ struct PaneToggleOverlay: View {
                 .offset(x: PaneToggle.x(.left, open: leftOpen, window: window, inspectorWidth: inspectorWidth, fullScreen: true, lightsRevealed: model.fullScreenLightsRevealed, sidebarWidth: sidebarWidth), y: (Metrics.header - PaneToggle.size) / 2)
             if showsRight {
                 PaneToggleButton(side: .right, open: rightOpen, action: toggleRight)
-                    .offset(x: PaneToggle.x(.right, open: rightOpen, window: window - rightInset, inspectorWidth: inspectorWidth, fullScreen: true), y: (Metrics.header - PaneToggle.size) / 2)
+                    .offset(x: PaneToggle.x(.right, open: rightOpen, window: window, inspectorWidth: inspectorWidth, fullScreen: true), y: (Metrics.header - PaneToggle.size) / 2)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

@@ -246,6 +246,7 @@ extension WorkPaneScope {
 struct RailArtifactsPopover: View {
     @Environment(ArtifactsStore.self) private var artifacts
     @Environment(PondsModel.self) private var pondsModel
+    @Environment(PondRoomStore.self) private var rooms
     let scope: WorkPaneScope
     let pick: (TabItem) -> Void
     @Environment(AppModel.self) private var model
@@ -258,8 +259,10 @@ struct RailArtifactsPopover: View {
             if let projectId {
                 let feed = artifacts.model(for: projectId)
                 let groups = RailArtifacts.groups(feed.items, currentDuckId: currentDuckId, query: query)
+                // The Pond's Shelf (what its Ducks made: canvases, screenshots, pull requests, releases) sits below the artifacts, on a Pond page.
+                let shelf = scope.isPond && query.isEmpty ? rooms.model(for: projectId).feed.shelf : []
                 if !feed.items.isEmpty { searchField }
-                if groups.isEmpty {
+                if groups.isEmpty && shelf.isEmpty {
                     RailEmptyLine(text: feed.items.isEmpty
                         ? (feed.loaded ? (feed.failed ? "Squeak couldn't read this Pond's artifacts." : "Nothing to look at yet.") : "Looking for artifacts…")
                         : Artifacts.noMatch(query))
@@ -273,6 +276,14 @@ struct RailArtifactsPopover: View {
                             ForEach(group.items) { item in
                                 RailPickRow(title: item.name, detail: Artifacts.meta(item), action: { open(item, projectId: projectId) },
                                             leading: { Lucide(item.kind.lucide, size: 16, color: Theme.muted) }, trailing: { EmptyView() })
+                            }
+                        }
+                        if !shelf.isEmpty {
+                            Text(verbatim: RoomShelf.header(shelf.count)).font(Typo.meta).fontWeight(.semibold).foregroundStyle(Theme.muted)
+                                .fixedSize().padding(.horizontal, Space.s).padding(.top, Space.s).padding(.bottom, 2)
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(shelf) { item in
+                                ShelfRow(item: item, openCard: { goToCard($0, projectId: projectId) }).frame(minWidth: RailPopoverMetrics.width - 2 * Space.s)
                             }
                         }
                     }
@@ -304,6 +315,12 @@ struct RailArtifactsPopover: View {
         }
         .padding(.horizontal, Space.m).frame(height: 36)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+
+    /// A Shelf row goes to the card it came from in the Room.
+    private func goToCard(_ cardId: String, projectId: String) {
+        rooms.model(for: projectId).requestJump(to: cardId)
+        RailPopoverState.shared.close()
     }
 
     private func open(_ item: ArtifactItem, projectId: String) {

@@ -6,6 +6,8 @@ import Foundation
 
 public enum RailTool: String, CaseIterable, Identifiable, Sendable {
     case changes, files, artifacts, tasks, notebook, terminal
+    /// People and Invite for a Pond: only on the Pond's own pages (never in a Duck's rail), and declared last so `allCases` keeps the six.
+    case people
     public var id: String { rawValue }
 
     /// What picking the icon does.
@@ -21,12 +23,13 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
     public var hasPreview: Bool {
         switch self {
         case .changes, .files, .artifacts, .tasks: true
-        case .notebook, .terminal: false
+        case .notebook, .terminal, .people: false
         }
     }
 
     /// The popout shows Expand: every tool that opens as a popout can become a Pond tab (the Terminal included).
-    public var canExpand: Bool { opens == .popout }
+    /// People is a list to look at and invite from, not a tool with a tab of its own.
+    public var canExpand: Bool { opens == .popout && self != .people }
 
     public var title: String {
         switch self {
@@ -36,6 +39,7 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
         case .tasks: "Tasks"
         case .notebook: "Memory"
         case .terminal: "Terminal"
+        case .people: "People"
         }
     }
 
@@ -47,11 +51,20 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
         case .tasks: "checklist"
         case .notebook: "book.closed"
         case .terminal: "terminal"
+        case .people: "person.2"
         }
     }
 
-    /// The icons drawn, in rail order: all six.
-    public static var shown: [RailTool] { allCases }
+    /// The six tools every rail draws, in rail order.
+    public static var shown: [RailTool] { allCases.filter { $0 != .people } }
+
+    /// The icons a rail draws: a Pond's page adds People (before Memory); a Duck's rail, which follows the Duck, does not.
+    public static func shown(pondScope: Bool) -> [RailTool] {
+        guard pondScope else { return shown }
+        var tools = shown
+        tools.insert(.people, at: tools.firstIndex(of: .notebook) ?? tools.endIndex)
+        return tools
+    }
 }
 
 public enum RailMetrics {

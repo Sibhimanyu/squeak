@@ -5,16 +5,40 @@ import Testing
 
 @Suite struct RailToolTests {
     @Test func sixToolsInOrder() {
-        #expect(RailTool.allCases == [.changes, .files, .artifacts, .tasks, .notebook, .terminal])
-        #expect(RailTool.shown == RailTool.allCases)
+        #expect(RailTool.shown == [.changes, .files, .artifacts, .tasks, .notebook, .terminal])
+    }
+
+    @Test func aPondPageAddsPeopleBeforeMemoryAndADuckRailDoesNot() {
+        #expect(RailTool.shown(pondScope: true) == [.changes, .files, .artifacts, .tasks, .people, .notebook, .terminal])
+        #expect(RailTool.shown(pondScope: false) == RailTool.shown)
+        // A zoomed Room follows the Duck (a Duck scope): People is away until the zoom closes.
+        #expect(!RailTool.shown(pondScope: false).contains(.people))
+    }
+
+    @Test func peopleIsAPopoutWithNoPreviewAndNoTab() {
+        #expect(RailTool.people.opens == .popout && !RailTool.people.canExpand && !RailTool.people.hasPreview)
+        #expect(RailTool.people.title == "People")
+        var state = ToolPopoutState()
+        state.toggle(.people)
+        #expect(state.isOpen(.people) && !state.isGrown)
+        #expect(state.expand() == nil)
+    }
+
+    @Test func theRailFollowsAZoomedDuckAndTheRoomKeepsNoColumn() {
+        var zoom = RoomZoom()
+        zoom.zoomIn(target: .session, sessionKey: SessionKey(provider: "squeak", hostSessionId: "s"), feed: RoomFeedPosition(rowIds: [], anchorId: nil))
+        zoom.settle()
+        // While zoomed the rail's context is the Duck's, whose icons carry no People.
+        #expect(RailContext.for(roomZoom: zoom, duckView: nil, onPondPage: true) == .duck(SessionKey(provider: "squeak", hostSessionId: "s")))
+        #expect(RailContext.for(roomZoom: RoomZoom(), duckView: nil, onPondPage: true) == .pond)
     }
 
     @Test func everyToolOpensAPopoutAndCanExpand() {
-        for tool in RailTool.allCases { #expect(tool.opens == .popout && tool.canExpand) }
+        for tool in RailTool.shown { #expect(tool.opens == .popout && tool.canExpand) }
     }
 
     @Test func allSixIconsFitTheSmallestWindow() {
-        #expect(RailMetrics.fits(icons: RailTool.allCases.count, windowHeight: 620))
+        #expect(RailMetrics.fits(icons: RailTool.shown(pondScope: true).count, windowHeight: 620))
         #expect(RailMetrics.height(icons: 0) == 0)
         #expect(RailMetrics.height(icons: 6) == 8 + 240 + 30)
     }

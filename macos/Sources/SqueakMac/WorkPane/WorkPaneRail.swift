@@ -17,7 +17,7 @@ struct WorkPaneRail: View {
             // Flow per icon: Changes, Files and Artifacts open the one popout under the icon (pick an item: it previews beside the
             // list; Expand makes the tool a tab); Tasks previews the picked Task there (its Open Duck opens the Duck); Memory opens
             // the Pond Memory list in the same popout (a dot when Ducks added entries since you last looked); Terminal opens its popout (Expand makes it a tab; the shell keeps running).
-            ForEach(RailTool.shown) { tool in
+            ForEach(RailTool.shown(pondScope: scope.isPond)) { tool in
                 switch tool.opens {
                 case .popout:
                     RailButton(title: tool.title, symbol: tool.symbol, selected: popovers.isOpen(tool), badge: badge(tool), dot: tool == .notebook && MemoryDot.shows(unseen: unseenMemory, open: popovers.isOpen(tool))) {
