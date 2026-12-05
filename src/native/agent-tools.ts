@@ -1141,6 +1141,7 @@ export class AgentTools {
         ...(target ? { fullBody: body } : {}),
         ...(target && typeof args.summary === "string" && args.summary.trim() ? { summary: args.summary } : {}),
         noWake: true,
+        taskSource: true,
       });
       if (!row) throw new ToolError("Could not post the hand-off.");
       if (target) {

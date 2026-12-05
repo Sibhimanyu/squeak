@@ -183,7 +183,8 @@ describe("room turns", () => {
     r.end("t2", 19);
     r.room.agentPost(r.s, { kind: "done", text: "Retry shipped" });
     const page = r.room.page(r.p.project.id, {});
-    expect(page.turns.map((t) => t.prompt)).toEqual(["@Wire retry look at the uploader"]);
+    expect(page.turns).toEqual([]);
+    expect(r.room.turns(r.p.project.id, 0).map((t) => t.prompt)).toEqual(["@Wire retry look at the uploader"]);
     expect(page.posts.map((x) => x.text)).toContain("Retry shipped");
     // SSE: only the room's turn is framed
     r.room.noteTimeline(r.s.id, { type: "turn.ended", turnId: "t1", outcome: "done", at: iso(29) } as any);
@@ -202,7 +203,8 @@ describe("room turns", () => {
       "final",
     );
     r.end("t1", 20, "done", { replyMessageId: "final" });
-    const turns = r.room.page(r.p.project.id, {}).turns;
+    const turns = r.room.turns(r.p.project.id, 0);
+    expect(r.room.page(r.p.project.id, {}).turns).toEqual([]);
     expect(turns).toHaveLength(1);
     expect(turns[0]).toEqual({
       id: `${r.s.id}:t1`,
@@ -340,7 +342,7 @@ describe("room turns", () => {
     });
   });
 
-  it("a plain page holds the last 24 h and the newest 100 turns; before/since pages follow the posts window", () => {
+  it("the page serves no turns (older Macs still decode the field); the live frames and `turns()` keep the newest 100", () => {
     const r = rig();
     r.start("old", "ancient", 30 * 60, {});
     r.end("old", 30 * 60 - 1);
@@ -348,10 +350,6 @@ describe("room turns", () => {
       r.start(`t${i}`, `job ${i}`, 600 - i);
       r.end(`t${i}`, 600 - i - 0.1);
     }
-    const turns = r.room.page(r.p.project.id, {}).turns;
-    expect(turns).toHaveLength(100);
-    expect(turns[0]!.prompt).toBe("job 5");
-    expect(turns[99]!.prompt).toBe("job 104");
     const post = (text: string, minAgo: number) =>
       r.room.post({
         projectId: r.p.project.id,
@@ -363,12 +361,13 @@ describe("room turns", () => {
     const p1 = post("one", 595);
     post("two", 590);
     const p3 = post("three", 100);
-    const mid = r.room.page(r.p.project.id, { since: p1.seq, limit: 1 });
-    expect(mid.posts.map((x) => x.text)).toEqual(["two"]);
-    expect(mid.turns[0]!.prompt).toBe("job 5");
-    const back = r.room.page(r.p.project.id, { before: p3.seq, limit: 2 });
-    expect(back.posts.map((x) => x.text)).toEqual(["one", "two"]);
-    expect(back.turns.map((t) => t.prompt)).toEqual(["job 5", "job 6", "job 7", "job 8", "job 9", "job 10"]);
+    expect(r.room.page(r.p.project.id, {}).turns).toEqual([]);
+    expect(r.room.page(r.p.project.id, { since: p1.seq, limit: 1 }).turns).toEqual([]);
+    expect(r.room.page(r.p.project.id, { before: p3.seq, limit: 2 }).turns).toEqual([]);
+    const turns = r.room.turns(r.p.project.id, NOW - 24 * 3_600_000);
+    expect(turns).toHaveLength(100);
+    expect(turns[0]!.prompt).toBe("job 5");
+    expect(turns[99]!.prompt).toBe("job 104");
   });
 
   it("a running turn carries the newest working line of that turn as intent, and its progress", () => {

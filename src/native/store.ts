@@ -1908,6 +1908,48 @@ export class NativeStore {
   }
 
   /**
+   * The Duck's room messages the card migration reads (`duck-posts-to-cards`): an agent's room-level `message` that has no
+   * stored card of its own and is not a trace card (those have their own migration), not deleted, not yet absorbed. Replies
+   * are included: the planner leaves them as messages and counts them. Oldest first.
+   */
+  duckMessagePosts(): RoomPostRow[] {
+    this.absorbedTable();
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM room_posts WHERE kind='message' AND author_kind='agent' AND level='room' AND session_id IS NOT NULL
+             AND card IS NULL AND deleted_at IS NULL AND id NOT LIKE 'fb:trace:%'
+             AND id NOT IN (SELECT post_id FROM room_post_absorbed) ORDER BY seq ASC`,
+        )
+        .all() as Row[]
+    ).map(roomPostRow);
+  }
+
+  /** The trace cards and finish lines the card migration reads (`traces-to-cards`): ids `fb:trace:...`, not absorbed, oldest first. */
+  tracePosts(): RoomPostRow[] {
+    this.absorbedTable();
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM room_posts WHERE id LIKE 'fb:trace:%' AND deleted_at IS NULL
+             AND id NOT IN (SELECT post_id FROM room_post_absorbed) ORDER BY seq ASC`,
+        )
+        .all() as Row[]
+    ).map(roomPostRow);
+  }
+
+  /** The ids of every post something replies to or threads under. */
+  repliedToPostIds(): Set<string> {
+    const rows = this.db
+      .prepare(
+        `SELECT reply_to AS id FROM room_posts WHERE reply_to IS NOT NULL
+         UNION SELECT thread_of AS id FROM room_posts WHERE thread_of IS NOT NULL`,
+      )
+      .all() as Row[];
+    return new Set(rows.map((r) => r.id as string));
+  }
+
+  /**
    * Makes the Task and link tables now. A migration calls it before its transaction: a table created inside one that rolls
    * back is gone while the store still believes it exists.
    */
