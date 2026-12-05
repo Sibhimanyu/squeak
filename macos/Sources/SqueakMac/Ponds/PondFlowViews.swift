@@ -226,7 +226,7 @@ struct PondSpace<Dashboard: View>: View {
             current: { Navigator.shared.page(of: key) }, pan: pan,
             trackingEnabled: !reduceMotion, update: { if visible { update($0) } }))
         .onDisappear { pan.unmount() }
-        .onAppear { pan.mount(); PondPanStore.mounts.markMounted(key) }
+        .onAppear { pan.mount(); PondPanStore.mounts.markMounted(key); PerfSignpost.end(.pondSwitch) }
         .task { await runHint() }
     }
 
@@ -474,6 +474,7 @@ struct ScrollMemory: NSViewRepresentable {
                 // A request that brought nothing must not block the next one.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.prependFrom = nil }
             }
+            if armed, id.hasSuffix(":room") { PerfSignpost.pulse(.roomScroll) }
             guard recording else { return }
             let value = fromBottom ? max(0, m.doc - m.visible - m.y) : m.y
             PondScrollMemory.save(id, value)

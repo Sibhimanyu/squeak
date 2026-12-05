@@ -42,6 +42,7 @@ struct DashboardPage: View {
                 board
             }
         }
+        .onAppear { PerfSignpost.end(.dashboardOpen) }
         // The cards' reply previews: read while the Dashboard is on screen (the menu-bar panel used to read them).
         .task {
             while !Task.isCancelled {
