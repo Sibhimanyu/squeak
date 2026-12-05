@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { Room } from "./room.js";
 import { roomMoments } from "./room-moments.js";
@@ -61,9 +61,6 @@ describe("room moments", () => {
   });
 
   it("a Duck @mentioning a person asks that person, but a Duck @mentioning a Duck does not", () => {
-    // With cards off no Duck post is absorbed into a card, so the mention is still a row (an absorbed post is no row).
-    process.env.SQUEAK_ROOM_CARDS = "off";
-    onTestFinished(() => void delete process.env.SQUEAK_ROOM_CARDS);
     const r = rig();
     r.room.post({
       projectId: r.pid,

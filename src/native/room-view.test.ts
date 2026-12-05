@@ -157,16 +157,17 @@ describe("absorbed posts are no message for anyone", () => {
     expect(ownerAway({ store: r.store, view: r.view }, r.pid, 1000).items).toEqual([]);
   });
 
-  it("moments: an absorbed Duck question is not asked again", () => {
+  it("moments: a Duck's @Person ask is still announced when its post was absorbed into a card (ADR-0011)", () => {
     const r = rig();
-    const post = r.room.agentPost(r.store.getSession(r.session.id)!, { kind: "needs", text: "Which database?" })!;
-    expect(
-      roomMoments({ store: r.store, room: r.room, projectId: r.pid, pondName: "app", since: 0, view: r.view }).asks,
-    ).toHaveLength(1);
-    r.store.absorbRoomPosts("t-card", [post.id]);
-    expect(
-      roomMoments({ store: r.store, room: r.room, projectId: r.pid, pondName: "app", since: 0, view: r.view }).asks,
-    ).toEqual([]);
+    r.person("hi");
+    const post = r.room.agentPost(r.store.getSession(r.session.id)!, { kind: "message", text: "@Sam can you check?" })!;
+    // cards are on: the Duck's work post is absorbed into its card, so it is no message in any read ...
+    expect(r.store.absorbedPostIds([post.id]).has(post.id)).toBe(true);
+    expect(r.view.read(r.pid).rows.map((x) => x.id)).not.toContain(post.id);
+    expect(r.view.read(r.pid, { page: {} }).rows.map((x) => x.id)).not.toContain(post.id);
+    // ... but the ask still goes out
+    const m = roomMoments({ store: r.store, room: r.room, projectId: r.pid, pondName: "app", since: 0, view: r.view });
+    expect(m.asks).toMatchObject([{ id: post.id, to: "Sam" }]);
   });
 });
 

@@ -62,7 +62,8 @@ export function roomMoments(input: {
 }): RoomMoments {
   const { store, projectId, since } = input;
   const latestSeq = store.latestRoomSeq(projectId);
-  const read = input.view.read(projectId, { since, limit: MAX_POSTS });
+  // Asks only: a Duck's question to a person is announced even when its post became part of a card (ADR-0011).
+  const read = input.view.read(projectId, { since, limit: MAX_POSTS, includeAbsorbed: true });
   const rows = read.rows;
   const duckNames = new Set(input.room.listDucks(projectId).map((d) => d.name.trim().toLowerCase()));
   const people = new Set<string>(input.people ?? []);

@@ -26,6 +26,11 @@ export interface RoomReadOptions {
   /** Record reads only: the posts after this seq (default 0) and at most `limit` of them (default all). */
   since?: number;
   limit?: number;
+  /**
+   * Record reads only: keep the posts a card absorbed. For a reader that looks for questions to a person, which are
+   * announced whatever became of their post (ADR-0011); never for a reader that shows messages.
+   */
+  includeAbsorbed?: boolean;
 }
 
 export interface RoomRead {
@@ -101,10 +106,8 @@ export class RoomView {
     const { store, tasks } = this.o;
     const latestSeq = store.latestRoomSeq(projectId);
     if (!opts.page) {
-      const rows = recordRows(
-        store,
-        store.roomPosts(projectId, { since: opts.since ?? 0, limit: opts.limit ?? 1_000_000 }),
-      );
+      const stored = store.roomPosts(projectId, { since: opts.since ?? 0, limit: opts.limit ?? 1_000_000 });
+      const rows = opts.includeAbsorbed ? stored.filter((r) => !isSqueakLine(r)) : recordRows(store, stored);
       const window = { from: 0, to: Infinity };
       return { rows, tasks: tasks.list(projectId, window), latestSeq, window, hasOlder: false };
     }
