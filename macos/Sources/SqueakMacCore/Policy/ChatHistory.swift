@@ -104,10 +104,10 @@ public enum ChatHistory {
         return rows.first?.key
     }
 
-    /// Return opens the chat as a tab and leaves; ⌘Return opens it and stays.
-    public enum Action: Equatable { case open(SessionKey, stay: Bool), none }
+    /// Return and ⌘Return do the same: open the chat (a Duck zooms in its Room). There are no tabs to bring it back as.
+    public enum Action: Equatable { case open(SessionKey), none }
     public static func action(selected: SessionKey?, command: Bool) -> Action {
         guard let selected else { return .none }
-        return .open(selected, stay: command)
+        return .open(selected)
     }
 }

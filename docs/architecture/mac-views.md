@@ -105,7 +105,7 @@ daemon. This target is 181 Swift files in the top folder plus `Ponds/` (18 files
 
 1. **Role/permission fallback repeated in 6 views, `.owner` as the default.**
    `detail?.myRole ?? pond?.role ?? .owner` at `Ponds/PondDashboard.swift:14` and `:50`, `Ponds/PondSettingsView.swift:40`,
-   `Room/RoomInspector.swift:24`, `WorkPane/DuckSubheader.swift:62`; and `detail?.can ?? PondCan(role: pond?.role ?? .owner)`
+   `Room/RoomInspector.swift:24`, `Room/ZoomHeaderTrail.swift` (`share`); and `detail?.can ?? PondCan(role: pond?.role ?? .owner)`
    at `Ponds/PondHome.swift:241`, `Ponds/PondStateViews.swift:90`, `Ponds/PondsModel.swift:234` (plus `PondHome.swift:25`
    `pond.role != .owner`). `PondsModel.chrome(key:)` (`:230`) already builds `PondChrome` with `can`, but views bypass it.
    Defaulting an unknown role to Owner is a safety decision (unknown shows owner controls) made 8 times in views.

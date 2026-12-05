@@ -4,7 +4,7 @@ import SwiftUI
 
 /// "Chat history" (DESIGN.md §8.10): the clock at the right end of a workspace's tab strip. Every chat of the pond,
 /// newest first; typing filters by title and by what was said (the host's search, debounced). Return opens the chat
-/// as a tab and closes the list, ⌘Return opens it and stays, Esc closes. The rules are `ChatHistory` (core).
+/// (a Duck zooms in its Room) and closes the list, as does ⌘Return; Esc closes. The rules are `ChatHistory` (core).
 struct ChatHistoryPopover: View {
     let workspace: SidebarWorkspace
     let dismiss: () -> Void
@@ -48,7 +48,7 @@ struct ChatHistoryPopover: View {
                             ForEach(shown) { row in
                                 ChatHistoryRowView(row: row, selected: selection == row.key)
                                     .id(row.key)
-                                    .clickable { open(row.key, stay: false) }
+                                    .clickable { open(row.key) }
                                     .onHover { if $0 { selection = row.key } }
                             }
                         }
@@ -72,19 +72,17 @@ struct ChatHistoryPopover: View {
         case .upArrow: selection = ChatHistory.move(from: selection, in: shown, by: -1)
         case .downArrow: selection = ChatHistory.move(from: selection, in: shown, by: 1)
         default:
-            if case let .open(key, stay) = ChatHistory.action(selected: selection, command: press.modifiers.contains(.command)) {
-                open(key, stay: stay)
+            if case let .open(key) = ChatHistory.action(selected: selection, command: press.modifiers.contains(.command)) {
+                open(key)
             }
         }
         return .handled
     }
 
-    /// Shows the chat; with `stay` nothing happens.
-    private func open(_ key: SessionKey, stay: Bool) {
-        if !stay {
-            model.openDuck(key, from: "chatHistory")
-            dismiss()
-        }
+    /// Shows the chat (a Duck zooms in its Room) and closes the popover.
+    private func open(_ key: SessionKey) {
+        model.openDuck(key, from: "chatHistory")
+        dismiss()
     }
 
     /// The host finds words inside Squeak chats' messages; a host without the route leaves title filtering alone.
