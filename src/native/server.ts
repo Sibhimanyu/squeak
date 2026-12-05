@@ -52,6 +52,7 @@ import { decodeKey, NativeRoutes, safeEquals, str, TOKEN_HEADER } from "./routes
 import { registerPondDataRoutes } from "./routes/pond-data.js";
 import { registerProjectRoutes } from "./routes/projects.js";
 import { registerRoomRoutes } from "./routes/room.js";
+import { RoomView } from "./room-view.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
 import { registerStreamRoutes } from "./routes/streams.js";
@@ -117,6 +118,7 @@ export interface NativeServerOptions {
   room?: Room;
   /** Room tasks; one is made when absent (it must be the one `tools` and main.ts's auto check share). */
   tasks?: RoomTasks;
+  view?: RoomView;
   /** The Notebook, artifact list and open-in-app relay the injected `tools` use (main.ts builds one each for both). */
   notebook?: PondNotebook;
   /** The Board (spec 30) `/native/board` serves for `/state.pondBoard`; absent: every Pond's Board is empty. */
@@ -191,6 +193,7 @@ export class NativeServer {
   readonly room: Room;
   private readonly focus: ChatFocus;
   readonly tasks: RoomTasks;
+  readonly view: RoomView;
   private readonly github: GitHubAdapter;
   private readonly artifacts: Artifacts;
   private readonly showRelay: ShowRelay;
@@ -276,6 +279,7 @@ export class NativeServer {
         },
         contextPercent: (s) => host.contextOf(s)?.percent ?? null,
       });
+    this.view = options.view ?? new RoomView({ store: options.store, room: this.room, tasks: this.tasks });
     this.cleanup =
       options.cleanup ?? new DiskCleanup({ store: options.store, workspacesRoot: workspaces.workspacesRoot });
     this.agentSettings = options.supportDir ? new AgentSettings(options.supportDir) : null;
@@ -379,6 +383,7 @@ export class NativeServer {
       store: options.store,
       room: this.room,
       tasks: this.tasks,
+      view: this.view,
       memberNames: (id) => this.directoryLast?.value.ponds.find((p) => p.id === id)?.members.map((m) => m.name) ?? [],
     });
     registerTaskRoutes(this.native, { store: options.store, tasks: this.tasks });
@@ -1122,9 +1127,9 @@ export class NativeServer {
     });
     const onPost = (row: RoomPostRow): void => {
       if (row.projectId !== projectId) return;
-      // Only what a person would read goes out as a feed row (the Room's `feedRows`).
+      // Only what a person would read goes out as a feed row (`RoomView.shows`).
       // 19.5 (flag `roomPostThreads`): a post in a thread also goes out (the Mac keeps threads out of the main feed).
-      if (room.feedRows([row]).length === 0 && !(row.threadOf && flag("roomPostThreads"))) return;
+      if (!this.view.shows(row)) return;
       res.write(`id: ${row.seq}\nevent: post\ndata: ${JSON.stringify(room.toPosts(projectId, [row])[0])}\n\n`);
     };
     const onTurn = (f: { projectId: string; turn: unknown }): void => {

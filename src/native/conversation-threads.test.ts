@@ -6,6 +6,7 @@ import { inThreadLine } from "./conversation.js";
 import { SessionHost } from "./host.js";
 import { Room } from "./room.js";
 import { RoomTasks } from "./room-tasks.js";
+import { RoomView } from "./room-view.js";
 import { TRACE_ID_PREFIX } from "./room-trace.js";
 import { NativeStore } from "./store.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
@@ -86,7 +87,8 @@ async function rig(flagOn = true) {
     await tasks.act(project.id, t.id, { action: "go", duckId: holder.duck.id });
     return { card, t };
   };
-  return { store, host, room, tasks, project, pixel, pip, sentTo, task, runners };
+  const view = new RoomView({ store, room, tasks });
+  return { store, host, room, tasks, view, project, pixel, pip, sentTo, task, runners };
 }
 
 const reply = (r: Awaited<ReturnType<typeof rig>>, cardId: string, text: string) =>
@@ -165,7 +167,7 @@ describe("thread replies (21.2)", () => {
     // the Duck asks a question: it joins the thread, not the main Room
     const q = r.room.agentPost(r.pixel.s, { kind: "needs", text: "Which clock?", threadOf: card.id })!;
     expect(q.threadOf).toBe(card.id);
-    expect(r.room.feedRows([q])).toHaveLength(0);
+    expect(r.view.read(r.project.id, { page: {} }).rows.map((x) => x.id)).not.toContain(q.id);
   });
 
   it("an answer to a thread reply goes back into the thread", async () => {

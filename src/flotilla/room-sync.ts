@@ -2,10 +2,11 @@ import { EventEmitter } from "node:events";
 
 import { logger } from "../utils/logger.js";
 import { flag } from "../squeak/flags.js";
-import { isSqueakLine, Room, RoomError, ROOM_MAX_TEXT } from "../native/room.js";
+import { Room, RoomError, ROOM_MAX_TEXT } from "../native/room.js";
 import { ALLOWED_ONCE_REF, ALLOWED_REF } from "./types.js";
 import { AttachmentError, checkAttachments } from "../native/room-attachments.js";
 import { blobView, type BlobRef } from "./blobs.js";
+import { RoomView } from "../native/room-view.js";
 import { TaskError, type RoomTasks, type TaskOrigin } from "../native/room-tasks.js";
 import type { NativeStore } from "../native/store.js";
 import { randomId, newKey } from "./crypto.js";
@@ -139,6 +140,8 @@ export interface RoomSyncOptions {
   service: FlotillaService;
   room: Room;
   tasks: RoomTasks;
+  /** What is in the Room (the one feed rule and window); without it the sync builds its own over `store`, `room` and `tasks`. */
+  view?: RoomView;
   store: NativeStore;
   /** The Pond's Memory, published to Members as one document (10.1c); without it nothing of the Memory is published. */
   notebook?: PondNotebook;
@@ -168,12 +171,14 @@ export class RoomSync extends EventEmitter {
   /** Per Task, its cloud document as last seen on a `task` event (unchanged means no publish). */
   private readonly taskSigs = new Map<string, string>();
   private readonly memory: MemoryPublisher | null;
+  private readonly view: RoomView;
 
   constructor(private readonly o: RoomSyncOptions) {
     super();
     this.setMaxListeners(0);
     this.now = o.now ?? Date.now;
     this.debounceMs = o.debounceMs ?? 400;
+    this.view = o.view ?? new RoomView({ store: o.store, room: o.room, tasks: o.tasks });
     this.memory = o.notebook
       ? new MemoryPublisher({ notebook: o.notebook, enabled: o.shareMemory ?? (() => true) })
       : null;
@@ -551,7 +556,8 @@ export class RoomSync extends EventEmitter {
     const threads = flag("roomPostThreads");
     const cards = flag("roomCards");
     const marks = this.marks.get(pondId) ?? new Map<string, string>();
-    const rows = this.o.store.roomPosts(projectId, { since: 0, limit: 1_000_000 }).filter((r) => !isSqueakLine(r));
+    const read = this.view.read(projectId);
+    const rows = read.rows;
     const attached = this.o.room.attachments.forPosts(
       projectId,
       rows.map((r) => r.id),
@@ -663,7 +669,7 @@ export class RoomSync extends EventEmitter {
       known.delete(id);
     }
     const tasks = new Map<string, RoomTaskDoc>();
-    for (const t of this.o.tasks.list(projectId)) {
+    for (const t of read.tasks) {
       const doc = taskDocOf(t);
       if (doc) tasks.set(taskDocId(doc.id), doc);
     }

@@ -1,5 +1,5 @@
-import { isSqueakLine, mentions, type Room } from "./room.js";
-import type { RoomTask } from "./room-tasks.js";
+import { mentions, type Room } from "./room.js";
+import type { RoomView } from "./room-view.js";
 import type { NativeStore } from "./store.js";
 
 /**
@@ -55,13 +55,15 @@ export function roomMoments(input: {
   pondName: string;
   /** Posts after this seq are looked at; the first look passes the newest seq so history is never announced. */
   since: number;
-  tasks: RoomTask[];
+  /** The Room as `RoomView` reads it: the posts after `since` and the Tasks. */
+  view: Pick<RoomView, "read">;
   /** Other people the pond knows by name (its Members), beside those who have posted. */
   people?: string[];
 }): RoomMoments {
   const { store, projectId, since } = input;
   const latestSeq = store.latestRoomSeq(projectId);
-  const rows = store.roomPosts(projectId, { since, limit: MAX_POSTS }).filter((r) => !isSqueakLine(r));
+  const read = input.view.read(projectId, { since, limit: MAX_POSTS });
+  const rows = read.rows;
   const duckNames = new Set(input.room.listDucks(projectId).map((d) => d.name.trim().toLowerCase()));
   const people = new Set<string>(input.people ?? []);
   for (const r of store.roomPosts(projectId, { limit: MAX_POSTS })) {
@@ -82,7 +84,7 @@ export function roomMoments(input: {
 
   const blocked: RoomTaskMoment[] = [];
   const approvals: RoomTaskMoment[] = [];
-  for (const t of input.tasks) {
+  for (const t of read.tasks) {
     if (t.state === "blocked") {
       blocked.push({
         id: t.id,

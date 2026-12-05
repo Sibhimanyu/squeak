@@ -316,24 +316,33 @@ export class RoomTasks extends EventEmitter {
     }
   }
 
-  /** Open Tasks (waiting, working, blocked) plus those updated in the last 24 h, oldest first (newest last). */
+  /**
+   * The Tasks `RoomView` reads (its only production caller): open ones (waiting, working, blocked) plus those updated in the last 24 h,
+   * and every settled card (an outside turn's, a migrated Duck update) that began inside `window` (ms), the newest
+   * `SETTLED_CARDS_MAX` of them. Oldest first (newest last). Without a window only the live slice: production code reads
+   * through `RoomView`, which always passes one; the Task-state tests read the live slice.
+   */
   list(projectId: string, window?: { from: number; to: number }): RoomTaskItem[] {
+    return this.select(projectId, window).map((j) =>
+      this.item(j.state === "working" ? this.reconcileTask(projectId, j) : j),
+    );
+  }
+
+  /** The Tasks with no window: the open ones and those updated in the last 24 h (what a Duck is offered). */
+  private select(projectId: string, window?: { from: number; to: number }): RoomTask[] {
     const cutoff = this.now() - TASK_LISTED_MS;
     const all = this.o.store.roomTaskRows(projectId).map((r) => JSON.parse(r.data) as RoomTask);
     const byAge = (a: RoomTask, b: RoomTask): number => a.createdAt - b.createdAt || a.id.localeCompare(b.id);
     const isLive = (j: RoomTask): boolean =>
       j.state === "waiting" || j.state === "working" || j.state === "blocked" || j.updatedAt >= cutoff;
     const live = all.filter(isLive).sort(byAge).slice(-50);
-    // One rule for every settled card (an outside turn's, a migrated Duck update): served at any age, so its post never
-    // comes back as a plain message. Only the cards that began inside the page's window (the posts it holds), newest
-    // `SETTLED_CARDS_MAX` of them; the Mac's next older page brings the older ones.
     const old = window
       ? all
           .filter((j) => !isLive(j) && j.handedTo && j.createdAt >= window.from && j.createdAt < window.to)
           .sort(byAge)
           .slice(-SETTLED_CARDS_MAX)
       : [];
-    return [...old, ...live].map((j) => this.item(j.state === "working" ? this.reconcileTask(projectId, j) : j));
+    return [...old, ...live];
   }
 
   /** The feed item of a Task: the Task, its owner Duck by its current name, where to open it, and on done its summary. */
@@ -1296,7 +1305,7 @@ export class RoomTasks extends EventEmitter {
     const me = this.o.room.duckCandidates(projectId, TASK_MATCH_WINDOW_MS).find((c) => c.session?.id === session.id);
     if (!me) return [];
     const out: Array<{ task: RoomTask; why: string; score: number }> = [];
-    for (const task of this.list(projectId)) {
+    for (const task of this.select(projectId)) {
       if (!offerable(task, session.id)) continue;
       const hit = this.score(
         me.duck,

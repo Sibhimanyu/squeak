@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildAway, memberAway, messagesLine, ownerAway, readSince, type AwayCardFact } from "./room-away.js";
 import type { RoomTaskItem } from "./room-task-types.js";
+import type { RoomView } from "./room-view.js";
 import { NativeStore } from "./store.js";
 import type { RoomDoc, RoomTaskDoc } from "../shared/room-documents.js";
 
@@ -101,6 +102,20 @@ describe("buildAway", () => {
   });
 });
 
+/**
+ * The Room as `ownerAway` reads it, for the tests of its wording: the stored posts and the Tasks given. That the real
+ * `RoomView` serves the right Tasks and posts is tested in `room-view.test.ts`.
+ */
+const viewOf = (store: NativeStore, tasks: RoomTaskItem[] = []): Pick<RoomView, "read"> => ({
+  read: (projectId, opts) => ({
+    rows: store.roomPosts(projectId, { since: opts?.since ?? 0, limit: opts?.limit ?? 1_000_000 }),
+    tasks,
+    latestSeq: store.latestRoomSeq(projectId),
+    window: { from: 0, to: Infinity },
+    hasOlder: false,
+  }),
+});
+
 describe("the Owner's away", () => {
   function pond() {
     const store = new NativeStore(":memory:");
@@ -128,10 +143,10 @@ describe("the Owner's away", () => {
     post("two", 2000);
     post("mine", 2500, "owner");
     post("three", 3000);
-    expect(ownerAway({ store, tasks: () => [] }, project.id).items).toEqual([]);
+    expect(ownerAway({ store, view: viewOf(store) }, project.id).items).toEqual([]);
     store.advanceRoomMarker(project.id, "read", first.seq);
     expect(readSince(store, project.id)).toBe(1000);
-    const away = ownerAway({ store, tasks: () => [] }, project.id);
+    const away = ownerAway({ store, view: viewOf(store) }, project.id);
     expect(away).toMatchObject({
       since: 1000,
       items: [{ kind: "messages", text: "Dev posted 2 messages", postId: "post-2000" }],
@@ -152,7 +167,7 @@ describe("the Owner's away", () => {
         duck: { duckId: "d", name: "Pip", sessionId: "s1" },
       },
     } as unknown as RoomTaskItem;
-    const away = ownerAway({ store, tasks: () => [item] }, project.id, 1000);
+    const away = ownerAway({ store, view: viewOf(store, [item]) }, project.id, 1000);
     expect(away.items).toEqual([
       { id: "landed:t1", kind: "landed", text: "Fix it · PR #9 merged", cardId: "t1", sessionId: "s1", postId: "p1" },
     ]);

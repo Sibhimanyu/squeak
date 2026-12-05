@@ -2,11 +2,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { Room } from "./room.js";
 import { roomMoments } from "./room-moments.js";
-import type { RoomTask } from "./room-tasks.js";
+import { RoomTasks, type RoomTask } from "./room-tasks.js";
+import { RoomView } from "./room-view.js";
+import type { SessionRow } from "./types.js";
 import { NativeStore } from "./store.js";
 
 function rig() {
@@ -19,8 +21,23 @@ function rig() {
   const duck = chat("Maple");
   const pid = project.id;
   store.updateDuck(store.duckForSession(duck.id, pid)!.id, { name: "Maple" });
-  const moments = (since = 0, tasks: RoomTask[] = []) =>
-    roomMoments({ store, room, projectId: pid, pondName: "Shop", since, tasks });
+  const roomTasks = new RoomTasks({
+    store,
+    room,
+    settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
+    send: async () => undefined,
+    newThread: async () => ({}) as SessionRow,
+    call: async () => '{"job":false,"text":""}',
+    enabled: () => false,
+  });
+  const view = new RoomView({ store, room, tasks: roomTasks });
+  const moments = (since = 0, tasks: RoomTask[] = []) => {
+    for (const t of tasks) {
+      const row = { id: t.id, projectId: pid, messageId: t.messageId, data: JSON.stringify(t), updatedAt: t.updatedAt };
+      store.saveRoomTask(row);
+    }
+    return roomMoments({ store, room, projectId: pid, pondName: "Shop", since, view });
+  };
   return { store, room, duck, pid, chat, moments };
 }
 
@@ -44,6 +61,9 @@ describe("room moments", () => {
   });
 
   it("a Duck @mentioning a person asks that person, but a Duck @mentioning a Duck does not", () => {
+    // With cards off no Duck post is absorbed into a card, so the mention is still a row (an absorbed post is no row).
+    process.env.SQUEAK_ROOM_CARDS = "off";
+    onTestFinished(() => void delete process.env.SQUEAK_ROOM_CARDS);
     const r = rig();
     r.room.post({
       projectId: r.pid,

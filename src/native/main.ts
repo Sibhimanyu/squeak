@@ -29,6 +29,7 @@ import { PondFiles } from "./pond-files.js";
 import { ShowRelay } from "./show-relay.js";
 import { HandoverNote } from "./handover-note.js";
 import { RoomTasks } from "./room-tasks.js";
+import { RoomView } from "./room-view.js";
 import { RoomTrace } from "./room-trace.js";
 import { defaultTitleCall, type TitleModelCall } from "./auto-title.js";
 import { haikuDecider } from "./decider.js";
@@ -204,6 +205,8 @@ export async function runHost(supportDir: string): Promise<void> {
     },
   });
   tasks.attach(host);
+  // What is in a Room: the page, the moments, the away list, the live push and the Member publish all read this.
+  const view = new RoomView({ store, room, tasks });
   // 19.16b (flag `taskFolder`): folders of Tasks done or dropped over 30 days ago go, at start and then daily.
   const stopFolderSweep = startTaskFolderSweep(taskFolders, (id) => tasks.get(id)?.task ?? null);
   // 21.16 (flag `handoverNote`): before a chat compacts or a Duck hands its Task on, a short note goes into the Task's thread.
@@ -302,6 +305,7 @@ export async function runHost(supportDir: string): Promise<void> {
       supportDir,
       room,
       tasks,
+      view,
       notebook,
       // A local Pond's Delete is Remove from Squeak: the server's own removal (busy chats refuse with its sentence).
       removeProject: async (projectId) => {
@@ -324,6 +328,7 @@ export async function runHost(supportDir: string): Promise<void> {
     }),
     room,
     tasks,
+    view,
     notebook,
     board,
     artifacts,

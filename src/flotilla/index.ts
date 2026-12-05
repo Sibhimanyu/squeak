@@ -18,6 +18,7 @@ import type { PondNotebook } from "../native/pond-notebook.js";
 import { flag } from "../squeak/flags.js";
 import type { Room } from "../native/room.js";
 import type { RoomTasks } from "../native/room-tasks.js";
+import type { RoomView } from "../native/room-view.js";
 import type { WorkspaceSources } from "../native/workspace-sources.js";
 import type { WorkspaceManager } from "../native/workspaces.js";
 import { FlotillaBridge, type HostPort } from "./bridge.js";
@@ -70,6 +71,7 @@ export interface FlotillaDeps {
   /** The Room and its Tasks, carried to Members of a shared pond (`room-sync.ts`); without them nothing is published. */
   room?: Room;
   tasks?: RoomTasks;
+  view?: RoomView;
   /** The Pond's Memory: published to Members of a shared pond as one document (`memory-sync.ts`, the `shareMemory` flag). */
   notebook?: PondNotebook;
   /** The host's "Remove from Squeak" for a project; a local Pond's Delete runs it (PondEnding). */
@@ -268,6 +270,7 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
           service,
           room: deps.room,
           tasks: deps.tasks,
+          ...(deps.view ? { view: deps.view } : {}),
           store: deps.store,
           ...(deps.notebook ? { notebook: deps.notebook, shareMemory: () => flag("shareMemory") } : {}),
         })
