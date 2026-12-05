@@ -128,7 +128,7 @@ struct DashboardPage: View {
             }
             Spacer(minLength: 12)
             if let resume = model.dashboardResumeSession {
-                Button { model.select(resume.key) } label: {
+                Button { model.openDuck(resume.key, from: "homeContinue") } label: {
                     HStack(spacing: 7) {
                         Text(model.ducksMode ? "Continue last duck" : "Continue last stream")
                         Lucide(.arrowRight, size: 14, color: Theme.ink)
@@ -188,7 +188,7 @@ private struct DashboardWorkspaceCard: View {
         let workspace = item.workspace
         let chat = DashboardBoard.destination(in: workspace)
         VStack(alignment: .leading, spacing: 8) {
-        Button { if let chat { model.select(chat.key) } } label: {
+        Button { if let chat { model.openDuck(chat.key, from: "homeCard") } } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
                     Text(verbatim: item.project).font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(1)
@@ -225,7 +225,7 @@ private struct DashboardWorkspaceCard: View {
         if let chat, let set = chat.ducklings, !set.items.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(set.items.prefix(4)) { d in
-                    Button { model.select(chat.key); model.openDucklingAnywhere(DucklingRef(session: chat.key, taskId: d.id)) } label: {
+                    Button { model.openDuck(chat.key, from: "homeDuckling"); model.openDucklingAnywhere(DucklingRef(session: chat.key, taskId: d.id)) } label: {
                         HStack(spacing: 6) {
                             DucklingStatusMark(duckling: d).frame(width: 14)
                             Text(verbatim: d.chipText()).font(Typo.meta).foregroundStyle(d.status == .failed ? Theme.negative : Theme.muted).lineLimit(1)

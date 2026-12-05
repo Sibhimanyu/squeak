@@ -332,11 +332,10 @@ struct WorkbenchSidebar: View {
     private func openWorkspace(_ workspace: SidebarWorkspace) {
         // Keep the open chat when clicking its own workspace; otherwise open the newest chat.
         if let open = model.focus.chat, workspace.chats.contains(where: { $0.key == open }) {
-            model.select(open)
+            model.openDuck(open, from: "sidebarWorkspace")
         } else if let chat = workspace.chats.first {
-            // A click opens exactly that one tab.
             WorkbenchPrefs.shared.forgetClosed(chat.key, in: workspace.id)
-            model.select(chat.key)
+            model.openDuck(chat.key, from: "sidebarWorkspace")
         }
     }
 
@@ -916,7 +915,7 @@ struct WorkbenchChatRow: View {
         let loud = mark?.kind == .waiting || mark?.kind == .unread
         // The daemon's worded second line (Ducks only). Same row id: it changes in place, only the height follows it.
         let caption = DuckRowCaption.shown(caption: session.caption, isDuck: session.duckId != nil)
-        RowOrButton(editing: model.isRenaming(session), action: { model.openDuckFromSidebar(session) }) {
+        RowOrButton(editing: model.isRenaming(session), action: { model.openDuck(session, from: "sidebarRow") }) {
             HStack(spacing: 6) {
                 ThreadDuckView(id: session.key.stringValue, agent: session.agent, size: ThreadDuck.Size.sidebarRow)
                 if model.isRenaming(session) {

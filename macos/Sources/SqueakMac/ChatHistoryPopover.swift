@@ -83,7 +83,7 @@ struct ChatHistoryPopover: View {
     private func open(_ key: SessionKey, stay: Bool) {
         if let place = model.sidebarTree.place(of: key) { WorkbenchPrefs.shared.forgetClosed(key, in: place.workspace.id) }
         if !stay {
-            model.select(key)
+            model.openDuck(key, from: "chatHistory")
             dismiss()
         }
     }

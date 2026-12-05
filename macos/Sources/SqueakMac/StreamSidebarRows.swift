@@ -37,7 +37,7 @@ struct StreamSidebarRows: View {
             if open, let stream = mine.first(where: { $0.id == row.id }) {
                 // One row per Duck (not per chat): needs you first, then working, then most recent; a click opens its current chat.
                 ForEach(StreamDucks.rows(stream: stream, sessions: model.sessions, roster: roster?.list ?? [])) { duck in
-                    StreamDuckRowView(duck: duck, selected: duck.key != nil && model.focus.chat == duck.key) { if let key = duck.key { model.select(key) } }
+                    StreamDuckRowView(duck: duck, selected: duck.key != nil && model.focus.chat == duck.key) { if let key = duck.key { model.openDuck(key, from: "streamDucks") } }
                 }
                 StreamNewDuckRow { newDuck(row) }
             }

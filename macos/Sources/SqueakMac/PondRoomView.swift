@@ -527,7 +527,6 @@ struct PondRoomView: View {
     @State private var atBottom = true
     @State private var unseen = 0
     @State private var ledger = RoomFadeLedger()
-    @State private var openNote: String?
     @Environment(\.workbenchVisible) private var workbenchVisible
     /// 19.7: the "New" divider has been scrolled to once for this visit.
     @State private var scrolledToNew = false
@@ -561,13 +560,6 @@ struct PondRoomView: View {
         VStack(spacing: 0) {
             if showsHeader, let key { RoomHeader(key: key, ducks: RoomDucks.headerDucks(roster: RoomRosterStore.shared.model(for: projectId).list, threads: room.feed.threads), open: openThread, leadingInset: leadingInset) }
             content(room)
-        }
-        .overlay(alignment: .top) {
-            if let openNote {
-                Text(verbatim: openNote).font(.system(size: 12)).foregroundStyle(Theme.ink)
-                    .padding(.horizontal, 12).padding(.vertical, 6).background(Theme.surface, in: Capsule())
-                    .padding(.top, Metrics.header + 8).transition(.opacity).accessibilityAddTraits(.isStaticText)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.roomSideInset, CGFloat(compact ? RoomChannel.narrowInset : RoomChannel.wideInset))
@@ -644,7 +636,7 @@ struct PondRoomView: View {
     @ViewBuilder private func zoomLayer(_ room: PondRoomModel, _ items: [RoomItem]) -> some View {
         if room.zoom.showsLayer, room.zoom.sessionKey != nil {
             RoomZoomLayer(
-                room: room, namespace: zoomNamespace, card: room.zoom.cardId.flatMap { RoomWorkFold.card($0, in: items) }, openAsTab: { openZoomAsTab(room, items) })
+                room: room, namespace: zoomNamespace, card: room.zoom.cardId.flatMap { RoomWorkFold.card($0, in: items) })
                 .transition(.identity)
         }
     }
@@ -868,26 +860,22 @@ struct PondRoomView: View {
 
     private func session(_ id: String) -> HostSession? { model.pondDuckSession(id) }
 
-    /// Opens the duck's tab; a closed duck is reopened. Closing the tab comes back to the room.
+    /// Zooms the duck's chat in the Room; a closed duck is opened by the zoom. In a Member's Pond the chat lives on the Owner's Mac.
     private func openThread(_ sessionId: String) { openTarget(.duck(sessionId)) }
 
-    /// A duck's tab, or its tab with its ducklings' tabs (`PondClick` decides which). When no chat is known for the duck
-    /// a small note says so instead of nothing happening.
-    private func openTarget(_ target: PondOpenTarget) { openTarget(target, zoomInRoom: true) }
-
-    private func openTarget(_ target: PondOpenTarget, zoomInRoom: Bool) {
-        let threads = room.feed.threads
-        let plan = PondOpenResolver.plan(target, known: model.allSessions.filter { $0.source == .squeak }.map { NativeAdapter.nativeId($0) ?? $0.key.hostSessionId },
-                                         open: { id in threads.first { $0.sessionId == id }?.isOpen })
-        guard plan.sessionId != nil, model.openFromPond(target, pond: key, page: .room, zoomInRoom: zoomInRoom) else {
-            let name = threads.first { $0.sessionId == target.duck }?.title
-            openNote = PondOpenResolver.failureNote(name: name)
-            Task { try? await Task.sleep(for: .seconds(4)); openNote = nil }
+    /// A duck's chat zoomed, or with its ducklings' pills (`PondClick` decides which). When the chat cannot open a short line over
+    /// the page says why, and the click is logged (`AppModel.openDuck`).
+    private func openTarget(_ target: PondOpenTarget) {
+        let name = room.feed.threads.first { $0.sessionId == target.duck }?.title
+        if member {
+            AppLog.error("duck open refused from=room why=ownerMacOnly")
+            model.showDuckOpenNote(DuckOpenRefusal.ownerMacOnly(name: name ?? "That duck").words)
             return
         }
-        openNote = nil
-        if plan.reopen, let id = plan.sessionId, let duckId = session(id)?.duckId {
-            Task { await room.setOpen(sessionId: id, duckId: duckId, open: true, host: model.nativeHost) }
+        guard model.openFromPond(target, pond: key, page: .room, from: "room") else {
+            AppLog.error("duck open refused from=room why=noChat")
+            model.showDuckOpenNote(PondOpenResolver.failureNote(name: name))
+            return
         }
     }
 
@@ -900,17 +888,10 @@ struct PondRoomView: View {
         }
     }
 
-    /// A press or pinch on a card: it zooms into its Duck's real chat. A card whose Duck has no chat on this Mac opens the chat as before.
+    /// A press or pinch on a card: it zooms into its Duck's real chat, onto this card. When it cannot (no chat on this Mac, or a zoom is
+    /// mid-way) the Duck is opened the one way every Duck click goes (`openDuck`), which zooms it or says why it cannot.
     private func zoomCard(_ card: WorkCard, _ room: PondRoomModel) {
-        if room.zoomIn(card: card, app: model) == .openChat { openThread(card.duck.sessionId) }
-    }
-
-    /// "Open as tab" on the zoom: the Duck's chat becomes a tab (the existing open path), and the zoom leaves with no animation.
-    private func openZoomAsTab(_ room: PondRoomModel, _ items: [RoomItem]) {
-        guard let zoomed = room.zoom.sessionKey else { room.zoomOut(app: model); return }
-        // The chat stays loaded: it is the one the tab opens.
-        room.dismissZoom(app: model, putBackChat: false)
-        openTarget(.duck(model.session(zoomed).flatMap { NativeAdapter.nativeId($0) } ?? zoomed.hostSessionId), zoomInRoom: false)
+        if room.zoomIn(card: card, app: model) != .zoomed { openThread(card.duck.sessionId) }
     }
 
     /// A chip on a result card: the artifact opens in the existing artifact tab of the top strip, never inside the card or the zoom.

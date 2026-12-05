@@ -84,7 +84,7 @@ private struct DuckAvatarRowContent: View {
     /// The Duck's chat in the centre. Open or closed is not touched: A Closed Duck stays Closed while it is open.
     private func open(_ d: DuckRowAvatar) {
         guard let sessionId = d.sessionId else { return }
-        model.openFromPond(.duck(sessionId), pond: key, page: Navigator.shared.page(of: key))
+        model.openFromPond(.duck(sessionId), pond: key, page: Navigator.shared.page(of: key), from: "duckAvatarRow")
     }
 }
 

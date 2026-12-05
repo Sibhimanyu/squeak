@@ -79,7 +79,7 @@ private struct ArchivedRow: View {
 
     private func open() {
         switch entry.target {
-        case .session(let key): model.select(key)
+        case .session(let key): model.openDuck(key, from: "archived")
         case .shared(let pondId, let threadId):
             AppModel.shared.openPond(.thread(project: entry.pond == ArchivedPage.otherPond ? "" : entry.pond, pondId: pondId, threadId: threadId))
         }
