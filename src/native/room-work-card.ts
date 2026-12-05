@@ -5,6 +5,7 @@
 // Ambient progress (a step added or updated) changes `currentStep`, `stepCount`, `files` and `version` only. It never
 // writes a Room post; `RoomTasks` re-emits the `task` event (at most about once a second per Task).
 
+import { looksWeak } from "./auto-title.js";
 import type { WorkArtifact } from "./room-shelf.js";
 import type { RoomTask } from "./room-task-types.js";
 
@@ -127,7 +128,41 @@ export interface WorkCardInput {
   artifacts?: WorkArtifact[];
   /** The latest error text of the Duck's chat, for a failure moment. */
   errorText?: string | null;
+  /** The Duck's chat title now (it can be named after the card was made). */
+  sessionTitle?: string | null;
+  /** The card is for work started outside the Room: its Task title came from a prompt, not a request. */
+  outside?: boolean;
   version: number;
+}
+
+/** A prompt or title that only answers a question ("A", "yes", "the second one"): one or two short words. Never a name for work. */
+export function looksLikeAnswer(text: string | null | undefined): boolean {
+  const t = (text ?? "").replace(/\s+/g, " ").trim();
+  if (!t) return true;
+  const words = t.split(" ").length;
+  return words === 1 ? t.length <= 20 : words === 2 && t.length <= 12;
+}
+
+/**
+ * The title a card shows. Outside work prefers the chat's title (when it is neither a placeholder, nor a copy of the
+ * prompt, nor an answer), then the Task's own title; a Room request keeps its title when meaningful. A title that is
+ * only an answer yields to the chat's title; with nothing better the stored title stands.
+ */
+export function cardTitle(i: {
+  title: string;
+  text: string;
+  sessionTitle?: string | null | undefined;
+  outside?: boolean | undefined;
+}): string {
+  const session = (i.sessionTitle ?? "").trim();
+  const good = (t: string): boolean => !!t && !looksWeak(t, i.text) && !looksLikeAnswer(t);
+  if (i.outside) {
+    if (good(session)) return session;
+    if (good(i.title)) return i.title;
+    return session && !looksLikeAnswer(session) && !looksWeak(session, null) ? session : i.title;
+  }
+  if (!looksLikeAnswer(i.title)) return i.title;
+  return good(session) ? session : i.title;
 }
 
 /** "Run swift test" becomes "Running swift test"; a label this does not know is kept (a plain description already). */
@@ -252,7 +287,7 @@ export function buildWorkCard(i: WorkCardInput): WorkCard {
   return {
     id: task.id,
     postId: task.messageId,
-    title: task.title,
+    title: cardTitle({ title: task.title, text: task.text, sessionTitle: i.sessionTitle, outside: i.outside }),
     askedBy: i.askedBy,
     duck: i.duck,
     status,

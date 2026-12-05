@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 
 import { flag } from "../squeak/flags.js";
 import { logger } from "../utils/logger.js";
-import { defaultTitleCall, looksWeak, TITLE_TIMEOUT_MS, type TitleModelCall } from "./auto-title.js";
+import { defaultTitleCall, TITLE_TIMEOUT_MS, type TitleModelCall } from "./auto-title.js";
 import { Decider, haikuDecider } from "./decider.js";
 import { duckMentionTokens, mentionedToken, type HostEvents, type RoomThread } from "./room.js";
 import { routeByRules, type Route } from "./conversation.js";
@@ -49,6 +49,7 @@ import { firstSentence } from "./room-turns.js";
 import {
   buildSplitCard,
   buildWorkCard,
+  cardTitle,
   factsFromMilestones,
   type OpenRequestFact,
   type StepFacts,
@@ -456,6 +457,8 @@ export class RoomTasks extends EventEmitter {
       release: facts.release ?? null,
       artifacts: task.state === "done" ? this.artifactsOf(task, to.sessionId) : [],
       errorText: failed ? store.latestErrorText(to.sessionId) : null,
+      sessionTitle: store.getSession(to.sessionId)?.title ?? null,
+      outside: task.messageId.startsWith(OUTSIDE_POST_PREFIX),
     };
     return input;
   }
@@ -730,7 +733,7 @@ export class RoomTasks extends EventEmitter {
         id: `task:${randomUUID()}`,
         messageId: post.id,
         text,
-        title: s.title && !looksWeak(s.title, text) ? s.title : taskTitle(text),
+        title: cardTitle({ title: taskTitle(text), text, sessionTitle: s.title, outside: true }),
         discussion: [],
         createdAt: at,
         at,
