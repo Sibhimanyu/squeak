@@ -80,7 +80,7 @@ export function peopleJourney(world: JourneyWorld, step: Step): void {
   /** The Owner's Mac pass the relay's notice wakes. */
   const pass = () => owner.service.refresh(pondId);
   const inviteOf = async (email: string) =>
-    (await owner.service.people(pondId)).invites.filter((i) => i.email === email.toLowerCase());
+    (await owner.service.invites.people(pondId)).invites.filter((i) => i.email === email.toLowerCase());
   const stateOnOwner = async (email: string) => {
     const mine = await inviteOf(email);
     assert.equal(mine.length, 1, `one invite record for ${email}, got ${mine.length}`);
@@ -88,7 +88,7 @@ export function peopleJourney(world: JourneyWorld, step: Step): void {
   };
   /** Every invitation the person's devices are asked to answer, from the browser's overview and the Mac's own list. */
   const waitingFor = async (device: RelayMac, token: string) => {
-    const mac = (await device.service.invitations(true)).map((i) => i.id);
+    const mac = (await device.service.invites.invitations(true)).map((i) => i.id);
     const overview = (await (await world.web(token, "/account/overview")).json()) as {
       invitations: Array<{ inviteId: string }>;
     };
@@ -107,7 +107,7 @@ export function peopleJourney(world: JourneyWorld, step: Step): void {
   /** The two passes of the Owner's Mac that let a person in: it opens the Pond to the account, then seals the key to the device that asks. */
   const letIn = async (device: RelayMac, nth = 1) => {
     await pass();
-    await device.service.invitations(true);
+    await device.service.invites.invitations(true);
     await sleep(100);
     await pass();
     await device.service.refresh(pondId);
@@ -134,9 +134,9 @@ export function peopleJourney(world: JourneyWorld, step: Step): void {
     host = ownerHost(owner.service, ownerName, world.dirs);
     pondId = (await owner.service.createPond({ name: POND_NAME, projectId: host.project.id })).id;
     bea = await world.mac(users.member, `${users.member.name}-mac`, "bea");
-    await owner.service.inviteEmails(pondId, [users.member.email], "member");
-    const [theirs] = await bea.service.invitations(true);
-    await bea.service.joinInvitation(theirs!.id);
+    await owner.service.invites.inviteEmails(pondId, [users.member.email], "member");
+    const [theirs] = await bea.service.invites.invitations(true);
+    await bea.service.invites.joinInvitation(theirs!.id);
     await letIn(bea);
     beaRoom = memberSync(bea.service);
     await host.sync.idle();
@@ -146,10 +146,10 @@ export function peopleJourney(world: JourneyWorld, step: Step): void {
     web = await world.mac(users.invitee, null, "web");
     webToken = await world.accountToken(users.invitee);
     webRoom = memberSync(web.service);
-    const sent = await owner.service.inviteEmails(pondId, [users.invitee.email], "member");
+    const sent = await owner.service.invites.inviteEmails(pondId, [users.invitee.email], "member");
     assert.equal(sent.results[0]!.ok, true);
     assert.equal((await stateOnOwner(users.invitee.email)).state, "pending");
-    const waiting = await web.service.invitations(true);
+    const waiting = await web.service.invites.invitations(true);
     assert.deepEqual(
       waiting.map((i) => [i.pondName, i.inviter, i.role, i.state]),
       [[POND_NAME, ownerName, "member", "pending"]],
@@ -164,7 +164,7 @@ export function peopleJourney(world: JourneyWorld, step: Step): void {
   step(
     "declined: the Owner's record says declined, the invitee's list is empty, the old invitation cannot be joined",
     async () => {
-      await web.service.declineInvitation(inviteId);
+      await web.service.invites.declineInvitation(inviteId);
       assert.deepEqual(await waitingFor(web, webToken), []);
       assert.equal((await stateOnOwner(users.invitee.email)).state, "declined");
       assert.equal(await refusedJoin(inviteId), "declined");
@@ -174,11 +174,11 @@ export function peopleJourney(world: JourneyWorld, step: Step): void {
   step(
     "invite again, then withdrawn: gone from the invitee's list, withdrawn on the Owner's, not joinable",
     async () => {
-      const again = await owner.service.inviteAgain(pondId, (await stateOnOwner(users.invitee.email)).id);
+      const again = await owner.service.invites.inviteAgain(pondId, (await stateOnOwner(users.invitee.email)).id);
       assert.equal(again.invite.state, "pending");
       assert.equal((await stateOnOwner(users.invitee.email)).state, "pending");
       assert.equal((await waitingFor(web, webToken)).length, 1);
-      await owner.service.withdrawInvite(pondId, again.invite.id);
+      await owner.service.invites.withdrawInvite(pondId, again.invite.id);
       assert.equal((await stateOnOwner(users.invitee.email)).state, "withdrawn");
       assert.deepEqual(await waitingFor(web, webToken), []);
       assert.equal(await refusedJoin(again.invite.id), "withdrawn");
@@ -188,13 +188,13 @@ export function peopleJourney(world: JourneyWorld, step: Step): void {
   step(
     "expired by the clock: expired on the Owner's side, gone from the invitee's, not joinable; then invite again",
     async () => {
-      const again = await owner.service.inviteAgain(pondId, (await stateOnOwner(users.invitee.email)).id);
+      const again = await owner.service.invites.inviteAgain(pondId, (await stateOnOwner(users.invitee.email)).id);
       if (world.double) {
         world.double.advanceClock(8 * DAY);
         assert.equal((await stateOnOwner(users.invitee.email)).state, "expired");
         assert.deepEqual(await waitingFor(web, webToken), []);
         assert.equal(await refusedJoin(again.invite.id), "expired");
-        const last = await owner.service.inviteAgain(pondId, (await stateOnOwner(users.invitee.email)).id);
+        const last = await owner.service.invites.inviteAgain(pondId, (await stateOnOwner(users.invitee.email)).id);
         inviteId = last.invite.id;
       } else {
         // A real relay's clock is not ours to move: the invitation stays the pending one made just now.
@@ -206,13 +206,15 @@ export function peopleJourney(world: JourneyWorld, step: Step): void {
   );
 
   step("join on the web: joined on the Owner's side, the Pond is Connecting for the invitee", async () => {
-    assert.equal((await web.service.joinInvitation(inviteId)).pondId, pondId);
+    assert.equal((await web.service.invites.joinInvitation(inviteId)).pondId, pondId);
     assert.equal((await stateOnOwner(users.invitee.email)).state, "joined");
     const [row] = await web.service.list();
     assert.equal(row!.id, pondId);
     assert.equal(row!.connecting, true);
     assert.equal(row!.statusLine, `Connecting: waiting for ${ownerName}’s Mac`);
-    const connecting = (await owner.service.people(pondId)).members.find((p) => p.email === users.invitee.email);
+    const connecting = (await owner.service.invites.people(pondId)).members.find(
+      (p) => p.email === users.invitee.email,
+    );
     assert.equal(connecting?.connecting, true);
   });
 
@@ -227,7 +229,7 @@ export function peopleJourney(world: JourneyWorld, step: Step): void {
     await pass();
     await laptop.service.refresh(pondId);
     assert.equal((await laptop.service.view(pondId)).me.role, "member");
-    const people = await owner.service.people(pondId);
+    const people = await owner.service.invites.people(pondId);
     assert.equal(people.members.filter((m) => m.name === users.invitee.name).length, 1, "one person, two devices");
   });
 
@@ -343,10 +345,10 @@ export function peopleJourney(world: JourneyWorld, step: Step): void {
     blobId = await bea.service
       .roomPort(pondId)
       .putBlob(Buffer.from("a picture"), { kind: "rposts", doc: "journey-post" });
-    const people = await owner.service.people(pondId);
+    const people = await owner.service.invites.people(pondId);
     const ashaId = people.members.find((m) => m.name === users.invitee.name)!.id;
 
-    await owner.service.removeMember(pondId, ashaId);
+    await owner.service.membership.removeMember(pondId, ashaId);
 
     // The cloud refuses every route to every device, before any Mac has done a thing.
     assert.equal((await asCall(feed(pondId), keyHeaders(laptop))).status, 403, "the Mac's key reads no feed");
@@ -409,10 +411,10 @@ export function peopleJourney(world: JourneyWorld, step: Step): void {
   });
 
   step("they come back by a new invitation and read the whole history", async () => {
-    await owner.service.inviteEmails(pondId, [users.invitee.email], "member");
-    const waiting = await web.service.invitations(true);
+    await owner.service.invites.inviteEmails(pondId, [users.invitee.email], "member");
+    const waiting = await web.service.invites.invitations(true);
     assert.equal(waiting.length, 1, "the new invitation shows on the browser that was removed");
-    await web.service.joinInvitation(waiting[0]!.id);
+    await web.service.invites.joinInvitation(waiting[0]!.id);
     await letIn(web);
     const texts = (await webRoom.page(pondId)).posts.map((p) => p.text);
     assert.ok(
@@ -429,7 +431,7 @@ export function peopleJourney(world: JourneyWorld, step: Step): void {
   });
 
   step("they leave: cut off at once, and the Pond is forgotten on that device", async () => {
-    await web.service.leave(pondId);
+    await web.service.membership.leave(pondId);
     assert.equal((await world.web(webToken, feed(pondId))).status, 403);
     assert.equal((await world.web(webToken, blob(pondId, blobId))).status, 403);
     assert.equal(

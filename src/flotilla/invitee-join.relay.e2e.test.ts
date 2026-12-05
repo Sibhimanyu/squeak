@@ -35,9 +35,9 @@ describe("an invited person is let in by the Owner's Mac", () => {
   });
 
   it("the invitee's Mac reads the invitation from the relay's record: Pond, who invited, role", async () => {
-    const results = (await owner.service.inviteEmails(pondId, ["asha@example.com"], "viewer")).results;
+    const results = (await owner.service.invites.inviteEmails(pondId, ["asha@example.com"], "viewer")).results;
     expect(results[0]).toMatchObject({ ok: true });
-    const waiting = await invitee.service.invitations(true);
+    const waiting = await invitee.service.invites.invitations(true);
     expect(waiting).toEqual([
       expect.objectContaining({ pondName: "greenroom", inviter: "Sibhi", role: "viewer", state: "pending" }),
     ]);
@@ -47,7 +47,7 @@ describe("an invited person is let in by the Owner's Mac", () => {
   });
 
   it("Join changes state on the relay's answer: the Pond is Connecting, waiting for the Owner's Mac", async () => {
-    expect(await invitee.service.joinInvitation(inviteId)).toMatchObject({
+    expect(await invitee.service.invites.joinInvitation(inviteId)).toMatchObject({
       pondId,
       invitation: { state: "joined", youAreMember: true },
     });
@@ -61,7 +61,7 @@ describe("an invited person is let in by the Owner's Mac", () => {
       }),
     ]);
     // The Owner's People list already counts the person, as Connecting.
-    const people = await owner.service.people(pondId);
+    const people = await owner.service.invites.people(pondId);
     expect(people.members.find((p) => p.email === "asha@example.com")).toMatchObject({
       connecting: true,
       role: "viewer",
@@ -71,7 +71,7 @@ describe("an invited person is let in by the Owner's Mac", () => {
   it("the Owner's Mac pass writes the Member document and seals the key to the device that asks", async () => {
     await pass(owner, pondId); // woken by the relay's notice: opens the Pond to the account (no Member document yet)
     expect((await owner.service.view(pondId)).members.map((x) => x.name)).toEqual(["Sibhi"]);
-    await invitee.service.invitations(true); // the next read asks for this device
+    await invitee.service.invites.invitations(true); // the next read asks for this device
     await new Promise((r) => setTimeout(r, 100));
     await pass(owner, pondId); // woken by the device request: Member document, key sealed to the device
     await invitee.service.refresh(pondId);
@@ -93,10 +93,10 @@ describe("an invited person is let in by the Owner's Mac", () => {
 
   it("a role change then applies to the person, and Remove too; the old invite does not let them back in", async () => {
     const ashaId = (await owner.service.view(pondId)).members.find((x) => x.name === "Asha")!.id;
-    await owner.service.changeRole(pondId, ashaId, "member");
+    await owner.service.membership.changeRole(pondId, ashaId, "member");
     await invitee.service.refresh(pondId);
     expect((await invitee.service.view(pondId)).me.role).toBe("member");
-    await owner.service.removeMember(pondId, ashaId);
+    await owner.service.membership.removeMember(pondId, ashaId);
     await pass(owner, pondId);
     await pass(owner, pondId);
     expect((await owner.service.view(pondId)).members.map((x) => x.name)).toEqual(["Sibhi"]);
@@ -104,12 +104,12 @@ describe("an invited person is let in by the Owner's Mac", () => {
 
   it("Decline removes the invitation with no question, and the Owner's record says declined", async () => {
     const bea = { userId: "u-bea", email: "bea@example.com", name: "Bea" };
-    await owner.service.inviteEmails(pondId, ["bea@example.com"], "member");
+    await owner.service.invites.inviteEmails(pondId, ["bea@example.com"], "member");
     const b = await world.mac(bea);
-    const [one] = await b.service.invitations(true);
-    await b.service.declineInvitation(one!.id);
-    expect(await b.service.invitations(true)).toEqual([]);
-    const people = await owner.service.people(pondId);
+    const [one] = await b.service.invites.invitations(true);
+    await b.service.invites.declineInvitation(one!.id);
+    expect(await b.service.invites.invitations(true)).toEqual([]);
+    const people = await owner.service.invites.people(pondId);
     expect(people.invites.find((i) => i.email === "bea@example.com")).toMatchObject({ state: "declined" });
   });
 });

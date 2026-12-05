@@ -291,7 +291,7 @@ describe("the Room reaches Members", () => {
     expect(host.store.roomPosts(host.project.id, { limit: 200 }).some((r) => r.text === "let me in")).toBe(false);
     expect(await new RtdbRest(url).list(`channels/${pondId}/rposts`)).toEqual([]);
 
-    await A.service.changeRole(pondId, B.service.me.id, "viewer");
+    await A.service.membership.changeRole(pondId, B.service.me.id, "viewer");
     await B.service.refresh(pondId);
     await expect(bSync.post(pondId, "muted")).rejects.toThrow(/viewer can only watch/);
     const late = `${clock.now.toString(36).padStart(9, "0")}-${randomId(6)}`;
@@ -300,7 +300,7 @@ describe("the Room reaches Members", () => {
     await host.sync.idle();
     expect(host.store.roomPosts(host.project.id, { limit: 200 }).some((r) => r.text === "sneaked in")).toBe(false);
     expect((await bSync.page(pondId)).canPost).toBe(false);
-    await A.service.changeRole(pondId, B.service.me.id, "member");
+    await A.service.membership.changeRole(pondId, B.service.me.id, "member");
     await B.service.refresh(pondId);
     expect((await bSync.page(pondId)).canPost).toBe(true);
   });
@@ -515,7 +515,7 @@ describe("the Room reaches Members", () => {
     const C = mac("Chris");
     await admit(A, pondId, C);
     const before = (await bSync.page(pondId)).posts.length;
-    await A.service.removeMember(pondId, C.service.me.id);
+    await A.service.membership.removeMember(pondId, C.service.me.id);
     await host.sync.idle();
     await B.service.refresh(pondId);
     const after = await bSync.page(pondId);
@@ -631,13 +631,13 @@ describe("Members see the whole Room: detail, plan cards, canvas cards, comments
     expect(host.store.roomPostById("m-000000001-viewer")).toBeNull();
     // A reply to a post that is not a plan is a thread reply now (roomPostThreads is on): it lands in the Room but reaches no Duck.
     expect(host.store.roomPostById("m-000000002-notplan")).toMatchObject({ threadOf: note.id, replyTo: note.id });
-    await A.service.changeRole(pondId, B.service.me.id, "viewer");
+    await A.service.membership.changeRole(pondId, B.service.me.id, "viewer");
     await B.service.refresh(pondId);
     await rpost(B, "000000003-muted", { v: 1, id: "000000003-muted", text: "hm", at, replyTo: planId });
     await apply();
     expect(delivered).toEqual([]);
     expect(host.store.roomPostById("m-000000003-muted")).toBeNull();
-    await A.service.changeRole(pondId, B.service.me.id, "member");
+    await A.service.membership.changeRole(pondId, B.service.me.id, "member");
     await B.service.refresh(pondId);
   });
 

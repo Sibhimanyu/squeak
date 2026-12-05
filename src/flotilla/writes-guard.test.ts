@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CloudStore } from "../cloud/store.js";
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
+import { Membership } from "./membership.js";
 import { CLOUD_DOWN, FlotillaService, OFFLINE_WRITE } from "./service.js";
 import { named } from "./named-account.test-fixture.js";
 import { admitMember } from "./admit-member.test-fixture.js";
@@ -61,12 +62,17 @@ const WRITES = [
   "sendCommandTo",
 ] as const;
 
+const MEMBERSHIP_WRITES = ["removeMember", "removeDevice", "changeRole", "leave", "rotateKey"] as const;
+
 describe("write guard", () => {
   it("every guarded write is an async prototype method", () => {
     for (const name of WRITES) {
-      const fn = (FlotillaService.prototype as unknown as Record<string, unknown>)[name];
+      const owner = (MEMBERSHIP_WRITES as readonly string[]).includes(name)
+        ? Membership.prototype
+        : FlotillaService.prototype;
+      const fn = (owner as unknown as Record<string, unknown>)[name];
       expect(typeof fn, name).toBe("function");
-      expect(Object.prototype.hasOwnProperty.call(FlotillaService.prototype, name), name).toBe(true);
+      expect(Object.prototype.hasOwnProperty.call(owner, name), name).toBe(true);
     }
   });
 
@@ -77,13 +83,13 @@ describe("write guard", () => {
     await admitMember(A.service, B.service, pond.id, "member");
     const me = B.service.me.id;
     const calls: Record<(typeof WRITES)[number], () => Promise<unknown>> = {
-      removeMember: () => A.service.removeMember(pond.id, me),
-      removeDevice: () => A.service.removeDevice(pond.id, me, me),
-      changeRole: () => A.service.changeRole(pond.id, me, "viewer"),
-      leave: () => B.service.leave(pond.id),
+      removeMember: () => A.service.membership.removeMember(pond.id, me),
+      removeDevice: () => A.service.membership.removeDevice(pond.id, me, me),
+      changeRole: () => A.service.membership.changeRole(pond.id, me, "viewer"),
+      leave: () => B.service.membership.leave(pond.id),
       renamePond: () => A.service.renamePond(pond.id, "Other"),
       deletePond: () => A.service.deletePond(pond.id),
-      rotateKey: () => A.service.rotateKey(pond.id),
+      rotateKey: () => A.service.membership.rotateKey(pond.id),
       hold: () => A.service.hold(pond.id, "s1"),
       sendCommandTo: () =>
         (A.service.sendCommandTo as unknown as (...a: unknown[]) => Promise<unknown>)(pond.id, "s1", {
@@ -113,7 +119,7 @@ describe("write guard", () => {
     const B = mac("Aarav");
     const pond = await A.service.createPond({ name: "Pass", projectId: "proj-Pass" });
     await admitMember(A.service, B.service, pond.id, "member");
-    await expect(B.service.rotateKey(pond.id)).rejects.toMatchObject({ status: 403 });
+    await expect(B.service.membership.rotateKey(pond.id)).rejects.toMatchObject({ status: 403 });
     const pending = A.service.renamePond("no-such-pond", "x");
     expect(pending).toBeInstanceOf(Promise);
     await expect(pending).rejects.toMatchObject({ status: 404 });

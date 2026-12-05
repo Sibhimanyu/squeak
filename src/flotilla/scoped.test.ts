@@ -179,7 +179,7 @@ describe("a Catalyst pond hands out scoped tokens, never the relay key", () => {
   it("a removal that cannot revoke fails and leaves the member in", async () => {
     relay.failing.add("/pond-revoke");
     const bId = B.service.me.id;
-    await expect(A.service.removeMember(pondId, bId)).rejects.toThrow(/couldn't end that member/);
+    await expect(A.service.membership.removeMember(pondId, bId)).rejects.toThrow(/couldn't end that member/);
     relay.failing.delete("/pond-revoke");
     expect((await A.service.view(pondId)).members.map((m) => m.id)).toContain(bId);
   });
@@ -188,7 +188,7 @@ describe("a Catalyst pond hands out scoped tokens, never the relay key", () => {
     const held = JSON.parse(pondsFile(B)).ponds[pondId].token.value as string;
     const asB = new CatalystStore({ baseUrl: RELAY_URL, pondToken: held, fetch: relay.fetch });
     await asB.get(`channels/${pondId}/pond/meta`);
-    await A.service.removeMember(pondId, B.service.me.id);
+    await A.service.membership.removeMember(pondId, B.service.me.id);
     await expect(asB.get(`channels/${pondId}/pond/meta`)).rejects.toThrow(/401/);
     await expect(
       asB.set(`channels/${pondId}/presence/x`, { box: "1.x", sig: "s", device: "d", at: 1 }),
@@ -234,7 +234,7 @@ describe("a Firebase store keeps working, with no tokens", () => {
     const pond = await A.createPond({ name: "FB", projectId: "proj-FB" });
     await admitMember(A, B, pond.id, "member");
     expect((await B.view(pond.id)).members).toHaveLength(2);
-    await A.removeMember(pond.id, B.me.id);
+    await A.membership.removeMember(pond.id, B.me.id);
     await B.refresh(pond.id);
     expect((await B.view(pond.id)).pond.status).toBe("removed");
   });

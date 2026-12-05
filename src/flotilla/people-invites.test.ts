@@ -115,7 +115,7 @@ describe("inviting by email through the relay", () => {
   it("publishes a local Pond first, sends the addresses with the role and the Pond's name, and returns each address's answer", async () => {
     const { service, relay, docs } = make();
     const pond = service.ensureLocalPond({ name: "greenroom", projectId: "p1" });
-    const r = await service.inviteEmails(pond.id, ["asha@example.com", "in@example.com"], "viewer");
+    const r = await service.invites.inviteEmails(pond.id, ["asha@example.com", "in@example.com"], "viewer");
     expect([...docs.keys()].some((k) => k.endsWith("/pond/meta"))).toBe(true);
     // Shared first, then invited: the invite no longer carries the Pond's name (the relay refuses a Pond it was not told about).
     expect(relay.calls).toEqual(["share greenroom", "create asha@example.com,in@example.com viewer"]);
@@ -131,13 +131,13 @@ describe("inviting by email through the relay", () => {
   it("refuses a role, a count and a missing cloud in plain sentences, and a Member cannot invite", async () => {
     const { service } = make();
     const pond = service.ensureLocalPond({ name: "greenroom", projectId: "p1" });
-    await expect(service.inviteEmails(pond.id, ["a@example.com"], "owner" as never)).rejects.toThrow(
+    await expect(service.invites.inviteEmails(pond.id, ["a@example.com"], "owner" as never)).rejects.toThrow(
       /member or a viewer/,
     );
-    await expect(service.inviteEmails(pond.id, [], "member")).rejects.toThrow(/between 1 and 10/);
+    await expect(service.invites.inviteEmails(pond.id, [], "member")).rejects.toThrow(/between 1 and 10/);
     const none = make({ relay: false });
     const local = none.service.ensureLocalPond({ name: "x", projectId: "p2" });
-    await expect(none.service.inviteEmails(local.id, ["a@example.com"], "member")).rejects.toMatchObject({
+    await expect(none.service.invites.inviteEmails(local.id, ["a@example.com"], "member")).rejects.toMatchObject({
       status: 503,
       message: "Invites need Squeak's cloud. Sign in to Squeak, then try again.",
     });
@@ -146,17 +146,17 @@ describe("inviting by email through the relay", () => {
   it("Resend, Withdraw and Invite again go to the relay, and its sentence reaches the caller with its status", async () => {
     const { service, relay } = make();
     const pond = service.ensureLocalPond({ name: "greenroom", projectId: "p1" });
-    const [first] = (await service.inviteEmails(pond.id, ["asha@example.com"], "member")).results;
+    const [first] = (await service.invites.inviteEmails(pond.id, ["asha@example.com"], "member")).results;
     const id = (first as { invite: InviteRecord }).invite.id;
-    expect((await service.resendInvite(pond.id, id)).mailed).toBe(true);
-    expect((await service.withdrawInvite(pond.id, id)).invite.state).toBe("withdrawn");
-    await expect(service.resendInvite(pond.id, id)).rejects.toMatchObject({
+    expect((await service.invites.resendInvite(pond.id, id)).mailed).toBe(true);
+    expect((await service.invites.withdrawInvite(pond.id, id)).invite.state).toBe("withdrawn");
+    await expect(service.invites.resendInvite(pond.id, id)).rejects.toMatchObject({
       status: 409,
       message: "That invitation is no longer waiting.",
     });
-    const again = await service.inviteAgain(pond.id, id, "viewer");
+    const again = await service.invites.inviteAgain(pond.id, id, "viewer");
     expect(again.invite).toMatchObject({ state: "pending", role: "viewer" });
-    await expect(service.inviteAgain(pond.id, id, "owner" as never)).rejects.toThrow(/member or a viewer/);
+    await expect(service.invites.inviteAgain(pond.id, id, "owner" as never)).rejects.toThrow(/member or a viewer/);
     expect(relay.calls.slice(2)).toEqual([`resend ${id}`, `withdraw ${id}`, `resend ${id}`, `again ${id} viewer`]);
   });
 });
@@ -166,12 +166,12 @@ describe("People is the host's members plus the relay's record", () => {
     const { service, relay } = make();
     const pond = service.ensureLocalPond({ name: "greenroom", projectId: "p1" });
     // A local Pond has no invites to read and makes no relay call.
-    expect(await service.people(pond.id)).toMatchObject({ cap: 10, invites: [] });
+    expect(await service.invites.people(pond.id)).toMatchObject({ cap: 10, invites: [] });
     expect(relay.calls).toEqual([]);
-    await service.inviteEmails(pond.id, ["asha@example.com", "bea@example.com", "cy@example.com"], "member");
+    await service.invites.inviteEmails(pond.id, ["asha@example.com", "bea@example.com", "cy@example.com"], "member");
     relay.set("i2", "declined");
     relay.set("i3", "joined", { name: "Cy", userId: "u-cy" });
-    const view = await service.people(pond.id);
+    const view = await service.invites.people(pond.id);
     expect(view.invites.map((i) => [i.email, i.state])).toEqual([
       ["asha@example.com", "pending"],
       ["bea@example.com", "declined"],
@@ -190,19 +190,19 @@ describe("Room lines for a join and a decline", () => {
   it("says a join and a decline once each, never a withdrawal, an expiry or a pending invite", async () => {
     const { service, relay, lines } = make();
     const pond = service.ensureLocalPond({ name: "greenroom", projectId: "p1" });
-    await service.inviteEmails(
+    await service.invites.inviteEmails(
       pond.id,
       ["asha@example.com", "bea@example.com", "cy@example.com", "di@example.com", "ed@example.com"],
       "member",
     );
-    await service.people(pond.id);
+    await service.invites.people(pond.id);
     expect(lines.filter((l) => l.kind === "joined" || l.kind === "invite")).toEqual([]);
     relay.set("i1", "joined", { name: "Asha", userId: "u-asha" });
     relay.set("i2", "declined", { name: "Bea" });
     relay.set("i3", "withdrawn");
     relay.set("i4", "expired");
-    await service.people(pond.id);
-    await service.people(pond.id); // reading again says nothing more
+    await service.invites.people(pond.id);
+    await service.invites.people(pond.id); // reading again says nothing more
     expect(lineTexts(lines.filter((l) => l.kind === "joined" || l.kind === "invite"))).toEqual([
       "Asha joined (joined)",
       "Bea declined the invitation (invite)",
@@ -212,7 +212,7 @@ describe("Room lines for a join and a decline", () => {
   it("comes without a sheet open: the Owner's own pass over the record says it", async () => {
     const { service, relay, lines } = make();
     const pond = service.ensureLocalPond({ name: "greenroom", projectId: "p1" });
-    await service.inviteEmails(pond.id, ["asha@example.com"], "member");
+    await service.invites.inviteEmails(pond.id, ["asha@example.com"], "member");
     relay.set("i1", "declined", { name: "Asha" });
     await service.refresh(pond.id);
     expect(lineTexts(lines.filter((l) => l.kind === "invite"))).toEqual(["Asha declined the invitation (invite)"]);
@@ -223,9 +223,9 @@ describe("Room lines for a join and a decline", () => {
   it("does not say it twice after a restart, and names the person by the part of the address before the @ when there is no account name", async () => {
     const first = make();
     const pond = first.service.ensureLocalPond({ name: "greenroom", projectId: "p1" });
-    await first.service.inviteEmails(pond.id, ["asha@example.com"], "member");
+    await first.service.invites.inviteEmails(pond.id, ["asha@example.com"], "member");
     first.relay.set("i1", "declined");
-    await first.service.people(pond.id);
+    await first.service.invites.people(pond.id);
     expect(lineTexts(first.lines.filter((l) => l.kind === "invite"))).toEqual([
       "Asha declined the invitation (invite)",
     ]);

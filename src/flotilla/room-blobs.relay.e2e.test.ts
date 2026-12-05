@@ -402,7 +402,7 @@ describe("pictures and files in the cloud, over the real relay", () => {
     expect((await bSync.blob(pondId, post.blobs![0]!.id))!.bytes.equals(png)).toBe(true);
     expect(sent.id).toBeTruthy();
 
-    await A.service.removeMember(pondId, B.service.me.id);
+    await A.service.membership.removeMember(pondId, B.service.me.id);
     await expect(bSync.blob(pondId, post.blobs![0]!.id)).rejects.toBeInstanceOf(FlotillaError);
   });
 });

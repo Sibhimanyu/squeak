@@ -518,10 +518,10 @@ describe("Leave and Remove a Member (the service)", () => {
     await admitMember(A.service, B.service, pond.id, "member");
     await B.service.refresh(pond.id);
     expect(B.service.endOffer(pond.id)!.primary).toBe("leave");
-    await expect(B.service.leave(pond.id)).rejects.toThrow(/couldn't confirm leaving/);
+    await expect(B.service.membership.leave(pond.id)).rejects.toThrow(/couldn't confirm leaving/);
     expect((await B.service.list())[0]!.ending).toMatchObject({ kind: "leave", failed: expect.any(String) });
     down = false;
-    await B.service.leave(pond.id);
+    await B.service.membership.leave(pond.id);
     expect(await B.service.list()).toEqual([]);
   });
 
@@ -533,14 +533,14 @@ describe("Leave and Remove a Member (the service)", () => {
     const doc = await admitMember(A.service, B.service, pond.id, "member", { id: "acct-b" });
     const spy = vi.spyOn(A.service as unknown as { indexAccounts: () => Promise<void> }, "indexAccounts");
     spy.mockRejectedValue(new Error("relay down"));
-    await expect(A.service.removeMember(pond.id, doc.id)).rejects.toThrow(
+    await expect(A.service.membership.removeMember(pond.id, doc.id)).rejects.toThrow(
       /Couldn't finish removing them from Greenroom/,
     );
     // The member is out already; the retry settles the index and does not answer "No such member".
     spy.mockResolvedValue(undefined);
-    await A.service.removeMember(pond.id, doc.id);
+    await A.service.membership.removeMember(pond.id, doc.id);
     expect(spy).toHaveBeenLastCalledWith(expect.anything(), [], ["acct-b"]);
-    await expect(A.service.removeMember(pond.id, doc.id)).rejects.toThrow(/No such member/);
+    await expect(A.service.membership.removeMember(pond.id, doc.id)).rejects.toThrow(/No such member/);
   });
 });
 
@@ -619,7 +619,7 @@ describe("Invite shares first (the service)", () => {
     const made = A.service.ensureLocalPond({ name: "Alpha", projectId: "p1" });
     expect(A.service.sharingOf(made.id)).toBe("local");
     expect((await A.service.list())[0]).toMatchObject({ sharing: "local" });
-    await A.service.inviteEmails(made.id, ["asha@example.com"], "member");
+    await A.service.invites.inviteEmails(made.id, ["asha@example.com"], "member");
     expect(r.calls).toEqual(["share Alpha", "create -"]);
     expect(A.service.sharingOf(made.id)).toBe("shared");
     expect((await A.service.list())[0]).toMatchObject({ sharing: "shared" });
@@ -630,11 +630,13 @@ describe("Invite shares first (the service)", () => {
     const r = relayWith({ failShare: true });
     const A = c.mac("Sibhi", { owner: true, invites: r.port });
     const made = A.service.ensureLocalPond({ name: "Alpha", projectId: "p1" });
-    await expect(A.service.inviteEmails(made.id, ["asha@example.com"], "member")).rejects.toThrow(/could not reach/);
+    await expect(A.service.invites.inviteEmails(made.id, ["asha@example.com"], "member")).rejects.toThrow(
+      /could not reach/,
+    );
     expect(A.service.sharingOf(made.id)).toBe("sharing");
     expect(r.calls).toEqual(["share Alpha"]);
     r.heal();
-    await A.service.inviteEmails(made.id, ["asha@example.com"], "member");
+    await A.service.invites.inviteEmails(made.id, ["asha@example.com"], "member");
     expect(A.service.sharingOf(made.id)).toBe("shared");
     expect((await A.service.list()).map((p) => p.id)).toEqual([made.id]);
   });
@@ -648,7 +650,7 @@ describe("Invite shares first (the service)", () => {
     };
     const A = c.mac("Sibhi", { owner: true, invites: r.port });
     const made = A.service.ensureLocalPond({ name: "Alpha", projectId: "p1" });
-    await expect(A.service.inviteEmails(made.id, ["asha@example.com"], "member")).rejects.toThrow();
+    await expect(A.service.invites.inviteEmails(made.id, ["asha@example.com"], "member")).rejects.toThrow();
     expect(r.calls).toEqual(["share 404"]);
     expect(A.service.sharingOf(made.id)).toBe("sharing");
   });
