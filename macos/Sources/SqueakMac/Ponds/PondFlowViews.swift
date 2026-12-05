@@ -23,23 +23,13 @@ extension AppModel {
         return byId[id]
     }
 
-    /// What a click in the room opens: the duck's chat zoomed in its Room, and with ducklings, their pills too. False when no chat is
-    /// known for the duck (nothing opened); a closed duck is opened by the zoom.
+    /// What a click in the room opens: the duck's chat zoomed in its Room (a duckling's click opens its Duck the same way). False when
+    /// no chat is known for the duck (nothing opened); a closed duck is opened by the zoom.
     @discardableResult
     func openFromPond(_ target: PondOpenTarget, pond: String?, page: PondPage, from entry: String = "pond") -> Bool {
         guard let s = pondDuckSession(target.duck) else { return false }
         openDuck(s, from: entry)
         if let request = ChatTurnJump.request(for: target, chat: s.key.stringValue, previous: turnJump) { turnJump = request }
-        guard case .ducklings(_, let labels) = target, let items = ducklings(for: s)?.items else { return true }
-        let wanted = labels.isEmpty ? items : items.filter { d in
-            labels.contains { l in d.title.localizedCaseInsensitiveContains(l) || l.localizedCaseInsensitiveContains(d.title) }
-        }
-        for d in wanted {
-            let ref = DucklingRef(session: s.key, taskId: d.id)
-            if openDuckling(ref) { continue }
-            if let pond { Navigator.shared.opened(tab: Navigator.ducklingTab(ref), pond: pond, page: page) }
-            DockStore.shared.openDuckling(ref)
-        }
         return true
     }
 }

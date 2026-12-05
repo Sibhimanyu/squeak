@@ -67,7 +67,6 @@ final class PondsModel {
             if oldValue?.ducksMode != directory?.ducksMode { AppModel.shared.inputsChanged() }
             if let directory { freshPonds.prune(listed: directory.liveKeys, now: Date()) }
             if directory != nil, directoryLoad.loaded { AppModel.shared.prunePonds(live: liveKeys) }
-            if directory != nil { AppModel.shared.flushPendingTabs() }
         }
     }
     /// Bumped when `directory` really changes: the stamp the cached sidebar split is keyed on (`SectionsMemo`). Observed, so a

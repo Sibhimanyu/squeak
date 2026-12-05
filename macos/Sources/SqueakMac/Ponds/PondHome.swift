@@ -44,9 +44,8 @@ struct PondRouteView: View {
             // Never an empty owner pond: the location is pruned to the Dashboard; nothing draws meanwhile.
             Color.clear.onAppear { AppModel.shared.prunePonds(live: pondsModel.liveKeys) }
         } else if case .home(let project) = route, let room = roomProject(project) {
-            let page = Navigator.shared.page(of: project)
             if let workspace = PondWorkspace(pond: project) {
-                let strip = workspace.strip(place: PondPageChrome.rowPlace(page: page), store: model.tabStore)
+                let strip = workspace.strip(store: model.tabStore)
                 let inset = PondPageChrome.headerInset(sidebarClearance: Double(sidebarClearance))
                 VStack(spacing: 0) {
                     if !barHosted {
@@ -417,7 +416,7 @@ struct PondSharedHeader: View {
                 }
             },
             // The Dashboard's ⋯ is in its header; the Room and items keep it here.
-            trailing: { if centre.showsPondMenu, centre.switchSelection != .dashboard { PondHeaderMenu(key: key) } })
+            trailing: { if centre.switchSelection != .dashboard { PondHeaderMenu(key: key) } })
         .background(WindowDragArea())
         // The bar owns the Pond's roster feed. It used to start only from views that mount once the strip has tabs (the strip
         // itself, the Dashboard, the Room): a chat opened first after a launch (restored, sidebar, deep link) had an empty

@@ -97,8 +97,7 @@ final class TabDropTests: XCTestCase {
     }
 
     func testTabItemOfADockItem() {
-        XCTAssertEqual(TabItem.of(.thread("k")), .duck("chat:k"))
-        XCTAssertEqual(TabItem.of(.thread("k"), duck: { _ in "d1" }), .duck("d1"))
+        XCTAssertNil(TabItem.of(.thread("k")))   // a chat is never a tab
         XCTAssertEqual(TabItem.of(.file("/x")), .file("/x"))
         XCTAssertNil(TabItem.of(.panel(.code)))
         XCTAssertNil(TabItem.of(nil))

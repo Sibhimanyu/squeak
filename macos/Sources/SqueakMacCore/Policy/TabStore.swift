@@ -1,8 +1,7 @@
 import Foundation
 
 /// The single owner of each Pond's file, artifact and item tabs. Nothing else computes a strip: the view draws `tabs(pond)` as
-/// it is. Duck tabs are not here: the daemon's Open Ducks of the Pond are the Duck tabs (ADR 0007), composed with these items
-/// by `WorkbenchTabs`. A Duck is never stored, never saved, and an old saved Duck entry is ignored.
+/// it is. A Duck is never a tab (it zooms in the Room): an old saved Duck or Duckling entry is ignored on restore.
 ///
 /// The rules (owner decisions T1 to T8):
 /// - A Pond with no saved list has an empty strip. Squeak never adds a tab by itself (no seeding from recency, the live
@@ -17,7 +16,7 @@ public struct TabStore: Equatable, Sendable {
         /// The tab the person is on (the last one opened or switched to); nil on the Dashboard or after closing the last.
         public var current: TabItem?
         /// The preview tab (at most one per Pond): a file, artifact or canvas opened by a single click. A later single
-        /// click replaces it; pinning makes it a normal tab. Never a Duck.
+        /// click replaces it; pinning makes it a normal tab.
         public var preview: TabItem?
         /// The new layout keeps its item tabs in the same Pond record, independently of the classic strip.
         fileprivate var workspaceItems: WorkspaceItems?
@@ -26,11 +25,33 @@ public struct TabStore: Equatable, Sendable {
         public init(tabs: [TabItem] = [], current: TabItem? = nil, preview: TabItem? = nil) {
             self.tabs = tabs; self.current = current; self.preview = preview
         }
+
+        /// A saved entry of a kind that no longer exists (a Duck or Duckling tab) is dropped, never the whole list.
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            tabs = try c.decodeIfPresent([LossyTab].self, forKey: .tabs)?.compactMap(\.item) ?? []
+            current = (try? c.decodeIfPresent(LossyTab.self, forKey: .current))?.item
+            preview = (try? c.decodeIfPresent(LossyTab.self, forKey: .preview))?.item
+            workspaceItems = try c.decodeIfPresent(WorkspaceItems.self, forKey: .workspaceItems)
+            workspaceOnly = try c.decodeIfPresent(Bool.self, forKey: .workspaceOnly)
+        }
     }
 
     fileprivate struct WorkspaceItems: Codable, Equatable, Sendable {
         var tabs: [TabItem] = []
         var current: TabItem?
+        init() {}
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            tabs = try c.decodeIfPresent([LossyTab].self, forKey: .tabs)?.compactMap(\.item) ?? []
+            current = (try? c.decodeIfPresent(LossyTab.self, forKey: .current))?.item
+        }
+    }
+
+    /// One saved tab, nil when its kind is no longer known.
+    fileprivate struct LossyTab: Decodable {
+        let item: TabItem?
+        init(from decoder: Decoder) throws { item = try? TabItem(from: decoder) }
     }
 
     private var ponds: [String: Strip] = [:]
@@ -50,19 +71,14 @@ public struct TabStore: Equatable, Sendable {
     public func pondItems(_ pond: String) -> [TabItem] { ponds[pond]?.workspaceItems?.tabs ?? [] }
     public func currentPondItem(_ pond: String) -> TabItem? { ponds[pond]?.workspaceItems?.current }
 
-    /// Ducks precede every item. A new item opened from the Dashboard, the Room or a Duck (no item is current) goes first among
-    /// the items; one opened from an item tab goes right after that tab. `afterDuck` is kept for callers and changes nothing:
-    /// every page without a current item behaves the same way.
-    public mutating func openPondItem(_ item: TabItem, in pond: String, focus: Bool = true, afterDuck: Bool = false) {
+    /// A new item opened from the Dashboard or the Room (no item is current) goes first among the items; one opened from an item
+    /// tab goes right after that tab.
+    public mutating func openPondItem(_ item: TabItem, in pond: String, focus: Bool = true) {
         guard !pond.isEmpty, item.isPondItem else { return }
         var strip = ponds[pond] ?? Strip()
         if ponds[pond] == nil { strip.workspaceOnly = true }
         var items = strip.workspaceItems ?? WorkspaceItems()
-        if item.kind == .duckling {
-            Self.insertDuckling(item, into: &items.tabs)
-        } else {
-            Self.insert(item, into: &items.tabs, after: items.current, otherwiseFirst: true)
-        }
+        Self.insert(item, into: &items.tabs, after: items.current, otherwiseFirst: true)
         if focus { items.current = item }
         strip.workspaceItems = items
         ponds[pond] = strip
@@ -78,12 +94,11 @@ public struct TabStore: Equatable, Sendable {
         return closePondItem(item, in: pond)
     }
 
-    /// Closing chooses the next item, then the previous one. With neither, the Pond page or Duck underneath resumes.
+    /// Closing chooses the next item, then the previous one. With neither, the Pond page underneath resumes.
     @discardableResult
     public mutating func closePondItem(_ item: TabItem, in pond: String) -> Bool {
         guard var items = ponds[pond]?.workspaceItems, let index = items.tabs.firstIndex(of: item) else { return false }
-        // A Duckling's tab closes back to its parent Duck (no item current), never sideways to a neighbouring item.
-        if items.current == item { items.current = item.kind == .duckling ? nil : Self.neighbour(of: index, in: items.tabs) }
+        if items.current == item { items.current = Self.neighbour(of: index, in: items.tabs) }
         items.tabs.remove(at: index)
         ponds[pond]?.workspaceItems = items
         return true
@@ -94,7 +109,6 @@ public struct TabStore: Equatable, Sendable {
     /// Opens `item`: switches to it when it is already open, else inserts it right after the current tab (at the end when
     /// there is none). It becomes the current tab.
     public mutating func open(_ item: TabItem, in pond: String) {
-        guard item.kind != .duck else { return }   // a Duck's tab is the daemon's Open flag, never stored
         guard !pond.isEmpty else { return }
         var strip = ponds[pond] ?? Strip()
         strip.workspaceOnly = nil
@@ -104,8 +118,8 @@ public struct TabStore: Equatable, Sendable {
     }
 
     /// Opens `item` as the Pond's preview (a single click on a file, artifact or canvas). A tab already open is only
-    /// switched to. Otherwise it takes the preview's slot, or goes after the current tab. A Duck or duckling is never a
-    /// preview: it opens normally (a Duck is not stored: opening one only shows it again if it was closed this run). Returns the preview it replaced, so the caller can let go of what it showed.
+    /// switched to. Otherwise it takes the preview's slot, or goes after the current tab. Any other kind opens normally.
+    /// Returns the preview it replaced, so the caller can let go of what it showed.
     @discardableResult
     public mutating func openPreview(_ item: TabItem, in pond: String) -> TabItem? {
         guard item.kind == .file || item.kind == .artifact else { open(item, in: pond); return nil }
@@ -149,7 +163,6 @@ public struct TabStore: Equatable, Sendable {
     /// current, else the left one, else none. Returns the current tab afterwards.
     @discardableResult
     public mutating func close(_ item: TabItem, in pond: String) -> TabItem? {
-        guard item.kind != .duck else { return ponds[pond]?.current }   // a Duck closes by asking the daemon
         guard var strip = ponds[pond], let at = strip.tabs.firstIndex(of: item) else { return ponds[pond]?.current }
         if strip.current == item { strip.current = Self.neighbour(of: at, in: strip.tabs) }
         strip.tabs.remove(at: at)
@@ -173,13 +186,13 @@ public struct TabStore: Equatable, Sendable {
 
     // MARK: Things that go away
 
-    /// Closes every tab whose thing no longer exists (`exists` says which do): a deleted Duck, a removed file, a gone
+    /// Closes every tab whose thing no longer exists (`exists` says which do): a removed file, a gone
     /// canvas. Returns the Ponds that changed.
     @discardableResult
     public mutating func prune(exists: (TabItem) -> Bool) -> [String] {
         var changed: [String] = []
         for pond in Array(ponds.keys) {
-            let gone = WorkbenchTabs.prune(tabs(pond), exists: exists)
+            let gone = tabs(pond).filter { !exists($0) }
             for tab in gone { close(tab, in: pond) }
             if !gone.isEmpty { changed.append(pond) }
         }
@@ -192,15 +205,11 @@ public struct TabStore: Equatable, Sendable {
         tabs.insert(item, at: index)
     }
 
-    /// A Duckling's pill goes after the ones its parent already has, else first among the items (the strip draws it right
-    /// after the parent Duck's tab, see `PondWorkspaceStrip.tabs`).
-    private static func insertDuckling(_ item: TabItem, into tabs: inout [TabItem]) {
-        guard !tabs.contains(item) else { return }
-        let siblings = tabs.indices.filter { tabs[$0].kind == .duckling && tabs[$0].parentDuck == item.parentDuck }
-        tabs.insert(item, at: (siblings.last ?? -1) + 1)
+    /// The tab to show after the one at `index` goes: its right neighbour, else the left one, else nil.
+    private static func neighbour(of index: Int, in tabs: [TabItem]) -> TabItem? {
+        if tabs.indices.contains(index + 1) { return tabs[index + 1] }
+        return index > 0 ? tabs[index - 1] : nil
     }
-
-    private static func neighbour(of index: Int, in tabs: [TabItem]) -> TabItem? { WorkbenchTabs.neighbour(at: index, in: tabs) }
 }
 
 // MARK: Persistence: one key per Pond
@@ -210,13 +219,12 @@ public extension TabStore {
 
     static func defaultsKey(_ pond: String) -> String { keyPrefix + pond }
 
-    /// The lists saved in `defaults`, one per Pond. A saved Duck tab is dropped: Duck tabs come from the daemon. The older
+    /// The lists saved in `defaults`, one per Pond. A saved Duck or Duckling tab is dropped (see `Strip.init(from:)`). The older
     /// per-name keys (`streamTabs`, `tabs.legacy.*`) are no longer read.
     init(restoring defaults: UserDefaults) {
         self.init()
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(Self.keyPrefix) {
-            guard let data = defaults.data(forKey: key), var strip = try? JSONDecoder().decode(Strip.self, from: data) else { continue }
-            strip.dropDucks()
+            guard let data = defaults.data(forKey: key), let strip = try? JSONDecoder().decode(Strip.self, from: data) else { continue }
             ponds[String(key.dropFirst(Self.keyPrefix.count))] = strip
         }
     }
@@ -225,13 +233,5 @@ public extension TabStore {
     func save(pond: String, to defaults: UserDefaults) {
         guard let strip = ponds[pond], let data = try? JSONEncoder().encode(strip) else { return }
         defaults.set(data, forKey: Self.defaultsKey(pond))
-    }
-}
-
-private extension TabStore.Strip {
-    mutating func dropDucks() {
-        tabs.removeAll { $0.kind == .duck }
-        if current?.kind == .duck { current = nil }
-        if preview?.kind == .duck { preview = nil }
     }
 }

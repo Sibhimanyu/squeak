@@ -52,17 +52,6 @@ private func chat(_ id: String, repo: String = "squeak", cwd: String, state: Ses
         #expect(WorkspaceNavigation.nextAttention(after: key("a"), in: SidebarTreeBuilder.build([chat("a", cwd: "/w/s/h", now: now)], now: now), mark: mark([])) == nil)
     }
 
-    @Test func closedTabsReopenNewestFirstAndSkipGoneChats() {
-        var c = ClosedTabs()
-        c.close("a", in: "w"); c.close("b", in: "w"); c.close("c", in: "w")
-        #expect(c.isClosed("b", in: "w") && !c.isClosed("b", in: "other"))
-        #expect(c.reopen(in: "w", available: ["a", "b"]) == "b")
-        #expect(c.reopen(in: "w", available: ["a", "b"]) == "a")
-        #expect(c.reopen(in: "w", available: ["a", "b"]) == nil)
-        c.close("a", in: "w"); c.forget("a", in: "w")
-        #expect(!c.isClosed("a", in: "w"))
-    }
-
     @Test func pinsToggle() {
         var p = WorkspacePins()
         #expect(p.toggle("w") == true && p.contains("w"))

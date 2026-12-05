@@ -13,11 +13,6 @@ import Testing
         #expect(PondBarMetrics.itemTabWidth(content: 400) == 200)
     }
 
-    @Test func duckTabsGrowToNaturalWidthUpToTheMax() {
-        #expect(PondBarMetrics.duckTabWidth(natural: 240) == 240)
-        #expect(PondBarMetrics.duckTabWidth(natural: 500) == 280)
-    }
-
     @Test func tabsKeepNaturalWidthWhileTheBarHasRoom() {
         #expect(PondBarMetrics.fit(natural: [240, 120], available: 900) == [240, 120])
     }

@@ -49,8 +49,8 @@ import Testing
         var nav = PondNavigation()
         var step = nav.send(.swipe(to: .room), pond: "A", live: nav.centre(pond: "A"))
         #expect(step.effects.page == .room); #expect(nav.page(of: "A") == .room)
-        // A Duck covers the pages: the swipe is ignored and nothing is stored.
-        step = nav.send(.swipe(to: .dashboard), pond: "A", live: nav.centre(pond: "A", duck: "dhol"))
+        // An item covers the pages: the swipe is ignored and nothing is stored.
+        step = nav.send(.swipe(to: .dashboard), pond: "A", live: nav.centre(pond: "A", item: notebook))
         #expect(step.effects.isEmpty); #expect(nav.page(of: "A") == .room)
     }
 
@@ -63,41 +63,21 @@ import Testing
         #expect(step.effects.isEmpty); #expect(nav.page(of: "A") == .room)
     }
 
-    @Test func openAnItemFromTheRoomThenCloseItComesBackToTheRoom() {
+    @Test func openAnItemFromTheRoomThenCloseItShowsTheRoomUnderneath() {
         var nav = PondNavigation()
-        var origins = PondOriginStack()
+        var store = TabStore()
         _ = nav.send(.switchTo(.room), pond: "A", live: nav.centre(pond: "A"))
-        origins.opened(tab: "t1", pond: "A", page: nav.page(of: "A"))
-        // The person wanders to the Dashboard, then closes the tab: back to where it was opened from.
-        _ = nav.send(.switchTo(.dashboard), pond: "A", live: nav.centre(pond: "A", item: notebook))
-        let back = origins.closed(tab: "t1")
-        #expect(back == PondOriginStack.Origin(pond: "A", page: .room))
-        let step = nav.send(.goBack(to: back!.page), pond: back!.pond, live: nav.centre(pond: "A"))
-        #expect(step.opensPond); #expect(step.keepsOrigin)
-        #expect(nav.page(of: "A") == .room)
+        store.openPondItem(notebook, in: "A")
+        #expect(nav.centre(pond: "A", item: store.currentPondItem("A")).shows == .item(notebook))
+        store.closePondItem(notebook, in: "A")
+        // Nothing else to land on: the remembered page shows, not a Duck.
+        #expect(nav.centre(pond: "A", item: store.currentPondItem("A")).shows == .page(.room))
     }
 
-    @Test func openADuckFromTheRoomThenGoBackLandsOnTheRoomOfThatPond() {
+    @Test func switchFromAnItemDeselectsItAndStoresThePage() {
         var nav = PondNavigation()
-        var origins = PondOriginStack()
-        _ = nav.send(.switchTo(.room), pond: "A", live: nav.centre(pond: "A"))
-        origins.opened(tab: "duck", pond: "A", page: .room)
-        let open = nav.send(.deepLink(duck: "dhol"), pond: "A", live: nav.centre(pond: "A"))
-        #expect(open.effects.openDuck == "dhol")
-        // The page underneath stays the Room while the Duck covers it.
-        #expect(nav.page(of: "A") == .room)
-        // Another pond was opened meanwhile; the way back still names pond A.
-        _ = nav.send(.switchTo(.dashboard), pond: "B", live: nav.centre(pond: "B"))
-        let back = origins.closed(tab: "duck")
-        #expect(back?.pond == "A")
-        _ = nav.send(.goBack(to: back!.page), pond: back!.pond, live: nav.centre(pond: "A", duck: "dhol"))
-        #expect(nav.page(of: "A") == .room); #expect(nav.page(of: "B") == .dashboard)
-    }
-
-    @Test func switchFromADuckLeavesItAndStoresThePage() {
-        var nav = PondNavigation()
-        let step = nav.send(.switchTo(.room), pond: "A", live: nav.centre(pond: "A", duck: "dhol"))
-        #expect(step.effects.leaveDuck); #expect(step.opensPond)
+        let step = nav.send(.switchTo(.room), pond: "A", live: nav.centre(pond: "A", item: notebook))
+        #expect(step.effects.deselectItem); #expect(!step.opensPond)
         #expect(nav.page(of: "A") == .room)
     }
 
@@ -128,21 +108,5 @@ import Testing
         store.deselectPondItem(in: "A")
         #expect(store.pondItems("A") == [a])
         #expect(nav.centre(pond: "A", item: store.currentPondItem("A")).shows == .page(.dashboard))
-    }
-
-    @Test func openDuckThenEscGoesToTheRoomAndWayBackCrossesPonds() {
-        var nav = PondNavigation()
-        var origins = PondOriginStack()
-        _ = nav.send(.deepLink(duck: "d1"), pond: "A", live: nav.centre(pond: "A"))
-        let open = nav.centre(pond: "A", duck: "d1")
-        let step = nav.send(.escape, pond: "A", live: open)
-        #expect(step.effects.page == .room)
-        #expect(nav.page(of: "A") == .room)
-        origins.opened(tab: "t1", pond: "A", page: .room)
-        let origin = origins.closed(tab: "t1")
-        #expect(origin?.pond == "A" && origin?.page == .room)
-        _ = nav.send(.goBack(to: .dashboard), pond: "A", live: nav.centre(pond: "A"))
-        #expect(nav.page(of: "A") == .dashboard)
-        #expect(nav.page(of: "B") == .dashboard)
     }
 }

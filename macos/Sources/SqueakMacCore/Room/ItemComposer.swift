@@ -376,18 +376,17 @@ public enum ItemComposerItem {
             return ItemContextChip(id: "item:\(item.id)", kind: .tool, label: tool.title)
         case .notebook:
             return ItemContextChip(id: "item:\(item.id)", kind: .tool, label: RailTool.notebook.title)
-        case .duckling, .duck, .task:
+        case .task:
             return nil
         }
     }
 
-    /// The Duck that made or opened the item, by what the tab itself knows: a diff's chat, a duckling's parent. Nil when
+    /// The Duck that made or opened the item, by what the tab itself knows: a diff's chat. Nil when
     /// identity says none (a file, a canvas): the composer then falls to the Duck the item was opened from, then the last
     /// Duck talked to. `duckOfSession` maps a chat's host session id to its Duck id.
     public static func owner(of item: TabItem, duckOfSession: (String) -> String?) -> String? {
         switch item.kind {
         case .diff, .reviewAll: item.diffSource.flatMap { duckOfSession($0.session) }
-        case .duckling: item.parentDuck ?? item.ducklingSource.flatMap { duckOfSession($0.session) }
         default: nil
         }
     }
@@ -395,8 +394,8 @@ public enum ItemComposerItem {
     /// Every item tab gets the composer; a Duck's own chat has its own, and a Task preview is not a tab.
     public static func hosts(_ item: TabItem) -> Bool {
         switch item.kind {
-        case .file, .artifact, .diff, .reviewAll, .notebook, .tool, .duckling: true
-        case .duck, .task: false
+        case .file, .artifact, .diff, .reviewAll, .notebook, .tool: true
+        case .task: false
         }
     }
 }

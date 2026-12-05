@@ -58,7 +58,7 @@ struct PondWashSurfaceTests {
     }
 
     @Test func theGradientReadsTheSharedStopTableAndHeight() throws {
-        let sub = try source("WorkPane/DuckSubheader.swift")
+        let sub = try source("WorkPane/DuckPondGradient.swift")
         #expect(sub.contains("PondWash.stops("))
         #expect(sub.contains("PondWash.topFadeHeight") || sub.contains("PondWash.duckFadeHeight"))
         #expect(!sub.contains("PondWash.duckFade(at:"), "the view must not sample its own curve")
@@ -89,10 +89,10 @@ struct PondWashSurfaceTests {
         // The sidebar does not draw it.
         #expect(!(try source("WorkbenchSidebar.swift")).contains("pondWashGround"))
         // One shared view, no AppKit titlebar code.
-        let layer = try source("WorkPane/DuckSubheader.swift")
+        let layer = try source("WorkPane/DuckPondGradient.swift")
         #expect(layer.components(separatedBy: "struct PondWashLayer").count == 2 && layer.contains(".ignoresSafeArea("))
         #expect(!layer.contains("NSTitlebar"))
-        for f in try allSources() { #expect(!f.text.contains("PondWashLayer(") || f.name == "DuckSubheader.swift", "\(f.name) draws its own layer") }
+        for f in try allSources() { #expect(!f.text.contains("PondWashLayer(") || f.name == "DuckPondGradient.swift", "\(f.name) draws its own layer") }
     }
 
     private func allSources() throws -> [(name: String, text: String)] {

@@ -3,29 +3,19 @@ import XCTest
 
 /// Regressions for the Room that ignored clicks and the switch that disagreed with the visible page.
 final class PondStripStateTests: XCTestCase {
-    private let chat = SessionKey(provider: "squeak", hostSessionId: "abc")
-    private var staleLive: String? { PondCentre.liveDuck(selected: "abc", location: .pondHome(pond: "p"), selectedKey: chat) }
-
-    /// lastChat is kept while the Room covers the chat, so a stale selected Duck made clicking that same Duck a no-op (the
-    /// centre already "showed" it) and a swipe a no-op (a Duck "covered" the pages) while the strip still moved.
-    func testDuckIsOnlyShowingWhenTheLocationIsThatChat() {
-        XCTAssertNil(staleLive)
-        XCTAssertEqual(PondCentre.liveDuck(selected: "abc", location: .chat(chat), selectedKey: chat), "abc")
+    /// A Room that ignored a swipe because something "covered" the pages: only an item or the New duck page covers them now.
+    func testSwipeFromTheRoomLandsWhenNothingCoversThePages() {
+        var c = PondCentre(page: .room)
+        c.swipe(to: .dashboard)
+        XCTAssertEqual(c.page, .dashboard)
+        XCTAssertEqual(c.switchSelection, .dashboard)
     }
 
-    func testClickingTheSameDuckFromTheRoomOpensIt() {
-        let old = PondCentre(page: .room, duck: staleLive)
-        var next = old
-        next.deepLink(duck: "abc")
-        XCTAssertEqual(next.effects(from: old).openDuck, "abc")
-    }
-
-    func testSwipeFromTheRoomLandsEvenWhenAChatWasOpenBefore() {
-        let old = PondCentre(page: .room, duck: staleLive)
-        var next = old
-        next.swipe(to: .dashboard)
-        XCTAssertEqual(next.page, .dashboard)
-        XCTAssertEqual(next.switchSelection, .dashboard)
+    func testSwipeIsIgnoredWhileAnItemCoversThePages() {
+        var c = PondCentre(page: .room, item: TabItem(.notebook, "n"))
+        c.swipe(to: .dashboard)
+        XCTAssertEqual(c.page, .room)
+        XCTAssertNil(c.switchSelection)
     }
 
     /// The visible page must always take clicks, the off-screen one never.

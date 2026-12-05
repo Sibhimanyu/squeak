@@ -27,13 +27,11 @@ import Testing
         }
     }
 
-    /// The chat body draws no row above its transcript on a Duck page: the context meter is in the Duck's subheader, so the
-    /// transcript reaches the top and fades in under the top area rather than being cut at a row's edge.
-    @Test func theContextMeterIsInTheSubheaderNotAboveTheTranscript() throws {
+    /// The chat body draws no row above its transcript, so the transcript reaches the top and fades in under the top area rather
+    /// than being cut at a row's edge.
+    @Test func theContextMeterIsNotAboveTheTranscript() throws {
         let detail = try String(contentsOf: Self.root.appendingPathComponent("SessionDetailView.swift"), encoding: .utf8)
         #expect(!Self.code(detail).contains { $0.1.contains("ContextMeter.") })
-        let sub = try String(contentsOf: Self.root.appendingPathComponent("WorkPane/DuckSubheader.swift"), encoding: .utf8)
-        #expect(Self.code(sub).contains { $0.1.contains("ContextMeter.text") })
     }
 
     @Test func aNewDuckPagesPondNeverComesFromTheSelectedChat() throws {
@@ -118,9 +116,10 @@ import Testing
         }
     }
 
-    @Test func theDuckSubheaderIsDecidedByTheScreen() throws {
+    /// A Duck's chat is never a page of the centre, so the centre draws no Duck subheader and builds no throwaway `PondCentre`.
+    @Test func theCentreDrawsNoDuckSubheader() throws {
         let text = try String(contentsOf: Self.root.appendingPathComponent("WorkbenchCentre.swift"), encoding: .utf8)
-        #expect(Self.code(text).contains { $0.1.contains("model.screen.showsDuckSubheader") })
+        #expect(!Self.code(text).contains { $0.1.contains("Subheader") })
         #expect(!Self.code(text).contains { $0.1.contains("PondCentre(") }, "WorkbenchCentre builds no throwaway PondCentre")
     }
 

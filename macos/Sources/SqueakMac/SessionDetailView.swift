@@ -220,8 +220,8 @@ struct SessionDetail: View {
             if model.isOffline(for: session) {
                 ConnectionNotice(compact: true).padding(.horizontal, 16).padding(.bottom, Space.s)
             }
-            // A Duck page's context meter lives in its subheader (DuckSubheader): a row here would start the transcript below
-            // it, so text was cut in a hard line there instead of fading in under the top area (2026-12-03).
+            // No context-meter row here: it would start the transcript below it, so text was cut in a hard line there instead of
+            // fading in under the top area (2026-12-03).
             transcript
         }
         .onAppear { focusToken += 1 }

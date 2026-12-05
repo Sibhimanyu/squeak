@@ -145,27 +145,9 @@ import Testing
         #expect(store.tabs("p") == [a, .file("y"), .file("z")])
     }
 
-    private func chat(_ id: String, duck: String?) -> HostSession {
-        var s = HostSession(key: SessionKey(provider: "claude-squeak", workspaceId: nil, hostSessionId: id))
-        s.duckId = duck
-        return s
-    }
+    // MARK: A Duck is never a tab
 
-    @Test func aDuckIsNeverAPreviewOrStored() {
-        var store = TabStore()
-        store.openPreview(.duck("D"), in: "p")
-        store.open(.duck("D"), in: "p")
-        #expect(store.tabs("p").isEmpty)
-        #expect(store.current("p") == nil)
-        #expect(!store.isPreview(.duck("D"), in: "p"))
-    }
-
-    // MARK: Duck tabs come from the daemon's Open Ducks
-
-    private func duck(_ id: String, open: Bool, at: Int64) -> PondDuck { PondDuck(id: id, name: id, isOpen: open, lastActiveAt: at) }
-    private func openIds(_ ducks: [PondDuck]) -> [String] { RoomRoster.roster(ducks).open.map(\.id) }
-
-    /// Open A and B, Closed C: a saved Duck tab for C (an old `tabs.pond.<id>` key) does not come back, while the saved file tab does.
+    /// A saved Duck tab (an old `tabs.pond.<id>` key) does not come back, while the saved file tab does.
     @Test func aSavedDuckTabDoesNotComeBackAndTheFileDoes() {
         let d = defaults()
         let old = #"{"tabs":[{"kind":"duck","id":"C"},{"kind":"file","id":"/f"},{"kind":"duck","id":"A"}],"current":{"kind":"duck","id":"C"},"preview":{"kind":"duck","id":"C"}}"#
@@ -176,33 +158,13 @@ import Testing
         #expect(store.previewTab("p") == nil)
     }
 
-    @Test func savingNeverWritesADuckTab() throws {
+    @Test func aSavedDuckOrDucklingEntryNeverTakesTheRestOfTheListWithIt() {
         let d = defaults()
-        var store = TabStore()
-        store.open(.duck("A"), in: "p")
-        store.open(.file("/f"), in: "p")
-        store.save(pond: "p", to: d)
-        let saved = try #require(d.data(forKey: TabStore.defaultsKey("p")))
-        #expect(!String(decoding: saved, as: UTF8.self).contains("duck"))
-        #expect(TabStore(restoring: d).tabs("p") == [.file("/f")])
-    }
-
-    @Test func filesKeepTheirOwnOrderWhileDucksFollowTheRoster() {
-        var store = TabStore()
-        store.open(a, in: "p"); store.open(b, in: "p"); store.open(c, in: "p")
-        _ = store.move(c, to: .init(anchor: a, side: .before), in: "p")
-        #expect(store.tabs("p") == [c, a, b])
-        let ids = openIds([duck("X", open: true, at: 1), duck("Y", open: true, at: 2)])
-        #expect(ids == ["Y", "X"])
-        let moved = store.move(.duck("X"), to: .init(anchor: .duck("Y"), side: .before), in: "p")
-        #expect(!moved)
-    }
-
-    @Test func aChatNoDuckOwnsIsItsOwnIdentityByKey() {
-        let s = chat("s9", duck: nil)
-        #expect(TabItem.of(s).chatKey == s.key.stringValue)
-        #expect(TabItem.duck("D").chatKey == nil)
-        #expect(TabItem.of(chat("s1", duck: "D")) == TabItem.of(chat("s2", duck: "D")))
+        let old = #"{"tabs":[{"kind":"duckling","id":"x","parentDuck":"A"},{"kind":"file","id":"/f"}],"workspaceItems":{"tabs":[{"kind":"duck","id":"A"},{"kind":"notebook","id":"notebook"}]}}"#
+        d.set(Data(old.utf8), forKey: TabStore.defaultsKey("p"))
+        let store = TabStore(restoring: d)
+        #expect(store.tabs("p") == [.file("/f")])
+        #expect(store.pondItems("p") == [.notebook])
     }
 
     // MARK: A tab whose thing is gone closes itself

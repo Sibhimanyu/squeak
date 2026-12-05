@@ -362,12 +362,12 @@ private struct DockTabDrop: ViewModifier {
     }
 }
 
-/// The centre strip's saved tabs (chats, files, canvases) in the order drawn, for the drop and keyboard decisions.
+/// The centre strip's saved tabs (files, canvases) in the order drawn, for the drop and keyboard decisions.
 @MainActor struct CentreStreamContext {
     var workspace: SidebarWorkspace
     var order: [TabItem]
     /// The stream tab being dragged along the strip right now, if there is one.
-    var dragged: TabItem? { TabItem.of(DockStore.shared.dragging, duck: AppModel.shared.duckIdentity(ofChat:)) ?? DockStore.shared.draggingArtifact }
+    var dragged: TabItem? { TabItem.of(DockStore.shared.dragging) ?? DockStore.shared.draggingArtifact }
 }
 
 private struct CentreStreamKey: EnvironmentKey { static let defaultValue: CentreStreamContext? = nil }
@@ -378,8 +378,8 @@ extension EnvironmentValues {
     }
 }
 
-/// A tab dropped on a centre-strip tab: a chat, file or canvas lands before or after it (a chat or file from a side
-/// zone comes home first); any other tab goes to the centre as before.
+/// A tab dropped on a centre-strip tab: a file or canvas lands before or after it (a file from a side zone comes home
+/// first); any other tab goes to the centre as before.
 @MainActor func performCentreStreamDrop(_ text: String, landing: TabDrop.Landing<TabItem>?, in ctx: CentreStreamContext, model: AppModel) -> Bool {
     let dock = DockStore.shared
     var moving: TabItem?
@@ -387,9 +387,6 @@ extension EnvironmentValues {
         moving = artifact
     } else if let item = DockItemPayload.decode(text) {
         switch item {
-        case .thread(let key):
-            if dock.threads.isDocked(key) { dock.moveThread(key, to: .centre) }
-            moving = .duck(model.duckIdentity(ofChat: key))
         case .file(let path):
             if dock.files.zone(of: path) != .centre { dockMoveFile(path, to: .centre, model: model) }
             moving = .file(path)
@@ -455,11 +452,8 @@ struct DockDucklingTab: View {
                     close: {
                         let wasShown = DockStore.shared.ducklings.selected[zone] == ref
                         DockStore.shared.closeDuckling(ref)
-                        let back = Navigator.shared.closed(tab: Navigator.ducklingTab(ref))
-                        // Closing the open one in the centre returns to the pond it was opened from, else the thread it came from.
-                        if zone == .centre, wasShown {
-                            if let back { Navigator.shared.goBack(to: back) } else { model.select(ref.session) }
-                        }
+                        // Closing the open one in the centre returns to the thread it came from.
+                        if zone == .centre, wasShown { model.select(ref.session) }
                     }) {
             if let chip { DucklingStatusMark(duckling: chip) } else { Lucide(.circleCheck, size: 11, color: Theme.subtle) }
         }

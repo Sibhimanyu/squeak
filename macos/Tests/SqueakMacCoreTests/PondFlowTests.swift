@@ -64,55 +64,6 @@ struct PondFlowTests {
         #expect(s.feed(dx: -50, dy: 0, phase: .began, momentum: false, current: .dashboard) == nil)
     }
 
-    // MARK: Origin
-
-    @Test func closingTheLastTabOpenedFromAPondGoesBackToTheViewItCameFrom() {
-        var o = PondOriginStack()
-        o.opened(tab: "a", pond: "squeak", page: .room)
-        o.opened(tab: "b", pond: "squeak", page: .room)
-        #expect(o.closed(tab: "a") == nil)
-        #expect(o.closed(tab: "b") == .init(pond: "squeak", page: .room))
-        #expect(o.origin == nil)
-        #expect(o.closed(tab: "b") == nil)
-    }
-
-    @Test func theDashboardIsRememberedToo() {
-        var o = PondOriginStack()
-        o.opened(tab: "a", pond: "squeak", page: .dashboard)
-        #expect(o.closed(tab: "a") == .init(pond: "squeak", page: .dashboard))
-    }
-
-    @Test func aTabNotOpenedFromThePondChangesNothing() {
-        var o = PondOriginStack()
-        o.opened(tab: "a", pond: "squeak", page: .room)
-        #expect(o.closed(tab: "other") == nil)
-        #expect(o.has(tab: "a"))
-    }
-
-    @Test func openingFromAnotherPondOrOpeningAPondClearsIt() {
-        var o = PondOriginStack()
-        o.opened(tab: "a", pond: "squeak", page: .room)
-        o.opened(tab: "b", pond: "blume", page: .dashboard)
-        #expect(o.closed(tab: "a") == nil)
-        #expect(o.closed(tab: "b") == .init(pond: "blume", page: .dashboard))
-        o.opened(tab: "c", pond: "blume", page: .room)
-        o.pondOpened("squeak")
-        #expect(o.origin == nil && o.tabs.isEmpty)
-        o.opened(tab: "d", pond: "squeak", page: .room)
-        o.pondOpened("squeak")
-        #expect(o.has(tab: "d"))
-        o.clear()
-        #expect(o.closed(tab: "d") == nil)
-    }
-
-    @Test func theLatestViewIsTheOneComeBackTo() {
-        var o = PondOriginStack()
-        o.opened(tab: "a", pond: "squeak", page: .room)
-        o.opened(tab: "b", pond: "squeak", page: .dashboard)
-        _ = o.closed(tab: "a")
-        #expect(o.closed(tab: "b")?.page == .dashboard)
-    }
-
     // MARK: Click targets
 
     private func message(_ author: RoomMessageAuthor, goesTo: String? = nil, parts: [RoomPart] = [.text("hi", .normal)]) -> RoomMessage {

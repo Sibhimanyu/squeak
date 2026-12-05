@@ -79,9 +79,8 @@ struct ChatHistoryPopover: View {
         return .handled
     }
 
-    /// Brings the chat back as a tab (it may have been closed) and shows it; with `stay` only the tab returns.
+    /// Shows the chat; with `stay` nothing happens.
     private func open(_ key: SessionKey, stay: Bool) {
-        if let place = model.sidebarTree.place(of: key) { WorkbenchPrefs.shared.forgetClosed(key, in: place.workspace.id) }
         if !stay {
             model.openDuck(key, from: "chatHistory")
             dismiss()

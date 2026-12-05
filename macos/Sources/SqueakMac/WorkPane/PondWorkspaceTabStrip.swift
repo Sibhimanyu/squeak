@@ -2,9 +2,9 @@ import SqueakIcons
 import SqueakMacCore
 import SwiftUI
 
-/// Opens a Duck or an item in the centre. The overflow list offers the same destinations when the strip scrolls.
-/// `embedded` is the one top bar's strip (DESIGN.md 8.12): low oval tabs filling the rest of the bar's row, with no row
-/// of its own. Not embedded (a chat that is not a Duck view) it draws its own row.
+/// Opens an item (a file, diff, artifact, Notebook or rail tool) over the Pond's page. The overflow list offers the same
+/// destinations when the strip scrolls. A Duck is never a tab. `embedded` is the one top bar's strip (DESIGN.md 8.12): low oval
+/// tabs filling the rest of the bar's row, with no row of its own.
 struct PondWorkspaceTabStrip: View {
     let workspace: PondWorkspace
     let strip: PondWorkspaceStrip
@@ -32,8 +32,6 @@ struct PondWorkspaceTabStrip: View {
                 }
             }
         }
-        .task(id: visible ? workspace.project.id : nil) { if visible { workspace.roster.keepFresh(host: model.nativeHost) } }
-        .onChange(of: workspace.threads) { workspace.roster.refreshSoon(host: model.nativeHost) }
         // Live tabs: an open diff, file or artifact is read again every few seconds, so a pill you are not on can say
         // "updated" and a tab whose source is gone can say so.
         .task(id: visible ? workspace.project.id : nil) {
@@ -54,7 +52,7 @@ struct PondWorkspaceTabStrip: View {
             if leadingInset > 0 { Color.clear.frame(width: leadingInset) }
             scroller
             if overflow.isOverflowing || showingList {
-                // Flow: the strip is wider than the bar; this lists every Duck and item so one can be picked without scrolling.
+                // Flow: the strip is wider than the bar; this lists every item so one can be picked without scrolling.
                 Button { showingList.toggle() } label: {
                     Lucide(.ellipsis, size: 16, color: Theme.muted)
                         .frame(width: 28, height: 28).contentShape(Rectangle())
@@ -67,39 +65,23 @@ struct PondWorkspaceTabStrip: View {
         .accessibilityElement(children: .contain).accessibilityLabel("Pond tabs")
     }
 
-    /// The open Duck's current step: only that Duck's chat is loaded here, so only its tab can say "editing auth.ts".
-    private var tabs: [PondStripTab] {
-        let working = model.activity.isEmpty ? nil : ChatTimeline.workingLabel(model.activity)
-        // A Duckling's pill reads the host's record of it (its parent chat's set), so it keeps saying "Done" after it ends.
-        var records: [TabItem: Duckling] = [:]
-        for item in strip.items {
-            guard let source = item.ducklingSource, let key = SessionKey(stringValue: source.session), let parent = model.session(key),
-                  let record = model.ducklings(for: parent)?.items.first(where: { $0.id == source.task }) else { continue }
-            records[item] = record
-        }
-        return strip.tabs(activity: working, ducklings: records, status: { $0.sessionId.flatMap(model.pondDuckSession)?.chatStatus })
-    }
+    private var tabs: [PondStripTab] { strip.tabs() }
 
-    private var selected: TabItem? { strip.currentItem ?? strip.row.selectedDuck.map(TabItem.duck) }
+    private var selected: TabItem? { strip.currentItem }
 
     private var scroller: some View {
         PondTabsRow(
             tabs: tabs, selected: selected, height: embedded ? PondBarMetrics.height : DuckRowMetrics.height,
             label: { label(for: $0) }, updated: { live.isUpdated($0) }, gone: { live.goneState($0) != nil },
-            select: select, close: close, overflow: $overflow)
+            select: select, close: { model.closePondItem($0.item) }, overflow: $overflow)
     }
 
     private var tabList: some View {
         ScrollView([.horizontal, .vertical]) {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(tabs) { tab in
-                    if let duck = tab.duck {
-                        listRow(tab.item, title: tab.title ?? duck.name) { ThreadDuckView(id: duck.colourSeed, size: 16) }
-                            .disabled(!duck.opensChat).help(tab.help ?? "")
-                    } else {
-                        let label = label(for: tab.item)
-                        listRow(tab.item, title: label.title) { label.icon }.help(label.help)
-                    }
+                    let label = label(for: tab.item)
+                    listRow(tab.item, title: label.title) { label.icon }.help(label.help)
                 }
             }
             .padding(Space.s)
@@ -126,22 +108,9 @@ struct PondWorkspaceTabStrip: View {
         .accessibilityAddTraits(tab == selected ? .isSelected : [])
     }
 
-    /// Flow: an item tab closes its item; a Closed Duck's tab (open only while its chat shows) closes back to the Room, without
-    /// opening or closing the duck. An idle Open Duck's tab runs the Duck's Close (chat kept, the Duck shows as Closed in the Room
-    /// and Dashboard); when it was the one showing, the centre goes back to the Room.
-    private func close(_ tab: PondStripTab) {
-        guard tab.closable else { return }
-        if tab.duck == nil { model.closePondItem(tab.item); return }
-        if tab.duck?.isOpen == true, let chat = model.chat(for: tab.item) {
-            model.setOpen(chat, open: false)
-            if tab.item != selected { return }
-        }
-        Navigator.shared.send(.tabClosed(backTo: .room), pond: workspace.pond)
-    }
-
     private func select(_ tab: TabItem) {
         PondLiveTabsModel.shared.visit(tab, pond: workspace.project.id)
-        model.selectPondTab(tab, in: workspace, strip: strip)
+        model.selectPondTab(tab)
     }
 
     private func label(for item: TabItem) -> PondItemLabel {
@@ -164,7 +133,7 @@ struct PondItemLabel {
         let nativeId = source.flatMap(NativeAdapter.nativeId)
         let duck = workspace.roster.ducks?.first { $0.id == source?.duckId || (nativeId != nil && $0.currentSessionId == nativeId) }
         let duckName = duck?.name ?? source.map { model.workbenchTitle($0) }
-        colourSeed = item.diffSource == nil ? nil : (duck?.colourSeed ?? source.map { TabItem.duckID(of: $0) })
+        colourSeed = item.diffSource == nil ? nil : (duck?.colourSeed ?? source.map { $0.duckId ?? $0.key.stringValue })
         switch item.kind {
         case .file:
             let path = item.fileSource?.path ?? item.id
@@ -202,14 +171,6 @@ struct PondItemLabel {
             title = "Task"
             help = title
             symbol = "checklist"
-        case .duckling:
-            title = "Duckling"
-            help = title
-            symbol = "bubble.left"
-        case .duck:
-            title = item.id
-            help = title
-            symbol = "bubble.left"
         }
     }
 
@@ -242,13 +203,11 @@ enum TopSurfaceGlass {
     })
 }
 
-/// One low oval tab (DESIGN.md 8.12). A Duck's has two compact lines: its chat's title, then the glyph (animated only while
-/// working; the amber triangle when it needs you) and what it is doing. An item's has an icon and its name. The selected
-/// tab is raised: `surface-raised` fill and a `lineStrong` border (no shadow inside the window). Labels may shorten, with the
-/// full text as the tooltip; they never wrap.
+/// One low oval tab (DESIGN.md 8.12): an item's icon and its name. The selected tab is raised: a brighter veil and a soft
+/// shadow. Labels may shorten, with the full text as the tooltip; they never wrap.
 struct PondOvalTab: View {
     let tab: PondStripTab
-    let label: PondItemLabel?
+    let label: PondItemLabel
     let selected: Bool
     /// The tab changed since the person last looked (a quiet dot); `gone` dims it, its page says why.
     let updated: Bool
@@ -261,23 +220,22 @@ struct PondOvalTab: View {
     static let height = CGFloat(PondBarMetrics.controlHeight)
 
     var body: some View {
-        let isDuck = tab.duck != nil || tab.item.kind == .duckling
         content.contentShape(Rectangle())
-            .clickable { if tab.duck?.opensChat != false { select() } }
-            .frame(minWidth: isDuck ? nil : CGFloat(PondBarMetrics.itemTabWidth.lowerBound), alignment: .leading)
-            .frame(maxWidth: CGFloat(isDuck ? PondBarMetrics.duckTabMaxWidth : PondBarMetrics.itemTabWidth.upperBound), alignment: .leading)
+            .clickable { select() }
+            .frame(minWidth: CGFloat(PondBarMetrics.itemTabWidth.lowerBound), alignment: .leading)
+            .frame(maxWidth: CGFloat(PondBarMetrics.itemTabWidth.upperBound), alignment: .leading)
             .fixedSize(horizontal: true, vertical: false)
             .frame(height: Self.height)
             // The close control floats over the tab's trailing edge on hover and reserves no room of its own, so a tab is as
             // wide as its content.
             .overlay(alignment: .trailing) {
-                if tab.closable, hovering {
+                if hovering {
                     Button(action: close) {
                         Lucide(.x, size: 12, color: Theme.muted).frame(width: 22, height: 22)
                             .background(TopSurfaceGlass.tabHover, in: Circle()).contentShape(Rectangle())
                     }
                     .buttonStyle(.squeakPlain).padding(.trailing, 6)
-                    .help("Close").accessibilityLabel("Close \(tab.title ?? label?.title ?? "tab")")
+                    .help("Close").accessibilityLabel("Close \(label.title)")
                 }
             }
             // Borderless translucent tabs on the top surface; only the selected one is raised (brighter veil and a soft shadow).
@@ -285,63 +243,34 @@ struct PondOvalTab: View {
                 Capsule().fill(selected ? TopSurfaceGlass.tabSelected : (hovering ? TopSurfaceGlass.tabHover : TopSurfaceGlass.tab))
                     .shadow(color: selected ? TopSurfaceGlass.tabShadow : .clear, radius: 3, y: 1)
             }
-            .opacity(gone || (tab.duck.map { !$0.isOpen } ?? false) ? 0.7 : 1)
+            .opacity(gone ? 0.7 : 1)
             .onHover { hovering = $0 }
             .help(help)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(help.replacingOccurrences(of: "\n", with: ", "))
             .accessibilityValue(updated ? "updated" : "")
             .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
-            .accessibilityAction(named: Text("Close tab")) { if tab.closable { close() } }
+            .accessibilityAction(named: Text("Close tab")) { close() }
     }
 
-    private var help: String { tab.help ?? label?.help ?? "" }
+    private var help: String { label.help }
 
-    @ViewBuilder private var content: some View {
-        if let duck = tab.duck {
-            HStack(spacing: 8) {
-                ThreadDuckView(id: duck.colourSeed, size: 20).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: tab.title ?? duck.name).font(Typo.label).foregroundStyle(Theme.ink)
-                        .lineLimit(1).truncationMode(.tail)
-                    HStack(spacing: 4) {
-                        if duck.showsWorkingGlyph {
-                            WorkingGlyph(slot: 12, alignment: .center, grid: .micro).scaleEffect(0.8).frame(width: 12, height: 12)
-                        } else if duck.needsYou {
-                            Lucide(.triangleAlert, size: 10, color: Theme.warning).frame(width: 12, height: 12)
-                        }
-                        Text(verbatim: tab.status ?? "").font(.system(size: 11)).foregroundStyle(Theme.muted)
-                            .lineLimit(1).truncationMode(.tail)
-                    }
-                }
+    private var content: some View {
+        HStack(spacing: 6) {
+            label.icon
+            Text(verbatim: label.title).font(Typo.label).lineLimit(1).truncationMode(.middle)
+            if updated { Circle().fill(Theme.info).frame(width: 6, height: 6).accessibilityHidden(true) }
+            if let seed = label.colourSeed {
+                let rgb = ThreadDuck.rgb(for: seed, dark: scheme == .dark)
+                Circle().fill(Color(red: rgb.r, green: rgb.g, blue: rgb.b)).frame(width: 6, height: 6).accessibilityHidden(true)
             }
-            .padding(.horizontal, 12)
-        } else if tab.item.kind == .duckling {
-            HStack(spacing: 8) {
-                DucklingView(parentId: tab.item.parentDuck ?? tab.item.id, parentSize: 20).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: tab.title ?? "Duckling").font(Typo.label).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
-                    Text(verbatim: tab.status ?? "").font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
-                }
-            }
-            .padding(.horizontal, 12)
-        } else if let label {
-            HStack(spacing: 6) {
-                label.icon
-                Text(verbatim: label.title).font(Typo.label).lineLimit(1).truncationMode(.middle)
-                if updated { Circle().fill(Theme.info).frame(width: 6, height: 6).accessibilityHidden(true) }
-                if let seed = label.colourSeed {
-                    let rgb = ThreadDuck.rgb(for: seed, dark: scheme == .dark)
-                    Circle().fill(Color(red: rgb.r, green: rgb.g, blue: rgb.b)).frame(width: 6, height: 6).accessibilityHidden(true)
-                }
-            }
-            .foregroundStyle(selected ? Theme.ink : Theme.muted)
-            .padding(.horizontal, 14)
         }
+        .foregroundStyle(selected ? Theme.ink : Theme.muted)
+        .padding(.horizontal, 14)
     }
 }
 
-/// The tab row: oval tabs at their natural width (a Duck's up to 280pt, an item's between 96 and 200), scrolling only when the
+/// The tab row: oval tabs at their natural width (between 96 and 200pt), scrolling only when the
 /// bar is really full. Data in, taps out, so the offscreen snapshots draw the same row the app does.
 struct PondTabsRow: View {
     let tabs: [PondStripTab]
@@ -361,7 +290,7 @@ struct PondTabsRow: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: CGFloat(PondBarMetrics.tabGap)) {
                         ForEach(tabs) { tab in
-                            PondOvalTab(tab: tab, label: tab.duck == nil ? label(tab.item) : nil, selected: selected == tab.item,
+                            PondOvalTab(tab: tab, label: label(tab.item), selected: selected == tab.item,
                                         updated: updated(tab.item) && selected != tab.item, gone: gone(tab.item),
                                         select: { select(tab.item) }, close: { close(tab) })
                                 .id(tab.item)
