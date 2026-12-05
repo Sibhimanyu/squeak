@@ -499,7 +499,7 @@ struct PondRoomView: View {
         // Files dropped anywhere in the room are attached to the next message.
         .dropDestination(for: URL.self) { urls, _ in room.tray.add(urls); return !urls.isEmpty }
         .task(id: projectId) { await room.run(host: model.nativeHost) }
-        .onAppear { room.beginVisit() }
+        .onAppear { PerfSignpost.begin(.roomFirstPaint); room.beginVisit() }
         .environment(\.roomPlaceContext, RoomPlaceContext(streams: streams, taken: taken, choose: { id, p in room.choosePlace(jobId: id, p) }, include: { id, m, on in room.setIncluded(taskId: id, messageId: m, on) }))
     }
 
@@ -706,7 +706,7 @@ struct PondRoomView: View {
                 withAnimation(reduceMotion ? nil : Motion.standard) { proxy.scrollTo(id, anchor: .center) }
             }
             .scrollIndicators(.hidden)   // no scroll bar riding along in the Dashboard/Room slide
-            .onAppear { ledger.freeze(items.map(\.id)); room.noteVisitEdge(items); readTick(room, proxy, items) }
+            .onAppear { PerfSignpost.end(.roomFirstPaint); ledger.freeze(items.map(\.id)); room.noteVisitEdge(items); readTick(room, proxy, items) }
             .onDisappear {
                 room.dismissZoom(app: model)
                 room.markSeen(items)

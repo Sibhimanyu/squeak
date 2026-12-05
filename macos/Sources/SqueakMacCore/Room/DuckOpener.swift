@@ -125,8 +125,11 @@ public final class DuckOpener {
     public func open(_ key: SessionKey, from entry: DuckOpenEntry) -> Task<DuckOpenResult, Never> {
         generation += 1
         let mine = generation
+        PerfSignpost.begin(.duckOpen)
         switch begin(key, entry: entry) {
         case .done(let result):
+            // Only a zoom paints a chat afterwards (its first row ends the interval); every other result ends it here.
+            if case .zoomed = result {} else { PerfSignpost.end(.duckOpen) }
             return Task { result }
         case .waitForPage(let pond, let name):
             return Task { @MainActor [self] in await finish(key, pond: pond, name: name, entry: entry, generation: mine) }
@@ -160,6 +163,7 @@ public final class DuckOpener {
         let up = await mounts.mounted(pond: pond, timeout: mountTimeout)
         guard mine == generation else { return .superseded }
         guard up else {
+            PerfSignpost.end(.duckOpen)
             host.log("duck open page never mounted from=\(entry.word) pond=\(pond.prefix(8))", error: true)
             host.note("\(name) couldn\u{2019}t be opened.")
             return .pageNeverMounted
@@ -185,16 +189,18 @@ public final class DuckOpener {
         }
         if state.isActive {
             // Already zoomed on this Duck and staying: nothing to do. Another Duck, or this one closing: it leaves at once and this opens.
-            if state.sessionKey == key, state.phase != .zoomingOut { return .zoomed(pond: pond) }
+            if state.sessionKey == key, state.phase != .zoomingOut { PerfSignpost.end(.duckOpen); return .zoomed(pond: pond) }
             host.dismissZoom(pond: pond)
         }
         switch host.zoomIn(pond: pond, target: target, key: key, sessionId: inputs.sessionId) {
         case .openChat:
+            PerfSignpost.end(.duckOpen)
             host.log("duck open could not zoom from=\(entry.word) session=\(Self.short(inputs))", error: true)
             let refusal = DuckOpenRefusal.notOnThisMac(name: inputs.duckName)
             host.note(refusal.words)
             return .refused(refusal)
         default:
+            PerfSignpost.lap(.duckOpen, "zoomStarted")
             return .zoomed(pond: pond)
         }
     }

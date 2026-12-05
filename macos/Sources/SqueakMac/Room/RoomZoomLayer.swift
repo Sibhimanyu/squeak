@@ -85,6 +85,7 @@ extension PondRoomModel {
 
     private func settleZoom(app: AppModel) {
         let closing = zoom.phase == .zoomingOut
+        if !closing { PerfSignpost.lap(.duckOpen, "zoomSettled") }
         zoom.settle()
         guard closing, !zoom.isActive else { return }
         let reload = app.location.isPondRoute && app.roomZoomChat == app.lastChat

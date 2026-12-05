@@ -53,12 +53,14 @@ enum WorkbenchNav {
     /// changes nothing and stays for the callers that pass it.
     static func openProject(_ model: AppModel, key: String, resuming: Bool = true) {
         Signposts.interval(Signposts.Name.pondOpen) {
+            if model.location != .pondHome(pond: key) { PerfSignpost.begin(.pondSwitch) }
             model.location = .pondHome(pond: key)
         }
     }
 
     private static func showDashboard(_ model: AppModel) {
         Signposts.interval(Signposts.Name.dashboardOpen) {
+            PerfSignpost.begin(.dashboardOpen)
             model.select(nil)
             model.navFilter = .home
         }

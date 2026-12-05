@@ -1185,6 +1185,7 @@ final class AppModel {
     /// A pond's page (home, a thread, settings, Archived).
     func openPond(_ route: PondRoute) {
         if case .home(let key) = route { leavePondItem(pond: key) }
+        if location != route.location { PerfSignpost.begin(.pondSwitch) }
         location = route.location
     }
 
