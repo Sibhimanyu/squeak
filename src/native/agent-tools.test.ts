@@ -21,11 +21,11 @@ import { LIMITS } from "./limits.js";
 import { builtinChatModels } from "./model-catalog.js";
 import { codexMcpConfig } from "./codex-runner.js";
 import { START_FROM_ROOM } from "../shared/pond-policy.js";
-import { SessionHost } from "./host.js";
-import { mcpEndpointAt, NativeServer } from "./server.js";
+import { composeForTest } from "../test-support/compose.js";
+import type { SessionHost } from "./host.js";
+import { mcpEndpointAt, type NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
 
 interface Harness {
   base: string;
@@ -43,28 +43,24 @@ afterEach(async () => {
 
 async function start(): Promise<Harness> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-tools-"));
-  const store = new NativeStore(":memory:");
   const sent: { session: string; text: string }[] = [];
-  const host = new SessionHost({
-    store,
-    runnerFactory: (s: SessionRow, h: RunnerHooks): Runner => ({
-      canSteer: false,
-      send: async (text) => {
-        sent.push({ session: s.id, text });
-        h.onStatus("working");
-      },
-      steer: async () => false,
-      interrupt: async () => {},
-      setPermissionMode: async () => {},
-      close: async () => {},
-    }),
-  });
-  const server = new NativeServer({
-    host,
-    store,
-    workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+  const { store, host, server } = composeForTest({
+    dir,
     tokenPath: path.join(dir, "hook-token"),
-    port: 0,
+    host: {
+      runnerFactory: (s: SessionRow, h: RunnerHooks): Runner => ({
+        canSteer: false,
+        send: async (text) => {
+          sent.push({ session: s.id, text });
+          h.onStatus("working");
+        },
+        steer: async () => false,
+        interrupt: async () => {},
+        setPermissionMode: async () => {},
+        close: async () => {},
+      }),
+    },
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
   });
   const port = await server.start();
   open.push(async () => {

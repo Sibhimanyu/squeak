@@ -6,12 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
-import { ChatStarter, NO_PROJECT_HERE } from "../native/chat-starter.js";
-import { SessionHost } from "../native/host.js";
-import { NativeServer } from "../native/server.js";
-import { NativeStore } from "../native/store.js";
+import { NO_PROJECT_HERE, type ChatStarter } from "../native/chat-starter.js";
+import type { SessionHost } from "../native/host.js";
+import type { NativeStore } from "../native/store.js";
 import type { Runner, RunnerHooks } from "../native/types.js";
-import { WorkspaceManager } from "../native/workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 import { FlotillaBridge } from "./bridge.js";
 import { flotillaEnabled, hostPortFor } from "./index.js";
 import { FlotillaRoutes, type MountDeps, type PondRow } from "./mount.js";
@@ -28,26 +27,34 @@ afterEach(async () => {
 async function boot(
   on: boolean,
   remote: string | null = "git@github.com:a/b.git",
-  extra?: (h: { host: SessionHost; store: NativeStore }) => Partial<MountDeps>,
+  extra?: (h: { host: SessionHost; store: NativeStore; starter: ChatStarter }) => Partial<MountDeps>,
 ) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flotilla-srv-"));
   const rtdb = new FakeRtdb();
   const dbUrl = await rtdb.start();
-  const store = new NativeStore(":memory:");
   const hooks: RunnerHooks[] = [];
-  const host = new SessionHost({
-    store,
-    runnerFactory: (_s, h): Runner => {
-      hooks.push(h);
-      return {
-        canSteer: false,
-        send: async () => h.onStatus("working"),
-        steer: async () => false,
-        interrupt: async () => {},
-        setPermissionMode: async () => {},
-        close: async () => {},
-      };
+  const tokenPath = path.join(dir, "token");
+  // Flotilla's routes need the host, which the graph builds: the server reaches them through this late door.
+  let routes: FlotillaRoutes | null = null;
+  const { store, host, starter, server } = composeForTest({
+    dir,
+    tokenPath,
+    routines: false,
+    host: {
+      runnerFactory: (_s, h): Runner => {
+        hooks.push(h);
+        return {
+          canSteer: false,
+          send: async () => h.onStatus("working"),
+          steer: async () => false,
+          interrupt: async () => {},
+          setPermissionMode: async () => {},
+          close: async () => {},
+        };
+      },
     },
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    ...(on ? { flotillaMount: { handle: (ctx) => routes!.handle(ctx) } } : {}),
   });
   const service = new FlotillaService({
     store: new RtdbRest(dbUrl),
@@ -60,7 +67,7 @@ async function boot(
   });
   const bridge = new FlotillaBridge(service, hostPortFor({ host, store, tools: {} as never }), { flushMs: 60_000 });
   bridge.start();
-  const routes = new FlotillaRoutes({
+  routes = new FlotillaRoutes({
     service,
     bridge,
     remoteOf: async () => remote,
@@ -68,17 +75,7 @@ async function boot(
       throw new Error("unused");
     },
     heartbeatMs: 50,
-    ...(extra?.({ host, store }) ?? {}),
-  });
-  const tokenPath = path.join(dir, "token");
-  const server = new NativeServer({
-    host,
-    store,
-    workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
-    tokenPath,
-    port: 0,
-    routines: false,
-    ...(on ? { flotilla: routes } : {}),
+    ...(extra?.({ host, store, starter }) ?? {}),
   });
   const port = await server.start();
   cleanups.push(async () => {
@@ -801,15 +798,9 @@ describe("starting a Duck in a local folder Pond (the owner's StuTalk)", () => {
   it("StuTalk: an empty plain-folder local Pond lists start.may, then a start with no stream is 201 in the folder itself", async () => {
     // The real ChatStarter, not a stub: placement is what is under test (22.6, `ChatStarter.startInPond`).
     const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "stutalk-")));
-    const h = await boot(true, null, ({ host, store }) => ({
+    const h = await boot(true, null, ({ store, starter }) => ({
       projects: () => store.listProjects(),
-      starter: new ChatStarter({
-        store,
-        host,
-        workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(folder, "..", "ws-unused") }),
-        placement: {} as never,
-        room: { candidates: () => [] },
-      }),
+      starter,
     }));
     h.store.createProject({ name: "StuTalk", rootPath: folder, defaultBranch: "main", kind: "folder" });
     const pond = (await h.call("GET", "/native/ponds")).json.ponds[0];

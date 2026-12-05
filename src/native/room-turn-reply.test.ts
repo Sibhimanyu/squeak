@@ -4,14 +4,9 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
+import { composeForTest } from "../test-support/compose.js";
 import { FINISH_ID_PREFIX, type FinishWriterPort } from "./room-finish.js";
-import { Room } from "./room.js";
-import { RoomTasks } from "./room-tasks.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
 
 /**
  * What a person writes in the Room reaches the Duck as a Room turn and is answered there: the owner picked "To Pickle" and
@@ -46,46 +41,44 @@ async function rig(
   askBeforeStarting = true,
 ) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "room-turn-reply-"));
-  const store = new NativeStore(":memory:");
   const runners: FakeRunner[] = [];
-  const host = new SessionHost({
+  const graphHost = () => host;
+  const tokenPath = path.join(dir, "hook-token");
+  const {
     store,
-    runnerFactory: (_s: SessionRow, hooks) => {
-      const r = new FakeRunner(hooks);
-      runners.push(r);
-      return r;
+    host,
+    room,
+    tasks,
+    server: srv,
+  } = composeForTest({
+    dir,
+    tokenPath,
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    host: {
+      runnerFactory: (_s: SessionRow, hooks) => {
+        const r = new FakeRunner(hooks);
+        runners.push(r);
+        return r;
+      },
+    },
+    room: {
+      ownerName: () => "Sam",
+      members: () => 1,
+      // A message to a working Duck waits in its queue (the graph's own delivery steers it instead).
+      deliver: async (id, text, o) =>
+        void (await graphHost().send(id, text, { room: true, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) })),
+    },
+    tasks: {
+      newThread: async () => {
+        throw new Error("unused");
+      },
+      settings: () => ({ askBeforeStarting, maxWorkingDucks: 4 }),
+      call: async () => '{"job":false,"text":""}',
+      finishWriters: [writer],
     },
   });
   const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
-  const room = new Room({
-    store,
-    ownerName: () => "Sam",
-    members: () => 1,
-    deliver: async (id, text, o) =>
-      void (await host.send(id, text, { room: true, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) })),
-  });
-  const tasks = new RoomTasks({
-    store,
-    room,
-    send: async (id, text) => void (await host.send(id, text, { room: true })),
-    newThread: async () => {
-      throw new Error("unused");
-    },
-    settings: () => ({ askBeforeStarting, maxWorkingDucks: 4 }),
-    call: async () => '{"job":false,"text":""}',
-    finishWriters: [writer],
-  });
   tasks.attach(host);
-  const tokenPath = path.join(dir, "hook-token");
-  const srv = new NativeServer({
-    host,
-    store,
-    workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
-    tokenPath,
-    port: 0,
-    room,
-    tasks,
-  });
   const port = await srv.start();
   open.push(async () => {
     await srv.stop();

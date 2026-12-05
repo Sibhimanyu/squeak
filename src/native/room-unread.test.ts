@@ -4,12 +4,10 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
+import { composeForTest } from "../test-support/compose.js";
 import { Room } from "./room.js";
 import { pondUnread } from "./room-unread.js";
-import { NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
 
 // 19.7: a person's unread count and mention notice come from their own `readUpTo` / `notifiedUpTo` (behind `roomPostThreads`).
 
@@ -85,15 +83,16 @@ describe("pondUnread", () => {
 describe("the unread routes", () => {
   async function serve() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "room-unread-srv-"));
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({ store } as never);
     const tokenPath = path.join(dir, "hook-token");
-    const srv = new NativeServer({
-      host,
+    const {
       store,
-      workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+      host,
+      room,
+      server: srv,
+    } = composeForTest({
+      dir,
       tokenPath,
-      port: 0,
+      workspaces: { workspacesRoot: path.join(dir, "ws") },
     });
     const port = await srv.start();
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "room-unread-pond-"));
@@ -110,13 +109,13 @@ describe("the unread routes", () => {
       });
       return { status: r.status, json: (await r.json().catch(() => ({}))) as Record<string, unknown> };
     };
-    return { srv, host, store, project, call, stop: async () => (await srv.stop(), await host.stop()) };
+    return { srv, host, room, store, project, call, stop: async () => (await srv.stop(), await host.stop()) };
   }
 
   it("round-trips the read marker, clamps it to the feed and is 404 with the flag off", async () => {
     const s = await serve();
     try {
-      const a = s.srv.room.post({
+      const a = s.room.post({
         projectId: s.project.id,
         author: { kind: "person", id: "u", name: "Asha" },
         kind: "message",

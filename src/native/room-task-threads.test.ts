@@ -6,11 +6,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { handleMcpMessage } from "./agent-tools.js";
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
 import type { SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 import { readRoomTaskDoc, taskDocOf } from "../shared/room-documents.js";
 
 const open: (() => Promise<void>)[] = [];
@@ -23,19 +20,27 @@ afterEach(async () => {
 async function rig(flagOn: boolean) {
   process.env.SQUEAK_ROOM_POST_THREADS = flagOn ? "on" : "off";
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "task-threads-"));
-  const store = new NativeStore(":memory:");
-  const host = new SessionHost({ store } as any);
-  const srv = new NativeServer({
-    host,
-    store,
-    workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
-    tokenPath: path.join(dir, "hook-token"),
-    port: 0,
+  const srv = composeForTest({
+    dir,
     heartbeatMs: 40,
+    host: {
+      // A pickup sends to the host: a quiet runner, so no real agent starts.
+      runnerFactory: () =>
+        ({
+          canSteer: false,
+          send: async () => {},
+          steer: async () => false,
+          interrupt: async () => {},
+          setPermissionMode: async () => {},
+          close: async () => {},
+        }) as never,
+    },
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
   });
-  await srv.start();
+  const { store, host } = srv;
+  await srv.server.start();
   open.push(async () => {
-    await srv.stop();
+    await srv.server.stop();
     await host.stop();
   });
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-threads-pond-"));
@@ -54,7 +59,7 @@ async function rig(flagOn: boolean) {
   const task = srv.tasks.fromMessage(project.id, card.id);
   await srv.tasks.routed(task.id);
   const tool = async (name: string, args: Record<string, unknown>) => {
-    const res = await handleMcpMessage((srv as any).tools, s.id, {
+    const res = await handleMcpMessage(srv.tools, s.id, {
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",

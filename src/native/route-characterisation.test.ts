@@ -6,10 +6,10 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { GitHubAdapter } from "./git-pond.js";
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
+import type { SessionHost } from "./host.js";
+import type { NativeServer } from "./server.js";
+import type { NativeStore } from "./store.js";
 
 /**
  * Characterisation of the NativeServer's HTTP surface (spec 04, slice 04.2): every route in `route()`'s ladder with its
@@ -171,35 +171,33 @@ let token: string;
 
 beforeAll(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-char-"));
-  store = new NativeStore(":memory:");
-  host = new SessionHost({
-    store,
-    runnerFactory: () =>
-      ({
-        canSteer: false,
-        send: async () => {},
-        steer: async () => false,
-        interrupt: async () => {},
-        setPermissionMode: async () => {},
-        close: async () => {},
-      }) as never,
-  });
   const tokenPath = path.join(dir, "hook-token");
   const github = {
     status: async () => ({ ok: false, reason: "not signed in" }),
     visibility: async () => undefined,
   } as unknown as GitHubAdapter;
-  server = new NativeServer({
-    host,
-    store,
-    workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+  const graph = composeForTest({
+    dir,
     tokenPath,
-    port: 0,
     routines: false,
-    supportDir: dir,
     commandsHome: dir,
     github,
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    host: {
+      runnerFactory: () =>
+        ({
+          canSteer: false,
+          send: async () => {},
+          steer: async () => false,
+          interrupt: async () => {},
+          setPermissionMode: async () => {},
+          close: async () => {},
+        }) as never,
+    },
   });
+  store = graph.store;
+  host = graph.host;
+  server = graph.server;
   port = await server.start();
   token = fs.readFileSync(tokenPath, "utf8").trim();
 });

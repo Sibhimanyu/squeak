@@ -5,13 +5,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
-import { Placement } from "./placement.js";
 import { PondStreams } from "./pond-streams.js";
-import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 
 const sh = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, stdio: "pipe", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } })
@@ -34,12 +29,19 @@ function rig() {
   fs.writeFileSync(path.join(root, "a.txt"), "one\n");
   sh(root, "add", ".");
   sh(root, "commit", "-q", "-m", "init");
-  const store = new NativeStore(":memory:");
-  const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(base, "ws") });
-  const project = store.createProject({ name: "demo", rootPath: root, defaultBranch: "main" });
   const runGit = async (dir: string, args: string[]) =>
     execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  const streams = new PondStreams({ store, placement: new Placement({ store, workspaces }), runGit });
+  const graph = composeForTest({
+    dir: base,
+    tokenPath: path.join(base, "hook-token"),
+    routines: false,
+    workspaces: { workspacesRoot: path.join(base, "ws") },
+    pondStreams: { runGit },
+  });
+  const { store, workspaces, placement } = graph;
+  const project = store.createProject({ name: "demo", rootPath: root, defaultBranch: "main" });
+  // Unit tests of PondStreams read the streams themselves; the route test goes through the graph's own.
+  const streams = new PondStreams({ store, placement, workspaces, runGit });
   closers.push(() => fs.rmSync(base, { recursive: true, force: true }));
   /** Branches that each have one commit of their own. */
   const worked: string[] = [];
@@ -61,7 +63,7 @@ function rig() {
     return dir;
   };
   const branches = () => sh(root, "branch", "--format=%(refname:short)").split("\n").sort();
-  return { base, root, store, project, streams, workspaces, merged, branches };
+  return { base, root, store, project, streams, graph, placement, merged, branches };
 }
 
 describe("cleanLanded", () => {
@@ -133,7 +135,8 @@ describe("cleanLanded", () => {
       // Between the folder going and the branch delete, someone pushes a new commit to the branch.
       const racing = new PondStreams({
         store: r.store,
-        placement: new Placement({ store: r.store, workspaces: r.workspaces }),
+        placement: r.placement,
+        workspaces: r.graph.workspaces,
         runGit: async (d, args) => {
           const out = execFileSync("git", args, { cwd: d, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
           if (args[0] === "worktree" && args[1] === "remove") sh(r.root, "update-ref", "refs/heads/odd", spare);
@@ -159,17 +162,7 @@ describe("POST /native/ponds/:id/streams/clean-landed", () => {
     async () => {
       const r = rig();
       const dir = r.merged("done");
-      const host = new SessionHost({ store: r.store });
-      const tokenPath = path.join(r.base, "hook-token");
-      const srv = new NativeServer({
-        host,
-        store: r.store,
-        workspaces: r.workspaces,
-        tokenPath,
-        port: 0,
-        routines: false,
-        pondStreams: new PondStreamsSnapshot({ store: r.store, streams: r.streams }),
-      });
+      const { host, server: srv, tokenPath } = r.graph;
       closers.push(async () => {
         await srv.stop();
         await host.stop();

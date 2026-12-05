@@ -28,11 +28,10 @@ import {
   updateArtboard,
   validateCanvas,
 } from "./canvases.js";
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
+import { composeForTest } from "../test-support/compose.js";
+import type { NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
 
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 
@@ -337,26 +336,22 @@ afterEach(async () => {
 
 async function start(): Promise<Harness> {
   const dir = tmp("canvas-http-");
-  const store = new NativeStore(":memory:");
-  const host = new SessionHost({
-    store,
-    runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
-      canSteer: false,
-      send: async () => h.onStatus("working"),
-      steer: async () => false,
-      interrupt: async () => {},
-      setPermissionMode: async () => {},
-      close: async () => {},
-    }),
-  });
   const tokenPath = path.join(dir, "hook-token");
-  const server = new NativeServer({
-    host,
-    store,
-    workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+  const { store, host, server } = composeForTest({
+    dir,
     tokenPath,
-    port: 0,
     heartbeatMs: 50,
+    host: {
+      runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
+        canSteer: false,
+        send: async () => h.onStatus("working"),
+        steer: async () => false,
+        interrupt: async () => {},
+        setPermissionMode: async () => {},
+        close: async () => {},
+      }),
+    },
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
   });
   const port = await server.start();
   open.push(async () => {

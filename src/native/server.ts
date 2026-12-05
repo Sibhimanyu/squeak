@@ -1,6 +1,4 @@
 import { flag } from "../squeak/flags.js";
-import type { DecidePorts } from "./room-task-decide.js";
-import { TaskFolders } from "./room-task-folder.js";
 import { classify, isBusyStatus, isWaitingStatus } from "../shared/chat-status.js";
 import { buildDirectory, type DirSession, type PondDirectory } from "../flotilla/directory.js";
 import { AgentSettings } from "./agent-settings.js";
@@ -8,15 +6,12 @@ import { squeakPluginPath } from "./agent-plugin.js";
 import { discoverSlashEntries } from "./slash-commands.js";
 import { MAX_ICON_BYTES, PrefsError, ProjectPrefs } from "./project-prefs.js";
 import http from "node:http";
-import path from "node:path";
 
 import { DiskCleanup } from "./disk-cleanup.js";
 import { HookIngressServer } from "../fleet/hook-ingress.js";
 import { HttpError, type RouteInfo } from "../shared/router.js";
 import { Artifacts } from "./artifacts.js";
 import { ShowRelay } from "./show-relay.js";
-import { RememberedSetups } from "./remembered-setups.js";
-import { streamSetupApprover } from "./stream-setup-approval.js";
 import { CanvasError, CanvasWatcher, listCanvasesIn, resolveCanvasDir, type CanvasSummary } from "./canvases.js";
 import { ChatStarter } from "./chat-starter.js";
 import { ChatFocus } from "./focus.js";
@@ -41,9 +36,6 @@ import { VersionHistory } from "./version-history.js";
 import { PondChangesReader } from "./pond-changes.js";
 import { ducksOwnBranch, Placement, PlacementError } from "./placement.js";
 import { pondOf } from "./pond-of.js";
-import { postStreamRef, type PostStreamRef } from "./post-stream-ref.js";
-import type { SessionRow } from "./types.js";
-import { PondStreams } from "./pond-streams.js";
 import type { RepoChange } from "./repo-state.js";
 import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
 import { logger } from "../utils/logger.js";
@@ -54,7 +46,6 @@ import { registerPondDataRoutes } from "./routes/pond-data.js";
 import { registerProjectRoutes } from "./routes/projects.js";
 import { registerRoomRoutes } from "./routes/room.js";
 import { RoomView } from "./room-view.js";
-import { startWorkUnits } from "./work-units.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
 import { registerStreamRoutes } from "./routes/streams.js";
@@ -76,22 +67,30 @@ export interface NativeServerOptions {
   port?: number;
   /** SSE keep-alive comment interval. */
   heartbeatMs?: number;
-  /** Tests inject one with a fake `gh`; default resolves the user's. */
-  git?: GitActions;
-  /** Tests point the `/` list's discovery at a temp home; default is the user's. */
-  commandsHome?: string;
-  /** Tests inject one; default runs against the host and its store. */
-  tools?: AgentTools;
-  /** Tests inject one with fake git/gh; default runs the real ones. */
-  sources?: WorkspaceSources;
-  /** Which chat the Mac has in front (01.5b); tests inject one with a clock. */
-  focus?: ChatFocus;
-  /** The Placement the shared agent tools use (main.ts), so both move chats through one instance. */
-  placement?: Placement;
-  /** The cached Streams of every Pond for `GET /native/pond-streams` (11.3a); default is built from the store. */
-  pondStreams?: PondStreamsSnapshot;
-  /** The one way a chat starts (main.ts builds it for the tasks too); default is built from the host and store. */
-  starter?: ChatStarter;
+  /**
+   * The graph below is built once, in `compose.ts` (`composeNative`), for the daemon and for tests alike: the server
+   * builds none of it and sets nothing on the host.
+   */
+  git: GitActions;
+  tools: AgentTools;
+  sources: WorkspaceSources;
+  placement: Placement;
+  pondStreams: PondStreamsSnapshot;
+  starter: ChatStarter;
+  room: Room;
+  tasks: RoomTasks;
+  view: RoomView;
+  notebook: PondNotebook;
+  board: PondBoard;
+  artifacts: Artifacts;
+  showRelay: ShowRelay;
+  /** Where project-prefs.json and project-icons/ live, and the settings and prefs over it. */
+  supportDir: string;
+  prefs: ProjectPrefs;
+  agentSettings: AgentSettings;
+  /** Moves a Duck back into its Pond (the Mac's banner), and does so for a woken chat whose Stream was cleaned up. */
+  returnToPond: (id: string) => Promise<ReturnedToPond>;
+  restoreWoken: (id: string) => Promise<void>;
   /** Flotilla's routes (`src/flotilla`), only when it is on. */
   flotilla?: {
     handle(ctx: import("../flotilla/mount.js").RouteContext): Promise<boolean>;
@@ -102,12 +101,12 @@ export interface NativeServerOptions {
     /** The pond records the directory is built from (`FlotillaService.directoryRecords`). */
     records?(): Promise<import("../flotilla/directory.js").DirRecord[]>;
   } | null;
+  /** Tests point the `/` list's discovery at a temp home; default is the user's. */
+  commandsHome?: string;
+  /** Which chat the Mac has in front (01.5b); tests inject one with a clock. */
+  focus?: ChatFocus;
   /** false: no routine runs on its own (tests). */
   routines?: boolean;
-  /** Where project-prefs.json and project-icons/ live; absent: the sidebar prefs routes answer 404. */
-  supportDir?: string;
-  /** Tests inject a fake re-encoder; default is `sips`. */
-  iconEncoder?: import("./project-prefs.js").IconEncoder;
   /** Tests inject one with a fake Trash and `gh`; default runs against the workspaces root. */
   cleanup?: DiskCleanup;
   /** Tests inject one with a fake git; default runs the real one. */
@@ -116,18 +115,14 @@ export interface NativeServerOptions {
   github?: GitHubAdapter;
   /** Tests inject one with a small file cap or a counting git; default reads with the real one. */
   pondChanges?: (room: Room) => PondChangesReader;
-  /** The pond rooms; one is made when absent (the same instance must reach `tools` for agents to share it). */
-  room?: Room;
-  /** Room tasks; one is made when absent (it must be the one `tools` and main.ts's auto check share). */
-  tasks?: RoomTasks;
-  view?: RoomView;
-  /** The Notebook, artifact list and open-in-app relay the injected `tools` use (main.ts builds one each for both). */
-  notebook?: PondNotebook;
-  /** The Board (spec 30) `/native/board` serves for `/state.pondBoard`; absent: every Pond's Board is empty. */
-  board?: PondBoard;
-  artifacts?: Artifacts;
-  showRelay?: ShowRelay;
 }
+
+/** What moving a Duck back into its Pond answers (`placement.returnToPond` and the recovered session). */
+export type ReturnedToPond = {
+  place: Awaited<ReturnType<Placement["returnToPond"]>>["place"];
+  note: string;
+  session: Awaited<ReturnType<SessionHost["recoverStream"]>>;
+};
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -183,12 +178,11 @@ export class NativeServer {
   /** Ducks own their branch (flag): place requests, moves, clean-up of unused working copies. */
   readonly placement: Placement;
   readonly pondStreams: PondStreamsSnapshot;
-  private readonly defaultStreams: PondStreams;
   private placementTimer: NodeJS.Timeout | null = null;
   private readonly pickers: RepoPickers;
   readonly planner: Planner;
-  private readonly prefs: ProjectPrefs | null;
-  private readonly agentSettings: AgentSettings | null;
+  private readonly prefs: ProjectPrefs;
+  private readonly agentSettings: AgentSettings;
   private readonly cleanup: DiskCleanup;
   private readonly history: VersionHistory;
   private readonly gitPond: GitPond;
@@ -212,135 +206,27 @@ export class NativeServer {
     this.history = options.history ?? new VersionHistory(options.store);
     this.github = options.github ?? ghAdapter;
     this.gitPond = new GitPond(options.store, this.history, this.github);
-    this.artifacts = options.artifacts ?? new Artifacts({ store: options.store });
-    this.notebook = options.notebook ?? new PondNotebook(options.store);
-    this.memorySeen = options.supportDir ? new MemorySeen(options.supportDir, options.store) : null;
-    this.showRelay = options.showRelay ?? new ShowRelay();
-    this.room =
-      options.room ??
-      new Room({
-        store: options.store,
-        ...(options.supportDir ? { attachmentsDir: path.join(options.supportDir, "room-attachments") } : {}),
-        members: (id) => this.pondMembers(id),
-        streamOf: (session) => this.postStreamOf(session),
-        helpers: (id) => host.helpersOf(id),
-        deliver: async (id, text, o) => {
-          if (o?.woke) await this.restoreWoken(id);
-          return host.send(id, text, {
-            room: true,
-            mode: "steer",
-            ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}),
-            ...(o?.author ? { author: o.author } : {}),
-            ...(o?.onSteered ? { onSteered: o.onSteered } : {}),
-          });
-        },
-      });
+    this.artifacts = options.artifacts;
+    this.notebook = options.notebook;
+    this.memorySeen = new MemorySeen(options.supportDir, options.store);
+    this.showRelay = options.showRelay;
+    this.room = options.room;
     this.pondChanges =
       options.pondChanges?.(this.room) ?? new PondChangesReader({ store: options.store, room: this.room });
-    this.sources = options.sources ?? new WorkspaceSources({ store: options.store, workspaces });
-    this.placement = options.placement ?? new Placement({ store: options.store, workspaces, sources: this.sources });
-    this.defaultStreams = new PondStreams({ store: options.store, placement: this.placement });
-    this.pondStreams =
-      options.pondStreams ??
-      new PondStreamsSnapshot({
-        store: options.store,
-        streams: this.defaultStreams,
-      });
-    this.starter =
-      options.starter ??
-      new ChatStarter({
-        store: options.store,
-        host,
-        workspaces,
-        placement: this.placement,
-        room: this.room,
-        ...(options.supportDir ? { supportDir: options.supportDir } : {}),
-      });
-    this.tasks =
-      options.tasks ??
-      new RoomTasks({
-        store: options.store,
-        room: this.room,
-        send: (id, text, o) =>
-          host.send(id, text, {
-            room: true,
-            ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}),
-            ...(o?.author ? { author: o.author } : {}),
-          }),
-        newThread: (projectId, text, title, attach) => this.starter.taskThread(projectId, text, title, attach),
-        notebook: (projectId) => this.notebook.forBriefing(projectId),
-        ...(options.supportDir ? { folders: new TaskFolders(options.supportDir) } : {}),
-        start: (spec) => this.starter.startDuck(spec),
-        roles: (projectId) => this.starter.roles(projectId).roles,
-        newBranch: (projectId, text) => this.starter.newBranch(projectId, text),
-        checkBranch: (projectId, branch) => this.starter.checkBranch(projectId, branch),
-        settings: (projectId) => {
-          const project = options.store.getProject(projectId);
-          const e = project ? workspaces.settingsFor(project).effective : null;
-          return { askBeforeStarting: e?.askBeforeStarting ?? false, maxWorkingDucks: e?.maxWorkingDucks ?? 4 };
-        },
-        contextPercent: (s) => host.contextOf(s)?.percent ?? null,
-        // Git and the server's own routes are built after the Tasks they serve: the cards read them lazily.
-        pullRequest: (sessionId) => this.cardPullRequest(sessionId),
-        decisionPorts: () => this.decisionPorts(),
-      });
-    // main.ts wires WorkUnits for the daemon's own Room and Tasks; a server that made its own wires its own.
-    if (!options.tasks) startWorkUnits({ store: options.store, room: this.room, tasks: this.tasks });
-    this.view = options.view ?? new RoomView({ store: options.store, room: this.room, tasks: this.tasks });
+    this.sources = options.sources;
+    this.placement = options.placement;
+    this.pondStreams = options.pondStreams;
+    this.starter = options.starter;
+    this.tasks = options.tasks;
+    this.view = options.view;
     this.cleanup =
       options.cleanup ?? new DiskCleanup({ store: options.store, workspacesRoot: workspaces.workspacesRoot });
-    this.agentSettings = options.supportDir ? new AgentSettings(options.supportDir) : null;
-    this.prefs = options.supportDir ? new ProjectPrefs(options.supportDir, options.iconEncoder) : null;
-    this.git =
-      options.git ??
-      new GitActions({
-        store: options.store,
-        workspaces,
-        send: (id, text) => host.send(id, text),
-        create: (spec) => this.starter.create(spec),
-        onPullRequest: (workspaceId, state) => this.pondStreams.pullRequest(workspaceId, state),
-      });
-    host.settledCaption = (sessionId) => this.tasks.settledCaption(sessionId);
-    // The Pond Dashboard's per-Stream pull request comes from the same cache the git routes read.
-    this.defaultStreams.setPullRequestReader(async (folder, workspaceId) => {
-      const pr = await this.git.pullRequestOf(folder, workspaceId);
-      return pr ? { number: pr.number, state: pr.state, checks: pr.checks } : null;
-    });
-    // A new workspace's first message waits for its setup script; the first message names the branch.
-    workspaces.on("setup-settled", (ws: { id: string }, failure: string | null) => {
-      void host.workspaceSettled(ws.id, failure).catch(() => undefined);
-    });
-    // A new Stream's setup commands run under the starting Duck's approvals (11.6a).
-    workspaces.setSetupApprover(
-      streamSetupApprover({
-        store: options.store,
-        request: (id, kind, payload) => host.requestApproval(id, kind, payload),
-        ...(options.supportDir ? { remembered: new RememberedSetups(options.supportDir) } : {}),
-        announce: (duck, text) => void this.room.agentPost(duck, { kind: "message", text }),
-        nameOf: (duck) => this.room.duckName(duck),
-      }),
-    );
-    host.beforeTurn = (session, text) => void workspaces.renameBranchFromMessage(session, text);
+    this.agentSettings = options.agentSettings;
+    this.prefs = options.prefs;
+    this.git = options.git;
     this.pickers = new RepoPickers({ store: options.store });
     this.planner = new Planner(options.store, (spec) => this.starter.startPlanned(spec));
-    this.tools =
-      options.tools ??
-      new AgentTools({
-        store: options.store,
-        workspaces,
-        send: (id, text) => host.send(id, text),
-        create: (spec) => this.starter.create(spec),
-        defaultsFor: (projectId) => this.starter.defaultsFor(projectId),
-        post: (id, kind, payload) => host.post(id, kind, payload),
-        room: this.room,
-        tasks: this.tasks,
-        notebook: this.notebook,
-        placement: this.placement,
-        recoverStream: (sessionId) => this.recoverStream(sessionId),
-        artifactShown: (projectId) => this.artifacts.changed(projectId),
-        openShown: (req) => this.showRelay.request(req),
-        ...(this.prefs ? { pond: { prefs: this.prefs } } : {}),
-      });
+    this.tools = options.tools;
     this.native = new NativeRoutes({ token: () => this.token, readBody: (req, max) => this.body(req, max) });
     registerSessionRoutes(this.native, {
       host,
@@ -349,8 +235,8 @@ export class NativeServer {
       git: this.git,
       tasks: this.tasks,
       createSession: (body) => this.createSession(body),
-      restoreWoken: (id) => this.restoreWoken(id),
-      returnToPond: (id) => this.returnToPond(id),
+      restoreWoken: (id) => this.options.restoreWoken(id),
+      returnToPond: (id) => this.options.returnToPond(id),
       diskSlashEntries: (cwd) => this.diskSlashEntries(cwd),
     });
     registerDuckRoutes(this.native, {
@@ -394,7 +280,7 @@ export class NativeServer {
       store: options.store,
       notebook: this.notebook,
       memorySeen: this.memorySeen,
-      board: options.board ?? null,
+      board: options.board,
       starter: this.starter,
       planner: this.planner,
     });
@@ -405,7 +291,7 @@ export class NativeServer {
       focus: this.focus,
       prefs: this.prefs,
       agentSettings: this.agentSettings,
-      notificationChoices: options.supportDir ? new NotificationChoicesStore(options.supportDir) : null,
+      notificationChoices: new NotificationChoicesStore(options.supportDir),
       directory: () => this.directory(),
       prefsView: (key) => this.prefsView(key),
     });
@@ -426,48 +312,7 @@ export class NativeServer {
     });
   }
 
-  private async returnToPond(id: string) {
-    const { place, joined, note } = await this.placement.returnToPond(id);
-    const session = await this.options.host.recoverStream(
-      id,
-      { cwd: place.cwd, workspaceId: place.workspaceId, branch: place.branch },
-      note,
-      joined,
-    );
-    const duck = this.options.store.duckBySession(id);
-    if (duck) this.room.emitDuck(duck.id);
-    return { place, note, session };
-  }
-
-  /**
-   * A Duck woken from Closed whose Stream folder was cleaned up while it rested gets a working copy of its branch
-   * again, so waking it just works. If that fails, the chat's own banner offers the move.
-   */
-  private async restoreWoken(id: string): Promise<void> {
-    const s = this.options.store.getSession(id);
-    if (!s || !this.options.host.streamMissingOf(s)) return;
-    try {
-      await this.returnToPond(id);
-    } catch (error) {
-      logHostError(`restore ${id}`, error);
-    }
-  }
-
-  /** The agent tool's recovery: the same move, answered in words. */
-  private async recoverStream(id: string): Promise<string> {
-    try {
-      const { note } = await this.returnToPond(id);
-      return `${note} The chat carries on there with its history.`;
-    } catch (error) {
-      if (error instanceof PlacementError) throw new Error(error.message, { cause: error });
-      throw error;
-    }
-  }
-
   async start(): Promise<number> {
-    this.options.host.streamRecovery = async (id) => {
-      if (ducksOwnBranch()) await this.returnToPond(id);
-    };
     this.token = HookIngressServer.ensureToken(this.options.tokenPath);
     this.server = http.createServer((req, res) => void this.handle(req, res));
     await new Promise<void>((resolve, reject) => {
@@ -483,20 +328,6 @@ export class NativeServer {
       this.placementTimer.unref();
     }
     return (this.server.address() as { port: number }).port;
-  }
-
-  /** Room v3: a Task card's pull request, from the git cache the git routes read (sync, never runs git). */
-  cardPullRequest(sessionId: string): { number: number; url: string; state: "open" | "merged" | "closed" } | null {
-    const cwd = this.options.store.getSession(sessionId)?.cwd;
-    return cwd ? this.git.cachedPullRequest(cwd) : null;
-  }
-
-  /** Room v3: a card's answer resolves the chat's request through the host; Ship merges through the git actions. */
-  decisionPorts(): DecidePorts {
-    return {
-      respond: (requestId, input) => this.options.host.respond(requestId, input),
-      merge: (sessionId) => this.git.merge(sessionId),
-    };
   }
 
   /** Every route the shared router serves; the route-coverage test pins it against the full list. */
@@ -632,11 +463,6 @@ export class NativeServer {
   /** Per-folder "can Ducks check their work" answers, rescanned at most once a minute. */
   private readonly checkWork = new CheckWorkCache();
 
-  /** The Stream (and the pull request already known for its branch) a chat's Room-level done post is recorded under. */
-  postStreamOf(session: SessionRow): PostStreamRef | null {
-    return postStreamRef(this.options.store, session, (folder) => this.defaultStreams.cachedPullRequest(folder));
-  }
-
   /**
    * How many other people are members of a pond, from the last directory snapshot (never waits: 0 until one exists,
    * and a rebuild starts). The Room's solo silence reads it.
@@ -697,7 +523,7 @@ export class NativeServer {
     const projects = store.listProjects();
     const workspaces = projects.flatMap((p) => store.listWorkspaces(p.id));
     const records = (await this.options.flotilla?.records?.().catch(() => [])) ?? [];
-    const order = this.prefs?.getOrder() ?? { mode: "recent" as const, order: [] };
+    const order = this.prefs.getOrder();
     const nowMs = Date.now();
     const sessions: DirSession[] = store
       .listSessions()
@@ -730,7 +556,7 @@ export class NativeServer {
       projects,
       workspaces,
       records,
-      prefs: (id) => this.prefs?.get(id),
+      prefs: (id) => this.prefs.get(id),
       order: { mode: order.mode === "manual" ? "manual" : "newest", ids: order.order },
       sessions,
       checkWork: (project) => {
@@ -767,13 +593,12 @@ export class NativeServer {
     this.refuseWhileBusy(projectId);
     this.options.store.removeProject(projectId);
     this.options.flotilla?.projectRemoved?.(projectId);
-    this.prefs?.forget(projectId);
+    this.prefs.forget(projectId);
   }
 
   /** What the sidebar keeps for a project: hidden, labels, and the Squeak icon's URL and time when it has one. */
   private prefsView(key: string): Record<string, unknown> {
     const p = this.prefs;
-    if (!p) return {};
     const at = p.iconUpdatedAt(key);
     return {
       ...p.get(key),

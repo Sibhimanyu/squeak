@@ -6,10 +6,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { listRoles, loadRoles, parseRole, resolveModel, roleStart, TOOL_KINDS, toolDenial } from "./duck-roles.js";
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 
 const file = (name: string, extra = "", body = "Be careful.") =>
   `---\nname: ${name}\ndescription: Does ${name}\nmodel: sonnet-5-5-1m\neffort: high\ntools: read, shell\n${extra}---\n${body}\n`;
@@ -129,20 +126,14 @@ describe("GET /native/projects/<id>/roles", () => {
     f.pondFile("r.md", file("Reviewer"));
     f.pondFile("bad.md", "nope");
     f.myFile("d.md", file("Designer"));
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({ store });
-    const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(f.dir, "ws") });
-    const project = workspaces.addProject(f.pond);
     const tokenPath = path.join(f.dir, "token");
-    const server = new NativeServer({
-      host,
-      store,
-      workspaces,
+    const { workspaces, host, server } = composeForTest({
+      dir: f.support,
       tokenPath,
-      port: 0,
       routines: false,
-      supportDir: f.support,
+      workspaces: { workspacesRoot: path.join(f.dir, "ws") },
     });
+    const project = workspaces.addProject(f.pond);
     const port = await server.start();
     const token = fs.readFileSync(tokenPath, "utf8").trim();
     const get = (url: string, withToken = true): Promise<{ status: number; body: string }> =>

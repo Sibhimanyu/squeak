@@ -6,30 +6,18 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { PondDirectory } from "../flotilla/directory.js";
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 
 describe("GET /native/directory", () => {
   it("answers one row per project, joined ponds, native chats by workspace, and is token-gated", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "directory-route-"));
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({
-      store,
-      runnerFactory: () => ({ canSteer: false, send: async () => {}, close: async () => {} }) as never,
-    });
-    const workspaces = new WorkspaceManager({ store, root: path.join(dir, "ws") } as never);
     const tokenPath = path.join(dir, "token");
-    const server = new NativeServer({
-      host,
-      store,
-      workspaces,
+    const { store, server } = composeForTest({
+      dir,
       tokenPath,
-      port: 0,
       routines: false,
-      supportDir: dir,
-      flotilla: {
+      host: { runnerFactory: () => ({ canSteer: false, send: async () => {}, close: async () => {} }) as never },
+      flotillaMount: {
         handle: async () => false,
         records: async () => [
           { id: "rec-p", name: "other name", role: "owner", status: "active", projectId: "x", local: true },
@@ -104,21 +92,13 @@ describe("GET /native/directory", () => {
 describe("directory build sharing and slow-request log", () => {
   it("builds the directory once for asks within the window, and again after a write", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "directory-cache-"));
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({
-      store,
-      runnerFactory: () => ({ canSteer: false, send: async () => {}, close: async () => {} }) as never,
-    });
     let builds = 0;
-    const server = new NativeServer({
-      host,
-      store,
-      workspaces: new WorkspaceManager({ store }),
+    const { server } = composeForTest({
+      dir,
       tokenPath: path.join(dir, "token"),
-      port: 0,
       routines: false,
-      supportDir: dir,
-      flotilla: {
+      host: { runnerFactory: () => ({ canSteer: false, send: async () => {}, close: async () => {} }) as never },
+      flotillaMount: {
         handle: async () => false,
         records: async () => {
           builds++;

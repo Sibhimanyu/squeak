@@ -9,11 +9,10 @@ import { logger } from "../utils/logger.js";
 import { NoticeLog } from "../fleet/notice-log.js";
 import type { FleetSession } from "../fleet/types.js";
 import { ChatFocus } from "./focus.js";
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
+import { composeForTest, type TestGraphOptions } from "../test-support/compose.js";
+import type { SessionHost } from "./host.js";
+import type { NativeStore } from "./store.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
 
 interface Harness {
   base: string;
@@ -30,40 +29,33 @@ afterEach(async () => {
   while (open.length) await open.pop()!.stop();
 });
 
-async function start(
-  commandsHome?: string,
-  extra: Partial<ConstructorParameters<typeof NativeServer>[0]> = {},
-): Promise<Harness> {
+async function start(commandsHome?: string, extra: TestGraphOptions = {}): Promise<Harness> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-srv-"));
-  const store = new NativeStore(":memory:");
   const hooks: RunnerHooks[] = [];
   const sent: string[] = [];
-  const host = new SessionHost({
-    store,
-    runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => {
-      hooks.push(h);
-      return {
-        canSteer: false,
-        send: async (t) => {
-          sent.push(t);
-          h.onStatus("working");
-        },
-        steer: async () => false,
-        interrupt: async () => {},
-        setPermissionMode: async () => {},
-        close: async () => {},
-      };
-    },
-  });
   const tokenPath = path.join(dir, "hook-token");
-  const server = new NativeServer({
-    host,
-    store,
-    workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+  const { store, host, server } = composeForTest({
+    dir,
     tokenPath,
-    ...(commandsHome ? { commandsHome } : {}),
-    port: 0,
     heartbeatMs: 50,
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    ...(commandsHome ? { commandsHome } : {}),
+    host: {
+      runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => {
+        hooks.push(h);
+        return {
+          canSteer: false,
+          send: async (t) => {
+            sent.push(t);
+            h.onStatus("working");
+          },
+          steer: async () => false,
+          interrupt: async () => {},
+          setPermissionMode: async () => {},
+          close: async () => {},
+        };
+      },
+    },
     ...extra,
   });
   const port = await server.start();

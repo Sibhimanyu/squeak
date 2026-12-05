@@ -4,10 +4,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 
 describe("the Pond list carries checkWork", () => {
   it("a project Pond says what its folder offers, a joined Pond has no field", async () => {
@@ -19,20 +16,12 @@ describe("the Pond list carries checkWork", () => {
     fs.writeFileSync(path.join(withTests, "package.json"), JSON.stringify({ scripts: { test: "vitest" } }));
     fs.writeFileSync(path.join(scripted, "conductor.json"), JSON.stringify({ scripts: { run: "npm start" } }));
 
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({
-      store,
-      runnerFactory: () => ({ canSteer: false, send: async () => {}, close: async () => {} }) as never,
-    });
-    const server = new NativeServer({
-      host,
-      store,
-      workspaces: new WorkspaceManager({ store }),
+    const { store, server } = composeForTest({
+      dir,
       tokenPath: path.join(dir, "token"),
-      port: 0,
       routines: false,
-      supportDir: dir,
-      flotilla: {
+      host: { runnerFactory: () => ({ canSteer: false, send: async () => {}, close: async () => {} }) as never },
+      flotillaMount: {
         handle: async () => false,
         records: async () => [{ id: "rec-j", name: "Theirs", role: "member", status: "active", memberCount: 2 }],
       },

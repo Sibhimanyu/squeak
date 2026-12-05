@@ -95,3 +95,7 @@ _Avoid_: PondRoomModel (now view state only)
 **ChatView** (Mac Core):
 The one observable per followed chat that every place showing it reads; claimed per place through ChatFollowers.
 _Avoid_: native slot, NativeChatModel (now cross-chat state only)
+
+**composeNative** (daemon):
+The one place the native daemon's graph is built, in dependency order: `main.ts` and every test call it, and `NativeServer` receives the result. Flotilla is its one optional dependency; overrides swap true externals only.
+_Avoid_: the server's default graph, a thin test graph

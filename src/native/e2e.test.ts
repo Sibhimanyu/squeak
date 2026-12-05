@@ -10,11 +10,11 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ClaudeRunner } from "./claude-runner.js";
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
+import { composeForTest } from "../test-support/compose.js";
+import type { SessionHost } from "./host.js";
+import type { NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
 import type { RunnerHooks, SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-claude.mjs", import.meta.url));
 
@@ -50,34 +50,31 @@ async function boot(dir: string, extraEnv: Record<string, string> = {}): Promise
   const cwd = path.join(dir, "cwd");
   fs.mkdirSync(fake, { recursive: true });
   fs.mkdirSync(cwd, { recursive: true });
-  const store = new NativeStore(path.join(dir, "native.db"));
-  const host = new SessionHost({
-    store,
-    warmRecentMs: 0,
-    runnerFactory: (s: SessionRow, hooks: RunnerHooks) =>
-      new ClaudeRunner({
-        cwd: s.cwd,
-        model: s.model,
-        permissionMode: s.permissionMode,
-        resume: s.agentSessionId,
-        hooks,
-        executable: FAKE,
-        env: { ...process.env, FAKE_CLAUDE_DIR: fake, ...extraEnv },
-        graceMs: 50,
-        settleMs: 2000,
-        interruptMs: 2000,
-      }),
+  const tokenPath = path.join(dir, "hook-token");
+  const { store, host, server } = composeForTest({
+    store: new NativeStore(path.join(dir, "native.db")),
+    dir,
+    tokenPath,
+    heartbeatMs: 50,
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    host: {
+      warmRecentMs: 0,
+      runnerFactory: (s: SessionRow, hooks: RunnerHooks) =>
+        new ClaudeRunner({
+          cwd: s.cwd,
+          model: s.model,
+          permissionMode: s.permissionMode,
+          resume: s.agentSessionId,
+          hooks,
+          executable: FAKE,
+          env: { ...process.env, FAKE_CLAUDE_DIR: fake, ...extraEnv },
+          graceMs: 50,
+          settleMs: 2000,
+          interruptMs: 2000,
+        }),
+    },
   });
   host.start();
-  const tokenPath = path.join(dir, "hook-token");
-  const server = new NativeServer({
-    host,
-    store,
-    workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
-    tokenPath,
-    port: 0,
-    heartbeatMs: 50,
-  });
   const port = await server.start();
   const stack: Stack = {
     dir,

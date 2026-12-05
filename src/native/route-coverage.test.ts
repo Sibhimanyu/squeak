@@ -5,11 +5,10 @@ import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
+import { composeForTest } from "../test-support/compose.js";
+import type { SessionHost } from "./host.js";
 import { NATIVE_ROUTES, type ListedRoute } from "./routes/route-list.test-fixture.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import type { NativeServer } from "./server.js";
 
 /**
  * Route coverage (spec 04, slice 04.4): every route the NativeServer answers is listed in
@@ -114,18 +113,15 @@ let port: number;
 
 beforeAll(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-cover-"));
-  const store = new NativeStore(":memory:");
-  host = new SessionHost({ store, runnerFactory: () => ({}) as never });
-  server = new NativeServer({
-    host,
-    store,
-    workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
-    tokenPath: path.join(dir, "hook-token"),
-    port: 0,
+  const graph = composeForTest({
+    dir,
     routines: false,
-    supportDir: dir,
     commandsHome: dir,
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    host: { runnerFactory: () => ({}) as never },
   });
+  host = graph.host;
+  server = graph.server;
   port = await server.start();
 });
 

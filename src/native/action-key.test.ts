@@ -4,10 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseActionKey } from "./action-key.js";
-import { HostError, SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
+import { HostError } from "./host.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a test reads whatever shape the route sent
 type Json = any;
@@ -19,16 +17,16 @@ afterEach(async () => {
 
 async function rig() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "action-key-"));
-  const store = new NativeStore(":memory:");
-  const host = new SessionHost({ store } as unknown as ConstructorParameters<typeof SessionHost>[0]);
   const tokenPath = path.join(dir, "hook-token");
-  const srv = new NativeServer({
-    host,
+  const {
     store,
-    workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+    host,
+    server: srv,
+  } = composeForTest({
+    dir,
     tokenPath,
-    port: 0,
     heartbeatMs: 40,
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
   });
   const port = await srv.start();
   open.push(async () => {

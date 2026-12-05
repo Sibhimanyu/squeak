@@ -8,14 +8,9 @@ import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
 // Every git launch can stall ~3 s on this Mac (endpoint security), so these git-heavy tests get room.
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
-import { AgentTools } from "./agent-tools.js";
-import { GitActions } from "./git-actions.js";
-import { SessionHost } from "./host.js";
+import { composeForTest } from "../test-support/compose.js";
 import { forgetMainBranch, mainBranchOf, mainBranchSoon } from "./main-place.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -44,35 +39,35 @@ async function start() {
   fs.writeFileSync(path.join(root, "a.txt"), "one\n");
   git(root, "add", "-A");
   git(root, "commit", "-q", "-m", "first");
-  const store = new NativeStore(":memory:");
   const sent: string[] = [];
-  const host = new SessionHost({
-    store,
-    runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
-      canSteer: false,
-      send: async (t) => {
-        sent.push(t);
-        h.onStatus("working");
-      },
-      steer: async () => false,
-      interrupt: async () => {},
-      setPermissionMode: async () => {},
-      close: async () => {},
-    }),
-  });
-  // gitUser given: settings spawn no sync `git config` on the event loop shared with the server.
-  const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws"), gitUser: "tester" });
-  const actions = new GitActions({
-    store,
-    workspaces,
-    send: async (id, text) => {
-      sent.push(`${id}:${text}`);
-      return { queued: false };
-    },
-    ghBin: null,
-  });
   const tokenPath = path.join(dir, "hook-token");
-  const server = new NativeServer({ host, store, workspaces, tokenPath, port: 0, routines: false, git: actions });
+  const { store, host, workspaces, tools, server } = composeForTest({
+    dir,
+    tokenPath,
+    routines: false,
+    host: {
+      runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
+        canSteer: false,
+        send: async (t) => {
+          sent.push(t);
+          h.onStatus("working");
+        },
+        steer: async () => false,
+        interrupt: async () => {},
+        setPermissionMode: async () => {},
+        close: async () => {},
+      }),
+    },
+    // gitUser given: settings spawn no sync `git config` on the event loop shared with the server.
+    workspaces: { workspacesRoot: path.join(dir, "ws"), gitUser: "tester" },
+    git: {
+      send: async (id, text) => {
+        sent.push(`${id}:${text}`);
+        return { queued: false };
+      },
+      ghBin: null,
+    },
+  });
   const port = await server.start();
   const token = fs.readFileSync(tokenPath, "utf8").trim();
   stops.push(async () => {
@@ -105,7 +100,7 @@ async function start() {
     });
     return made;
   };
-  return { dir, root, store, host, workspaces, call, pond, main, sent };
+  return { dir, root, store, host, workspaces, tools, call, pond, main, sent };
 }
 
 describe("Main, a git pond's own folder", () => {
@@ -271,14 +266,7 @@ describe("Main, a git pond's own folder", () => {
     const ok = await h.call("POST", `/native/sessions/${id}/actions/create-pr`, {});
     expect(ok.status).toBe(200);
     expect(h.sent.some((t) => t.startsWith(`${id}:`))).toBe(true);
-    const tools = new AgentTools({
-      store: h.store,
-      workspaces: h.workspaces,
-      send: async () => ({ queued: false }),
-      create: async () => h.store.getSession(id)!,
-      post: () => undefined,
-    });
-    await expect(tools.call(id, "set_merge_branch", { branch: "main" })).rejects.toThrow(/Main/);
+    await expect(h.tools.call(id, "set_merge_branch", { branch: "main" })).rejects.toThrow(/Main/);
   });
 
   it("shows uncommitted changes as the agent's stream_changes", async () => {
@@ -287,14 +275,7 @@ describe("Main, a git pond's own folder", () => {
     const id = made.json.session.id;
     fs.writeFileSync(path.join(h.root, "a.txt"), "one\ntwo\n");
     fs.writeFileSync(path.join(h.root, "c.txt"), "brand new\n");
-    const tools = new AgentTools({
-      store: h.store,
-      workspaces: h.workspaces,
-      send: async () => ({ queued: false }),
-      create: async () => h.store.getSession(id)!,
-      post: () => undefined,
-    });
-    const out = await tools.call(id, "stream_changes", {});
+    const out = await h.tools.call(id, "stream_changes", {});
     expect(out).toContain("+two");
     expect(out).toContain("c.txt");
   });

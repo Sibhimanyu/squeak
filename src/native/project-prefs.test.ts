@@ -5,11 +5,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
 import { PrefsError, ProjectPrefs, readLabels } from "./project-prefs.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 
 const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(40, 1)]);
 const encode = async (b: Buffer): Promise<Buffer | null> => (b.length > 8 ? PNG : null);
@@ -68,22 +65,16 @@ describe("ProjectPrefs", () => {
 describe("routes", () => {
   it("lists, patches, serves the icon and counts labels", async () => {
     const dir = tmp();
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({
-      store,
-      runnerFactory: () => ({ canSteer: false, send: async () => {}, close: async () => {} }) as never,
-    });
-    const workspaces = new WorkspaceManager({ store, root: path.join(dir, "ws") } as never);
     const tokenPath = path.join(dir, "token");
-    const server = new NativeServer({
-      host,
-      store,
-      workspaces,
+    const { store, server } = composeForTest({
+      dir,
       tokenPath,
-      port: 0,
       routines: false,
-      supportDir: dir,
       iconEncoder: encode,
+      host: {
+        runnerFactory: () => ({ canSteer: false, send: async () => {}, close: async () => {} }) as never,
+      },
+      workspaces: { workspacesRoot: path.join(dir, "ws") },
     });
     const port = await server.start();
     const token = fs.readFileSync(tokenPath, "utf8").trim();

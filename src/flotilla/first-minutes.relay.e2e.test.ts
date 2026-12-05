@@ -15,11 +15,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
 import type { GitHubAdapter, RepoVisibility } from "../native/git-pond.js";
-import { SessionHost } from "../native/host.js";
-import { NativeServer } from "../native/server.js";
-import { NativeStore } from "../native/store.js";
+import type { NativeStore } from "../native/store.js";
 import type { Runner, RunnerHooks, SessionRow } from "../native/types.js";
-import { WorkspaceManager } from "../native/workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 import { RelayWorld, type RelayMac } from "./relay-world.test-fixture.js";
 
 process.env.SQUEAK_POND_OWN_THREADS = "on";
@@ -72,33 +70,30 @@ describe("a new Pond's first minutes", () => {
     invitee = await world.mac(asha);
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "first-minutes-")));
     tmp.push(dir);
-    store = new NativeStore(":memory:");
-    const host = new SessionHost({
-      store,
-      runnerFactory: (session: SessionRow, hooks: RunnerHooks): Runner => ({
-        canSteer: false,
-        send: async (text) => {
-          told.set(session.cwd, [...(told.get(session.cwd) ?? []), text]);
-          running.set(session.cwd, hooks);
-          hooks.onStatus("working");
-        },
-        steer: async () => false,
-        interrupt: async () => {},
-        setPermissionMode: async () => {},
-        close: async () => {},
-      }),
-    });
-    const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") });
     const tokenPath = path.join(dir, "hook-token");
-    const server = new NativeServer({
-      host,
-      store,
-      workspaces,
+    const graph = composeForTest({
+      dir,
       tokenPath,
-      port: 0,
       routines: false,
       github: gh.adapter,
+      host: {
+        runnerFactory: (session: SessionRow, hooks: RunnerHooks): Runner => ({
+          canSteer: false,
+          send: async (text) => {
+            told.set(session.cwd, [...(told.get(session.cwd) ?? []), text]);
+            running.set(session.cwd, hooks);
+            hooks.onStatus("working");
+          },
+          steer: async () => false,
+          interrupt: async () => {},
+          setPermissionMode: async () => {},
+          close: async () => {},
+        }),
+      },
+      workspaces: { workspacesRoot: path.join(dir, "ws") },
     });
+    const { host, workspaces, server } = graph;
+    store = graph.store;
     const port = await server.start();
     const token = fs.readFileSync(tokenPath, "utf8").trim();
     stop = async () => {

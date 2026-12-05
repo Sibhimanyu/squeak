@@ -17,13 +17,11 @@ import { FlotillaRoutes } from "../src/flotilla/mount.js";
 import { RoomSync } from "../src/flotilla/room-sync.js";
 import { FlotillaService } from "../src/flotilla/service.js";
 import { PRESENCE_MS } from "../src/flotilla/types.js";
-import { SessionHost } from "../src/native/host.js";
 import { Room } from "../src/native/room.js";
 import { RoomTasks } from "../src/native/room-tasks.js";
-import { NativeServer } from "../src/native/server.js";
+import { composeForTest } from "../src/test-support/compose.js";
 import { NativeStore } from "../src/native/store.js";
 import type { Runner, RunnerHooks, SessionRow } from "../src/native/types.js";
-import { WorkspaceManager } from "../src/native/workspaces.js";
 import { FakeRtdb } from "../src/remote/fake-rtdb.js";
 import { RtdbRest } from "../src/remote/rtdb-rest.js";
 
@@ -65,17 +63,28 @@ ownerSync.start();
 
 // The member's Mac: a real server with the pond routes and its own (unused) Room.
 const mStore = new NativeStore(":memory:");
-const mHost = new SessionHost({
+const tokenPath = path.join(tmp, "token");
+// The graph is the daemon's own (`composeNative`); the pond routes mount once they exist, since they need its host.
+let routes: FlotillaRoutes | undefined;
+const graph = composeForTest({
   store: mStore,
-  runnerFactory: (_s, h: RunnerHooks): Runner => ({
-    canSteer: false,
-    send: async () => h.onStatus("working"),
-    steer: async () => false,
-    interrupt: async () => {},
-    setPermissionMode: async () => {},
-    close: async () => {},
-  }),
+  dir: tmp,
+  tokenPath,
+  routines: false,
+  workspaces: { workspacesRoot: path.join(tmp, "ws") },
+  host: {
+    runnerFactory: (_s, h: RunnerHooks): Runner => ({
+      canSteer: false,
+      send: async () => h.onStatus("working"),
+      steer: async () => false,
+      interrupt: async () => {},
+      setPermissionMode: async () => {},
+      close: async () => {},
+    }),
+  },
+  flotillaMount: { handle: (ctx) => routes!.handle(ctx) },
 });
+const mHost = graph.host;
 const mRoom = new Room({ store: mStore, now: () => clock.now });
 const mJobs = new RoomTasks({
   store: mStore,
@@ -89,7 +98,7 @@ memberSync.start();
 const bridge = new FlotillaBridge(B, hostPortFor({ host: mHost, store: mStore, tools: {} as never }), {
   flushMs: 60_000,
 });
-const routes = new FlotillaRoutes({
+routes = new FlotillaRoutes({
   service: B,
   bridge,
   remoteOf: async () => null,
@@ -99,16 +108,7 @@ const routes = new FlotillaRoutes({
   roomSync: memberSync,
   heartbeatMs: 50,
 });
-const tokenPath = path.join(tmp, "token");
-const server = new NativeServer({
-  host: mHost,
-  store: mStore,
-  workspaces: new WorkspaceManager({ store: mStore, workspacesRoot: path.join(tmp, "ws") }),
-  tokenPath,
-  port: 0,
-  routines: false,
-  flotilla: routes,
-});
+const server = graph.server;
 const port = await server.start();
 const token = fs.readFileSync(tokenPath, "utf8").trim();
 const call = async (method: string, url: string, body?: unknown) => {

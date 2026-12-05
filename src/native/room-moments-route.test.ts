@@ -5,10 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { NativeHostClient } from "./client.js";
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 
 const open: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -18,15 +15,17 @@ afterEach(async () => {
 describe("the host's room moments route, read through the daemon's client", () => {
   it("lists ponds, reports asks after the cursor, and the Task action approves or drops", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moments-srv-"));
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({ store } as never);
     const tokenPath = path.join(dir, "hook-token");
-    const srv = new NativeServer({
-      host,
+    const {
       store,
-      workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+      host,
+      room,
+      tasks,
+      server: srv,
+    } = composeForTest({
+      dir,
       tokenPath,
-      port: 0,
+      workspaces: { workspacesRoot: path.join(dir, "ws") },
     });
     const port = await srv.start();
     open.push(async () => {
@@ -49,8 +48,8 @@ describe("the host's room moments route, read through the daemon's client", () =
     });
 
     expect(await client.listProjects()).toEqual([{ id: project.id, name: "Shop" }]);
-    srv.room.agentPost(duck, { kind: "working", text: "Starting" });
-    srv.room.agentPost(duck, { kind: "needs", text: "Which database?" });
+    room.agentPost(duck, { kind: "working", text: "Starting" });
+    room.agentPost(duck, { kind: "needs", text: "Which database?" });
     const first = await client.roomMoments(project.id, 0);
     expect(first.pond).toBe("Shop");
     expect(first.asks).toMatchObject([{ duck: "Maple", text: "Which database?" }]);
@@ -58,14 +57,14 @@ describe("the host's room moments route, read through the daemon's client", () =
     expect((await client.roomMoments(project.id, Number.MAX_SAFE_INTEGER)).asks).toEqual([]);
 
     // A Member's Task waits for approval; the client's Task action is the host's own.
-    const post = srv.room.post({
+    const post = room.post({
       projectId: project.id,
       author: { kind: "person", id: "m-aarav", name: "Aarav" },
       kind: "message",
       level: "room",
       text: "please add dark mode",
     });
-    const made = srv.tasks.fromMessage(project.id, post.id, undefined, {
+    const made = tasks.fromMessage(project.id, post.id, undefined, {
       memberId: "m-aarav",
       name: "Aarav",
       canStart: false,

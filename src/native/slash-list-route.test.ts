@@ -5,11 +5,8 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
+import { composeForTest } from "../test-support/compose.js";
 import { SQUEAK_SLASH_BUILTINS, compactRequest } from "./slash-commands.js";
-import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
 
 describe("compactRequest", () => {
   it("matches /compact with or without instructions, and nothing longer", () => {
@@ -28,24 +25,18 @@ async function setup() {
   fs.mkdirSync(path.join(cwd, ".claude", "commands"), { recursive: true });
   fs.writeFileSync(path.join(cwd, ".claude", "commands", "foo.md"), "---\ndescription: Do foo\n---\nbody\n");
   fs.writeFileSync(path.join(cwd, ".claude", "commands", "compact.md"), "---\ndescription: Mine\n---\nbody\n");
-  const store = new NativeStore(":memory:");
   const sent: string[] = [];
-  const host = new SessionHost({
-    store,
-    runnerFactory: () =>
-      ({ canSteer: false, send: async (t: string) => void sent.push(t), close: async () => {} }) as never,
-  });
-  const workspaces = new WorkspaceManager({ store, root: path.join(dir, "ws") } as never);
   const tokenPath = path.join(dir, "token");
-  const server = new NativeServer({
-    host,
-    store,
-    workspaces,
+  const { store, host, server } = composeForTest({
+    dir,
     tokenPath,
-    port: 0,
     routines: false,
-    supportDir: dir,
     commandsHome: home,
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    host: {
+      runnerFactory: () =>
+        ({ canSteer: false, send: async (t: string) => void sent.push(t), close: async () => {} }) as never,
+    },
   });
   const port = await server.start();
   const token = fs.readFileSync(tokenPath, "utf8").trim();
