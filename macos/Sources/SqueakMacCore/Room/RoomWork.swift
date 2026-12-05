@@ -14,6 +14,9 @@ public struct RoomWorkRow: Sendable, Equatable, Identifiable {
     public var local: RoomTaskLocal?
     /// Settled and not the newest unread: drawn as one line (the person can open it).
     public var folded: Bool
+    /// Phase B1: a settled card drawn as a Duck message continues the run above it (same Duck, within `RoomMessages.groupGap`):
+    /// no avatar or name of its own. Set by `RoomWorkMessages.group`; false for a live card.
+    public var continuesGroup = false
 
     public static func id(_ taskId: String) -> String { "w:" + taskId }
 

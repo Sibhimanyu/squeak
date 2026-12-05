@@ -25,24 +25,24 @@ extension EnvironmentValues {
     @Entry var roomWork = RoomWorkContext()
 }
 
-// MARK: The row (fold, expand, flash)
+// MARK: The row (settled message, live card, flash)
 
+/// A SETTLED card is a Duck message (`SettledWorkRowView`); a live one (working, waiting, asking) keeps the card shape. Both keep
+/// the row id "w:<taskId>" for the card's whole life, so a card that settles turns into a message in place.
 struct RoomWorkRowView: View {
     let row: RoomWorkRow
     @Environment(\.roomWork) private var work
     @Environment(\.roomZoomNamespace) private var zoomNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The person opened a folded line; local to the row, never sent anywhere.
-    @State private var expanded = false
     /// The card's last drawn height: the row keeps it while the zoom layer stands in for the card, so the feed never shifts.
     @State private var cardHeight: CGFloat = 0
 
     var body: some View {
-        let showsLine = row.folded && !expanded
+        let settled = WorkCardPresentation.isSettled(row.card)
         let zoomState = work.zoomPresence(row.card.id)
         Group {
-            if showsLine {
-                WorkFoldLine(card: row.card) { withAnimation(reduceMotion ? nil : Motion.standard) { expanded = true } }
+            if settled {
+                SettledWorkRowView(row: row)
             } else if zoomState == .placeholder {
                 Color.clear.frame(height: cardHeight)
             } else {
@@ -54,10 +54,10 @@ struct RoomWorkRowView: View {
                         if RoomZoom.pinch(scale: Double(value.magnification), onCard: true) == .zoomIn { work.zoom(row.card) }
                     })
                     .accessibilityAction(named: "Open \(row.card.duck.name)\u{2019}s chat") { work.zoom(row.card) }
+                    .roomSideInsets()
+                    .padding(.vertical, 8)
             }
         }
-        .roomSideInsets()
-        .padding(.vertical, showsLine ? 0 : 8)
         // The card shrinking home is drawn over its neighbours until the layer has landed.
         .zIndex(zoomState == .landing ? 1 : 0)
         .background {
@@ -70,33 +70,63 @@ struct RoomWorkRowView: View {
     }
 }
 
-// MARK: Folded line
+// MARK: Settled work as a Duck message
 
-/// "Fix the footer cutoff · PR #214 merged  1m": one quiet line; a click opens the card.
-struct WorkFoldLine: View {
-    let card: WorkCard
-    let open: () -> Void
-    @State private var hovering = false
+/// Phase B1: the Duck's finished work in the channel's own message row (`RoomRow`): avatar, Duck name, time, the outcome words, and a
+/// quiet chip row under them ("Done \u{00B7} PR #99 \u{00B7} 12 steps"). A run of one Duck's settled cards shares one header
+/// (`RoomWorkRow.continuesGroup`, decided in Core). A click zooms into the Duck's chat exactly as the card does; hover shows the
+/// normal pill (Copy, and \u{22EF} Open <Duck>).
+struct SettledWorkRowView: View {
+    let row: RoomWorkRow
+    @Environment(\.roomWork) private var work
+    @Environment(\.roomZoomNamespace) private var zoomNamespace
+    @State private var height: CGFloat = 0
+    @State private var hoverDuck = false
 
     var body: some View {
-        Button(action: open) {
-            HStack(spacing: 10) {
-                DuckAvatar(sessionId: card.duck.sessionId, size: 18)
-                Text(verbatim: WorkCardPresentation.foldLine(card)).font(.system(size: 13)).foregroundStyle(Theme.muted)
-                    .lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: 8)
-                if WorkCardPresentation.foldDone(card) { Lucide(.check, size: 13, color: Theme.success) }
-                TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                    Text(verbatim: WorkCardPresentation.foldAge(card, now: ctx.date)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.subtle)
-                }
+        let m = SettledWorkMessage(row.card, rowAt: row.at)
+        let zoomState = work.zoomPresence(row.card.id)
+        let first = !row.continuesGroup
+        Group {
+            if zoomState == .placeholder {
+                Color.clear.frame(height: height)
+            } else {
+                RoomRow(
+                    first: first,
+                    avatar: { DuckHitAvatar(target: .duck(m.sessionId), name: m.duckName, hovering: hoverDuck, set: { hoverDuck = $0 }, avatar: AnyView(DuckAvatar(sessionId: m.sessionId))) },
+                    at: m.at, actions: [.copy], perform: { _ in copy(m) },
+                    openLabel: m.openLabel, open: { work.zoom(row.card) },
+                    id: row.id,
+                    header: {
+                        RoomNameLine(tag: nil, at: m.at) {
+                            Text(verbatim: m.duckName).font(.system(size: CGFloat(RoomRowPlan.nameSize), weight: .semibold)).foregroundStyle(Theme.ink)
+                        }
+                    },
+                    content: {
+                        Button { work.zoom(row.card) } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(verbatim: m.body).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Theme.ink)
+                                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                                Text(verbatim: m.chips.joined(separator: " \u{00B7} ")).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.squeakPlain)
+                        .accessibilityLabel(m.spoken).accessibilityHint(m.openLabel)
+                    })
+                .padding(.top, first ? CGFloat(RoomRowPlan.groupLead) : 0)
+                .modifier(RoomZoomSource(cardId: row.card.id, namespace: zoomNamespace, isSource: true))
+                .opacity(zoomState == .landing ? 0 : 1)
+                .onGeometryChangeCompat { if $0 > 0 { height = $0 } }
+                .accessibilityAction(named: m.openLabel) { work.zoom(row.card) }
             }
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(Theme.selected.opacity(hovering ? 0.5 : 0), in: RoundedRectangle(cornerRadius: Radius.row, style: .continuous))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.squeakPlain)
-        .onHover { hovering = $0 }
-        .accessibilityLabel(WorkCardPresentation.foldLine(card)).accessibilityHint("Opens the card")
+    }
+
+    private func copy(_ m: SettledWorkMessage) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(m.body, forType: .string)
     }
 }
 
@@ -154,7 +184,7 @@ struct WorkCardView: View {
             DuckAvatar(sessionId: card.duck.sessionId, size: 28)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: card.title).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                Text(verbatim: p.meta).font(.system(size: 12)).foregroundStyle(Theme.muted).monospacedDigit().lineLimit(1)
+                if !p.meta.isEmpty { Text(verbatim: p.meta).font(.system(size: 12)).foregroundStyle(Theme.muted).monospacedDigit().lineLimit(1) }
             }
             Spacer(minLength: 8)
             right(p)
@@ -171,8 +201,8 @@ struct WorkCardView: View {
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
                     Text(verbatim: WorkCardPresentation.elapsed(card, now: ctx.date)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
                 }
-            } else {
-                Text(verbatim: WorkCardPresentation.elapsed(card, now: Date())).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
+            } else if let time = WorkCardPresentation.duration(card) {
+                Text(verbatim: time).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
             }
         }
         .fixedSize()

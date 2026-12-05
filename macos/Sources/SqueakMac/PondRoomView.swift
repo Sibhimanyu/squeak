@@ -528,7 +528,7 @@ struct PondRoomView: View {
             let unfolded = room.readServed
                 ? RoomReadRules.insertDivider(into: built, readUpTo: room.visitReadUpTo, through: room.visitThroughSeq)
                 : RoomUnread.insert(into: built, seenAt: room.visitSeenAt, through: room.visitThrough)
-            let items = RoomWorkFold.apply(to: unfolded, seenAt: room.visitSeenAt)
+            let items = RoomWorkMessages.group(RoomWorkFold.apply(to: unfolded, seenAt: room.visitSeenAt))
             let working = RoomMessages.working(feed: room.feed)
             let mainColumn = VStack(spacing: 0) {
                 conversation(room, items, working)
