@@ -37,7 +37,7 @@ extension PondRoomModel {
         let key = RoomZoomTarget.sessionKey(forCardSession: sessionId, known: known)
             ?? app.pondDuckSession(sessionId)?.key
         guard let key else { return .openChat }
-        // The layer grows first (its surface and back bar need nothing from the chat); the chat loads on the next turn of the run
+        // The layer grows first (its surface and header need nothing from the chat); the chat loads on the next turn of the run
         // loop, after that frame is committed, and the layer mounts the chat once it is loaded (`RoomZoomLayer.body`). The load
         // saves the old draft, settles seen and paints the cached timeline: none of it should hold up the first frame.
         zoomResume = app.lastChat
@@ -54,7 +54,7 @@ extension PondRoomModel {
         return .zoomed
     }
 
-    /// Esc, the back button or a pinch out: the layer shrinks back onto its card.
+    /// Esc, the collapse button or a pinch out: the layer shrinks back onto its card.
     func zoomOut(app: AppModel) {
         guard zoom.phase == .zoomingIn || zoom.phase == .zoomed else { return }
         withAnimation(Motion.standard) { _ = zoom.zoomOut() }
@@ -104,49 +104,61 @@ extension PondRoomModel {
 
 // MARK: The layer
 
+/// The zoom over the Room: the Room column, centred, holding a `DuckChatCard` (the card grown), the Room dimmed behind. The card and
+/// the layer share one geometry namespace: the card's frame becomes the layer's frame and back. The chat inside keeps its final size
+/// and is only revealed by the growing frame. The caller injects how the composer behaves (`composerMode`, `send`): the owner's
+/// live zoom passes `.steer`.
 struct RoomZoomLayer: View {
     let room: PondRoomModel
     let namespace: Namespace.ID
     /// The card the layer grew from (its title and Duck); nil if the feed no longer has it.
     let card: WorkCard?
+    var composerMode: ZoomComposerMode = .steer
+    var send: ((String) -> Void)?
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The chat's own fade: in once the frame is growing, out as it shrinks. The frame itself is the namespace's.
-    @State private var chatShown = false
+    /// The dim and the chat's own fade: in once the frame is growing, out as it shrinks. The frame itself is the namespace's.
+    @State private var shown = false
+
+    /// How much of the Room still shows through behind the card (the mock dims it to 22%).
+    private static let dim = 0.78
 
     var body: some View {
         let zoom = room.zoom
         if let key = zoom.sessionKey, let layerId = zoom.layerId, let session = model.session(key) {
-            GeometryReader { geo in
-                ZStack(alignment: .top) {
-                    Theme.surfaceRaised
-                    VStack(spacing: 0) {
-                        bar(session: session)
-                        // Mounted once the chat is loaded (a turn after the layer starts to grow), so it never draws the chat that was
-                        // loaded under the Room; its follow starts as it mounts.
-                        if model.roomZoomChat == session.key {
-                            SessionDetail(session: session).id(session.key)
-                        } else {
-                            Color.clear
-                        }
-                    }
-                    // The final size, always: the growing frame reveals the chat, it never resizes it.
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .opacity(chatShown ? 1 : 0)
+            ZStack {
+                Button { room.zoomOut(app: model) } label: {
+                    Theme.bg.opacity(shown ? Self.dim : 0).contentShape(Rectangle())
                 }
-                .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-                .matchedGeometryEffect(id: layerId, in: namespace, properties: .frame, isSource: zoom.layerIsSource)
+                .buttonStyle(.squeakPlain)
+                .accessibilityLabel("Collapse to the Room card").accessibilityHidden(true)
+                GeometryReader { geo in
+                    ZStack(alignment: .top) {
+                        DuckChatCard(
+                            session: session, source: shownCard.map { .card($0) } ?? .session, projectId: room.projectId,
+                            composerMode: composerMode, presentation: .zoomOverlay, chatReady: model.roomZoomChat == session.key,
+                            onCollapse: { room.zoomOut(app: model) }, onDismiss: { room.dismissZoom(app: model) }, send: send)
+                            // The final size, always: the growing frame reveals the chat, it never resizes it.
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .opacity(shown ? 1 : 0)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+                    .matchedGeometryEffect(id: layerId, in: namespace, properties: .frame, isSource: zoom.layerIsSource)
+                }
+                // The Room's own column (780 plus the side inset on each side), centred; the card's top and bottom breathe.
+                .padding(.top, 12).padding(.bottom, 14)
+                .roomColumn(padded: true)
             }
             .simultaneousGesture(MagnifyGesture().onEnded { value in
                 if RoomZoom.pinch(scale: Double(value.magnification), onCard: false) == .zoomOut { room.zoomOut(app: model) }
             })
-            .onAppear { withAnimation(reduceMotion ? nil : Motion.standard) { chatShown = true } }
+            .onAppear { withAnimation(reduceMotion ? nil : Motion.standard) { shown = true } }
             .onChange(of: zoom.phase) { _, phase in
-                if phase == .zoomingOut { withAnimation(reduceMotion ? nil : Motion.standard) { chatShown = false } }
+                if phase == .zoomingOut { withAnimation(reduceMotion ? nil : Motion.standard) { shown = false } }
             }
             .accessibilityElement(children: .contain)
             .onChange(of: cardIds) { _, _ in adoptArrivedCard(session: session) }
-            .accessibilityLabel("\(shownCard?.duck.name ?? duckLine(session)?.name ?? "Duck") chat, zoomed from the Room")
+            .accessibilityLabel("\(shownCard?.duck.name ?? model.composerDuckName(session)) chat, zoomed from the Room")
         } else {
             // The chat is gone (the Duck was removed): the card comes back.
             Color.clear.frame(width: 0, height: 0).onAppear { room.zoomOut(app: model) }
@@ -161,14 +173,6 @@ struct RoomZoomLayer: View {
         card ?? room.zoom.cardId.flatMap { id in room.feed.jobs.compactMap(\.card).first { $0.id == id } }
     }
 
-    /// The Duck's roster row (name and status) for a zoom with no card.
-    private func duckLine(_ session: HostSession) -> RosterDuck? {
-        let sessionId = NativeAdapter.nativeId(session) ?? session.key.hostSessionId
-        let ducks = RoomRosterStore.shared.model(for: room.projectId).list
-        let roster = RoomRoster.roster(ducks, threads: room.feed.threads)
-        return (roster.open + roster.closed).first { $0.sessionId == sessionId }
-    }
-
     /// A session zoom whose Duck just got a card becomes that card's zoom: same chat, same layer, nothing remounts.
     private func adoptArrivedCard(session: HostSession) {
         guard room.zoom.target == .session else { return }
@@ -176,42 +180,6 @@ struct RoomZoomLayer: View {
         let mine = room.feed.jobs.compactMap(\.card).filter { $0.duck.sessionId == sessionId }
         guard case .card(let id) = DuckOpenRoute.currentTarget(sessionId: sessionId, cards: mine) else { return }
         _ = room.zoom.adoptCard(id, forSession: session.key)
-    }
-
-    /// The only chrome the zoom adds to the chat: a way back.
-    private func bar(session: HostSession) -> some View {
-        HStack(spacing: 10) {
-            Button { room.zoomOut(app: model) } label: {
-                HStack(spacing: 6) {
-                    Lucide(.chevronLeft, size: 14, color: Theme.muted)
-                    Text("Room").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
-                }
-                .padding(.horizontal, 8).frame(height: 28).contentShape(Rectangle())
-            }
-            .buttonStyle(.squeakPlain)
-            .help("Back to the card (Esc)").accessibilityLabel("Back to the Room card")
-            if let card = shownCard {
-                DuckAvatar(sessionId: card.duck.sessionId, size: 18)
-                Text(verbatim: card.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
-            } else {
-                // No card: the Duck's name, its chat title and its status.
-                let line = duckLine(session)
-                DuckAvatar(sessionId: NativeAdapter.nativeId(session) ?? session.key.hostSessionId, size: 18)
-                Text(verbatim: line?.name ?? session.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1)
-                if line != nil, !session.title.isEmpty {
-                    Text(verbatim: session.title).font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
-                }
-                if let status = line?.presenceLine, !status.isEmpty {
-                    Text(verbatim: status).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1)
-                }
-            }
-            // The Duck's Streams, context meter, Git, rules and ⋯ (DESIGN.md "Zoom header"); the same words for a card and a bare session.
-            ZoomHeaderTrail(room: room, session: session, target: room.zoom.target == .session ? .session : .card)        }
-        .padding(.vertical, 6)
-        // The Room's own column width (780 plus the side inset), centred; the hairline below spans the layer.
-        .roomColumn(padded: true)
-        .frame(maxWidth: .infinity)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 }
 

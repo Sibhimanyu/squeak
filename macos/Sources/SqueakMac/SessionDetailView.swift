@@ -198,6 +198,8 @@ private struct ChatTranscriptPane: View {
     @Binding var composerExpanded: Bool
     @Environment(AppModel.self) private var model
     @Environment(HistoryModel.self) private var historyModel
+    /// What the dock's fade dissolves into: the window, or the zoom card's surface.
+    @Environment(\.chatGround) private var ground
     /// Mirror of the follow model (`TranscriptFollow`, driven by `TranscriptScrollFollower`): the newest end is followed.
     @State private var atBottom = true
     /// Bumped to put the view back on the newest end: the jump button, or a message just sent.
@@ -360,7 +362,7 @@ private struct ChatTranscriptPane: View {
                     bottomBar.overlay(alignment: .top) { jumpButton() }
                         // Text dissolves into the dock instead of being cut: the background fading in over the last 48 pt.
                         .background(alignment: .top) {
-                            LinearGradient(colors: [Theme.bg.opacity(0), Theme.bg], startPoint: .top, endPoint: .bottom)
+                            LinearGradient(colors: [ground.opacity(0), ground], startPoint: .top, endPoint: .bottom)
                                 .frame(height: CGFloat(Tokens.Workbench.dockFadeHeight))
                                 .offset(y: -CGFloat(Tokens.Workbench.dockFadeHeight))
                                 .allowsHitTesting(false).accessibilityHidden(true)
@@ -666,6 +668,9 @@ private struct ChatBottomBar: View {
     @Environment(\.chatView) private var chat
     @Environment(PondsModel.self) private var pondsModel
     @Environment(AppModel.self) private var model
+    /// Set only inside a Duck chat card (the zoom, a pinned tab): its composer says who the words go to.
+    @Environment(\.zoomComposer) private var zoom
+    @Environment(\.chatGround) private var ground
     let session: HostSession
     let viewportWidth: CGFloat
     @Binding var focusToken: Int
@@ -801,13 +806,14 @@ private struct ChatBottomBar: View {
             }
         }
         .onChange(of: decisionPending) { _, pending in if !pending { composerExpanded = false } }
-        .padding(.horizontal, Metrics.readingInset)
+        // In a Duck chat card the composer sits on the card's own column edges (the header's inset), on the card's surface.
+        .padding(.horizontal, zoom == nil ? Metrics.readingInset : CGFloat(RoomZoomMetrics.edgeInset))
         // The same column as the transcript above (`ContentColumn`): 780 centred, shrinking to fit beside a rail.
-        .frame(maxWidth: CGFloat(ContentColumn.frameMax(available: Double(viewportWidth))))
+        .frame(maxWidth: zoom == nil ? CGFloat(ContentColumn.frameMax(available: Double(viewportWidth))) : .infinity)
         .padding(.top, 8)
-        .padding(.bottom, 8)
+        .padding(.bottom, zoom == nil ? 8 : 12)
         .frame(maxWidth: .infinity)
-        .squeakWindowCanvas()
+        .background { ground.ignoresSafeArea() }
     }
 
     /// The request the agent waits on, directly above the composer. A long plan scrolls inside its own box.
@@ -834,8 +840,24 @@ private struct ChatBottomBar: View {
         return working ? .working : .idle
     }
 
+    /// The zoom's composer words (nil elsewhere): who the words go to, in the placeholder and one chip.
+    private var zoomPlan: ZoomComposerPlan? {
+        guard let zoom else { return nil }
+        return ZoomComposerPlan(
+            .init(
+                mode: zoom.mode, duckName: model.composerDuckName(session), phase: composerPhase,
+                approvals: ComposerMode.chip(source: session.source, mode: isNative ? chat?.mode : nil), presentation: zoom.presentation))
+    }
+
+    /// A Room post (a Member's zoom): the typed words go to the Room instead of the Duck's chat.
+    private var roomPost: ((String) -> Void)? {
+        guard let zoom, case .roomMention = zoom.mode else { return nil }
+        return zoom.send
+    }
+
     private var placeholder: String {
-        ComposerPrompt.placeholder(
+        if let plan = zoomPlan, problemNote == nil || roomPost != nil { return plan.placeholder }
+        return ComposerPrompt.placeholder(
             agent: agent, workspace: model.sidebarTree.place(of: session.key)?.workspace.displayTitle, phase: composerPhase,
             readOnlyReason: sendBlock, offline: model.isOffline(for: session), waitingOnDuckling: session.turnOpen == true,
             duck: session.duckId == nil ? nil : model.composerDuckName(session))
@@ -870,7 +892,10 @@ private struct ChatBottomBar: View {
 
     private var hasText: Bool { !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     /// While a card waits the duck primary is on the card and Send is off (DESIGN.md §8.10).
-    private var canSend: Bool { nativeCard == nil && sendBlock == nil && model.isReachable(session) && (hasText || images.hasImages) }
+    private var canSend: Bool {
+        if roomPost != nil { return hasText }
+        return nativeCard == nil && sendBlock == nil && model.isReachable(session) && (hasText || images.hasImages)
+    }
 
     private func cardReply(_ text: String) {
         guard let card = nativeCard else { return }
@@ -882,7 +907,7 @@ private struct ChatBottomBar: View {
     }
 
     private var composer: some View {
-        let editable = sendBlock == nil && model.isReachable(session)
+        let editable = roomPost != nil || (sendBlock == nil && model.isReachable(session))
         return ChatComposerBox(
             text: Binding(get: { model.draft }, set: { model.setDraft($0) }),
             placeholder: placeholder, editable: editable, focusToken: focusToken,
@@ -907,7 +932,8 @@ private struct ChatBottomBar: View {
             picker: pickerSource,
             pondId: pondsModel.key(of: session),
             status: ducklingStatus,
-            folder: session.cwd
+            folder: session.cwd,
+            zoomPlan: zoomPlan
         ) {
             if let extras = model.chatExtras, session.hostSessionId != nil {
                 ChatSetupLine(session: session, extras: extras, inline: true)
@@ -953,6 +979,13 @@ private struct ChatBottomBar: View {
     private func send(_ mode: SendMode) {
         let typed = model.draft
         guard canSend else { return }
+        // A Room post (a Member's zoom) goes to the Room, never to the Duck's chat.
+        if let post = roomPost {
+            post(typed.trimmingCharacters(in: .whitespacesAndNewlines))
+            model.setDraft("")
+            focusToken += 1
+            return
+        }
         // Images are saved into the chat's folder only now; if that fails nothing is sent and everything stays.
         guard let t = images.prepareToSend(text: typed, folder: session.cwd) else { return }
         let sentImages = images.hasImages
