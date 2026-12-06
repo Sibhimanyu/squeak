@@ -577,7 +577,7 @@ struct DockZoneStrip<Leading: View, Trailing: View>: View {
                             dock.selectPanel(p, in: zone)
                         }
                         if showsArtifacts, p == firstPanel {
-                            StripTab(selected: artifactsOnly && !state.collapsed, height: height, indicator: indicator, closeLabel: "Close Artifacts", showsClose: false,
+                            StripTab(selected: artifactsOnly && !state.collapsed, height: height, indicator: indicator, closeLabel: "Close Canvas", showsClose: false,
                                      titleWidth: TabTitleMeasure.width(RightTab.artifacts.title), close: {}) {
                                 Image(systemName: RightTab.artifacts.symbol).font(.system(size: 13)).foregroundStyle(artifactsOnly ? Theme.ink : Theme.muted)
                             } title: {

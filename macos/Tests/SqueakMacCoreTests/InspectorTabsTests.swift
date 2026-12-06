@@ -49,7 +49,7 @@ import Testing
         #expect(s.isClosable(.panel(.pond)))
         // The first panel is a pond panel when it leads the zone: Artifacts still comes second.
         #expect(InspectorStrip.make(context: .stream(panels: [.pond, .code])).tabs == [.panel(.pond), .artifacts, .panel(.code)])
-        #expect(RightTab.artifacts.title == "Artifacts")
+        #expect(RightTab.artifacts.title == "Canvas")
     }
 
     @Test func artifactsCanBeTheShownTabButAShellWinsAndPeopleOnlyHasIt() {

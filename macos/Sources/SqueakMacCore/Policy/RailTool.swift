@@ -35,7 +35,7 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .changes: "Changes"
         case .files: "Files"
-        case .artifacts: "Artifacts"
+        case .artifacts: "Canvas"
         case .tasks: "Tasks"
         case .notebook: "Memory"
         case .terminal: "Terminal"

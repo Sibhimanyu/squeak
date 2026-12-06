@@ -9,6 +9,17 @@ public enum StageMoment: Sendable, Equatable {
     case approval(WorkCardPresentation.Approval)
     case result(WorkCardPresentation.Result)
 
+    /// The "128 passed" pill a result carries when the card's result has a test count; nil when it is unknown (and for any other moment).
+    public struct TestsPill: Sendable, Equatable {
+        public var text: String
+        public var failed: Bool
+    }
+
+    public var testsPill: TestsPill? {
+        guard case .result(let r) = self, let text = r.tests, !text.isEmpty else { return nil }
+        return TestsPill(text: text, failed: r.testsFailed)
+    }
+
     /// The buttons to draw, in order (a question's options, Allow once and Deny, Ship it and the rest).
     public var buttons: [WorkCardPresentation.Button] {
         switch self {
@@ -42,8 +53,15 @@ public struct StageBarPlan: Sendable, Equatable {
     public var duckName: String
     /// The pixel glyph animates only while the Duck works; an idle Duck shows no icon.
     public var showsGlyph: Bool
-    /// "now: Running the tests" while working, else the status words ("Waiting", "Done").
+    /// What follows the Duck's name on the bar, in the mock's words: "now: Running the tests" while working, "waiting for you" on a
+    /// question, "waiting for your OK" on an approval, "PR #214 is ready" on a result, the card's outcome once it is settled
+    /// ("PR #214 merged"), "ready" otherwise.
     public var liveLine: String
+    /// The Stage header's short status: "Pip working", "Pip needs you", "Pip finished" or "Pip ready".
+    public var headerLine: String
+    /// The keycap of the chat hint in the header ("\u{2318}\u{2191}") and the word after it ("chat").
+    public var chatKeycap: String
+    public static let chatHint = "chat"
     /// The Duck's last reply, one line, clipped; nil when there is none.
     public var lastReply: String?
     /// "To Pip · steering".
@@ -54,28 +72,56 @@ public struct StageBarPlan: Sendable, Equatable {
 
     /// - Parameters:
     ///   - currentStep: the step the Duck is on; nil falls back to the card's live step.
-    ///   - statusWords: the words shown when the Duck is not working (`WorkCardPresentation.statusWord`).
+    ///   - statusWords: the words shown while working when no step is known (`WorkCardPresentation.statusWord`).
     ///   - lastReply: the Duck's last message, any length or lines.
     ///   - card: the Duck's latest work card, for its moment.
+    ///   - outcome: the card's outcome text ("PR #214 merged", "Failed: ..."); drawn once the card is `settled`.
+    ///   - settled: nothing is left to decide on the card (`WorkCardPresentation.isSettled`).
     public init(
         duckName: String, working: Bool, currentStep: String? = nil, statusWords: String, lastReply: String? = nil,
-        drawer: StageDrawer, card: WorkCardPresentation? = nil
+        drawer: StageDrawer, card: WorkCardPresentation? = nil, outcome: String? = nil, settled: Bool = false
     ) {
         let name = duckName.trimmingCharacters(in: .whitespacesAndNewlines)
         self.duckName = name.isEmpty ? "Duck" : name
         showsGlyph = working
+        moment = StageMoment(card)
         if working {
             let step = (currentStep ?? StageBarPlan.liveStep(card))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             liveLine = step.isEmpty ? statusWords : "now: " + step
         } else {
-            liveLine = statusWords
+            liveLine = StageBarPlan.restingLine(moment: moment, card: card, outcome: outcome, settled: settled)
         }
+        headerLine = self.duckName + " " + StageBarPlan.headerWord(working: working, moment: moment, card: card, settled: settled)
         self.lastReply = lastReply.flatMap(StageBarPlan.oneLine)
         placeholder = "To \(self.duckName) \u{00B7} steering"
         let open = ShortcutRegistry.keycap(.stageChatOpen) ?? "\u{2318}\u{2191}"
         let close = ShortcutRegistry.keycap(.stageChatClose) ?? "\u{2318}\u{2193}"
         chatAffordance = drawer.isOpen ? "Collapse \(close)" : "Chat \(open)"
-        moment = StageMoment(card)
+        chatKeycap = drawer.isOpen ? close : open
+    }
+
+    /// The line of a Duck that is not working: its outcome once settled, else what it waits for, else "ready".
+    static func restingLine(moment: StageMoment?, card: WorkCardPresentation?, outcome: String?, settled: Bool) -> String {
+        if settled, let line = outcome.flatMap(oneLine) { return line }
+        switch moment {
+        case .question: return "waiting for you"
+        case .approval: return "waiting for your OK"
+        case .result(let r): return r.prLabel.map { "PR \($0) is ready" } ?? "waiting for you"
+        case nil: break
+        }
+        switch card?.mark {
+        case .asking: return "waiting for you"
+        case .failed: return "failed"
+        default: return "ready"
+        }
+    }
+
+    private static func headerWord(working: Bool, moment: StageMoment?, card: WorkCardPresentation?, settled: Bool) -> String {
+        if working { return "working" }
+        if moment != nil || card?.mark == .asking { return "needs you" }
+        if card?.mark == .failed { return "failed" }
+        if settled || card?.mark == .done { return "finished" }
+        return "ready"
     }
 
     private static func liveStep(_ card: WorkCardPresentation?) -> String? {
