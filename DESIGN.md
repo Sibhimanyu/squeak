@@ -1318,8 +1318,11 @@ Approved mock: Option A, plus Option B's icon rail.
   in, Open as tab (only when the caller offers it), Close or Bring back, Delete Duck…. Close dismisses the surface first, then
   rests the Duck. There is never a second bar. A remote Pond keeps no Streams and no Git.
 - **Zoom composer.** The chat's composer card, but its words say who they go to (`ZoomComposerPlan`, Core): placeholder "Steer
-  Roti, or ask a question"; one chip "To Roti · steering" (warm, "To Roti · answering", while a question or approval is open);
-  and at the right the hint "Esc back to the Room" (absent when full height; there is no ⌘L hint). The model picker and the mode
+  Roti, or ask a question"; under the field ONE hint row: the chip "To Roti · steering" (warm "To Roti · answering" with an
+  `Answers “<question>”` line while a question or approval is open), the audience note "Anyone in <pond> can steer. Sending as
+  <you>.", then at the right "Esc back to the Room" (absent when full height; there is no ⌘L hint) and the send arrow. The chip
+  always names the Duck (card's Duck, else the roster, else "the Duck"), never the chat or task title. No mic, attach, @ or /
+  buttons in the zoom: paste or drop attaches, typing @ or / opens the pickers, ⇧⌘D dictates. The model picker and the mode
   chip are not in the composer (they are in ⋯); a quiet line "Approvals are skipped: Roti runs commands and edits without
   asking" shows only while Skip approvals is on; ⇧⇥ still cycles the mode. The mode is injected by the caller
   (`ZoomComposerMode`): the owner's live zoom steers; a Member's zoom posts into the Room as "To Room · @Bean" with an "As of
