@@ -141,7 +141,7 @@ enum NativeRoutes {
 
     static let memoryList = NativeRoute(.memory, "GET", "/native/projects/{id}/memory", clients: ["memory"])
     static let memoryAdd = NativeRoute(.memory, "POST", "/native/projects/{id}/memory", clients: ["addMemory"])
-    static let memoryEdit = NativeRoute(.memory, "PATCH", "/native/projects/{id}/memory/{entry}", clients: ["editMemory"])
+    static let memoryEdit = NativeRoute(.memory, "PATCH", "/native/projects/{id}/memory/{entry}", clients: ["editMemory", "moveMemory"])
     static let memoryDelete = NativeRoute(.memory, "DELETE", "/native/projects/{id}/memory/{entry}", clients: ["deleteMemory"])
     static let memorySeen = NativeRoute(.memory, "POST", "/native/projects/{id}/memory/seen", clients: ["markMemorySeen"])
 

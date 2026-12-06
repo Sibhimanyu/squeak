@@ -433,6 +433,30 @@ export class NativeStore {
     return new Map(rows.map((r) => [r.id as string, r.n as number]));
   }
 
+  /** The topic filed for each entry of a pond's Memory (absent: not filed yet; the notebook classifies it at read). */
+  notebookTopics(projectId: string): Map<string, string> {
+    this.notebookTopicsTable();
+    const rows = this.db
+      .prepare(
+        "SELECT t.id, t.topic FROM pond_notebook_topics t JOIN pond_notebook e ON e.id = t.id WHERE e.project_id=?",
+      )
+      .all(projectId) as Row[];
+    return new Map(rows.map((r) => [r.id as string, r.topic as string]));
+  }
+
+  setNotebookTopic(id: string, topic: string): void {
+    this.notebookTopicsTable();
+    this.db
+      .prepare(
+        "INSERT INTO pond_notebook_topics (id, topic) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET topic=excluded.topic",
+      )
+      .run(id, topic);
+  }
+
+  private notebookTopicsTable(): void {
+    this.db.exec("CREATE TABLE IF NOT EXISTS pond_notebook_topics (id TEXT PRIMARY KEY, topic TEXT NOT NULL)");
+  }
+
   // Made on first use (like room_jobs), so the schema snapshot and other lanes' migrations stay untouched.
   private notebookUsesTable(): void {
     this.db.exec("CREATE TABLE IF NOT EXISTS pond_notebook_uses (id TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0)");
