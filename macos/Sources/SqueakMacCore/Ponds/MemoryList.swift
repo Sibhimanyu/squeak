@@ -157,6 +157,14 @@ public enum MemoryHover {
         guard let y else { return nil }
         return spans.first { $0.value.top <= y && y < $0.value.bottom }?.key
     }
+
+    /// The same, for a pointer that is still while the list scrolls: `pointerY` is where the pointer is in the viewport and
+    /// `scrollOffset` how far the content has moved up (0 at the top). The row under it is the one whose content-space span
+    /// holds `pointerY + scrollOffset`, so it is recomputed on every scroll step, not only when the pointer moves.
+    public static func row(atViewportY pointerY: Double?, scrollOffset: Double, in spans: [String: Span]) -> String? {
+        guard let pointerY else { return nil }
+        return row(at: pointerY + scrollOffset, in: spans)
+    }
 }
 
 /// One open Memory popout (or tab): the list as the host has it, and each change made at once.
