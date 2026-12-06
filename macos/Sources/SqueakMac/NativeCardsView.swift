@@ -11,6 +11,8 @@ struct NativeNeedsYouCard: View {
     /// The Thread panel's one-line form of an approval.
     var compact = false
     @Environment(AppModel.self) private var model
+    /// In a Duck's zoom the question is the Room card's pills (`QuestionCardView.pills`).
+    @Environment(\.zoomComposer) private var zoom
 
     private var agent: String { SessionText.agentName(session.agent) ?? "Agent" }
 
@@ -19,6 +21,14 @@ struct NativeNeedsYouCard: View {
     private func otherAnswer() {
         let typed = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if typed.isEmpty { focusComposer() } else { model.nativeAnswer(session, option: nil, other: typed); model.setDraft("") }
+    }
+
+    /// "1 of 3" while a multi-question ask is stepping; nothing for one question.
+    private var questionProgress: String? {
+        let n = card.questionModels.count
+        guard n > 1 else { return nil }
+        let i = min(model.chat(session.key)?.flow?.index ?? 0, n - 1)
+        return "\(i + 1) of \(n)"
     }
 
     var body: some View {
@@ -62,7 +72,9 @@ struct NativeNeedsYouCard: View {
                     QuestionCardView(
                         model: m, agent: agent,
                         choose: (model.chat(session.key)?.busy ?? false) ? nil : { model.nativeAnswer(session, option: $0) },
-                        other: otherAnswer)
+                        other: otherAnswer, pills: zoom != nil,
+                        reply: { model.nativeAnswer(session, option: nil, other: $0) },
+                        progress: questionProgress)
                     .cardKeys(.question, optionCount: m.options.count, composerHasText: composerHasText, busy: (model.chat(session.key)?.busy ?? false)) { action in
                         switch action {
                         case .answer(let i): model.nativeAnswer(session, option: i)

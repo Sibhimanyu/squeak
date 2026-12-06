@@ -100,4 +100,15 @@ import Testing
         let long = ZoomComposerPlan(.init(duckName: "Pip", phase: .question, question: String(repeating: "word ", count: 40)))
         #expect(long.answersLine?.hasSuffix("\u{2026}\u{201D}") == true)
     }
+
+    @Test func theChipRowMovesAboveTheFieldOnlyWhileAnswering() {
+        for phase in [ComposerPhase.question, .approval, .plan] {
+            #expect(ZoomComposerPlan(.init(duckName: "Bean", phase: phase)).targetPosition == .above)
+        }
+        for phase in [ComposerPhase.idle, .working] {
+            #expect(ZoomComposerPlan(.init(duckName: "Bean", phase: phase)).targetPosition == .below)
+        }
+        #expect(ZoomComposerPlan(.init(mode: .roomMention(duckName: "Bean", asOf: nil), duckName: "Bean", phase: .question)).targetPosition == .below)
+        #expect(ZoomComposerPlan(.init(mode: .direct(duckName: "Bean", asOf: nil), duckName: "Bean")).targetPosition == .below)
+    }
 }

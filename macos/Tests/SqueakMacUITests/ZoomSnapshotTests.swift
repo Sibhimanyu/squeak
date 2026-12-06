@@ -225,7 +225,7 @@ final class ZoomSnapshotTests: XCTestCase {
     func testZoomStills() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SQUEAK_ZOOM_SNAPSHOTS"] == "1", "set SQUEAK_ZOOM_SNAPSHOTS=1 to render the zoom stills")
         try await render(name: "zoom-1-working", steering: true, card: nil, presentation: .zoomOverlay)
-        try await render(name: "zoom-2-question", steering: false, card: Self.question(), presentation: .zoomOverlay)
+        try await render(name: "zoom-2-question-z7", steering: false, card: Self.question(), presentation: .zoomOverlay)
         try await render(name: "zoom-3-fullheight", steering: true, card: nil, presentation: .fullHeight)
     }
 }
