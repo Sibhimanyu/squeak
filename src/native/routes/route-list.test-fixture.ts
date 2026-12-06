@@ -108,6 +108,8 @@ export const NATIVE_ROUTES: ListedRoute[] = [
   router("DELETE /native/projects/:id/room/posts/:postId"),
   router("POST /native/projects/:id/room/posts/:postId/reactions"),
   router("GET /native/projects/:id/room/threads/:postId"),
+  router("GET /native/projects/:id/room/ducks/:sessionId/thread"),
+  router("POST /native/projects/:id/room/ducks/:sessionId/thread"),
   router("POST /native/projects/:id/memory/seen"),
   router("GET /native/memory-unseen"),
   router("GET /native/board"),

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { START_FROM_ROOM, VIEWERS_CANT_START } from "../shared/pond-policy.js";
+import { START_FROM_ROOM, TALK_IN_ROOM, VIEWERS_CANT_START } from "../shared/pond-policy.js";
 import type { PondPolicy } from "../shared/pond-policy.js";
 import { FlotillaService } from "./service.js";
 import { named } from "./named-account.test-fixture.js";
@@ -118,5 +118,32 @@ describe("duckMayStart: a Duck's start_chat asks the Pond policy (spec 22.4)", (
       process.env.SQUEAK_OWN_DUCKS = "on";
       expect(service.duckMayStart("p1", "s1")).toEqual({ ok: false, sentence: VIEWERS_CANT_START });
     });
+  });
+});
+
+describe("duckMayMessage: the Room's thread panel asks the same verdict as a direct message (message-duck)", () => {
+  it("is allowed for the Owner and for a project with no Pond record", () => {
+    const { service, record } = make();
+    expect(service.duckMayMessage("no-such-project")).toBe(true);
+    record.local = false;
+    record.policy = { reachDucks: "room", startDucks: "room" };
+    expect(service.duckMayMessage("p1")).toBe(true);
+  });
+
+  it("refuses a Member under Room-first with the policy's sentence, and lets them under direct", () => {
+    const { service, record } = make();
+    record.local = false;
+    record.role = "member";
+    record.policy = { reachDucks: "room", startDucks: "room" };
+    expect(service.duckMayMessage("p1")).toBe(TALK_IN_ROOM);
+    record.policy = { reachDucks: "direct", startDucks: "room" };
+    expect(service.duckMayMessage("p1")).toBe(true);
+  });
+
+  it("refuses a Viewer", () => {
+    const { service, record } = make();
+    record.local = false;
+    record.role = "viewer";
+    expect(service.duckMayMessage("p1")).toBe("viewers only watch");
   });
 });
