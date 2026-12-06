@@ -14,7 +14,9 @@ extension AppModel: DuckOpenHost {
     func duckOpenInputs(for key: SessionKey) -> DuckOpenInputs? {
         guard let session = session(key), isDuckChat(session) else { return nil }
         let sessionId = NativeAdapter.nativeId(session) ?? session.key.hostSessionId
-        let pond = PondsModel.shared.key(of: session)
+        let own = PondsModel.shared.key(of: session)
+        let cwdPond = own == nil ? PondsModel.shared.cwdPond(of: session) : nil
+        let pond = own ?? cwdPond
         let project = pond.flatMap { PondsModel.shared.native(key: $0) }
         let cards = project.map { PondRoomStore.shared.model(for: $0.id).feed.jobs.compactMap(\.card) } ?? []
         let isOpen = project.flatMap { p in RoomRosterStore.shared.model(for: p.id).ducks?.first { $0.id == session.duckId }?.isOpen }
@@ -23,7 +25,7 @@ extension AppModel: DuckOpenHost {
         return DuckOpenInputs(
             sessionId: sessionId, duckName: name.isEmpty ? workbenchTitle(session) : name, duckPond: pond, pondIsNative: project != nil,
             chatOnThisMac: pondDuckSession(sessionId) != nil, isClosed: isOpen == false, cards: cards,
-            shownPond: screen.pagePond, roomShown: screen.shows == .pondPage(.room))
+            shownPond: screen.pagePond, roomShown: screen.shows == .pondPage(.room), cwdPond: cwdPond)
     }
 
     func showPlainChat(_ key: SessionKey) { selectChatPage(key) }

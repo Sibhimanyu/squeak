@@ -1425,7 +1425,7 @@ final class AppModel {
     }
 
     /// A Duck's chat: a Squeak chat the directory places in a Pond.
-    func isDuckChat(_ s: HostSession) -> Bool { s.source == .squeak && PondsModel.shared.key(of: s) != nil }
+    func isDuckChat(_ s: HostSession) -> Bool { s.source == .squeak && (PondsModel.shared.key(of: s) != nil || PondsModel.shared.cwdPond(of: s) != nil) }
 
     /// The short line a Duck click that cannot zoom shows over the centre; it clears itself.
     private(set) var duckOpenNote: String?
@@ -2124,14 +2124,15 @@ final class AppModel {
     // MARK: Working from the press
 
     func beginOptimistic(_ key: SessionKey, native isNative: Bool, answeringBlocked: Bool = false) {
-        guard optimistic[key]?.isStarted != true else {
+        if optimistic[key]?.isStarted == true {
             noteOptimistic(key) { $0.begin(at: Date(), baselineSeq: isNative ? native.followers[key]?.lastSeq : nil, answeringBlocked: answeringBlocked) }
-            return
+        } else {
+            var work = OptimisticWork()
+            work.begin(at: Date(), baselineSeq: isNative ? native.followers[key]?.lastSeq : nil, answeringBlocked: answeringBlocked)
+            optimistic[key] = work
         }
-        var work = OptimisticWork()
-        work.begin(at: Date(), baselineSeq: isNative ? native.followers[key]?.lastSeq : nil, answeringBlocked: answeringBlocked)
-        optimistic[key] = work
-        // Nothing else re-draws at the cap: take it back then.
+        // Nothing else re-draws at the cap: take it back then. Every begin schedules its own (an answer to a blocked chat restarts
+        // `sentAt`, so the first begin's timer finds the record too young and leaves it; without this one it was never dropped).
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(OptimisticWork.cap + 0.5))
             guard let self, let sent = optimistic[key]?.sentAt, Date().timeIntervalSince(sent) >= OptimisticWork.cap else { return }

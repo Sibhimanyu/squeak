@@ -299,7 +299,7 @@ private struct ChatTranscriptPane: View {
         if case .unsupported(let why) = session.capabilities.readTranscript {
             note(.eyeOff, "Can't show this conversation", why)
         } else if model.transcriptPhase == .loading {
-            LoadingSkeleton(shape: .messages, word: "Opening chat…")
+            ChatLoadingBody(session: session, retry: { Task { await chat?.sync?.open() } })
                 .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         } else if rows.count == 1, rows[0] == .empty {
             note(.messageSquareText, "No messages yet", "Send one below to start. Messages appear here as the agent and you exchange them.")
@@ -1081,5 +1081,40 @@ private struct PinnedQuestionStrip: View {
         .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Waiting on you: \(text)")
+    }
+}
+
+/// The body while the chat's first read is out (`ChatLoadState`): the chat's title over a quiet skeleton, never the empty state;
+/// after a few seconds "Still loading…" with Retry, and a read that gave up in words.
+private struct ChatLoadingBody: View {
+    let session: HostSession
+    let retry: () -> Void
+    @Environment(AppModel.self) private var model
+    @State private var since = Date()
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let state = ChatLoadState.decide(phase: .loading, elapsed: context.date.timeIntervalSince(since), failure: nil)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(verbatim: model.workbenchTitle(session)).font(Typo.title).foregroundStyle(Theme.ink).lineLimit(2)
+                    .frame(maxWidth: 820, alignment: .leading).padding(.horizontal, 16).padding(.top, 14)
+                switch state {
+                case .failed(let words):
+                    Text(verbatim: words).font(Typo.body).foregroundStyle(Theme.negative).padding(.horizontal, 16)
+                    retryButton
+                case .skeleton(let slow):
+                    LoadingSkeleton(shape: .messages, word: slow ? "Still loading…" : "Opening chat…")
+                    if slow { retryButton }
+                case .content, .empty:
+                    LoadingSkeleton(shape: .messages, word: "Opening chat…")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .onChange(of: session.key) { since = Date() }
+    }
+
+    private var retryButton: some View {
+        Button("Retry", action: retry).buttonStyle(SecondaryButtonStyle()).padding(.horizontal, 16)
     }
 }

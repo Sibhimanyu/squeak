@@ -24,6 +24,27 @@ struct OptimisticWorkTests {
         #expect(OptimisticWork.overlay([HostSession(key: key, title: "t", state: .idle)], work: [key: w].filter { $0.value.isStarted }, now: t0).first?.state == .idle)
     }
 
+    /// The forever spinner on an idle zoomed chat: answering a blocked chat restarts the record's `sentAt`, the first send's expiry
+    /// timer then finds it too young and drops nothing, so the record outlived its cap. The dock read `isStarted` (still true) as
+    /// "the Mac says working" and drew the live row, on a chat the host called idle, for ever.
+    @Test func aRecordPastItsCapNeverHoldsTheLiveRowOnAnIdleChat() {
+        var w = OptimisticWork()
+        w.begin(at: t0, baselineSeq: 10)
+        w.begin(at: t0.addingTimeInterval(100), baselineSeq: 10, answeringBlocked: true) // an answer: sentAt restarts
+        let late = t0.addingTimeInterval(100 + OptimisticWork.cap + 1)
+        #expect(w.isStarted)
+        #expect(w.isLive(at: t0.addingTimeInterval(101)))
+        #expect(!w.isLive(at: late))
+        func dockRow(optimistic: Bool) -> Bool {
+            ChatDock.resolve(
+                drawnState: .idle, messages: [], awaitingApproval: false, backgroundCount: 0, backgroundWaiting: false,
+                hostStatus: "idle", hostBackgroundCount: nil, optimistic: optimistic, hostOwnsState: true, hasStopRoute: true,
+                activity: [], model: nil, chatStatus: ChatStatus(working: false, busy: false, recent: true)).showsRow
+        }
+        #expect(dockRow(optimistic: w.isLive(at: t0.addingTimeInterval(101))))
+        #expect(!dockRow(optimistic: w.isLive(at: late)))
+    }
+
     @Test func anOptionTapOnABlockedChatReadsWorkingAtOnce() {
         var w = OptimisticWork()
         w.begin(at: t0, baselineSeq: 10, answeringBlocked: true)

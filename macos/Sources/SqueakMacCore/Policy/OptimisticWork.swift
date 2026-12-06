@@ -28,6 +28,14 @@ public struct OptimisticWork: Equatable, Sendable {
 
     public var isStarted: Bool { sentAt != nil }
 
+    /// A send is in flight and still inside the cap. `isStarted` alone stays true for as long as the record is kept (it is only
+    /// dropped by a timer or a host word), so anything that draws "working" from the Mac's own word reads this: past the cap the
+    /// host's word is the whole truth, and a record that outlived its timer must not hold a spinner on an idle chat.
+    public func isLive(at now: Date) -> Bool {
+        guard let sentAt else { return false }
+        return now.timeIntervalSince(sentAt) < Self.cap
+    }
+
     /// Send was pressed: the chat is working now. A second send while one is in flight keeps the first's start.
     public mutating func begin(at now: Date, baselineSeq: Int? = nil, answeringBlocked: Bool = false) {
         // An answer to a blocked chat starts afresh even when the turn's own optimism is still alive: its `sawWorking` is
