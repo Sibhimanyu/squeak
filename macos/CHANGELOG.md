@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.46.0
+
+**The Room reads like a conversation, and it's faster.**
+
+- Finished work shows as the Duck's message, with what it did and a small "Done · PR #n" line, grouped like chat. Click it to open the Duck's chat.
+- Work in progress keeps its live card.
+- Old cards no longer show filler like "asked itself", "0 steps" or "Done in 0:00".
+- The Room builds about 20 times faster and draws only the newest messages until you scroll up.
+- Opening a Duck starts the zoom straight away, and the chat loads as it opens.
+- Duck chats redraw less while a Duck is working.
+
 ## 2.45.0
 
 **Under the hood: the Room and Duck chats are rebuilt on sturdier foundations, with fixes for missing cards.**
