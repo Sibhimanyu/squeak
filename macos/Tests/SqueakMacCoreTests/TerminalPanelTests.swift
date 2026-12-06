@@ -83,7 +83,7 @@ import Testing
 
     // MARK: shell
     @Test func launchUsesLoginShellWithTermSet() {
-        let l = TerminalShell.launch(environment: ["SHELL": "/opt/homebrew/bin/fish", "TERM": "dumb"], isExecutable: { $0 == "/opt/homebrew/bin/fish" })
+        let l = TerminalShell.launch(environment: ["SHELL": "/opt/homebrew/bin/fish", "TERM": "dumb"], loginShell: nil, isExecutable: { $0 == "/opt/homebrew/bin/fish" })
         #expect(l.executable == "/opt/homebrew/bin/fish" && l.args == ["-l"] && l.name == "fish")
         #expect(l.environment.contains("TERM=xterm-256color") && !l.environment.contains("TERM=dumb"))
         #expect(l.environment.contains("LANG=en_US.UTF-8"))
@@ -91,8 +91,26 @@ import Testing
 
     @Test func launchFallsBackToZsh() {
         for env in [[:], ["SHELL": "relative/sh"], ["SHELL": "/no/such/shell"]] as [[String: String]] {
-            #expect(TerminalShell.launch(environment: env, isExecutable: { _ in false }).executable == "/bin/zsh")
+            #expect(TerminalShell.launch(environment: env, loginShell: nil, isExecutable: { _ in false }).executable == "/bin/zsh")
         }
+    }
+
+    @Test func theAccountsLoginShellBeatsAStaleShellVariable() {
+        // The Dock handed the app SHELL=/bin/bash; the account is zsh: zsh starts, bash never does, no notice either way.
+        let l = TerminalShell.launch(environment: ["SHELL": "/bin/bash"], loginShell: "/bin/zsh", isExecutable: { _ in true })
+        #expect(l.executable == "/bin/zsh" && l.name == "zsh")
+        #expect(l.environment.contains("SHELL=/bin/zsh"))
+        #expect(!l.environment.contains { $0.hasPrefix("BASH_SILENCE") })
+    }
+
+    @Test func bashChosenByThePersonIsToldToStayQuiet() {
+        let l = TerminalShell.launch(environment: [:], loginShell: "/bin/bash", isExecutable: { _ in true })
+        #expect(l.name == "bash" && l.environment.contains("BASH_SILENCE_DEPRECATION_WARNING=1"))
+    }
+
+    @Test func aMissingAccountShellFallsBackToTheVariableThenZsh() {
+        #expect(TerminalShell.launch(environment: ["SHELL": "/opt/x/fish"], loginShell: "/gone", isExecutable: { $0 == "/opt/x/fish" }).executable == "/opt/x/fish")
+        #expect(TerminalShell.launch(environment: [:], loginShell: nil, isExecutable: { _ in false }).executable == "/bin/zsh")
     }
 
     @Test func closeAsksOnlyForAForegroundProcessOtherThanTheShell() {

@@ -34,7 +34,7 @@ struct TerminalPanel: View {
             } else if case .available(let folder) = availability {
                 // Reading the shown tab here makes the panel redraw when a shell is added, replaced or ended.
                 TerminalSurface(workspace: folder, tab: shell ?? host.registry.selected(folder)?.id, dark: scheme == .dark)
-                    .padding(.leading, Space.s).padding(.top, Space.xs)
+                    .padding(.leading, Space.m).padding(.trailing, Space.s).padding(.vertical, Space.s)
                     .background(Color(nsColor: NSColor(hex: (scheme == .dark ? Tokens.Terminal.dark : Tokens.Terminal.light).background)))
             } else if case .unavailable(let reason) = availability {
                 Text(verbatim: reason).font(Typo.body).foregroundStyle(Theme.muted)

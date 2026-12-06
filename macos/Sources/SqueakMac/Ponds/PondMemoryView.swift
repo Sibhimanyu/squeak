@@ -1,13 +1,16 @@
+import SqueakIcons
 import SqueakMacCore
 import SwiftUI
 
 // Spec 10 / mock 4a-6: the Pond's Memory inside the rail popout (and its expanded tab). Draws what `MemoryListModel` says and
 // reports each change to `MemorySession`, which saves at once: there is no Save and no Reload. It never picks a container
-// (`ToolHost` does) and never decides who may edit (the daemon's `edit-memory` verdict reaches it as `canEdit`).
+// (`ToolHost` does) and never decides who may edit (the daemon's `edit-memory` verdict reaches it as `canEdit`). No item
+// composer sits under it (`ItemComposerItem.hosts`).
 //
-// Flows: Add field (Return or Add) puts a new entry at the top; hover a row for Edit (or click its text) to change it in
-// place (saves as you type, Return finishes, Esc puts back what it was); hover for Delete, which is immediate and offers
-// Undo at the foot. A Member sees the same list with nothing to change.
+// Flows: search and filter by who wrote it (Everyone, You, a Duck) or by stream; Add field (Return or Add) puts a new entry
+// at the top; hover a row for Edit (or click its text) to change it in place (saves as you type, Return finishes, Esc puts
+// back what it was); hover for Delete, which is immediate and offers Undo at the foot. A Member sees the same list with
+// nothing to change. One pointer tracker covers the list (`MemoryHover`); a row only reports where it is.
 
 struct PondMemoryView: View {
     let project: NativeProject
@@ -16,6 +19,9 @@ struct PondMemoryView: View {
     @State private var session: MemorySession?
     @State private var draft = ""
     @State private var editing: String?
+    @State private var filter = MemoryListModel.Filter()
+    @State private var hovered: String?
+    @State private var spans: [String: MemoryHover.Span] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -29,6 +35,7 @@ struct PondMemoryView: View {
         .task(id: "\(project.id)-\(canEdit)") {
             let s = MemorySession(host: model.nativeHost, projectId: project.id, canEdit: canEdit)
             session = s
+            RoomRosterStore.shared.model(for: project.id).keepFresh(host: model.nativeHost)
             guard !model.demoMode else { return }
             await s.open()
             model.memorySeenHere(projectId: project.id)
@@ -37,9 +44,11 @@ struct PondMemoryView: View {
 
     @ViewBuilder private func content(_ session: MemorySession) -> some View {
         let list = session.model()
+        let shown = list.rows(matching: filter)
+        let roster = RoomRosterStore.shared.model(for: project.id).list
         VStack(alignment: .leading, spacing: Space.s) {
-            Text(verbatim: list.subtitle).font(Typo.meta).foregroundStyle(Theme.muted)
             if list.showsAdd { addField(session, list) }
+            if !list.isEmpty { filterRow(list) }
             if let problem = session.problem { Text(verbatim: problem).font(Typo.meta).foregroundStyle(Theme.negative) }
         }
         .padding(.horizontal, Space.m).padding(.top, Space.m).padding(.bottom, Space.s)
@@ -48,17 +57,66 @@ struct PondMemoryView: View {
                 if session.loaded && list.isEmpty {
                     Text(verbatim: list.emptyText).font(Typo.body).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true).padding(Space.s)
+                } else if session.loaded && shown.isEmpty {
+                    Text(verbatim: MemoryListModel.noMatch).font(Typo.body).foregroundStyle(Theme.muted).padding(Space.s)
                 }
-                ForEach(list.rows) { row in
-                    MemoryRowView(row: row, session: session, editing: $editing)
+                ForEach(shown) { row in
+                    MemoryRowView(row: row, session: session, roster: roster, hovered: hovered == row.id, editing: $editing)
                 }
                 if let note = list.readOnlyNote {
                     Text(verbatim: note).font(Typo.meta).foregroundStyle(Theme.subtle).padding(Space.s)
                 }
             }
             .padding(.horizontal, Space.s).padding(.bottom, Space.m)
+            .coordinateSpace(name: Self.space)
+            .onPreferenceChange(MemoryRowSpans.self) { spans = $0 }
+            .onContinuousHover(coordinateSpace: .named(Self.space)) { phase in
+                switch phase {
+                case .active(let p): hovered = MemoryHover.row(at: Double(p.y), in: spans)
+                case .ended: hovered = nil
+                }
+            }
         }
         if let removed = session.undoable { undoBar(removed, session) }
+    }
+
+    private static let space = "memory-list"
+
+    /// Search, then who wrote it and which stream (each only when there is a choice), then Clear while any is on.
+    private func filterRow(_ list: MemoryListModel) -> some View {
+        HStack(spacing: Space.s) {
+            HStack(spacing: 6) {
+                Lucide(.search, size: 12, color: Theme.muted)
+                TextField("Search Memory", text: $filter.query).textFieldStyle(.plain).font(Typo.body).foregroundStyle(Theme.ink)
+                    .accessibilityLabel("Search Memory")
+            }
+            .padding(.horizontal, 8).frame(height: 28)
+            .background(Theme.bg, in: RoundedRectangle(cornerRadius: Radius.control))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line))
+            if list.whoChoices.count > 2 {
+                filterMenu(title: MemoryListModel.label(filter.who), label: "Filter by who wrote it") {
+                    ForEach(list.whoChoices, id: \.self) { who in
+                        Button(MemoryListModel.label(who)) { filter.who = who }
+                    }
+                }
+            }
+            if !list.branchChoices.isEmpty {
+                filterMenu(title: filter.branch ?? "Any stream", label: "Filter by stream") {
+                    Button("Any stream") { filter.branch = nil }
+                    ForEach(list.branchChoices, id: \.self) { b in Button(b) { filter.branch = b } }
+                }
+            }
+            if filter.isActive {
+                Button("Clear") { filter = MemoryListModel.Filter() }.buttonStyle(QuietButtonStyle())
+            }
+        }
+    }
+
+    private func filterMenu<Items: View>(title: String, label: String, @ViewBuilder items: () -> Items) -> some View {
+        Menu { items() } label: {
+            Text(verbatim: title).font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(1)
+        }
+        .menuStyle(.borderlessButton).fixedSize().accessibilityLabel(label)
     }
 
     private func addField(_ session: MemorySession, _ list: MemoryListModel) -> some View {
@@ -99,11 +157,21 @@ struct PondMemoryView: View {
     }
 }
 
+/// Each row's vertical extent in the list's coordinates, for the one pointer tracker.
+private struct MemoryRowSpans: PreferenceKey {
+    static let defaultValue: [String: MemoryHover.Span] = [:]
+    static func reduce(value: inout [String: MemoryHover.Span], nextValue: () -> [String: MemoryHover.Span]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
 private struct MemoryRowView: View {
     let row: MemoryListModel.Row
     let session: MemorySession
+    let roster: [PondDuck]
+    /// Decided once by the list; the row owns no pointer tracking.
+    let hovered: Bool
     @Binding var editing: String?
-    @State private var hovering = false
     @State private var text = ""
     @State private var original = ""
     @State private var saved = false
@@ -113,11 +181,16 @@ private struct MemoryRowView: View {
     private var isEditing: Bool { editing == row.id }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                Text(verbatim: row.author).font(Typo.meta).foregroundStyle(Theme.muted)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: Space.s) {
+                avatar
+                Text(verbatim: row.authorName).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                if let task = row.task {
+                    Text(verbatim: task).font(Typo.meta).foregroundStyle(Theme.subtle).lineLimit(1).truncationMode(.tail)
+                }
                 Spacer(minLength: Space.s)
-                if row.editable && hovering && !isEditing { controls }
+                if row.editable && hovered && !isEditing { controls }
+                Text(verbatim: row.when).font(Typo.meta).foregroundStyle(Theme.subtle).lineLimit(1).fixedSize()
             }
             if isEditing { editor } else {
                 Text(verbatim: row.text).font(Typo.body).foregroundStyle(Theme.ink)
@@ -125,13 +198,49 @@ private struct MemoryRowView: View {
                     .contentShape(Rectangle())
                     .clickable(row.editable) { begin() }
             }
-            Text(verbatim: row.when).font(Typo.meta).foregroundStyle(Theme.subtle)
+            if row.branch != nil || row.used != nil { details }
         }
-        .padding(.horizontal, Space.s).padding(.vertical, 6)
+        .padding(.horizontal, Space.s).padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(hovering || isEditing ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.row))
-        .onHover { hovering = $0 }
+        .background(hovered || isEditing ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.row))
+        .background(GeometryReader { g in
+            let f = g.frame(in: .named("memory-list"))
+            Color.clear.preference(key: MemoryRowSpans.self, value: [row.id: MemoryHover.Span(top: Double(f.minY), bottom: Double(f.maxY))])
+        })
         .accessibilityElement(children: .contain)
+    }
+
+    /// A Duck's own avatar (its colour from the Pond's roster), the person's, or a quiet tile for an old note.
+    @ViewBuilder private var avatar: some View {
+        switch row.author {
+        case .you: PersonAvatar(name: "You", size: 20)
+        case .duck(let name, let id):
+            let duck = roster.first { $0.id == id } ?? roster.first { $0.name.lowercased() == name.lowercased() }
+            DuckAvatar(sessionId: duck?.colourSeed ?? id ?? name, size: 20)
+        case .earlier:
+            Image(systemName: "clock.arrow.circlepath").font(.system(size: 10)).foregroundStyle(Theme.muted)
+                .frame(width: 20, height: 20)
+                .background(Theme.selectedStrong, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// The stream as a quiet chip, and "used N times" only once a Duck has been given it.
+    private var details: some View {
+        HStack(spacing: Space.s) {
+            if let branch = row.branch {
+                HStack(spacing: 4) {
+                    Lucide(.gitBranch, size: 10, color: Theme.muted)
+                    Text(verbatim: branch).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.muted)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                .padding(.horizontal, 6).frame(height: 20)
+                .overlay(RoundedRectangle(cornerRadius: Radius.chip).strokeBorder(Theme.line))
+                .accessibilityLabel("Stream \(branch)")
+            }
+            if let used = row.used { Text(verbatim: used).font(Typo.meta).foregroundStyle(Theme.subtle) }
+        }
+        .padding(.leading, 28)
     }
 
     private var controls: some View {

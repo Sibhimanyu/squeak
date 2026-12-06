@@ -162,7 +162,7 @@ struct ItemComposerTests {
 
     // MARK: Every item tab
 
-    @Test func everyItemKindHasAChipAndTheComposerIsOnAllOfThem() {
+    @Test func everyItemKindHasAChip() {
         let file = TabItem.pondFile(root: "/r", path: "/r/Sources/Sidebar.swift")
         let image = TabItem.pondFile(root: "/r", path: "/r/hero.PNG")
         let diff = TabItem.diff(session: "native:s1", path: "a/b.swift")
@@ -173,11 +173,29 @@ struct ItemComposerTests {
         #expect(ItemComposerItem.chip(for: .reviewAll(session: "native:s1"))?.label == "All changes")
         #expect(ItemComposerItem.chip(for: canvas) == ItemContextChip(id: "item:\(canvas.id)", kind: .canvas, label: "Landing.canvas"))
         #expect(ItemComposerItem.chip(for: .tool(.changes))?.kind == .tool)
-        for item in [file, image, diff, canvas, .reviewAll(session: "s"), .tool(.files), .notebook] {
-            #expect(ItemComposerItem.hosts(item))
-        }
-        #expect(!ItemComposerItem.hosts(.task("t")))
         #expect(ItemComposerItem.chip(for: .task("t")) == nil)
+    }
+
+    /// "Ask <Duck> about this" is for something you look at: file, Canvas/artifact, diff. Never a tool or Memory or a Task.
+    @Test func theComposerShowsOnlyUnderAFileCanvasArtifactOrDiff() {
+        let table: [(String, TabItem, Bool)] = [
+            ("file", .pondFile(root: "/r", path: "/r/a.swift"), true),
+            ("image file", .pondFile(root: "/r", path: "/r/hero.png"), true),
+            ("canvas", .artifact(pond: "p1", path: "canvas/Landing.canvas"), true),
+            ("artifact", .artifact(pond: "p1", path: "out/report.html"), true),
+            ("diff", .diff(session: "native:s1", path: "a/b.swift"), true),
+            ("all changes", .reviewAll(session: "native:s1"), true),
+            ("Memory", .notebook, false),
+            ("Terminal", .tool(.terminal), false),
+            ("People", .tool(.people), false),
+            ("Memory tool", .tool(.notebook), false),
+            ("Changes tool", .tool(.changes), false),
+            ("Files tool", .tool(.files), false),
+            ("Artifacts tool", .tool(.artifacts), false),
+            ("Tasks tool", .tool(.tasks), false),
+            ("a Task", .task("t"), false),
+        ]
+        for (name, item, shows) in table { #expect(ItemComposerItem.hosts(item) == shows, "\(name)") }
     }
 
     @Test func ownerIsTheDiffsChatDuck() {

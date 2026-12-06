@@ -31,9 +31,12 @@ private func body(_ r: HTTPRequest?) -> String {
 private let now = Date(timeIntervalSince1970: 1_800_000_000)
 private func ms(_ ago: TimeInterval) -> Int { Int((now.timeIntervalSince1970 - ago) * 1000) }
 
-private func entry(_ id: String, _ text: String, by: String, name: String = "", task: String? = nil, created: TimeInterval, used: TimeInterval? = nil) -> String {
+private func entry(_ id: String, _ text: String, by: String, name: String = "", task: String? = nil, created: TimeInterval, used: TimeInterval? = nil, branch: String? = nil, count: Int? = nil, duckId: String? = nil) -> String {
     let t = task.map { #","taskTitle":"\#($0)""# } ?? ""
-    return #"{"id":"\#(id)","text":"\#(text)","by":{"kind":"\#(by)","name":"\#(name)"\#(t)},"createdAt":\#(ms(created)),"lastUsedAt":\#(ms(used ?? created)),"pinned":\#(by == "person")}"#
+    let d = duckId.map { #","duckId":"\#($0)""# } ?? ""
+    let b = branch.map { #","branch":"\#($0)""# } ?? ""
+    let c = count.map { #","useCount":\#($0)"# } ?? ""
+    return #"{"id":"\#(id)","text":"\#(text)","by":{"kind":"\#(by)","name":"\#(name)"\#(t)\#(d)},"createdAt":\#(ms(created)),"lastUsedAt":\#(ms(used ?? created)),"pinned":\#(by == "person")\#(b)\#(c)}"#
 }
 
 private func memory(_ rows: [String]) throws -> NativeMemory {
@@ -54,22 +57,63 @@ private func memory(_ rows: [String]) throws -> NativeMemory {
     @Test func listsNewestFirstWithTheAuthorLine() throws {
         let m = MemoryListModel(try sample(), canEdit: true, now: now)
         #expect(m.rows.map(\.id) == ["d", "a", "c", "b"])
-        #expect(m.rows.map(\.author) == ["Kiwi", "Upma, while doing \u{2018}Zoom setup\u{2019}", "Kiwi", "You"])
+        #expect(m.rows.map(\.authorName) == ["Kiwi", "Upma", "Kiwi", "You"])
+        #expect(m.rows[1].task == "while doing \u{2018}Zoom setup\u{2019}")
+        #expect(m.rows[3].task == nil)
     }
 
-    @Test func wordsWhenAddedAndWhenLastUsed() throws {
-        let m = MemoryListModel(try sample(), canEdit: true, now: now)
-        let a = try #require(m.rows.first { $0.id == "a" })
-        #expect(a.when == "Added 2 days ago \u{00B7} Used 1 hour ago")
-        let b = try #require(m.rows.first { $0.id == "b" })
-        #expect(b.when == "Added 1 week ago \u{00B7} Used yesterday")
-        let d = try #require(m.rows.first { $0.id == "d" })
-        #expect(d.when == "Added 2 minutes ago \u{00B7} Not used yet")
+    @Test func wordsWhenItWasWrittenAndUsedOnlyOnceUsed() throws {
+        let m = MemoryListModel(try memory([
+            entry("a", "t", by: "duck", name: "Upma", created: 2 * 86_400, count: 3),
+            entry("b", "t", by: "person", created: 7 * 86_400, count: 1),
+            entry("d", "t", by: "duck", name: "Kiwi", created: 120, count: 0),
+            entry("e", "t", by: "duck", name: "Kiwi", created: 130),
+        ]), canEdit: true, now: now)
+        #expect(m.rows.map(\.when) == ["2 minutes ago", "2 minutes ago", "2 days ago", "1 week ago"])
+        #expect(m.rows.map(\.used) == [nil, nil, "used 3 times", "used 1 time"])
     }
 
-    @Test func aDuckWithNoTaskOrNameStillHasAnAuthor() throws {
+    @Test func aDuckWithNoNameIsAnEarlierNoteNeverADuckWhoCannotBeNamed() throws {
         let m = try memory([entry("x", "t", by: "duck", name: "Pip", created: 10), entry("y", "t2", by: "duck", created: 5)])
-        #expect(MemoryListModel(m, canEdit: true, now: now).rows.map(\.author) == ["A Duck", "Pip"])
+        let rows = MemoryListModel(m, canEdit: true, now: now).rows
+        #expect(rows.map(\.authorName) == ["Earlier note", "Pip"])
+        #expect(rows[0].author == .earlier)
+    }
+
+    @Test func aMatchedDuckKeepsItsIdForTheAvatar() throws {
+        let m = try memory([entry("x", "t", by: "duck", name: "Pip", created: 10, duckId: "d1")])
+        #expect(MemoryListModel(m, canEdit: true, now: now).rows[0].author == .duck(name: "Pip", id: "d1"))
+    }
+
+    @Test func theStreamIsAShortQuietChip() throws {
+        let m = try memory([
+            entry("a", "t", by: "duck", name: "Pip", created: 10, branch: "sibhimanyu/heresay-fix"),
+            entry("b", "t", by: "duck", name: "Pip", created: 9, branch: "crash-reports"),
+            entry("c", "t", by: "duck", name: "Pip", created: 8),
+        ])
+        let list = MemoryListModel(m, canEdit: true, now: now)
+        #expect(list.rows.map(\.branch) == [nil, "crash-reports", "heresay-fix"])
+        #expect(list.branchChoices == ["crash-reports", "heresay-fix"])
+    }
+
+    @Test func searchAndFiltersNarrowTheListInOrder() throws {
+        let list = MemoryListModel(try sample(), canEdit: true, now: now)
+        #expect(list.whoChoices == [.everyone, .you, .duck("Kiwi"), .duck("Upma")])
+        #expect(list.rows(matching: .init()).map(\.id) == ["d", "a", "c", "b"])
+        #expect(list.rows(matching: .init(who: .you)).map(\.id) == ["b"])
+        #expect(list.rows(matching: .init(who: .duck("kiwi"))).map(\.id) == ["d", "c"])
+        #expect(list.rows(matching: .init(query: "  TESTS ")).map(\.id) == ["c"])
+        #expect(list.rows(matching: .init(query: "zoom")).map(\.id) == ["a"])
+        #expect(list.rows(matching: .init(query: "nothing like this")).isEmpty)
+        #expect(!MemoryListModel.Filter().isActive && MemoryListModel.Filter(who: .you).isActive)
+    }
+
+    @Test func onePointerTrackerFindsTheRowUnderIt() {
+        let spans = ["a": MemoryHover.Span(top: 0, bottom: 40), "b": MemoryHover.Span(top: 42, bottom: 90)]
+        #expect(MemoryHover.row(at: 10, in: spans) == "a")
+        #expect(MemoryHover.row(at: 40, in: spans) == nil)
+        #expect(MemoryHover.row(at: 60, in: spans) == "b")
+        #expect(MemoryHover.row(at: nil, in: spans) == nil)
     }
 
     @Test func emptyStateUsesTheSpecsWords() throws {
