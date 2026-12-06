@@ -13,6 +13,8 @@ import Testing
         "PondWorkspace.swift": "selectPondTab: a pin already on the strip is selected as a pin",
         "AppModel.swift": "openArtifact(pin: true): a double-click or Open as tab",
         "RailPopoverState.swift": "Expand of a tool the Stage has no view for",
+        "ToolPopoutHost.swift": "the popout header's ⋯ \"Open as tab\"",
+        "WorkPaneRail.swift": "⌘-click on a toolbar icon pins the tool",
     ]
 
     @Test func onlyTheExplicitPinSitesOpenATab() throws {
