@@ -6,7 +6,11 @@ extension AppModel {
     /// A Duck was clicked, anywhere: the one verb. `DuckOpener` (Core) owns the sequence: a Duck zooms in its OWN Pond's Room whatever page
     /// is on screen (never a tab), and a chat that is not a Duck (a Claude Code or Codex add-on session, Other) keeps its plain chat page.
     /// `entry` names the click for the log.
-    func openDuck(_ key: SessionKey, from entry: DuckOpenEntry) { duckOpener.open(key, from: entry) }
+    /// A ⌘-click on a Duck pins its chat instead (`PinRoute.duckPin`, ADR 0014).
+    func openDuck(_ key: SessionKey, from entry: DuckOpenEntry) {
+        if PinRoute.duckPin(command: PinModifiers.commandHeld, entry: entry, session: key.stringValue) != nil, pinDuck(key) { return }
+        duckOpener.open(key, from: entry)
+    }
 }
 
 /// The adapter `DuckOpener` runs on: live state in, window effects out, no decisions.

@@ -8,11 +8,12 @@ import Testing
 
     /// File -> why it may pin.
     static let pinners: [String: String] = [
-        "Navigator.swift": "defines pinItem; openItem pins only tools the Stage has no view for",
+        "Navigator.swift": "defines pinItem; openItem pins tools the Stage has no view for, or on ⌘-click",
         "AppModel+Stage.swift": "defines pinPondItem and the Expand fallback for a tool with no Stage view",
         "PondWorkspace.swift": "selectPondTab: a pin already on the strip is selected as a pin",
         "AppModel.swift": "openArtifact(pin: true): a double-click or Open as tab",
-        "RailPopoverState.swift": "Expand of a tool the Stage has no view for",
+        "RailPopoverState.swift": "Expand of a tool the Stage has no view for; a ⌘-click on a toolbar icon or a popout row pins it",
+        "AppModel+Pins.swift": "Open as tab and ⌘-click on a Duck: the opt-in pins (ADR 0014)",
     ]
 
     @Test func onlyTheExplicitPinSitesOpenATab() throws {

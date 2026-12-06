@@ -1022,9 +1022,12 @@ struct ChatBottomBar: View {
 private struct DockLiveSection: View {
     @Environment(\.chatView) private var chat
     @Environment(AppModel.self) private var model
+    @Environment(\.zoomComposer) private var zoom
     let session: HostSession
 
     private var facts: ChatPageFacts { ChatPageFacts(model: model, session: session, chat: chat) }
+    /// The zoom answers its own question with the card's pills, so its dock has no "Next request" jump while one is open.
+    private var jumpsAway: Bool { !(zoom != nil && facts.nativeCard != nil) && WorkbenchNav.attention(model) != nil }
     private var activityCache: ActivityDerivedCache { model.chatCaches.caches(for: session.key).activity }
 
     /// The agent's progress tracker (Squeak's set_progress), newest update of the turn; gone once cleared.
@@ -1046,7 +1049,7 @@ private struct DockLiveSection: View {
         if let tracker { tracker }
         // One row, one pill: the live row (when a turn runs) at the left, the next-attention pill at the right.
         let dock = facts.dock
-        let attentionRow = DockAttentionRow.layout(showsLiveRow: dock.showsRow, hasAttentionJump: WorkbenchNav.attention(model) != nil)
+        let attentionRow = DockAttentionRow.layout(showsLiveRow: dock.showsRow, hasAttentionJump: jumpsAway)
         if attentionRow.showsRow {
             HStack(spacing: 10) {
                 if attentionRow.showsLive { liveRow(dock) }

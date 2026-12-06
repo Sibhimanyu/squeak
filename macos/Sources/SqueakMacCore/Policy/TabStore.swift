@@ -1,7 +1,8 @@
 import Foundation
 
-/// The single owner of each Pond's file, artifact and item tabs. Nothing else computes a strip: the view draws `tabs(pond)` as
-/// it is. A Duck is never a tab (it zooms in the Room): an old saved Duck or Duckling entry is ignored on restore.
+/// The single owner of each Pond's pins (ADR 0014): a Duck's chat, a file, artifact, diff, Memory or tool the person chose to
+/// "Open as tab". Nothing else computes a strip: the view draws it as it is, and an empty list draws no strip. An old saved
+/// Duckling entry is ignored on restore (the Duck pin is a newer kind: `TabItem.duck(session:)`).
 ///
 /// The rules (owner decisions T1 to T8):
 /// - A Pond with no saved list has an empty strip. Squeak never adds a tab by itself (no seeding from recency, the live
@@ -29,9 +30,10 @@ public struct TabStore: Equatable, Sendable {
         /// A saved entry of a kind that no longer exists (a Duck or Duckling tab) is dropped, never the whole list.
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            tabs = try c.decodeIfPresent([LossyTab].self, forKey: .tabs)?.compactMap(\.item) ?? []
-            current = (try? c.decodeIfPresent(LossyTab.self, forKey: .current))?.item
-            preview = (try? c.decodeIfPresent(LossyTab.self, forKey: .preview))?.item
+            // The classic list never holds a Duck (pins are `workspaceItems`).
+            tabs = try c.decodeIfPresent([LossyTab].self, forKey: .tabs)?.compactMap(\.item).filter { $0.kind != .duck } ?? []
+            current = (try? c.decodeIfPresent(LossyTab.self, forKey: .current))?.item.flatMap { $0.kind == .duck ? nil : $0 }
+            preview = (try? c.decodeIfPresent(LossyTab.self, forKey: .preview))?.item.flatMap { $0.kind == .duck ? nil : $0 }
             workspaceItems = try c.decodeIfPresent(WorkspaceItems.self, forKey: .workspaceItems)
             workspaceOnly = try c.decodeIfPresent(Bool.self, forKey: .workspaceOnly)
         }

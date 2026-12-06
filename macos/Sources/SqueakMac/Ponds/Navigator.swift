@@ -46,25 +46,46 @@ final class Navigator {
         return AppModel.shared.tabStore.currentPondItem(workspace.project.id)
     }
 
-    /// A plain click on an item: a canvas, artifact, diff or file opens the Stage (`StageRouting`), never a tab. A tool or Memory item
-    /// is still a pin until its own full view lands. False with no Pond workspace.
+    /// A click on an item, routed by `PinRoute` (ADR 0014): a plain click on a canvas, artifact, diff or file opens the Stage, a Duck
+    /// zooms in its Room, a tool or Memory item (no full view yet) is a pin; ⌘-click pins anything. False with no Pond workspace.
     @discardableResult
-    func openItem(_ item: TabItem) -> Bool {
+    func openItem(_ item: TabItem, command: Bool = PinModifiers.commandHeld) -> Bool {
         let model = AppModel.shared
         guard let workspace = model.pondWorkspace else { return false }
-        if StageRouting.opensInStage(item) { return model.openStage(.navigatorItem(item), pond: workspace.pond) }
-        return pinItem(item)
+        switch PinRoute.forClick(command: command, item: item) {
+        case .stage: return model.openStage(.navigatorItem(item), pond: workspace.pond)
+        case .zoomDuck:
+            guard let key = item.duckSession.flatMap({ SessionKey(stringValue: $0) }) else { return false }
+            model.openDuck(key, from: "pin")
+            return true
+        case .pin: return pinItem(item)
+        }
     }
 
-    /// "Open as tab": `item` becomes the Pond on screen's current tab (switching to it when open already). False with no Pond workspace.
+    /// "Open as tab": `item` becomes the Pond on screen's current pin (switching to it when pinned already). False with no Pond workspace.
     @discardableResult
     func pinItem(_ item: TabItem) -> Bool {
+        guard let workspace = AppModel.shared.pondWorkspace else { return false }
+        return pinItem(item, pond: workspace.pond)
+    }
+
+    /// Pins `item` in `pond` (the Pond a Duck belongs to need not be the one on screen: the caller shows it).
+    @discardableResult
+    func pinItem(_ item: TabItem, pond: String) -> Bool {
         let model = AppModel.shared
-        guard let workspace = model.pondWorkspace else { return false }
+        guard let workspace = PondWorkspace(pond: pond) else { return false }
+        // The zoom and the Stage cover a pin: a pin made from them takes their place.
+        model.dismissZoom(pond: pond)
+        model.stages.model(for: pond).dismiss(app: model)
         model.updatePondItems(in: workspace.project.id) { $0.openPondItem(item, in: workspace.project.id) }
         RailRecentStore.shared.note(item, in: workspace.project.id)
         RailPopoverState.shared.close()
         return true
+    }
+
+    func isPinned(_ item: TabItem) -> Bool {
+        guard let workspace = AppModel.shared.pondWorkspace else { return false }
+        return AppModel.shared.tabStore.pondItems(workspace.project.id).contains(item)
     }
 
     /// Adds `item` to the pond's tabs without selecting it (a file a Duck showed).

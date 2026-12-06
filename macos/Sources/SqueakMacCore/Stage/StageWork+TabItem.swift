@@ -20,7 +20,7 @@ extension StageWork {
             guard let tool = item.railTool else { return nil }
             self = .tool(tool)
         case .notebook: self = .tool(.notebook)
-        case .task: return nil
+        case .task, .duck: return nil
         }
     }
 

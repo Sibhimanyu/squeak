@@ -1,9 +1,10 @@
 import Foundation
 
-/// One tab of a Pond's strip, by identity: a file, a canvas or artifact, a diff, the Notebook or an expanded rail tool. A Duck
-/// or a Duckling is never a tab: a Duck is shown zoomed in its Pond's Room (`DuckOpenRoute`).
+/// One pin of a Pond's strip, by identity: a Duck's chat, a file, a canvas or artifact, a diff, Memory or an expanded rail tool. A pin
+/// is always the person's choice ("Open as tab", or a ⌘-click: `PinRoute`); a plain click zooms a Duck in its Room
+/// (`DuckOpenRoute`) or opens the Stage. A Duckling is never a pin.
 public struct TabItem: Codable, Hashable, Sendable {
-    public enum Kind: String, Codable, Sendable { case file, artifact, diff, reviewAll, notebook, tool, task }
+    public enum Kind: String, Codable, Sendable { case file, artifact, diff, reviewAll, notebook, tool, task, duck }
     public var kind: Kind
     public var id: String
     /// The Stream a diff or review tab reads (ADR 0003: a Duck runs in the Pond's folder and edits in joined Streams, so its
@@ -14,6 +15,18 @@ public struct TabItem: Codable, Hashable, Sendable {
         self.kind = kind; self.id = id; self.stream = stream
     }
 
+    /// A saved Duck pin whose id is not a chat key (a Duck tab saved before 2.44 named its Duck some other way) is not a pin: the
+    /// restore drops it (`TabStore`'s lossy decode) rather than showing a Duck that cannot be found.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try c.decode(Kind.self, forKey: .kind)
+        let id = try c.decode(String.self, forKey: .id)
+        guard kind != .duck || SessionKey(stringValue: id) != nil else {
+            throw DecodingError.dataCorruptedError(forKey: .id, in: c, debugDescription: "not a chat key")
+        }
+        self.init(kind, id, stream: try c.decodeIfPresent(TabStream.self, forKey: .stream))
+    }
+
     public static func file(_ id: String) -> TabItem { TabItem(.file, id) }
     /// A file in a Pond may belong to any of its Streams, or be shown from outside the Stream.
     public static func pondFile(root: String, path: String) -> TabItem { .file(ScopedTabID.make(root, path)) }
@@ -21,6 +34,10 @@ public struct TabItem: Codable, Hashable, Sendable {
         TabItem(.diff, ScopedTabID.make(session, path), stream: stream)
     }
     public static func reviewAll(session: String, stream: TabStream? = nil) -> TabItem { TabItem(.reviewAll, session, stream: stream) }
+    /// A Duck's chat pinned: `id` is the chat's session key string. Drawn by the same `DuckChatCard` as the zoom, full height.
+    public static func duck(session: String) -> TabItem { TabItem(.duck, session) }
+    /// The chat session key a Duck pin holds.
+    public var duckSession: String? { kind == .duck ? id : nil }
     public static let notebook = TabItem(.notebook, "notebook")
     /// A rail tool expanded from its popout (spec 09): one tab per tool; its selected item is `ToolPopoutState.tabPicks`, not identity.
     public static func tool(_ tool: RailTool) -> TabItem { TabItem(.tool, tool.rawValue) }
@@ -45,7 +62,7 @@ public struct TabItem: Codable, Hashable, Sendable {
 
     var isPondItem: Bool {
         switch kind {
-        case .file, .artifact, .diff, .reviewAll, .notebook, .tool: true
+        case .file, .artifact, .diff, .reviewAll, .notebook, .tool, .duck: true
         case .task: false
         }
     }

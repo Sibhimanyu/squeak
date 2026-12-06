@@ -41,9 +41,14 @@ public struct ZoomComposerPlan: Equatable, Sendable {
         }
     }
 
+    /// Where the chip row sits: under the field while steering (and in a Room post), above it while answering, so the person
+    /// reads who the words answer before typing (still 05).
+    public enum TargetPosition: Equatable, Sendable { case above, below }
+
     public var placeholder: String
     public var chipText: String
     public var chipKind: ChipKind
+    public var targetPosition: TargetPosition { chipKind == .answering ? .above : .below }
     /// "Esc back to the Room": the only hint (no ⌘L); none in a full-height tab, which has no Room to go back to.
     public var hint: String?
     /// A quiet note, only while approvals are skipped (it matters then); nil otherwise and in a Room post.

@@ -15,6 +15,8 @@ struct RoomWorkContext {
     var flash: String?
     /// Room v3 zoom: a press or pinch on a card zooms into its Duck's chat (`RoomZoomLayer`).
     var zoom: (WorkCard) -> Void = { _ in }
+    /// "Open as tab" in a card's context menu (ADR 0014); nil where a Duck's chat cannot be pinned (a Member's view).
+    var pin: ((WorkCard) -> Void)?
     /// The zoomed card's presence in the feed (its row keeps its place and height either way).
     var zoomPresence: (String) -> RoomZoom.CardPresence = { _ in .shown }
     /// A chip on a result card: opens the artifact in the existing artifact tab (never inside the card or the zoom).
@@ -58,6 +60,7 @@ struct RoomWorkRowView: View {
                     .padding(.vertical, 8)
             }
         }
+        .contextMenu { if let pin = work.pin { Button("Open as tab") { pin(row.card) } } }
         // The card shrinking home is drawn over its neighbours until the layer has landed.
         .zIndex(zoomState == .landing ? 1 : 0)
         .background {

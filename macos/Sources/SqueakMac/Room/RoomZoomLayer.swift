@@ -163,7 +163,8 @@ struct RoomZoomLayer: View {
                 DuckChatCard(
                     session: session, source: shownCard.map { .card($0) } ?? .session, projectId: room.projectId,
                     composerMode: composerMode, presentation: .zoomOverlay, chatReady: model.roomZoomChat == session.key,
-                    onCollapse: { room.zoomOut(app: model) }, onDismiss: { room.dismissZoom(app: model) }, send: send)
+                    onCollapse: { room.zoomOut(app: model) }, onDismiss: { room.dismissZoom(app: model) },
+                    onOpenAsTab: { model.pinDuck(session.key) }, send: send)
             }
             .onChange(of: cardIds) { _, _ in adoptArrivedCard(session: session) }
             .accessibilityLabel("\(shownCard?.duck.name ?? model.composerDuckName(session)) chat, zoomed from the Room")
