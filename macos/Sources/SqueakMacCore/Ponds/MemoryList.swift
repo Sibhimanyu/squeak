@@ -2,22 +2,44 @@ import Foundation
 import Observation
 
 // Spec 10 (slice 10.4): what the Memory popout draws and does. `MemoryListModel` orders and words the daemon's entries
-// (newest first, who added each, when added and last used); `MemorySession` makes each change at once through the host
+// (newest first, who wrote each, when, the stream, how often used; search and filters); `MemorySession` makes each change at once through the host
 // (no Save, no Reload); `MemoryDot` is the rail button's new-entries mark. Must not parse lines, compare roles (the
 // daemon's `edit-memory` verdict arrives as `canEdit`) or draw anything.
 
 public struct MemoryListModel: Sendable, Equatable {
+    /// Who wrote an entry. `.earlier` is an old log line carried over from a Duck's own notebook, whose author was never kept.
+    public enum Author: Sendable, Equatable { case you, duck(name: String, id: String?), earlier }
+
     public struct Row: Sendable, Equatable, Identifiable {
         public var id: String
+        /// The clean sentence (the daemon has already taken the old "<date> <prompt> ->" and "[branch]" off).
         public var text: String
-        /// "You", "Kiwi", "Upma, while doing ‘Zoom setup’".
-        public var author: String
-        /// "Added 2 days ago · Used 1 hour ago".
+        public var author: Author
+        /// "You", "Kiwi", "Earlier note".
+        public var authorName: String
+        /// The Task a Duck was finishing: "while doing ‘Zoom setup’", else nil.
+        public var task: String?
+        /// "2 days ago".
         public var when: String
+        /// The stream it ran on, shortened ("heresay-fix"), else nil.
+        public var branch: String?
+        /// "used 3 times", only when a Duck has been given it.
+        public var used: String?
         /// Edit in place and delete show only for the Owner.
         public var editable: Bool
     }
 
+    /// The search box and the two filters. Empty is everything.
+    public struct Filter: Sendable, Equatable {
+        public enum Who: Sendable, Equatable, Hashable { case everyone, you, duck(String) }
+        public var query = ""
+        public var who: Who = .everyone
+        public var branch: String?
+        public init(query: String = "", who: Who = .everyone, branch: String? = nil) { self.query = query; self.who = who; self.branch = branch }
+        public var isActive: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty || who != .everyone || branch != nil }
+    }
+
+    /// Every entry, newest first.
     public let rows: [Row]
     public let canEdit: Bool
 
@@ -28,7 +50,12 @@ public struct MemoryListModel: Sendable, Equatable {
             $0.element.createdAt != $1.element.createdAt ? $0.element.createdAt > $1.element.createdAt : $0.offset < $1.offset
         }.map(\.element)
         rows = ordered.map { e in
-            Row(id: e.id, text: e.text, author: Self.author(e.by), when: Self.when(e, now: now), editable: canEdit)
+            let author = Self.author(e.by)
+            let task = (e.by.taskTitle ?? "").trimmingCharacters(in: .whitespaces)
+            return Row(id: e.id, text: e.text, author: author, authorName: Self.name(author),
+                       task: task.isEmpty || e.by.kind == .person ? nil : "while doing \u{2018}\(task)\u{2019}",
+                       when: Self.sinceInWords(now.timeIntervalSince(e.createdAt)),
+                       branch: Self.shortBranch(e.branch), used: Self.used(e.useCount), editable: canEdit)
         }
     }
 
@@ -46,19 +73,61 @@ public struct MemoryListModel: Sendable, Equatable {
     /// Under the list for a Member, where an Owner would see the controls.
     public var readOnlyNote: String? { canEdit ? nil : "Only the Owner can change Memory." }
 
-    static func author(_ by: NativeMemory.Author) -> String {
-        if by.kind == .person { return "You" }
-        let name = by.name.trimmingCharacters(in: .whitespaces).isEmpty ? "A Duck" : by.name
-        let task = (by.taskTitle ?? "").trimmingCharacters(in: .whitespaces)
-        return task.isEmpty ? name : "\(name), while doing \u{2018}\(task)\u{2019}"
+    /// What the search and filters leave, in the same order.
+    public func rows(matching f: Filter) -> [Row] {
+        let q = f.query.trimmingCharacters(in: .whitespaces).lowercased()
+        return rows.filter { r in
+            switch f.who {
+            case .everyone: break
+            case .you: if r.author != .you { return false }
+            case .duck(let name):
+                guard case .duck(let n, _) = r.author, n.lowercased() == name.lowercased() else { return false }
+            }
+            if let b = f.branch, r.branch != b { return false }
+            return q.isEmpty || r.text.lowercased().contains(q) || r.authorName.lowercased().contains(q) || (r.task?.lowercased().contains(q) ?? false)
+        }
     }
 
-    static func when(_ e: NativeMemory.Entry, now: Date) -> String {
-        let added = "Added \(sinceInWords(now.timeIntervalSince(e.createdAt)))"
-        // The host starts `lastUsedAt` at the moment of adding: later than that means a Duck has read it.
-        let used = e.lastUsedAt.timeIntervalSince(e.createdAt) > 1 ? "Used \(sinceInWords(now.timeIntervalSince(e.lastUsedAt)))" : "Not used yet"
-        return "\(added) \u{00B7} \(used)"
+    /// "Everyone", "You" (when the Owner wrote any), then each Duck that wrote one, A to Z.
+    public var whoChoices: [Filter.Who] {
+        var out: [Filter.Who] = [.everyone]
+        if rows.contains(where: { $0.author == .you }) { out.append(.you) }
+        var names: [String] = []
+        for r in rows {
+            if case .duck(let n, _) = r.author, !names.contains(where: { $0.lowercased() == n.lowercased() }) { names.append(n) }
+        }
+        return out + names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.map { .duck($0) }
     }
+
+    public static func label(_ w: Filter.Who) -> String {
+        switch w { case .everyone: "Everyone"; case .you: "You"; case .duck(let n): n }
+    }
+
+    /// The streams entries ran on, A to Z; empty when none carries one (the filter is then not offered).
+    public var branchChoices: [String] {
+        Array(Set(rows.compactMap(\.branch))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    /// The list's words when a search or filter leaves nothing.
+    public static let noMatch = "Nothing in Memory matches."
+
+    static func author(_ by: NativeMemory.Author) -> Author {
+        if by.kind == .person { return .you }
+        let name = by.name.trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? .earlier : .duck(name: name, id: by.duckId)
+    }
+
+    static func name(_ a: Author) -> String {
+        switch a { case .you: "You"; case .duck(let n, _): n; case .earlier: "Earlier note" }
+    }
+
+    /// "owner/heresay-fix" -> "heresay-fix": the owner's prefix is noise in a chip.
+    static func shortBranch(_ branch: String?) -> String? {
+        guard let b = branch?.trimmingCharacters(in: .whitespaces), !b.isEmpty else { return nil }
+        return b.split(separator: "/", maxSplits: 1).last.map(String.init) ?? b
+    }
+
+    static func used(_ n: Int) -> String? { n > 0 ? "used \(n) time\(n == 1 ? "" : "s")" : nil }
 
     /// "just now", "2 minutes ago", "1 hour ago", "yesterday", "3 days ago", "2 weeks ago", "5 months ago".
     static func sinceInWords(_ seconds: TimeInterval) -> String {
@@ -71,6 +140,22 @@ public struct MemoryListModel: Sendable, Equatable {
         if s < 14 * 86_400 { return s < 7 * 86_400 ? unit(s / 86_400, "day") : unit(1, "week") }
         if s < 60 * 86_400 { return unit(s / (7 * 86_400), "week") }
         return unit(s / (30 * 86_400), "month")
+    }
+}
+
+/// Which row the pointer is on, decided once for the whole list from the rows' frames: one pointer tracker over the list,
+/// not one per row (each row only reports where it is).
+public enum MemoryHover {
+    /// A row's vertical extent in the list's own coordinates.
+    public struct Span: Sendable, Equatable {
+        public var top: Double, bottom: Double
+        public init(top: Double, bottom: Double) { self.top = top; self.bottom = bottom }
+    }
+
+    /// The id whose span holds `y`; nil between rows or when the pointer left (`y` nil).
+    public static func row(at y: Double?, in spans: [String: Span]) -> String? {
+        guard let y else { return nil }
+        return spans.first { $0.value.top <= y && y < $0.value.bottom }?.key
     }
 }
 
