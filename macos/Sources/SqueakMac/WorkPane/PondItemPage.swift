@@ -76,7 +76,8 @@ struct PondItemPage: View {
                     unavailable("This tool is unavailable here.")
                 }
             case .task:
-                RailTaskPreview(taskId: item.id, workspace: workspace)
+                // A Task has no page of its own any more: its row in Tasks opens its Duck's thread. Only an old saved tab lands here.
+                unavailable("This Task is shown in Tasks now.")
             case .duck:
                 // The SAME view as the zoom (`DuckChatCard`), full height: one view, two hosts.
                 if let key = item.duckSession.flatMap({ SessionKey(stringValue: $0) }), let session = model.session(key) {

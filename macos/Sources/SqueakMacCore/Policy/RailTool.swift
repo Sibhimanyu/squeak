@@ -18,12 +18,12 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
 
     public var opens: Opens { .popout }
 
-    /// Picking an item in the list previews it inside the popout, which grows (a Task previews too; its Duck opens from there).
+    /// Picking an item in the list previews it inside the popout, which grows. Tasks do not: a Task opens its Duck's thread in the Room.
     /// Memory has no item to pick from: its list fills the popout as it is.
     public var hasPreview: Bool {
         switch self {
-        case .changes, .files, .artifacts, .tasks: true
-        case .notebook, .terminal, .people: false
+        case .changes, .files, .artifacts: true
+        case .tasks, .notebook, .terminal, .people: false
         }
     }
 

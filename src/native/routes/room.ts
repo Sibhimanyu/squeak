@@ -10,6 +10,7 @@ import { ownerAway } from "../room-away.js";
 import { roomMoments } from "../room-moments.js";
 import type { RoomView } from "../room-view.js";
 import { pondUnread } from "../room-unread.js";
+import { buildTasksView } from "../tasks-view.js";
 import type { RoomTasks } from "../room-tasks.js";
 import type { NativeStore, RoomPostRow } from "../store.js";
 import type { NativeRoutes } from "./http-adapter.js";
@@ -86,6 +87,22 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
     const raw = c.query.get("since");
     if (raw !== null && !/^\d+$/.test(raw)) throw new HttpError(400, "since must be a whole number");
     return json(ownerAway({ store, view }, id, raw === null ? undefined : Number(raw)));
+  });
+
+  // The Tasks tool: three lanes, the Ducks' strip and a summary, all decided in tasks-view.ts. Read-only: it does not mark the Room viewed.
+  routes.route("GET", "/native/projects/:id/tasks", (c) => {
+    const id = c.params.id!;
+    if (!store.getProject(id)) throw new HttpError(404, "no such project");
+    const ducks = store
+      .listDucks(id)
+      .filter((d) => d.state === "open" && d.currentSessionId && (d.name ?? "").trim())
+      .flatMap((d) => {
+        const s = store.getSession(d.currentSessionId!);
+        if (!s || s.archivedAt) return [];
+        const at = Date.parse(s.lastTurnEndedAt ?? s.updatedAt);
+        return [{ sessionId: s.id, name: d.name!.trim(), status: s.status, activeAt: Number.isFinite(at) ? at : 0 }];
+      });
+    return json({ tasksView: buildTasksView({ items: view.read(id).tasks, ducks, now: Date.now() }) });
   });
 
   routes.route("GET", "/native/projects/:id/room", (c) => {
