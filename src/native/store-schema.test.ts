@@ -100,7 +100,7 @@ describe("native.db schema", () => {
     }
   });
 
-  for (const back of [MIGRATIONS.length - 1, MIGRATIONS.length - 8, Math.floor(MIGRATIONS.length / 2), 1]) {
+  for (const back of [MIGRATIONS.length - 1, MIGRATIONS.length - 9, Math.floor(MIGRATIONS.length / 2), 1]) {
     it(`an old database at version ${back} migrates to the same schema as a new one`, () => {
       const file = tmp();
       oldShape(file, back);
@@ -114,10 +114,10 @@ describe("native.db schema", () => {
       // a start's own copies are never pruned (the first is the pre-batch restore point).
       const copies = fs.readdirSync(path.dirname(file)).filter((f) => f.startsWith("native.db.backup-before-"));
       const made = [
-        [MIGRATIONS.length - 8, "native.db.backup-before-idempotency-keys"],
-        [MIGRATIONS.length - 7, "native.db.backup-before-memory-entries"],
-        [MIGRATIONS.length - 5, "native.db.backup-before-chat-item-author"],
-        [MIGRATIONS.length - 4, "native.db.backup-before-room-post-card"],
+        [MIGRATIONS.length - 9, "native.db.backup-before-idempotency-keys"],
+        [MIGRATIONS.length - 8, "native.db.backup-before-memory-entries"],
+        [MIGRATIONS.length - 6, "native.db.backup-before-chat-item-author"],
+        [MIGRATIONS.length - 5, "native.db.backup-before-room-post-card"],
       ]
         .filter(([i]) => (i as number) >= back)
         .map(([, n]) => n as string);

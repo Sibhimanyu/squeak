@@ -69,6 +69,7 @@ import {
 } from "./room-handoff-summary.js";
 import { stripNumberSuffix } from "./store.js";
 import { Conversation, inThreadLine } from "./conversation.js";
+import { checkPostContext, readPostContext, type PostContext } from "./post-context.js";
 import { AttachmentError, checkAttachments, RoomAttachments, type RoomAttachment } from "./room-attachments.js";
 import {
   isStreamSetupLine,
@@ -126,6 +127,8 @@ export interface RoomPost {
   replyTo?: string;
   /** Pictures and files the person attached (a person's message only). */
   attachments?: RoomAttachment[];
+  /** What the person had open when they wrote it (the Stage's artifact, file or diff); the router and the Duck that takes it read it. */
+  context?: PostContext;
   /** The canvases the Task made or changed, on a Duck's `done` line (the host attaches them, not the Duck). */
   canvases?: RoomCanvasCard[];
   /**
@@ -365,6 +368,7 @@ export function toRoomPost(r: RoomPostRow): RoomPost {
   // A post's card is its own stored card; a Duck's plain post is no card (it belongs to its work card: `absorbDuckPost`).
   const card = flag("roomCards") ? cardOfRow(r.card) : null;
   const streamRef = readStreamRef(r.streamRef);
+  const context = r.authorKind === "person" && !gone ? readPostContext(r.context) : null;
   return {
     seq: r.seq,
     id: r.id,
@@ -384,6 +388,7 @@ export function toRoomPost(r: RoomPostRow): RoomPost {
     ...(r.fullBody && !gone ? { fullBody: r.fullBody } : {}),
     ...(card && !gone ? { card } : {}),
     ...(r.replyTo ? { replyTo: r.replyTo } : {}),
+    ...(context ? { context } : {}),
     ...(flag("roomPostThreads") && r.threadOf ? { threadOf: r.threadOf } : {}),
     ...(parseCanvases(r.canvases).length > 0 && !gone ? { canvases: parseCanvases(r.canvases) } : {}),
     ...(r.id.startsWith(FINISH_ID_PREFIX) ? { onBehalf: true as const } : {}),
@@ -414,6 +419,8 @@ export interface NewRoomPost {
   replyTo?: string;
   /** A person's pictures and files, as the Mac sent them (checked here: PNG/JPEG by bytes, size and count limits). */
   attachments?: unknown;
+  /** What a person had open when they wrote it: `{kind: "artifact" | "file" | "diff", path, title?}` (checked here; a person's message only). */
+  context?: unknown;
   /** Host-set only (a done line's canvas cards); never read from a request. */
   canvases?: RoomCanvasCard[];
   /** Host-set only (a Duck's done line: its Stream and pull request); never read from a request. */
@@ -567,6 +574,15 @@ export class Room extends EventEmitter {
     if (checked.length > 0 && (input.author.kind !== "person" || input.kind !== "message")) {
       throw new RoomError("Only a person's message takes attachments.");
     }
+    let context: PostContext | null;
+    try {
+      context = checkPostContext(input.context);
+    } catch (error) {
+      throw new RoomError(error instanceof Error ? error.message : "Bad context.");
+    }
+    if (context && (input.author.kind !== "person" || input.kind !== "message")) {
+      throw new RoomError("Only a person's message takes context.");
+    }
     // A picture or file alone is a message: the text may be empty then.
     const text =
       checked.length > 0 && typeof input.text === "string" && !input.text.trim()
@@ -615,6 +631,7 @@ export class Room extends EventEmitter {
       replyTo: replyTo?.id ?? inThread?.id ?? null,
       canvases: input.canvases?.length ? JSON.stringify(input.canvases.slice(0, ROOM_CANVAS_CARDS_MAX)) : null,
       streamRef: input.streamRef ? JSON.stringify(input.streamRef) : null,
+      context: context ? JSON.stringify(context) : null,
       at: input.at ?? this.now(),
     });
     if (checked.length > 0) {
@@ -983,6 +1000,8 @@ export class Room extends EventEmitter {
     id?: string,
     /** 19.5 (flag `roomPostThreads`): a reply in the thread of this post (any message; a Task's card is its own thread). */
     threadOf?: string,
+    /** What the person had open (the Stage's artifact, file or diff): carried with the post to the router and the Duck. */
+    context?: unknown,
   ): RoomPostRow {
     if (threadOf && !flag("roomPostThreads")) throw new RoomError("Threads are not on.");
     const root = threadOf ? this.store.roomPostById(threadOf) : undefined;
@@ -995,6 +1014,7 @@ export class Room extends EventEmitter {
       ...(attachments !== undefined ? { attachments } : {}),
       ...(replyTo ? { replyTo } : {}),
       ...(threadOf ? { threadOf } : {}),
+      ...(context !== undefined ? { context } : {}),
       projectId,
       author: { kind: "person", id: "owner", name: this.ownerName() },
       kind: "message",

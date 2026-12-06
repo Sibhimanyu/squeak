@@ -120,8 +120,10 @@ struct StageView: View {
                         // The work steps back to fit above the card, in step with it: a smaller frame, never a scaled picture.
                         .padding(.bottom, CGFloat(StageMorph.workInset(fraction: fraction, window: window, gap: Double(Self.barBottom))))
                 }
-                if let session {
-                    StagePromptBar(stage: stage, session: session, projectId: workspace.project.id, window: geo.size.height)
+                if StagePromptBarPlan.shows(work) {
+                    StagePromptBar(
+                        stage: stage, session: session, work: work, projectId: workspace.project.id,
+                        pondName: pondsModel.name(key: workspace.pond), window: geo.size.height)
                         .frame(maxWidth: Self.barWidth)
                         .padding(.bottom, Self.barBottom).padding(.horizontal, Space.l)
                 }

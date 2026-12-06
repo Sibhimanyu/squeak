@@ -16,12 +16,13 @@ extension AppModel {
     }
 
     /// Opens `way` in the Stage of `pond`. `duck` is the session the work came from (a card's Duck, a diff's chat); nil lets the
-    /// Stage choose (the zoomed Duck, the chat on screen, else the Pond's most recently active Open Duck). False when the Stage does
+    /// Stage choose (the zoomed Duck, the chat on screen, else the Duck the work itself names; never a guess). False when the Stage does
     /// not take this way or the Pond has no workspace here; the caller then keeps its old path.
     @discardableResult
     func openStage(_ way: StageWay, pond: String, duck: SessionKey? = nil, chip: StageChipOrigin? = nil) -> Bool {
         guard PondWorkspace(pond: pond) != nil else { return false }
-        let context = stageContext
+        var context = stageContext
+        context.pond = pond
         guard let entry = StageRouting.entry(way, context: context) else { return false }
         // The Pond's page first (a Stage covers its page, so the page it covers must be this Pond's).
         if screen.workspacePond != pond { openPondHome(pond) }

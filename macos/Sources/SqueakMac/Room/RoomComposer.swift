@@ -11,6 +11,8 @@ struct RoomComposer: View {
     let pondName: String
     /// Where it goes, the words and the attachments; answers a sentence when it could not be prepared (nothing sent).
     let send: (RoomAddressee, String, [OutgoingAttachment]) -> String?
+    /// The Stage's prompt box: the open artifact the words are about, shown as a quiet "About <name>" line above the field.
+    var contextLabel: String?
     @Environment(AppModel.self) private var model
     @State private var dictation = DictationController()
     @State private var to: RoomAddressee = .everyone
@@ -85,6 +87,7 @@ struct RoomComposer: View {
             EmptyView()
         } top: {
             RoomAttachmentStrip(tray: tray).padding(.leading, 4)
+            if let contextLabel { contextLine(contextLabel) }
             if let reply = room.reply { quoteBlock(reply.quote) }
         } field: {
             if dictation.state.showsMeter {
@@ -162,6 +165,15 @@ struct RoomComposer: View {
         case .thread: return recipient.newWorkFor != nil ? "To \(to.label) \u{00B7} new work" : "To \(to.label)"
         case .person: return "To \(to.label)"
         }
+    }
+
+    private func contextLine(_ label: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "doc").font(.system(size: 11)).foregroundStyle(Theme.subtle)
+            Text(verbatim: "About \(label)").font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+        }
+        .padding(.horizontal, 6).frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore).accessibilityLabel("About \(label)")
     }
 
     private func quoteBlock(_ quote: String) -> some View {

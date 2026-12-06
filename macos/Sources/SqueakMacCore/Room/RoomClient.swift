@@ -55,11 +55,12 @@ public struct RoomClient: Sendable {
         } catch where PondsClient.isAbsent(error) { return nil }
     }
 
-    public func send(project: String, text: String, level: RoomLevel = .room, attachments: [OutgoingAttachment] = []) async throws -> RoomPost {
+    public func send(project: String, text: String, level: RoomLevel = .room, attachments: [OutgoingAttachment] = [], context: RoomPostContext? = nil) async throws -> RoomPost {
         struct R: Decodable { var post: RoomPost }
         var fields: [String: NativeJSON] = ["text": .string(text), "level": .string(level.rawValue)]
         if !attachments.isEmpty { fields["attachments"] = RoomAttachmentDraft.wire(attachments) }
-        let scope = "room-send|\(path(project))|\(level.rawValue)|\(text)|\(attachments.isEmpty ? "" : ActionKeyStore.fingerprint(fields["attachments"]!))"
+        if let context { fields["context"] = context.wire }
+        let scope = "room-send|\(path(project))|\(level.rawValue)|\(text)|\(context.map { $0.kind.rawValue + $0.path } ?? "")|\(attachments.isEmpty ? "" : ActionKeyStore.fingerprint(fields["attachments"]!))"
         let data = try await host.keyed(scope) { key in
             var body = fields
             body["key"] = .string(key)

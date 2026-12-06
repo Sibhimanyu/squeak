@@ -57,6 +57,7 @@ function row(o: Partial<RoomPostRow> = {}): RoomPostRow {
     editedAt: null,
     deletedAt: null,
     streamRef: null,
+    context: null,
     at: T0,
     ...o,
   };

@@ -44,6 +44,7 @@ function row(o: Partial<RoomPostRow> & Pick<RoomPostRow, "kind" | "at">): RoomPo
     editedAt: null,
     deletedAt: null,
     streamRef: null,
+    context: null,
     ...o,
   };
 }
