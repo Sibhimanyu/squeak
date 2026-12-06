@@ -168,6 +168,15 @@ export class RoomTasks extends EventEmitter {
       now: this.now,
       ...(o.pullRequest ? { pullRequest: (sessionId) => o.pullRequest!(sessionId) } : {}),
       ...(o.isPrivate ? { isPrivate: o.isPrivate } : {}),
+      ...(o.taskChanges ? { taskChanges: o.taskChanges } : {}),
+      ...(o.countsPath ? { countsPath: o.countsPath } : {}),
+      ...(o.thumbsDir ? { thumbsDir: o.thumbsDir } : {}),
+      ...(o.runTool ? { runTool: o.runTool } : {}),
+      onCounts: (taskId) => {
+        // Counts arrived behind the card: send it again, the same way a Task write does.
+        const row = o.store.roomTaskRow(taskId);
+        if (row) this.emitTask(row.projectId, JSON.parse(row.data) as RoomTask);
+      },
     });
     this.book = new TaskBook(o, this.now, (projectId, task) => {
       this.emitTask(projectId, task);

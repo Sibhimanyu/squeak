@@ -268,6 +268,13 @@ struct WorkCardView: View {
         HStack(spacing: 5) {
             Lucide(.file, size: 11, color: f.edited ? Theme.ink : Theme.muted)
             Text(verbatim: f.path).font(.system(size: 12, design: .monospaced)).foregroundStyle(f.edited ? Theme.ink : Theme.muted).lineLimit(1)
+            if let added = f.added, let removed = f.removed {
+                HStack(spacing: 4) {
+                    Text(verbatim: "+\(added)").foregroundStyle(Theme.success)
+                    Text(verbatim: "\u{2212}\(removed)").foregroundStyle(Theme.negative)
+                }
+                .font(.system(size: 12, design: .monospaced).monospacedDigit()).lineLimit(1).fixedSize()
+            }
         }
         .padding(.horizontal, 7).frame(height: 20)
         .background(Theme.selectedStrong, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
@@ -481,7 +488,30 @@ struct WorkButtonStyle: ButtonStyle {
     }
 }
 
-/// An artifact chip's picture: the served thumbnail when it is a web URL, else the kind's icon on a quiet tile.
+/// Decodes a card's `data:` thumbnails once each (ImageIO, small) and keeps them; the chip never decodes in `body` twice.
+@MainActor
+enum ArtifactThumbCache {
+    private static var images: [String: NSImage?] = [:]
+
+    static func image(for artifact: WorkArtifact) -> NSImage? {
+        if let hit = images[artifact.id + (artifact.thumb ?? "")] { return hit }
+        var image: NSImage?
+        if let data = artifact.thumbData, let src = CGImageSourceCreateWithData(data as CFData, nil) {
+            let opts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 96,
+            ]
+            if let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) {
+                image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            }
+        }
+        if images.count > 200 { images.removeAll() }
+        images[artifact.id + (artifact.thumb ?? "")] = .some(image)
+        return image
+    }
+}
+
+/// An artifact chip's picture: the daemon's `data:` thumbnail (decoded once), or a web URL's, else the kind's icon on a quiet tile.
 struct ArtifactThumb: View {
     let artifact: WorkArtifact
 
@@ -489,7 +519,9 @@ struct ArtifactThumb: View {
         let icon = Lucide(LucideName(rawValue: artifact.iconName) ?? .image, size: 14, color: Theme.muted)
         ZStack {
             Theme.selected
-            if let t = artifact.thumb, let url = URL(string: t), url.scheme == "https" || url.scheme == "http" {
+            if let image = ArtifactThumbCache.image(for: artifact) {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else if let t = artifact.thumb, let url = URL(string: t), url.scheme == "https" || url.scheme == "http" {
                 AsyncImage(url: url) { phase in
                     if let image = phase.image { image.resizable().scaledToFill() } else { icon }
                 }

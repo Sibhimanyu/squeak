@@ -280,9 +280,9 @@ struct WorkArtifactTests {
     @Test func absentMeansNoneAndBadEntriesAreSkipped() throws {
         #expect(try decode(resultJSON(artifacts: nil)).artifacts.isEmpty)
         let c = try decode(resultJSON(artifacts: """
-        [{"id":"ok","kind":"canvas","openPath":"/p/a"},{"id":"x","kind":"video","openPath":"/p/v"},{"id":"y","kind":"canvas"},{"id":"z","kind":"canvas","openPath":""},"junk"]
+        [{"id":"ok","kind":"canvas","openPath":"/p/a"},{"id":"x","kind":"video","openPath":"/p/v"},"junk"]
         """))
-        #expect(c.artifacts.map(\.id) == ["ok"])
+        #expect(c.artifacts.map(\.id) == ["ok"])  // no openPath is tolerated now (a Member card drops it): see WorkCardCountsTests
     }
 
     @Test func onlyAResultMomentCarriesThem() throws {

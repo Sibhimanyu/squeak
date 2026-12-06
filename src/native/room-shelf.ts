@@ -4,7 +4,7 @@
 //
 // What counts: canvases and images a Duck showed (the `show` tool: `shown_artifacts`), pull requests and releases a
 // Task's milestones name. A file that is gone, a kind that is not one of these, or a file no Task owns is left out
-// (the Shelf links to a card, so an item with no card has nowhere to go). Thumbnails are absent in this slice.
+// (the Shelf links to a card, so an item with no card has nowhere to go). A picture or design file carries a small data-URI thumbnail once one is made (`room-thumbs.ts`).
 
 import fs from "node:fs";
 import path from "node:path";
@@ -24,7 +24,7 @@ export interface ShelfItem {
   title: string;
   /** A pull request's or release's page, when known. */
   url?: string;
-  /** A picture the Mac may load with its token. Absent in this slice. */
+  /** A small `data:image/jpeg;base64,...` of the file (`room-thumbs.ts`); absent for a canvas, a pull request or a file with none yet. */
   thumb?: string;
   /** The Task (card) it came out of. */
   cardId: string;
@@ -62,7 +62,10 @@ export interface ShelfTask {
 const DESIGN = new Set(["psd", "ai"]);
 
 /** The shown files that still exist and are canvases, images or design files, newest first. */
-export function readShown(rows: readonly ShownArtifactRow[]): ShownFile[] {
+export function readShown(
+  rows: readonly ShownArtifactRow[],
+  thumbOf?: (file: string) => string | undefined,
+): ShownFile[] {
   const out: ShownFile[] = [];
   const seen = new Set<string>();
   for (const r of rows) {
@@ -75,10 +78,12 @@ export function readShown(rows: readonly ShownArtifactRow[]): ShownFile[] {
         const sum = summarize(file);
         if (sum) artifact = { id: artifactWireId(file), kind: "canvas", title: sum.title, openPath: file };
       } else if ((kind === "image" || DESIGN.has(kind)) && fs.statSync(file).isFile()) {
+        const thumb = thumbOf?.(file);
         artifact = {
           id: artifactWireId(file),
           kind: kind === "image" ? "screenshot" : "design",
           title: path.basename(file, path.extname(file)),
+          ...(thumb ? { thumb } : {}),
           openPath: file,
         };
       }
@@ -121,6 +126,7 @@ export function buildShelf(shown: readonly ShownFile[], tasks: readonly ShelfTas
       id: f.artifact.id,
       kind: f.artifact.kind,
       title: f.artifact.title,
+      ...(f.artifact.thumb ? { thumb: f.artifact.thumb } : {}),
       cardId: owner.id,
       at: f.at,
     });

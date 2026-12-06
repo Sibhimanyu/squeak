@@ -296,6 +296,14 @@ export interface RoomTasksOptions {
   folders?: TaskFolders;
   /** Room v3: the chat's pull request as the git cache last knew it (sync, never runs git); absent: the card reads the Task's milestones. Lazy for the same cycle as `decisionPorts`. */
   pullRequest?: (sessionId: string) => { number: number; url: string; state: "open" | "merged" | "closed" } | null;
+  /** Room v3: the chat's Stream changes against its target (async, git) for a card's `+N -M` chips; absent: no counts. */
+  taskChanges?: import("./work-card-diff.js").TaskChangesPort;
+  /** Where the cards' counts are kept across restarts (`work-card-diff.ts`). */
+  countsPath?: string;
+  /** Room v3: where card and Shelf thumbnails are cached (`room-thumbs.ts`); absent: none. */
+  thumbsDir?: string;
+  /** Room v3: the image tools as a port (tests fake `sips` and `qlmanage`). */
+  runTool?: import("./room-thumbs.js").RunTool;
   /**
    * Room v3: what a card's decisions call on the host (answer a request) and git (merge). A lazy getter, read at each
    * decision: the server that owns both is built after the Tasks it is given (a true cycle), so the getter, not the

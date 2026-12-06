@@ -67,7 +67,7 @@ export interface WorkCard {
   /** One plain label of the newest running step ("Running swift test"); absent when settled or asking. */
   currentStep?: string;
   /** The file name the step named (the timeline keeps names, not paths), first-touched order, at most `CARD_FILES_MAX`. */
-  files: { path: string; edited: boolean }[];
+  files: { path: string; edited: boolean; added?: number; removed?: number }[];
   startedAt: number;
   endedAt?: number;
   moment?: WorkMoment;
@@ -272,7 +272,12 @@ export function buildWorkCard(i: WorkCardInput): WorkCard {
   const status = cardStatus(task, !!i.request);
   const ended = status === "done" || status === "failed";
   const decisions = [...(task.decisions ?? [])].sort((a, b) => a.at - b.at);
-  const files = i.steps.files.slice(0, CARD_FILES_MAX).map((f) => ({ path: f.path, edited: f.edited }));
+  const files = i.steps.files.slice(0, CARD_FILES_MAX).map((f) => ({
+    path: f.path,
+    edited: f.edited,
+    // Counts git gave; absent when it gave none (never a guessed 0).
+    ...(f.added !== undefined && f.removed !== undefined ? { added: f.added, removed: f.removed } : {}),
+  }));
   let moment: WorkMoment | undefined;
   let outcome: string | undefined;
   let outcomeText: string | undefined;
@@ -420,9 +425,15 @@ export function buildSplitCard(i: {
     ...(card?.outcome ? { outcome: card.outcome } : {}),
     stepCount: card?.stepCount ?? 0,
   }));
-  const files = new Map<string, boolean>();
+  const files = new Map<string, { edited: boolean; added?: number; removed?: number }>();
   for (const k of kids)
-    for (const f of k.card?.files ?? []) files.set(f.path, (files.get(f.path) ?? false) || f.edited);
+    for (const f of k.card?.files ?? []) {
+      const was = files.get(f.path);
+      files.set(f.path, {
+        edited: (was?.edited ?? false) || f.edited,
+        ...(f.added !== undefined && f.removed !== undefined ? { added: f.added, removed: f.removed } : {}),
+      });
+    }
   const cards = kids.flatMap((k) => (k.card ? [k.card] : []));
   const first = (s: WorkCardStatus) => kids.find((k) => k.status === s);
   let moment: WorkMoment | undefined;
@@ -469,7 +480,7 @@ export function buildSplitCard(i: {
     status,
     stepCount: lines.reduce((n, l) => n + l.stepCount, 0),
     ...(running ? { currentStep: running } : {}),
-    files: [...files].slice(0, CARD_FILES_MAX).map(([path, edited]) => ({ path, edited })),
+    files: [...files].slice(0, CARD_FILES_MAX).map(([path, f]) => ({ path, ...f })),
     startedAt: Math.min(i.task.createdAt, ...cards.map((c) => c.startedAt)),
     ...(endedAt ? { endedAt } : {}),
     ...(moment ? { moment } : {}),
