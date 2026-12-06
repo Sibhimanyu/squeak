@@ -133,7 +133,14 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
     if (!store.getProject(id)) throw new HttpError(404, "no such project");
     const b = await c.body(ROOM_ATTACH_BODY_BYTES);
     const unknown = Object.keys(b).filter(
-      (k) => k !== "text" && k !== "level" && k !== "attachments" && k !== "replyTo" && k !== "threadOf" && k !== "key",
+      (k) =>
+        k !== "text" &&
+        k !== "level" &&
+        k !== "attachments" &&
+        k !== "replyTo" &&
+        k !== "threadOf" &&
+        k !== "context" &&
+        k !== "key",
     );
     if (b.replyTo !== undefined && typeof b.replyTo !== "string") throw new HttpError(400, "replyTo must be text");
     if (b.threadOf !== undefined && typeof b.threadOf !== "string") throw new HttpError(400, "threadOf must be text");
@@ -152,6 +159,7 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
         b.replyTo as string | undefined,
         key ? `c-${key}` : undefined,
         b.threadOf as string | undefined,
+        b.context,
       );
       return json({ post: room.toPosts(id, [post])[0] }, 201);
     } catch (error) {

@@ -73,6 +73,8 @@ final class PondRoomModel {
     @ObservationIgnored let tray = RoomAttachmentTray()
     /// The attachments of a message still on its way, kept so Retry sends them again.
     @ObservationIgnored private var outgoing: [String: [OutgoingAttachment]] = [:]
+    /// What the person had open (the Stage's artifact) for a message still on its way, kept so a retry carries it too.
+    @ObservationIgnored private var outgoingContext: [String: RoomPostContext] = [:]
 
     init(projectId: String, member: Bool = false) {
         self.projectId = projectId
@@ -279,7 +281,7 @@ final class PondRoomModel {
     }
 
     /// A message to the whole room (or to a person, whose name leads it).
-    func send(_ text: String, attachments: [OutgoingAttachment] = [], host: NativeHostClient) async {
+    func send(_ text: String, attachments: [OutgoingAttachment] = [], context: RoomPostContext? = nil, host: NativeHostClient) async {
         let clean = RoomPostRules.clean(text)
         guard RoomPostRules.accepts(text: text, attachmentCount: attachments.count, member: member) else { return }
         let level: RoomLevel = .room
@@ -287,6 +289,7 @@ final class PondRoomModel {
             text: clean, level: level, author: RoomAuthor(kind: .person, name: "You"), at: Int64(Date().timeIntervalSince1970 * 1000),
             attachments: attachments.map(\.placeholder))
         if !attachments.isEmpty { outgoing[id] = attachments }
+        if let context { outgoingContext[id] = context }
         await deliver(pendingId: id, text: clean, level: level, host: host)
     }
 
@@ -398,8 +401,9 @@ final class PondRoomModel {
             return
         }
         do {
-            let post = try await client(host).send(project: projectId, text: text, level: level, attachments: outgoing[pendingId] ?? [])
+            let post = try await client(host).send(project: projectId, text: text, level: level, attachments: outgoing[pendingId] ?? [], context: outgoingContext[pendingId])
             outgoing[pendingId] = nil
+            outgoingContext[pendingId] = nil
             feed.reconcile(pendingId: pendingId, with: post)
         } catch {
             feed.markFailed(pendingId: pendingId)

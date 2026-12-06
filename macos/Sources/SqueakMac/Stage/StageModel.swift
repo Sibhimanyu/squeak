@@ -29,14 +29,14 @@ final class StageModel {
 
     // MARK: Opening
 
-    /// Opens `entry`. `duck` is the Duck the work came from (a session key); nil falls to the Pond's most recently active Open Duck.
+    /// Opens `entry`. `duck` is the Duck the work came from (a session key); nil means the work names none and no Duck is guessed.
     /// While the Stage is up the work is replaced and the first origin stays.
     @discardableResult
     func open(_ entry: StageEntry, duck: SessionKey?, chip: StageChipOrigin? = nil, app: AppModel) -> StageState.Opened {
         PerfSignpost.begin(.stageOpen)
         settleTask?.cancel()
         let wasUp = state.isOpen
-        let barDuck = duck?.stringValue ?? defaultDuck(app: app)?.stringValue
+        let barDuck = duck?.stringValue
         let opened: StageState.Opened
         if wasUp {
             // Replacing the work: no layer animation, only the work swaps (its viewer animates itself).
@@ -173,18 +173,6 @@ final class StageModel {
         room.dismissZoom(app: app, putBackChat: false)
         // `dismissZoom` ended the zoom's claim; the Stage holds the same chat from now on.
         if let key = claimedKey { app.beginRoomZoomChat(key) }
-    }
-
-    /// The Duck the Pond would put on the bar when the work names none: its most recently active Open Duck.
-    private func defaultDuck(app: AppModel) -> SessionKey? {
-        guard let project = PondsModel.shared.native(key: pond) else { return nil }
-        let ducks = RoomRosterStore.shared.model(for: project.id).list
-        let candidates: [StageRouting.DuckCandidate] = ducks.compactMap { duck in
-            guard let session = app.allSessions.first(where: { $0.duckId == duck.id || NativeAdapter.nativeId($0) == duck.currentSessionId })
-            else { return nil }
-            return .init(sessionKey: session.key.stringValue, lastActive: session.lastActivityAt, isOpen: duck.isOpen)
-        }
-        return StageRouting.duck(preferred: nil, candidates: candidates).flatMap { SessionKey(stringValue: $0) }
     }
 }
 

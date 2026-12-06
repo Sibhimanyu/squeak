@@ -153,6 +153,8 @@ export interface RoomPostRow {
   deletedAt: number | null;
   /** A Room-level done post: the Stream it was written from, JSON `{streamId, branch, pr?}`; null on any other post. */
   streamRef: string | null;
+  /** What the person had open when they wrote the post, JSON `{kind, path, title?}` (`post-context.ts`); null otherwise. */
+  context: string | null;
   at: number;
 }
 
@@ -1628,6 +1630,7 @@ export class NativeStore {
       | "editedAt"
       | "deletedAt"
       | "streamRef"
+      | "context"
     > & {
       threadOf?: string | null;
       id?: string;
@@ -1638,6 +1641,7 @@ export class NativeStore {
       fullBody?: string | null;
       card?: string | null;
       streamRef?: string | null;
+      context?: string | null;
     },
   ): RoomPostRow {
     const id = input.id ?? randomUUID();
@@ -1646,8 +1650,8 @@ export class NativeStore {
       input.threadOf ?? (flag("roomPostThreads") && input.replyTo ? this.threadRootOf(input.replyTo) : null);
     const info = this.db
       .prepare(
-        `INSERT INTO room_posts (id, project_id, author_kind, author_id, author_name, session_id, kind, level, text, to_session_id, detail, reply_to, canvases, summary, full_body, card, thread_of, stream_ref, at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO room_posts (id, project_id, author_kind, author_id, author_name, session_id, kind, level, text, to_session_id, detail, reply_to, canvases, summary, full_body, card, thread_of, stream_ref, context, at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         id,
@@ -1668,6 +1672,7 @@ export class NativeStore {
         input.card ?? null,
         threadOf,
         input.streamRef ?? null,
+        input.context ?? null,
         input.at,
       );
     const seq = Number(info.lastInsertRowid);
@@ -1692,6 +1697,7 @@ export class NativeStore {
       fullBody: input.fullBody ?? null,
       card: input.card ?? null,
       streamRef: input.streamRef ?? null,
+      context: input.context ?? null,
     };
   }
 
@@ -2806,6 +2812,7 @@ function roomPostRow(r: Row): RoomPostRow {
     editedAt: (r.edited_at as number | null) ?? null,
     deletedAt: (r.deleted_at as number | null) ?? null,
     streamRef: (r.stream_ref as string | null) ?? null,
+    context: (r.context as string | null) ?? null,
     at: r.at as number,
   };
 }

@@ -1,7 +1,8 @@
 import Foundation
 
 // Every way into the Stage, as ONE table, and what Esc does on the way out. Pure: the app passes what it knows and carries the
-// result out (DESIGN.md: surfaces decide nothing). `StageEntry` builds the work; this picks the origin and the Duck on the bar.
+// result out (DESIGN.md: surfaces decide nothing). `StageEntry` builds the work; this picks the origin. No Duck is guessed here:
+// the bar's Duck is only the one the work itself names.
 
 /// What the window shows at the moment something asks for the Stage: it decides the origin (where Esc goes back to).
 public struct StageContext: Sendable, Equatable {
@@ -11,11 +12,14 @@ public struct StageContext: Sendable, Equatable {
     public var chatSessionKey: String?
     /// The Room is the page shown (not the Dashboard).
     public var roomShown: Bool
+    /// The Pond the Stage opens over; a file that is an artifact (a picture, PDF, document, page, canvas) opens as that Pond's artifact.
+    public var pond: String?
 
-    public init(zoomedSessionKey: String? = nil, chatSessionKey: String? = nil, roomShown: Bool = false) {
+    public init(zoomedSessionKey: String? = nil, chatSessionKey: String? = nil, roomShown: Bool = false, pond: String? = nil) {
         self.zoomedSessionKey = zoomedSessionKey.flatMap { $0.isEmpty ? nil : $0 }
         self.chatSessionKey = chatSessionKey.flatMap { $0.isEmpty ? nil : $0 }
         self.roomShown = roomShown
+        self.pond = pond.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// Where Esc comes back to: the zoom (it is on top), else the chat page, else the Room, else the Dashboard.
@@ -53,6 +57,21 @@ public enum StageRouting {
     /// The row for `way`: the work and origin to open the Stage with; nil when the Stage does not take it (a task, a tool that stays
     /// a pin, a file only the system opens, a tool with no full view), and the caller keeps its old path.
     public static func entry(_ way: StageWay, context: StageContext) -> StageEntry? {
+        guard var entry = rawEntry(way, context: context) else { return nil }
+        entry.work = canvasWork(entry.work, pond: context.pond)
+        return entry
+    }
+
+    /// Every artifact opens in the canvas viewer: a picture, PDF, document, slide deck, page or canvas reached as a FILE (the Files tree,
+    /// a file chip, a Duck's "show") is the Pond's artifact at that path, so there is one viewer and one kind for them. A file the
+    /// viewer cannot draw (code, data) stays a file; so does any work when the Pond is not known.
+    public static func canvasWork(_ work: StageWork, pond: String?) -> StageWork {
+        guard case .file(let root, let path) = work, let pond, !pond.isEmpty, ImageChipOpen.route(path: path) == .pondTab else { return work }
+        let absolute = path.hasPrefix("/") ? path : (root as NSString).appendingPathComponent(path)
+        return .artifact(pond: pond, path: absolute)
+    }
+
+    private static func rawEntry(_ way: StageWay, context: StageContext) -> StageEntry? {
         let origin = context.origin
         switch way {
         case .navigatorItem(let item):
@@ -91,25 +110,7 @@ public enum StageRouting {
 
     // MARK: The Duck on the bar
 
-    /// A Duck the Pond could put on the bar.
-    public struct DuckCandidate: Sendable, Equatable {
-        public var sessionKey: String
-        public var lastActive: Date?
-        public var isOpen: Bool
-        public init(sessionKey: String, lastActive: Date? = nil, isOpen: Bool = true) {
-            self.sessionKey = sessionKey; self.lastActive = lastActive; self.isOpen = isOpen
-        }
-    }
-
-    /// The Duck on the bar: the one the work came from (`preferred`: the card's Duck, the zoomed Duck, the diff's session), else the
-    /// Pond's most recently active Open Duck, else none (the work alone).
-    public static func duck(preferred: String?, candidates: [DuckCandidate]) -> String? {
-        if let preferred, !preferred.isEmpty { return preferred }
-        return candidates.filter(\.isOpen)
-            .max { ($0.lastActive ?? .distantPast, $0.sessionKey) < ($1.lastActive ?? .distantPast, $1.sessionKey) }?.sessionKey
-    }
-
-    /// The Duck a work names by itself: a Duck's changes are that Duck's.
+    /// The Duck a work names by itself: a Duck's changes are that Duck's. Nothing else picks one: not the most recent, not the busiest.
     public static func duck(of work: StageWork) -> String? { work.session }
 
     // MARK: Leaving

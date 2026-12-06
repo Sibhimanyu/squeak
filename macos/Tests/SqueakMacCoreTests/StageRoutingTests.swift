@@ -95,20 +95,41 @@ import Testing
 
     // MARK: The Duck on the bar
 
-    @Test func theDuckOnTheBarIsTheOneTheWorkCameFromElseTheMostRecentOpenDuck() {
-        let now = Date()
-        let candidates = [
-            StageRouting.DuckCandidate(sessionKey: "old", lastActive: now.addingTimeInterval(-600)),
-            StageRouting.DuckCandidate(sessionKey: "new", lastActive: now),
-            StageRouting.DuckCandidate(sessionKey: "closed", lastActive: now.addingTimeInterval(60), isOpen: false),
-        ]
-        #expect(StageRouting.duck(preferred: "card-duck", candidates: candidates) == "card-duck")
-        #expect(StageRouting.duck(preferred: nil, candidates: candidates) == "new")
-        #expect(StageRouting.duck(preferred: "", candidates: candidates) == "new")
-        #expect(StageRouting.duck(preferred: nil, candidates: [.init(sessionKey: "c", isOpen: false)]) == nil)
-        #expect(StageRouting.duck(preferred: nil, candidates: []) == nil)
+    @Test func onlyTheWorkItselfNamesADuckNothingGuessesOne() {
         #expect(StageRouting.duck(of: .changes(session: "s", path: nil, stream: nil)) == "s")
         #expect(StageRouting.duck(of: .artifact(pond: "p", path: "/a")) == nil)
+        #expect(StageRouting.duck(of: .file(root: "/r", path: "a")) == nil)
+        #expect(StageRouting.duck(of: .tool(.terminal)) == nil)
+    }
+
+    // MARK: Every artifact opens in the canvas viewer
+
+    private let pondContext = StageContext(roomShown: true, pond: "p")
+
+    @Test func aFileThatIsAnArtifactOpensAsTheArtifactSoThereIsOneViewer() {
+        let rows: [(root: String, path: String, abs: String)] = [
+            ("/r", "shots/hero.png", "/r/shots/hero.png"), ("/r", "doc/spec.pdf", "/r/doc/spec.pdf"),
+            ("/r", "/abs/report.docx", "/abs/report.docx"), ("/r", "deck.html", "/r/deck.html"),
+            ("/r", "board.canvas", "/r/board.canvas"), ("/r", "logo.svg", "/r/logo.svg"), ("/r", "notes.md", "/r/notes.md"),
+            ("/r", "talk.pptx", "/r/talk.pptx"), ("/r", "clip.mov", "/r/clip.mov"),
+        ]
+        for row in rows {
+            let want = StageEntry(.artifact(pond: "p", path: row.abs), origin: .room)
+            #expect(StageRouting.entry(.pondFile(root: row.root, path: row.path), context: pondContext) == want, "pondFile \(row.path)")
+            #expect(StageRouting.entry(.navigatorItem(.pondFile(root: row.root, path: row.path)), context: pondContext) == want, "item \(row.path)")
+            #expect(StageRouting.entry(.railExpand(.files, picked: .pondFile(root: row.root, path: row.path)), context: pondContext) == want, "rail \(row.path)")
+        }
+    }
+
+    @Test func codeAndDataStayFilesAndAnUnknownPondChangesNothing() {
+        for path in ["src/a.ts", "Package.swift", "data.json", "archive.zip"] {
+            #expect(StageRouting.entry(.pondFile(root: "/r", path: path), context: pondContext)
+                == StageEntry(.file(root: "/r", path: path), origin: .room), "file \(path)")
+        }
+        // Without a Pond the file cannot name an artifact of it.
+        #expect(StageRouting.entry(.pondFile(root: "/r", path: "a.png"), context: room)?.work == .file(root: "/r", path: "a.png"))
+        #expect(StageRouting.canvasWork(.changes(session: "s", path: "a.png", stream: nil), pond: "p")
+            == .changes(session: "s", path: "a.png", stream: nil))
     }
 
     // MARK: Esc
@@ -162,7 +183,7 @@ import Testing
         let noDuck = bare.openDrawer()
         #expect(!noDuck)
         var withDuck = StageState()
-        withDuck.open(.file(root: "/r", path: "a"), origin: .room, duck: "d")
+        withDuck.open(.artifact(pond: "p", path: "/a.png"), origin: .room, duck: "d")
         let up = withDuck.openDrawer()
         #expect(up && withDuck.drawerIsOpen)
         let down = withDuck.closeDrawer()

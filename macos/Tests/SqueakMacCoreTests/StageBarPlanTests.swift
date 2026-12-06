@@ -126,14 +126,12 @@ import Testing
         #expect(plan(card: card(status: .asking, moment: q)).moment?.testsPill == nil)
     }
 
-    @Test func steeringPlaceholderNamesTheDuck() {
-        #expect(plan().placeholder == "To Pip \u{00B7} steering")
-        #expect(plan(name: "  ").placeholder == "To Duck \u{00B7} steering")
-    }
-
     @Test func chatAffordanceFollowsTheDrawer() {
         #expect(plan(drawer: .closed).chatAffordance == "Chat \u{2318}\u{2191}")
         #expect(plan(drawer: .open).chatAffordance == "Collapse \u{2318}\u{2193}")
+        // The button draws the word, then the shortcut as the Stage's keycap.
+        #expect(plan(drawer: .closed).chatWord == "Chat" && plan(drawer: .closed).chatKeycap == "\u{2318}\u{2191}")
+        #expect(plan(drawer: .open).chatWord == "Collapse" && plan(drawer: .open).chatKeycap == "\u{2318}\u{2193}")
     }
 
     @Test func lastReplyIsOneClippedLine() {

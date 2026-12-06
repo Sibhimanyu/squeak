@@ -342,6 +342,14 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
     PRIMARY KEY (project_id, duck_id)
   );
   `,
+  // What the person had open when they wrote a Room post (the Stage's artifact, file or diff), JSON `{kind, path, title?}`.
+  // Additive and nullable; old rows stay NULL. A new nullable column loses nothing, so no backup of its own.
+  (db) => {
+    const have = new Set(
+      (db.prepare("PRAGMA table_info(room_posts)").all() as Array<{ name: string }>).map((c) => c.name),
+    );
+    if (!have.has("context")) db.exec("ALTER TABLE room_posts ADD COLUMN context TEXT");
+  },
 ];
 
 /**

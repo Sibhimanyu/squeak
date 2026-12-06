@@ -3,6 +3,7 @@
 
 import { flag } from "../squeak/flags.js";
 import { logger } from "../utils/logger.js";
+import { postContextLine, readPostContext } from "./post-context.js";
 import { stripAttachmentLines } from "./room-attachments.js";
 import type { TaskBook } from "./room-task-book.js";
 import type { TaskLine } from "./room-task-line.js";
@@ -63,7 +64,11 @@ export class TaskRouter {
     const files = (await this.o.files?.list(projectId).catch((): string[] => [])) ?? [];
     const pool = this.deciderPool(projectId);
     // A sub-Task of a split also carries the paths the split named: they route it, and reach no Duck's prompt.
-    const discussion = [discussionText(found.task), ...(found.task.splitPaths ?? [])].filter(Boolean).join("\n");
+    // What the person had open in the Stage when they wrote it routes the Task too (the artifact's path names the area).
+    const open = postContextLine(readPostContext(this.o.store.roomPostById(found.task.messageId)?.context ?? null));
+    const discussion = [discussionText(found.task), open ?? "", ...(found.task.splitPaths ?? [])]
+      .filter(Boolean)
+      .join("\n");
     const result = await this.decider.decide(
       found.task.text,
       pool.map((p) => p.duck),

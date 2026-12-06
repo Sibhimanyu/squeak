@@ -98,6 +98,7 @@ public struct StageState: Sendable, Equatable {
         if isOpen {
             self.work = work
             if let duck { duckSessionKey = duck }
+            foldDrawerWithoutBar()
             return .replaced
         }
         self.work = work; self.origin = origin; duckSessionKey = duck; drawer = .closed; phase = .opening
@@ -111,6 +112,7 @@ public struct StageState: Sendable, Equatable {
         let next = lastWorkByKind[kind] ?? .tool(kind.railTool)
         work = next
         remember(next)
+        foldDrawerWithoutBar()
         return true
     }
 
@@ -127,7 +129,13 @@ public struct StageState: Sendable, Equatable {
         }
         work = next
         remember(next)
+        foldDrawerWithoutBar()
         return true
+    }
+
+    /// The prompt bar (and so its drawer) is only on an artifact: a work with none folds the drawer away.
+    private mutating func foldDrawerWithoutBar() {
+        if let work, !StagePromptBarPlan.shows(work) { drawer = .closed }
     }
 
     /// The Duck on the bar changed (another chat took over, or the Pond's active Duck did). Closes the drawer when none is left.
@@ -136,10 +144,10 @@ public struct StageState: Sendable, Equatable {
         if duckSessionKey == nil { drawer = .closed }
     }
 
-    /// Cmd-Up: opens the drawer. False when the Stage is down or has no Duck to chat with.
+    /// Cmd-Up: opens the drawer. False when the Stage is down, has no Duck to chat with, or shows work with no prompt bar.
     @discardableResult
     public mutating func openDrawer() -> Bool {
-        guard isOpen, duckSessionKey != nil else { return false }
+        guard isOpen, duckSessionKey != nil, let work, StagePromptBarPlan.shows(work) else { return false }
         drawer = .open
         return true
     }

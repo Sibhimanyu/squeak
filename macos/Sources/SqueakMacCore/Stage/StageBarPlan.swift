@@ -64,10 +64,10 @@ public struct StageBarPlan: Sendable, Equatable {
     public static let chatHint = "chat"
     /// The Duck's last reply, one line, clipped; nil when there is none.
     public var lastReply: String?
-    /// "To Pip · steering".
-    public var placeholder: String
-    /// "Chat ⌘↑" with the drawer closed, "Collapse ⌘↓" with it open.
+    /// "Chat ⌘↑" with the drawer closed, "Collapse ⌘↓" with it open (the accessibility label of the bar's chat button).
     public var chatAffordance: String
+    /// The word on the bar's chat button, before its `StageKeycap`: "Chat", or "Collapse" with the drawer open.
+    public var chatWord: String
     public var moment: StageMoment?
 
     /// - Parameters:
@@ -93,10 +93,10 @@ public struct StageBarPlan: Sendable, Equatable {
         }
         headerLine = self.duckName + " " + StageBarPlan.headerWord(working: working, moment: moment, card: card, settled: settled)
         self.lastReply = lastReply.flatMap(StageBarPlan.oneLine)
-        placeholder = "To \(self.duckName) \u{00B7} steering"
         let open = ShortcutRegistry.keycap(.stageChatOpen) ?? "\u{2318}\u{2191}"
         let close = ShortcutRegistry.keycap(.stageChatClose) ?? "\u{2318}\u{2193}"
         chatAffordance = drawer.isOpen ? "Collapse \(close)" : "Chat \(open)"
+        chatWord = drawer.isOpen ? "Collapse" : "Chat"
         chatKeycap = drawer.isOpen ? close : open
     }
 
