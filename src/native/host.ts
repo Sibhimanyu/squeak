@@ -1,3 +1,4 @@
+import type { AddonMcpServer } from "./addon-mcp.js";
 import { captionOf as roomCaption } from "./room-caption.js";
 import { DucklingOnlyTracker, helpersKeepWorking } from "../fleet/ducklings.js";
 import {
@@ -254,6 +255,8 @@ export interface HostOptions {
   forkAgent?: AgentForker;
   /** Where a chat's agent reaches Squeak's tools; null = no tools (the server is not up). */
   mcpFor?: (sessionId: string) => McpEndpoint | null;
+  /** Add-on MCP servers every Claude chat gets, read at each start (addon-mcp.ts). */
+  extraMcp?: () => Record<string, AddonMcpServer>;
   /** Read at each Claude start: may chats use the person's claude.ai connectors (default off). */
   claudeAiConnectors?: () => boolean;
   /** The owner's pond member name, for the `[from <name> · owner]` line; the macOS full name otherwise. */
@@ -291,6 +294,7 @@ export function defaultRunnerFactory(
   claudeAiConnectors?: () => boolean,
   readOnlyRootFor?: (session: SessionRow) => string | null,
   streamDirsFor?: (session: SessionRow) => string[],
+  extraMcp?: () => Record<string, AddonMcpServer>,
 ): RunnerFactory {
   const plugin = squeakPluginPath();
   return (session, hooks) =>
@@ -303,6 +307,7 @@ export function defaultRunnerFactory(
           resume: session.agentSessionId,
           hooks,
           mcp: mcpFor?.(session.id) ?? null,
+          extraMcp,
           contextNote: contextFor?.(session) ?? null,
           autoCompactWindow: compactWindowFor?.(session) ?? null,
           claudeAiConnectors: claudeAiConnectors?.() ?? false,
@@ -446,6 +451,7 @@ export class SessionHost extends EventEmitter {
         options.claudeAiConnectors,
         (s) => mainReadOnlyRoot(this.store, s),
         (s) => joinedStreamDirs(this.store, s),
+        options.extraMcp,
       );
     this.summaryCall = options.summaryCall ?? defaultTitleCall();
     this.projectsDir = options.projectsDir;

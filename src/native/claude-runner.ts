@@ -10,6 +10,7 @@ import { loadAgentSdk } from "./agent-sdk.js";
 import { ApiWaitTracker, STALL_DETAIL, stallMsFromEnv } from "./api-wait.js";
 import { ARTIFACT_TOOLS } from "./agent-settings.js";
 import { isSqueakTool, MCP_SERVER_NAME, subagentDenial, type McpEndpoint } from "./agent-tools.js";
+import type { AddonMcpServer } from "./addon-mcp.js";
 import { requireAgentBinary } from "./binaries.js";
 import { isInside } from "./placement.js";
 import { READ_ONLY_TOOLS } from "./rules.js";
@@ -104,6 +105,8 @@ export interface ClaudeRunnerOptions {
   env?: NodeJS.ProcessEnv;
   /** Squeak's own tools for this chat (absent in tests and when the host has no server). */
   mcp?: McpEndpoint | null;
+  /** Add-on MCP servers for this chat, read at each start (addon-mcp.ts); Squeak's own server always wins a name. */
+  extraMcp?: (() => Record<string, AddonMcpServer>) | undefined;
   /** Local Claude Code plugins (the bundled `squeak` skill), each a folder with `.claude-plugin/plugin.json`. */
   plugins?: string[];
   /** Squeak's note for this thread, appended to Claude Code's own system prompt (the `claude_code` preset stays). */
@@ -342,13 +345,19 @@ export class ClaudeRunner implements Runner {
     if (this.options.plugins?.length) {
       options.plugins = this.options.plugins.map((p) => ({ type: "local", path: p }));
     }
-    if (this.options.mcp) {
+    const extra = this.extraMcpServers();
+    if (this.options.mcp || Object.keys(extra).length > 0) {
       options.mcpServers = {
-        [MCP_SERVER_NAME]: {
-          type: "http",
-          url: this.options.mcp.url,
-          headers: { Authorization: `Bearer ${this.options.mcp.token}` },
-        },
+        ...extra,
+        ...(this.options.mcp
+          ? {
+              [MCP_SERVER_NAME]: {
+                type: "http",
+                url: this.options.mcp.url,
+                headers: { Authorization: `Bearer ${this.options.mcp.token}` },
+              },
+            }
+          : {}),
       };
     }
 
@@ -357,6 +366,22 @@ export class ClaudeRunner implements Runner {
     this.startedAt = Date.now();
     this.query = queryFn({ prompt: input, options });
     void this.consume(this.query, hooks);
+  }
+
+  /** An add-on's servers as the SDK wants them; a read that fails offers none (a chat never waits on an add-on). */
+  private extraMcpServers(): Record<string, Record<string, unknown>> {
+    let servers: Record<string, AddonMcpServer>;
+    try {
+      servers = this.options.extraMcp?.() ?? {};
+    } catch {
+      return {};
+    }
+    return Object.fromEntries(
+      Object.entries(servers).map(([name, s]) => [
+        name,
+        { type: "stdio", command: s.command, args: s.args, ...(s.env ? { env: s.env } : {}) },
+      ]),
+    );
   }
 
   private async consume(query: ClaudeQuery, hooks: RunnerHooks): Promise<void> {
