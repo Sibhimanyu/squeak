@@ -208,6 +208,7 @@ enum NativeRoutes {
     static let artifactList = NativeRoute(.ponds, "GET", "/native/projects/{id}/artifacts", clients: ["artifacts"])
     static let artifactStream = NativeRoute(.ponds, "GET", "/native/projects/{id}/artifacts/stream", clients: ["artifactEvents"])
     static let pondChanges = NativeRoute(.ponds, "GET", "/native/projects/{id}/changes", clients: ["pondChanges"])
+    static let tasksView = NativeRoute(.ponds, "GET", "/native/projects/{id}/tasks", clients: ["tasksView"])
     static let showStream = NativeRoute(.ponds, "GET", "/native/show-requests/stream", clients: ["showRequests"])
     static let repoStream = NativeRoute(.ponds, "GET", "/native/repo-events/stream", clients: ["repoEvents"])
     static let showAck = NativeRoute(.ponds, "POST", "/native/show-requests/{id}/ack", clients: ["ackShow"])
@@ -232,6 +233,6 @@ enum NativeRoutes {
         notebookGet, notebookSave,
         sessionTurns, sessionRevert, sessionFork, sessionEdit,
         chatSearch,
-        canvasList, canvasCreate, canvasDetail, canvasStream, canvasManage, artifactList, artifactStream, pondChanges, showStream, repoStream, showAck,
+        canvasList, canvasCreate, canvasDetail, canvasStream, canvasManage, artifactList, artifactStream, pondChanges, tasksView, showStream, repoStream, showAck,
     ]
 }

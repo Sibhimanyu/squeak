@@ -62,7 +62,9 @@ private struct ToolPopoutContent: View {
     }
 
     private var status: String? {
-        PopoutStatus.line(tool, count: statusCount)
+        // Tasks: the daemon's own short count ("2 need you").
+        if tool == .tasks, let id = model.pondWorkspace?.project.id { return TasksViewStore.shared.model(for: id).view?.headline }
+        return PopoutStatus.line(tool, count: statusCount)
     }
 }
 

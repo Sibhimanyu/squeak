@@ -66,7 +66,7 @@ struct ToolHost: View {
         case .changes: RailChangesPopover(scope: scope, pick: pick)
         case .files: RailFilesPopover(scope: scope, pick: pick)
         case .artifacts: RailArtifactsPopover(scope: scope, pick: pick)
-        case .tasks: RailTasksPopover(pick: pick)
+        case .tasks: TasksToolView(container: container)
         case .terminal: TerminalToolView(scope: scope)
         case .notebook, .people: EmptyView()
         }
