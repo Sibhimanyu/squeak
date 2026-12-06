@@ -541,9 +541,11 @@ public struct DaemonState: Decodable, Sendable, Equatable {
     /// What the menu bar popout and the floating duck draw (27.1): Needs you, Ducks working by Pond, Rooms with unread, and
     /// the duck's mood. Nil from a daemon older than 27.1.
     public var deskGlance: DeskGlanceState?
+    /// The Figcraft add-on's live renders (the Stage shows one for an open design); nil when the daemon sends none.
+    public var figcraft: FigcraftState?
 
     enum CodingKeys: String, CodingKey {
-        case pondStreams, pondMemory, deskGlance
+        case pondStreams, pondMemory, deskGlance, figcraft
         case generatedAt, notices, active, others, archived, claudeLimits, codexUsage, awake, keepAwake, awakeLidReady, hotspot, heat, power
         case awakeLidActions, awakeOpenActions, awakeLidClosedNow, awakeLastEnd, awakeSleepProblem, awakeRules, hostWorkspaces, ducklingsRunning
         case oldWorkspaces = "conductorWorkspaces"
@@ -590,6 +592,7 @@ public struct DaemonState: Decodable, Sendable, Equatable {
         let rawMemory = c.lenient([String: Failable<Unseen>].self, .pondMemory) ?? [:]
         pondMemory = rawMemory.compactMapValues { $0.value?.unseen }
         deskGlance = c.lenient(DeskGlanceState.self, .deskGlance)
+        figcraft = c.lenient(FigcraftState.self, .figcraft)
     }
 
     public init(generatedAt: Date? = nil, sessions: [DaemonSession], claudeUsage: ProviderUsage? = nil, codexUsage: ProviderUsage? = nil) {

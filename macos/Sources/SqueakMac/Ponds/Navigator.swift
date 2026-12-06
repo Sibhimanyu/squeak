@@ -46,9 +46,19 @@ final class Navigator {
         return AppModel.shared.tabStore.currentPondItem(workspace.project.id)
     }
 
-    /// Opens `item` as the Pond on screen's current tab (switching to it when open already). False with no Pond workspace.
+    /// A plain click on an item: a canvas, artifact, diff or file opens the Stage (`StageRouting`), never a tab. A tool or Memory item
+    /// is still a pin until its own full view lands. False with no Pond workspace.
     @discardableResult
     func openItem(_ item: TabItem) -> Bool {
+        let model = AppModel.shared
+        guard let workspace = model.pondWorkspace else { return false }
+        if StageRouting.opensInStage(item) { return model.openStage(.navigatorItem(item), pond: workspace.pond) }
+        return pinItem(item)
+    }
+
+    /// "Open as tab": `item` becomes the Pond on screen's current tab (switching to it when open already). False with no Pond workspace.
+    @discardableResult
+    func pinItem(_ item: TabItem) -> Bool {
         let model = AppModel.shared
         guard let workspace = model.pondWorkspace else { return false }
         model.updatePondItems(in: workspace.project.id) { $0.openPondItem(item, in: workspace.project.id) }
