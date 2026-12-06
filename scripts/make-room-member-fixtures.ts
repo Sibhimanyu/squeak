@@ -19,6 +19,7 @@ import { FlotillaService } from "../src/flotilla/service.js";
 import { PRESENCE_MS } from "../src/flotilla/types.js";
 import { Room } from "../src/native/room.js";
 import { RoomTasks } from "../src/native/room-tasks.js";
+import { named } from "../src/flotilla/named-account.test-fixture.js";
 import { composeForTest } from "../src/test-support/compose.js";
 import { NativeStore } from "../src/native/store.js";
 import type { Runner, RunnerHooks, SessionRow } from "../src/native/types.js";
@@ -33,11 +34,14 @@ const clock = { now: Date.now() };
 const rtdb = new FakeRtdb();
 const dbUrl = await rtdb.start();
 
-const service = (name: string, nest: string) =>
+// The live-connection word on whether the owner's Mac is running (a Member's page says "offline" only when it is told).
+const ownerLive = { id: "", up: true };
+const service = (name: string, nest: string, presenceOf = false) =>
   new FlotillaService({
+    ...(presenceOf ? { presenceOf: async () => [{ memberId: ownerLive.id, online: ownerLive.up }] } : {}),
     store: new RtdbRest(dbUrl),
     supportDir: fs.mkdtempSync(path.join(tmp, `${name}-`)),
-    displayName: name,
+    account: named(name),
     nest,
     now: () => clock.now,
   });
@@ -57,9 +61,9 @@ const jobs = new RoomTasks({
   now: () => clock.now,
 });
 const A = service("Sibhi", "Sibhi's Mac");
-const B = service("Aarav", "Aarav's Mac");
-const ownerSync = new RoomSync({ service: A, room, jobs, store, now: () => clock.now, debounceMs: 1 });
-ownerSync.start();
+const B = service("Aarav", "Aarav's Mac", true);
+ownerLive.id = A.me.id;
+const ownerSync = new RoomSync({ service: A, room, tasks: jobs, store, now: () => clock.now, debounceMs: 1 });
 
 // The member's Mac: a real server with the pond routes and its own (unused) Room.
 const mStore = new NativeStore(":memory:");
@@ -93,7 +97,7 @@ const mJobs = new RoomTasks({
   newThread: async () => ({}) as SessionRow,
   enabled: () => false,
 });
-const memberSync = new RoomSync({ service: B, room: mRoom, jobs: mJobs, store: mStore, now: () => clock.now });
+const memberSync = new RoomSync({ service: B, room: mRoom, tasks: mJobs, store: mStore, now: () => clock.now });
 memberSync.start();
 const bridge = new FlotillaBridge(B, hostPortFor({ host: mHost, store: mStore, tools: {} as never }), {
   flushMs: 60_000,
@@ -127,6 +131,8 @@ const save = (name: string, r: { status: number; json: unknown }, expect: number
 
 const pondId = (await A.createPond({ name: "Orchard", projectId: project.id })).id;
 await admitMember(A, B, pondId, "member");
+// The Pond's own lines ("made the pond", "joined") are the Room's, not what these fixtures are about: the sync starts after them.
+ownerSync.start();
 
 // The Room: a person's message, a Duck's, a Task.
 room.personPost(project.id, "Shall we start with the irrigation timer?");
@@ -150,7 +156,8 @@ await ownerSync.idle();
 
 // The owner's Mac goes away: the page says so, and a post waits.
 clock.now += PRESENCE_MS + 60_000;
-save("room-member-post-offline", await call("POST", `/native/ponds/${pondId}/room`, { text: "Anyone there?" }), 202);
+ownerLive.up = false;
+// The page is read before the waiting post is sent: a Member's own post is numbered by the cloud as soon as it is written.
 save("room-member-page-offline", await call("GET", `/native/ponds/${pondId}/room?limit=3`), 200);
 
 // The stream: hello, the owner's state, then what is new (the owner returns and applies the waiting post).
@@ -174,6 +181,10 @@ const pump = (async () => {
   }
 })();
 await new Promise((r) => setTimeout(r, 300));
+// A Member's post sent while the owner is away: the stream, already open, brings it as the next post.
+save("room-member-post-offline", await call("POST", `/native/ponds/${pondId}/room`, { text: "Anyone there?" }), 202);
+await new Promise((r) => setTimeout(r, 600));
+ownerLive.up = true;
 await A.setPresence(pondId, {});
 await A.pass(pondId);
 await ownerSync.idle();
@@ -190,7 +201,9 @@ await ownerSync.idle();
 save("room-member-task-queued", await call("POST", `/native/ponds/${pondId}/room/tasks`, { messageId: ask.id }), 202);
 await A.pass(pondId);
 await ownerSync.idle();
-save("room-member-page-approval", await call("GET", `/native/ponds/${pondId}/room?limit=2`), 200);
+// `room-member-page-approval.json` is kept by hand: an Owner's Mac no longer holds a Member's Task for approval, but an older
+// Owner's Mac still does, and the Member's page then says `needsApproval`. The Mac reads that shape, so it keeps its fixture.
+await call("GET", `/native/ponds/${pondId}/room?limit=2`);
 
 // A Duck's spec+plan card (with its detail) and a done line with a canvas card reach the Member; the Member comments on the
 // card through the same inbox, with `replyTo`, and the Owner's Mac applies it as a reply.
@@ -229,6 +242,80 @@ save(
 await A.pass(pondId);
 await ownerSync.idle();
 save("room-member-page-plan", await call("GET", `/native/ponds/${pondId}/room?limit=4`), 200);
+
+// Member Room parity: a Task with its work card (an open question, and a settled one with its outcome), the Shelf, the Member's
+// decisions (one applied and stamped, one refused with its reason) and the Member's own away list.
+const seedTask = (id: string, chatId: string, extra: Record<string, unknown>): void => {
+  store.saveRoomTask({
+    id,
+    projectId: project.id,
+    messageId: `p-${id}`,
+    updatedAt: clock.now,
+    data: JSON.stringify({
+      id,
+      messageId: `p-${id}`,
+      text: `Job ${id}`,
+      title: `Job ${id}`,
+      state: "working",
+      discussion: [],
+      createdAt: clock.now - 120_000,
+      updatedAt: clock.now,
+      handedTo: { sessionId: chatId, title: "Maple", newThread: false },
+      ...extra,
+    }),
+  });
+};
+const chatOpen = store.createSession({
+  cwd: folder,
+  agent: "claude",
+  model: "m",
+  permissionMode: "default",
+  title: "Maple",
+});
+const chatDone = store.createSession({
+  cwd: folder,
+  agent: "claude",
+  model: "m",
+  permissionMode: "default",
+  title: "Maple",
+});
+store.createRequest(chatOpen.id, "question", {
+  toolName: "AskUserQuestion",
+  input: {
+    questions: [{ question: "Which forecast service?", options: [{ label: "Open-Meteo" }, { label: "NOAA" }] }],
+  },
+});
+seedTask("task-fx-open", chatOpen.id, {});
+seedTask("task-fx-done", chatDone.id, {
+  state: "done",
+  result: "The timer now skips a run when rain is forecast. Tested on three schedules.",
+});
+const shot = path.join(folder, "timer-shot.png");
+fs.writeFileSync(
+  shot,
+  Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAHnOcQAAAAABJRU5ErkJggg==",
+    "base64",
+  ),
+);
+store.recordShownArtifact({ projectId: project.id, path: shot, sessionId: chatDone.id, at: clock.now });
+await A.setPresence(pondId, {});
+// "changes" on the working Task is applied as the Member; "ship" on an unfinished one is refused.
+save(
+  "room-member-decision-queued",
+  await call("POST", `/native/ponds/${pondId}/room/tasks/task-fx-open`, {
+    action: "changes",
+    text: "Also log each skipped run.",
+    key: "fixture-applied-0001",
+  }),
+  202,
+);
+await call("POST", `/native/ponds/${pondId}/room/tasks/task-fx-open`, { action: "ship", key: "fixture-refused-0001" });
+await A.pass(pondId);
+await ownerSync.idle();
+await ownerSync.publish(pondId);
+save("room-member-page-card", await call("GET", `/native/ponds/${pondId}/room?limit=1`), 200);
+save("room-member-away-card", await call("GET", `/native/ponds/${pondId}/room/away?since=0`), 200);
 
 ownerSync.stop();
 B.stop();

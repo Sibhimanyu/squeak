@@ -9,6 +9,8 @@ public enum RoomStreamEvent: Sendable, Equatable {
     case thread(RoomThread)
     /// A Member's stream only: whether the Owner's Mac is running (the sentence to show while it is not).
     case owner(offline: String?)
+    /// A Member's stream only: what became of a decision they pressed (`decision` frame).
+    case decision(MemberDecision)
     /// The stream (re)connected after a drop: read `since` what is held.
     case reconnected
 }
@@ -19,6 +21,8 @@ public struct RoomQueued: Sendable, Equatable {
     /// True while the Owner's Mac is not running (the message waits there, in order).
     public var offline: Bool
     public var line: String?
+    /// A Member's decision on a card: what the Member's daemon holds for it right away (pending), when it sent one.
+    public var decision: MemberDecision? = nil
 }
 
 /// The pond room's routes on the session host (token-gated, same client as every /native route). A host without
@@ -155,7 +159,8 @@ public struct RoomClient: Sendable {
         if !member { return .task(try Self.job(data)) }
         if let t = try? Self.job(data) { return .task(t) }
         let j = NativeJSON.parse(String(decoding: data, as: UTF8.self))
-        return .queued(RoomQueued(id: j?["id"]?.string ?? "", offline: j?["offline"]?.bool ?? false, line: j?["line"]?.string))
+        return .queued(RoomQueued(
+            id: j?["id"]?.string ?? "", offline: j?["offline"]?.bool ?? false, line: j?["line"]?.string, decision: Self.queuedDecision(data)))
     }
 
     /// Go / New thread / Just a note / Allow / No: `POST .../room/tasks/<id>`. A 409 carries its own sentence.
@@ -185,6 +190,12 @@ public struct RoomClient: Sendable {
     /// Put a duck open or closed through the one client call (`NativeHostClient.setDuckOpen`).
     public func setOpen(duckId: String, open: Bool) async throws {
         try await host.setDuckOpen(duckId, open: open)
+    }
+
+    /// The `decision` of a 202 body; nil from a host that sends none or a malformed one.
+    static func queuedDecision(_ data: Data) -> MemberDecision? {
+        struct W: Decodable { var decision: WorkWire.Lenient<MemberDecision>? }
+        return (try? JSONDecoder().decode(W.self, from: data))?.decision?.value
     }
 
     /// The stream sends the bare Task; a wrapped `{ task }` is read too.
@@ -231,6 +242,8 @@ public struct RoomClient: Sendable {
                             case "owner":
                                 let j = NativeJSON.parse(frame.data)
                                 continuation.yield(.owner(offline: j?["offline"]?.bool == true ? (j?["line"]?.string ?? "") : nil))
+                            case "decision":
+                                if let data = frame.data.data(using: .utf8), let d = MemberDecision.decode(data) { continuation.yield(.decision(d)) }
                             case "post":
                                 if let data = frame.data.data(using: .utf8), let p = try? JSONDecoder().decode(RoomPost.self, from: data) {
                                     continuation.yield(.post(p))

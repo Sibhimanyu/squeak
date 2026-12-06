@@ -44,6 +44,8 @@ public struct RoomFeed: Sendable, Equatable {
     public private(set) var jobPlace: [String: RoomTaskPlace] = [:]
     /// The Room messages the person left out of a Task (not yet sent), by Task id.
     public private(set) var taskExcluded: [String: Set<String>] = [:]
+    /// A Member's decisions on cards, by key (Member Room v3): what the Member's daemon says became of each press.
+    public private(set) var memberDecisions = MemberDecisions()
     private var seen: Set<Int> = []
     private var localCounter = 0
 
@@ -63,6 +65,7 @@ public struct RoomFeed: Sendable, Equatable {
         needsYouOrder = page.needsYouOrder ?? []
         if let s = page.shelf { shelf = RoomShelf.ordered(s) }
         if let j = page.tasks { for job in j { upsert(job: job) } }
+        if let d = page.decisions { for x in d { upsert(decision: x) } }
         for p in page.posts.sorted(by: { $0.seq < $1.seq }) { appendReal(p) }
         latestSeq = max(latestSeq, page.latestSeq)
         if first, let pageSize { hasMoreBefore = page.posts.count >= pageSize }
@@ -166,6 +169,16 @@ public struct RoomFeed: Sendable, Equatable {
     }
 
     public mutating func clearJobLocal(_ id: String) { jobLocal[id] = nil }
+
+    /// What became of a Member's press. A refused or failed one frees the card's buttons (its line shows instead); so does an
+    /// applied one (the card's own stamp shows). A pending one leaves the local press as it is.
+    public mutating func upsert(decision d: MemberDecision) {
+        memberDecisions.upsert(d)
+        if !d.isPending { jobLocal[d.taskId] = nil }
+    }
+
+    /// The decision pressed last on this card (its own id or its open child's).
+    public func decision(forTasks ids: [String]) -> MemberDecision? { memberDecisions.latest(forTasks: ids) }
 
     /// A Member's decision reached the cloud: the press stays in flight until the card's next version arrives (`upsert(job:)` clears it).
     public mutating func sentToOwner(_ id: String, at: Date) { jobLocal[id]?.sentAt = at }

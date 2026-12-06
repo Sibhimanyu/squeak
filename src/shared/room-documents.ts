@@ -12,6 +12,9 @@ import {
   type RoomCard,
 } from "./pond-documents.js";
 import { DOC_ID, readKey, TASK_STATES, type TaskState } from "./pond-wire.js";
+import { cardDocOf, readRefusals, readWorkCardDoc, type RoomRefusal, type WorkCardDoc } from "./room-card-documents.js";
+
+export * from "./room-card-documents.js";
 
 export type RoomPostKind = "working" | "done" | "needs" | "message" | "handoff" | "plan";
 /** A Task's state: waiting (not taken up yet), working (a Duck has it), blocked (its turn did not finish), done, dropped. */
@@ -207,6 +210,10 @@ export interface RoomTaskDoc {
   result?: string;
   /** Spec 29 (additive; absent with no Milestones). */
   milestoneCard?: TaskMilestoneCard;
+  /** Member Room parity (additive; absent from an older Owner's Mac): the work card, as a Member may see it (`memberCardOf`). */
+  card?: WorkCardDoc;
+  /** Member Room parity (additive): why the Owner's Mac refused a Member's decisions on this Task, last 20, one per `key`. */
+  refusals?: RoomRefusal[];
   createdAt: number;
   updatedAt: number;
 }
@@ -406,6 +413,8 @@ export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
       ? { first: pm.first, by: pm.by, reason: pm.reason }
       : null;
   const milestoneCard = readTaskMilestoneCard(v.milestoneCard);
+  const card = readWorkCardDoc(v.card);
+  const refusals = readRefusals(v.refusals);
   return {
     v: 1,
     id: v.id,
@@ -426,6 +435,8 @@ export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
     ...(typeof v.parentTaskId === "string" && v.parentTaskId ? { parentTaskId: v.parentTaskId } : {}),
     ...(typeof v.result === "string" && v.result ? { result: v.result } : {}),
     ...(milestoneCard ? { milestoneCard } : {}),
+    ...(card ? { card } : {}),
+    ...(refusals.length > 0 ? { refusals } : {}),
     createdAt: v.createdAt,
     updatedAt: v.updatedAt,
   };
@@ -613,6 +624,9 @@ export interface RoomTaskSource {
   plan?: { state: "proposed" | "approved"; priorMode?: string };
   planMode?: { first: boolean; by: "decider" | "person"; reason: string };
   milestoneCard?: TaskMilestoneCard;
+  /** The Task's work card (`RoomTaskItem.card`); a Member's document carries it projected by `memberCardOf`. */
+  card?: WorkCardDoc | undefined;
+  refusals?: RoomRefusal[] | undefined;
   createdAt: number;
   updatedAt: number;
 }
@@ -678,6 +692,8 @@ export function taskDocOf(t: RoomTaskSource): RoomTaskDoc | null {
     ...(t.parentTaskId ? { parentTaskId: t.parentTaskId.slice(0, 80) } : {}),
     ...(t.result ? { result: t.result.slice(0, 1000) } : {}),
     ...(readTaskMilestoneCard(t.milestoneCard) ? { milestoneCard: readTaskMilestoneCard(t.milestoneCard)! } : {}),
+    ...(cardDocOf(t.card) ? { card: cardDocOf(t.card)! } : {}),
+    ...(readRefusals(t.refusals).length > 0 ? { refusals: readRefusals(t.refusals) } : {}),
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
   };

@@ -228,3 +228,85 @@ describe("a Member's away", () => {
     expect(memberAway({ tasks: [], posts: [] }, 1, "me").items).toEqual([]);
   });
 });
+
+describe("a Member's away with work cards", () => {
+  const doc = (id: string, card: Record<string, unknown>): RoomTaskDoc =>
+    ({
+      v: 1,
+      id,
+      messageId: `m-${id}`,
+      title: `Job ${id}`,
+      text: "t",
+      state: "working",
+      createdAt: 1,
+      updatedAt: 3000,
+      card: {
+        id,
+        postId: `post-${id}`,
+        title: `Job ${id}`,
+        askedBy: { kind: "person", id: "a", name: "Asha" },
+        duck: { duckId: "d1", name: "Pip", sessionId: "" },
+        status: "working",
+        stepCount: 2,
+        files: [],
+        startedAt: 1,
+        decisions: [],
+        version: 3,
+        settled: false,
+        ...card,
+      },
+    }) as RoomTaskDoc;
+
+  it("names the real Duck, carries an open question's request and action, and words landed and failed outcomes", () => {
+    const away = memberAway(
+      {
+        tasks: [
+          doc("q", {
+            status: "asking",
+            moment: { kind: "question", requestId: "req-1", text: "Which port?", options: ["3000"], freeText: false },
+          }),
+          doc("ok", {
+            status: "asking",
+            moment: { kind: "approval", requestId: "req-2", text: "Run swift test", command: "swift test" },
+          }),
+          doc("done", { status: "done", outcome: "PR #9 merged", settled: true }),
+          doc("bad", { status: "failed", outcome: "Failed: Publishing the appcast" }),
+        ],
+        posts: [],
+      },
+      1000,
+      "me",
+    );
+    const by = Object.fromEntries(away.items.map((i) => [i.id, i]));
+    expect(by["need:q"]).toMatchObject({
+      text: "Pip has a question · Job q",
+      requestId: "req-1",
+      action: "answer",
+      cardId: "q",
+      postId: "post-q",
+    });
+    expect(by["need:q"]).not.toHaveProperty("sessionId");
+    expect(by["need:ok"]).toMatchObject({
+      text: "Pip needs your OK to run swift test · Job ok",
+      requestId: "req-2",
+      action: "allow",
+    });
+    expect(by["landed:done"]?.text).toBe("Job done · PR #9 merged");
+    expect(by["failed:bad"]?.text).toBe("Job bad · Failed: Publishing the appcast");
+    expect(by["landed:done"]).not.toHaveProperty("requestId");
+  });
+
+  it("keeps the old fallback for a Task with no card", () => {
+    const old = {
+      v: 1,
+      id: "x",
+      messageId: "p",
+      title: "Old",
+      text: "t",
+      state: "done",
+      createdAt: 1,
+      updatedAt: 3000,
+    } as RoomTaskDoc;
+    expect(memberAway({ tasks: [old], posts: [] }, 1000, "me").items.map((i) => i.text)).toEqual(["Old · Done"]);
+  });
+});

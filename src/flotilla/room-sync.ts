@@ -7,7 +7,7 @@ import { ALLOWED_ONCE_REF, ALLOWED_REF } from "./types.js";
 import { AttachmentError, checkAttachments } from "../native/room-attachments.js";
 import { blobView, type BlobRef } from "./blobs.js";
 import { RoomView } from "../native/room-view.js";
-import { TaskError, type RoomTasks, type TaskOrigin } from "../native/room-tasks.js";
+import { TaskError, type RoomTask, type RoomTasks, type TaskOrigin } from "../native/room-tasks.js";
 import type { NativeStore } from "../native/store.js";
 import { randomId, newKey } from "./crypto.js";
 import { memberAway, type Away } from "../native/room-away.js";
@@ -25,17 +25,24 @@ import {
   readInboxDoc,
   readRoomDoc,
   readRoomTaskDoc,
+  readShelfDoc,
   roomDocOf,
+  SHELF_DOC_ID,
+  shelfDocOf,
   TRACE_POST_PREFIX,
   taskDocId,
   taskDocOf,
+  type ShelfItemDoc,
   type RoomCanvasDoc,
   type RoomDoc,
   type RoomInboxDoc,
   type RoomTaskDoc,
 } from "../shared/room-documents.js";
 
+import { MemberDecisionStore, settle, type MemberDecision } from "./member-decisions.js";
+
 export { readInboxDoc, readRoomDoc, readRoomTaskDoc, roomDocOf, taskDocId, taskDocOf };
+export type { MemberDecision };
 export type { RoomCanvasDoc, RoomDoc, RoomInboxDoc, RoomTaskDoc };
 
 /**
@@ -49,11 +56,39 @@ export type { RoomCanvasDoc, RoomDoc, RoomInboxDoc, RoomTaskDoc };
  * A queued ask that the cloud did not number (a store with no change feed) waits this long for the Owner's Mac; after that it
  * is dropped unread. One the cloud numbered waits as long as it takes: the order is the cloud's, and it is applied once.
  */
+/** A working Task's card changes about once a second (step, counts); its cloud document is rewritten at most this often for that alone. */
+export const AMBIENT_TASK_WRITE_MS = 15_000;
+
+/** A Task document without what changes every second of work: the card's step, step count, version and file line counts. */
+function withoutAmbient(doc: unknown): string {
+  const d = JSON.parse(JSON.stringify(doc)) as Record<string, unknown>;
+  delete d.updatedAt;
+  const card = d.card as Record<string, unknown> | undefined;
+  if (card && typeof card === "object") {
+    delete card.currentStep;
+    delete card.stepCount;
+    delete card.version;
+    if (Array.isArray(card.files))
+      card.files = card.files.map((f: Record<string, unknown>) => {
+        const rest = { ...f };
+        delete rest.added;
+        delete rest.removed;
+        return rest;
+      });
+  }
+  return JSON.stringify(d);
+}
+
 export const ROOM_INBOX_LIFE_MS = 7 * 24 * 3_600_000;
 /** What one Member may add to the Room per hour (applied by the Owner's Mac). */
 export const ROOM_MEMBER_POSTS_PER_HOUR = 60;
 /** What the Room says above its first post once the cloud has paged the oldest out (25 MB cap per Pond). */
 export const EARLIER_LINE = "Earlier messages are no longer kept in the cloud";
+/** What a Member sees right after sending a decision, while the Owner's Mac has not answered. */
+export const sentLine = (name: string | undefined): string =>
+  `Sent. Waiting for ${(name ?? "").trim().split(/\s+/)[0] || "Owner"}'s Mac.`;
+/** What a Member sees when their decision could not be written to the cloud. */
+export const COULDNT_SEND_LINE = "Couldn't send. Try again.";
 /** What a Member sees while the Owner's Mac is not running. */
 export const ownerOfflineLine = (name: string): string =>
   `${name.trim().split(/\s+/)[0] || "Owner"}'s Mac is offline; Ducks will pick this up when it's back`;
@@ -71,6 +106,23 @@ export interface RoomSignedDoc {
   seq?: number;
   /** When the writer sealed it. */
   at?: number;
+}
+
+/**
+ * What a refused card decision says to the Member, in plain words: who already answered it, that the question was withdrawn,
+ * or the Task rule's own sentence (those are already plain). `memberId` is the one refused, so "Already answered by" never names them.
+ */
+export function refusalWords(error: TaskError, task: RoomTask | undefined, memberId: string): string {
+  const msg = error.message;
+  if (/already answered/i.test(msg)) {
+    const stamps = [...(task?.decisions ?? []), ...(task?.asked ? [task.asked.answered] : [])]
+      .filter((d) => d.by.id !== memberId && d.by.name)
+      .sort((a, b) => b.at - a.at);
+    const who = stamps[0]?.by.name.trim();
+    return who ? `Already answered by ${who}` : "Already answered";
+  }
+  if (/no such question/i.test(msg)) return "That question was withdrawn";
+  return msg.replace(/\.$/, "");
 }
 
 /** A Member's numbered post document cannot carry these; when the post has any, the Owner's copy is written beside it. */
@@ -126,6 +178,10 @@ export interface MemberRoomPage {
   threads: [];
   turns: [];
   tasks: RoomTaskDoc[];
+  /** What the Pond's Ducks made (the Owner's `_shelf` document); absent from an older Owner's Mac or with nothing made. */
+  shelf?: ShelfItemDoc[];
+  /** This Member's own card decisions of the last 24 h and how each stands; absent with none. */
+  decisions?: MemberDecision[];
   /** Set while the Owner's Mac is not running: the one sentence the Room shows. */
   ownerOffline?: { line: string };
   /** False when the Owner turned off messaging for this Member: the Room is read-only. */
@@ -150,6 +206,8 @@ export interface RoomSyncOptions {
   now?: () => number;
   /** How long a burst of Room changes waits before it is published (default 400 ms). */
   debounceMs?: number;
+  /** Where a Member's Mac keeps its own card decisions (24 h); without it they live in memory only. */
+  decisionsFile?: string;
 }
 
 /** Emits `member` (pond id) when a Member's Mac read something new in the Room. */
@@ -166,17 +224,24 @@ export class RoomSync extends EventEmitter {
   private readonly orderTimers = new Map<string, NodeJS.Timeout>();
   private readonly memoryTimers = new Map<string, NodeJS.Timeout>();
   private readonly chains = new Map<string, Promise<void>>();
+  /** When each Task's cloud document was last written by this Mac (`pond/id`), for the ambient write throttle. */
+  private readonly taskWrites = new Map<string, number>();
+  /** Per pond, the publish owed to a Task whose ambient change was held back. */
+  private readonly trailing = new Map<string, NodeJS.Timeout>();
   private readonly slots = new Quota(ROOM_MEMBER_POSTS_PER_HOUR, 3_600_000);
   private detach: Array<() => void> = [];
   /** Per Task, its cloud document as last seen on a `task` event (unchanged means no publish). */
   private readonly taskSigs = new Map<string, string>();
   private readonly memory: MemoryPublisher | null;
   private readonly view: RoomView;
+  /** A Member's Mac: its own card decisions and how each stands. */
+  private readonly decisions: MemberDecisionStore;
 
   constructor(private readonly o: RoomSyncOptions) {
     super();
     this.setMaxListeners(0);
     this.now = o.now ?? Date.now;
+    this.decisions = new MemberDecisionStore(o.decisionsFile, this.now);
     this.debounceMs = o.debounceMs ?? 400;
     this.view = o.view ?? new RoomView({ store: o.store, room: o.room, tasks: o.tasks });
     this.memory = o.notebook
@@ -215,6 +280,7 @@ export class RoomSync extends EventEmitter {
     // out of keeps nothing in memory.
     const onDeparted = (pondId: string): void => {
       this.memory?.forget(pondId);
+      this.decisions.forget(pondId);
       this.published.delete(pondId);
       this.marks.delete(pondId);
       this.inboxPosts.delete(pondId);
@@ -223,15 +289,21 @@ export class RoomSync extends EventEmitter {
     };
     const onWiped = (pondId: string): void => {
       this.memory?.forget(pondId);
+      this.decisions.forget(pondId);
       this.published.delete(pondId);
       this.marks.delete(pondId);
       this.inboxPosts.delete(pondId);
     };
+    // The cloud said something in a Pond changed: a Member's open Room reads at once, not after the pass's own debounce, so
+    // an Owner's refusal shows within a second of landing. (The Owner's Mac has no Member Room open: nothing listens.)
+    const onNotice = (pondId: string): void => void this.emit("member", pondId);
+    this.o.service.on("notice", onNotice);
     this.o.service.on("departed", onDeparted);
     this.o.service.on("wiped", onWiped);
     this.o.service.setRoomActs(this.roomActs());
     this.detach.push(
       () => this.o.service.setRoomActs(null),
+      () => this.o.service.off("notice", onNotice),
       () => this.o.service.off("departed", onDeparted),
       () => this.o.service.off("wiped", onWiped),
       () => this.o.service.off("line", onLine),
@@ -272,6 +344,19 @@ export class RoomSync extends EventEmitter {
     this.orderTimers.clear();
     for (const t of this.memoryTimers.values()) clearTimeout(t);
     this.memoryTimers.clear();
+    for (const t of this.trailing.values()) clearTimeout(t);
+    this.trailing.clear();
+  }
+
+  /** Publishes again once the ambient write throttle of a held-back Task has run out. */
+  private publishLater(pondId: string, ms: number): void {
+    if (this.trailing.has(pondId)) clearTimeout(this.trailing.get(pondId));
+    const timer = setTimeout(() => {
+      this.trailing.delete(pondId);
+      void this.enqueue(pondId, () => this.publish(pondId)).catch(() => undefined);
+    }, ms + 5);
+    timer.unref?.();
+    this.trailing.set(pondId, timer);
   }
 
   /** Resolves when everything queued so far has been applied and published (tests). */
@@ -427,6 +512,29 @@ export class RoomSync extends EventEmitter {
     }
   }
 
+  /**
+   * A Member's decision on a work card was not applied: the reason goes on the Task (the Member's Mac reads it from the Task's
+   * document) and into the log. True when it was recorded.
+   */
+  private refuse(pondId: string, doc: RoomInboxDoc, from: RoomSignedDoc, reason: string): boolean {
+    const card = doc.card;
+    if (!card) return false;
+    logger.info("member decision refused", {
+      pond: pondId,
+      task: card.taskId,
+      action: card.action,
+      by: from.name,
+      reason,
+    });
+    return this.o.tasks.recordRefusal(card.taskId, {
+      key: doc.key ?? doc.id,
+      by: { id: from.device, name: from.name },
+      action: card.action,
+      reason,
+      at: this.now(),
+    });
+  }
+
   /** Posts a Member added in the hour up to `at`, counting this one: the limit is by the Member's own clock, so a backlog applied late is not cut short. */
   private takeSlot(pondId: string, memberId: string, at: number): boolean {
     return this.slots.take(`${pondId}:${memberId}`, at);
@@ -461,6 +569,7 @@ export class RoomSync extends EventEmitter {
       numbered ? a.seq! - b.seq! : a.doc.at - b.doc.at || (a.doc.id < b.doc.id ? -1 : a.doc.id > b.doc.id ? 1 : 0),
     );
     let applied = 0;
+    let refused = false;
     for (const { doc, from, seq } of waiting) {
       const now = this.now();
       // The Pond policy decides (`post-room`, `make-task`); a Duck a Member's words need is the decider's to pick or start.
@@ -496,6 +605,8 @@ export class RoomSync extends EventEmitter {
               return `card:${taskId}:${doc.id}`;
             } catch (error) {
               if (!(error instanceof TaskError)) throw error;
+              const why = refusalWords(error, this.o.tasks.get(taskId)?.task, from.device);
+              refused = this.refuse(pondId, doc, from, why) || refused;
               return undefined;
             }
           }
@@ -534,11 +645,19 @@ export class RoomSync extends EventEmitter {
             return undefined;
           }
         });
+      } else if (doc.card && !this.o.service.keySeen(pondId, from.device, doc.key)) {
+        // A Member's decision the Owner's Mac will not apply: they are told why, on the Task's document (never silent).
+        const why = !verdict.ok
+          ? "You can't decide on cards in this Pond"
+          : seq === undefined && now - doc.at > ROOM_INBOX_LIFE_MS
+            ? "That request expired"
+            : "Too many requests this hour. Try again later";
+        refused = this.refuse(pondId, doc, from, why) || refused;
       }
       if (seq !== undefined) port.setIngested(seq);
       else await port.remove("rposts", doc.id).catch(() => undefined);
     }
-    if (applied > 0) await this.publish(pondId);
+    if (applied > 0 || refused) await this.publish(pondId);
     return applied;
   }
 
@@ -673,17 +792,43 @@ export class RoomSync extends EventEmitter {
       const doc = taskDocOf(t);
       if (doc) tasks.set(taskDocId(doc.id), doc);
     }
+    // The Shelf rides the same kind as one extra document (`_shelf`); it is not a Task and a Member's listing skips it.
+    const shelf = shelfDocOf(this.o.tasks.shelf(projectId));
     const current = new Map<string, string>();
     for (const d of await port.list("rtasks")) {
+      if (d.id === SHELF_DOC_ID) {
+        const items = readShelfDoc(d.value);
+        current.set(d.id, items ? JSON.stringify(shelfDocOf(items)) : "");
+        continue;
+      }
       const read = readRoomTaskDoc(d.value);
       if (read) current.set(d.id, JSON.stringify(read));
       else current.set(d.id, "");
     }
+    let heldFor = Infinity;
     for (const [id, doc] of tasks) {
-      if (current.get(id) === JSON.stringify(doc)) continue;
+      const have = current.get(id);
+      if (have === JSON.stringify(doc)) continue;
+      // Only the card's ambient progress differs: a Member needs it every so often, not every second (the relay limits writes).
+      const key = `${pondId}/${id}`;
+      const last = this.taskWrites.get(key);
+      if (have && last !== undefined && withoutAmbient(JSON.parse(have)) === withoutAmbient(doc)) {
+        const wait = last + AMBIENT_TASK_WRITE_MS - this.now();
+        if (wait > 0) {
+          heldFor = Math.min(heldFor, wait);
+          continue;
+        }
+      }
       await port.put("rtasks", id, doc);
+      this.taskWrites.set(key, this.now());
     }
-    for (const id of current.keys()) if (!tasks.has(id)) await port.remove("rtasks", id).catch(() => undefined);
+    if (heldFor !== Infinity) this.publishLater(pondId, heldFor);
+    if (current.has(SHELF_DOC_ID) ? current.get(SHELF_DOC_ID) !== JSON.stringify(shelf) : shelf.items.length > 0) {
+      await port.put("rtasks", SHELF_DOC_ID, shelf);
+    }
+    for (const id of current.keys()) {
+      if (!tasks.has(id) && id !== SHELF_DOC_ID) await port.remove("rtasks", id).catch(() => undefined);
+    }
     this.published.set(pondId, known);
     this.marks.set(pondId, marks);
     await this.writeOrder(pondId).catch(() => undefined);
@@ -778,22 +923,54 @@ export class RoomSync extends EventEmitter {
     );
     const shown = marked.map((p) => (p.blobs ? { ...p, attachments: p.blobs.map((b) => blobView(pondId, b)) } : p));
     const tasks: RoomTaskDoc[] = [];
+    let shelf: ShelfItemDoc[] | null = null;
     for (const d of taskDocs) {
+      if (d.device !== port.ownerId) continue;
+      // The Shelf is one extra document under `rtasks`, not a Task.
+      if (d.id === SHELF_DOC_ID) {
+        shelf = readShelfDoc(d.value);
+        continue;
+      }
       const doc = readRoomTaskDoc(d.value);
-      if (doc && taskDocId(doc.id) === d.id && d.device === port.ownerId) tasks.push(doc);
+      if (doc && taskDocId(doc.id) === d.id) tasks.push(doc);
     }
     tasks.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    const decisions = this.settleDecisions(pondId, tasks, port.me.id, owner);
     return {
       posts: shown,
       latestSeq,
       threads: [],
       turns: [],
       tasks,
+      ...(shelf && shelf.length > 0 ? { shelf } : {}),
+      ...(decisions.length > 0 ? { decisions } : {}),
       ...(owner && !owner.online ? { ownerOffline: { line: ownerOfflineLine(owner.name) } } : {}),
       ...(note ? { earlier: { line: EARLIER_LINE } } : {}),
       canPost: port.can("post-room").ok,
       can: { "post-room": port.can("post-room").ok, "make-task": port.can("make-task").ok },
     };
+  }
+
+  /**
+   * This Member's decisions as they stand now: each pending one is settled from the Task's document (a stamp by this account, or a
+   * refusal naming its key), and the line of a pending one says whose Mac it waits for.
+   */
+  private settleDecisions(
+    pondId: string,
+    tasks: readonly RoomTaskDoc[],
+    me: string,
+    owner: { name: string; online: boolean } | null,
+  ): MemberDecision[] {
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    return this.decisions.list(pondId).map((d) => {
+      const next = settle(d, byId.get(d.taskId), me);
+      if (next.state !== "pending") {
+        this.decisions.update(pondId, d.key, next);
+        return { ...d, ...next };
+      }
+      const line = owner && !owner.online ? ownerOfflineLine(owner.name) : sentLine(owner?.name);
+      return { ...d, line };
+    });
   }
 
   /**
@@ -946,7 +1123,7 @@ export class RoomSync extends EventEmitter {
     pondId: string,
     taskId: string,
     body: Record<string, unknown>,
-  ): Promise<{ id: string; offline: boolean; line?: string }> {
+  ): Promise<{ id: string; offline: boolean; line?: string; decision: MemberDecision }> {
     const port = this.o.service.roomPort(pondId);
     if (port.role === "owner") throw new FlotillaError("That is your own Room: decide from the pond.", 400);
     const allowed = port.can("post-room");
@@ -968,10 +1145,30 @@ export class RoomSync extends EventEmitter {
     if (!probe?.card) throw new FlotillaError("action must be answer, allow, deny, ship, changes or retry");
     const at = this.now();
     const id = `${at.toString(36).padStart(9, "0")}-${randomId(6)}`;
-    const doc: RoomInboxDoc = { v: 1, id, text: "", at, key: readKey(body.key) ?? newKey(), card: probe.card };
-    await port.put("rposts", id, doc);
+    const key = readKey(body.key) ?? newKey();
+    const doc: RoomInboxDoc = { v: 1, id, text: "", at, key, card: probe.card };
+    const mine: MemberDecision = {
+      key,
+      taskId: probe.card.taskId,
+      action: probe.card.action,
+      ...(probe.card.requestId ? { requestId: probe.card.requestId } : {}),
+      at,
+      state: "pending",
+    };
+    try {
+      await port.put("rposts", id, doc);
+    } catch (error) {
+      // The Member's card says "Couldn't send. Try again." (the page and the stream carry it); the caller still gets the error.
+      this.decisions.put(pondId, { ...mine, state: "failed", line: COULDNT_SEND_LINE });
+      this.emit("member", pondId);
+      throw error;
+    }
+    this.decisions.put(pondId, mine);
     const owner = await port.owner().catch(() => null);
-    return owner && !owner.online ? { id, offline: true, line: ownerOfflineLine(owner.name) } : { id, offline: false };
+    const line = owner && !owner.online ? ownerOfflineLine(owner.name) : sentLine(owner?.name);
+    this.emit("member", pondId);
+    const decision = { ...mine, line };
+    return owner && !owner.online ? { id, offline: true, line, decision } : { id, offline: false, decision };
   }
 
   /** "While you were away" for a Member, from the page they are sent and their own read time (`since`, ms). */

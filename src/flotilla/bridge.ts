@@ -70,7 +70,7 @@ export interface HostPort {
   /** The newest turns of the chat's timeline log (an older host has none). */
   timelineTail?(id: string): TimelineEvent[];
   /** The chat's Duck: its name (null before it has one) and whether it is Open (an older host says nothing). */
-  duck?(id: string): { name: string | null; open: boolean };
+  duck?(id: string): { name: string | null; open: boolean; id?: string };
   /** The project a chat belongs to (its stream's, else the folder's); null when none. An older host cannot say. */
   projectOf?(sessionId: string): string | null;
   /** The project's chats that are open (not archived, Duck open), newest first. An older host cannot say. */
@@ -147,6 +147,8 @@ export interface BridgeOptions {
   chatStarted?: (onStarted: (sessionId: string) => void) => () => void;
   /** How long a started chat waits before it is shared on its own (the start route shares the chats it makes itself). Default 1500 ms. */
   autoShareDelayMs?: number;
+  /** When set, the open Ducks of the Owner's shared Ponds are shared once this long after start (see `backfillPeoplePonds`). */
+  backfillPeopleMs?: number;
 }
 
 // "cancelling" is the old name of "stopping", still read for older data.
@@ -194,6 +196,7 @@ export class FlotillaBridge {
   private readonly flushMs: number;
   private readonly now: () => number;
   private readonly options: BridgeOptions;
+  private backfillTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly service: FlotillaService,
@@ -238,6 +241,14 @@ export class FlotillaBridge {
     if (this.options.chatStarted)
       this.detach.push(this.options.chatStarted((sessionId) => this.onChatStarted(sessionId)));
     for (const { pondId, threadId } of this.service.ownThreads()) this.track(pondId, threadId);
+    // Ponds are read from the cloud a moment after start: the backfill runs once they are known, never blocking start.
+    if (this.options.backfillPeopleMs !== undefined) {
+      this.backfillTimer = setTimeout(
+        () => void this.backfillPeoplePonds().catch(() => undefined),
+        this.options.backfillPeopleMs,
+      );
+      this.backfillTimer.unref?.();
+    }
   }
 
   stop(): void {
@@ -245,6 +256,8 @@ export class FlotillaBridge {
     this.detach = [];
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    if (this.backfillTimer) clearTimeout(this.backfillTimer);
+    this.backfillTimer = null;
   }
 
   private track(pondId: string, threadId: string): void {
@@ -353,17 +366,70 @@ export class FlotillaBridge {
   /** A chat started on this Mac: shared into its project's Pond when that Pond is on the Owner's devices. */
   private onChatStarted(sessionId: string): void {
     const projectId = this.host.projectOf?.(sessionId);
-    if (!projectId || !this.service.devicesPondOf(projectId)) return;
+    if (!projectId || !this.autoSharePondOf(projectId)) return;
     const delay = this.options.autoShareDelayMs ?? 1500;
     void this.inDevicesQueue(async () => {
       // The start route shares the chats it makes itself, and the Pond may have changed since: look again, then share once.
       if (delay > 0) await new Promise((r) => setTimeout(r, delay));
-      const pondId = this.service.devicesPondOf(projectId);
+      const pondId = this.autoSharePondOf(projectId);
       if (!pondId || this.service.threadOfSession(pondId, sessionId)) return;
       const session = this.host.getSession(sessionId);
       if (!session || session.archivedAt) return;
+      // Private is never written: a chat that is Private in any Pond of its project stays on this Mac.
+      if (this.service.isPrivateDuck(projectId, sessionId)) return;
       await this.share(pondId, sessionId);
     }).catch(() => undefined);
+  }
+
+  /**
+   * The Pond a new chat of this project is shared into by default: the Owner's devices Pond, or (Room Ducks for Members to
+   * read, read-only) the Owner's Pond with people in it.
+   */
+  private autoSharePondOf(projectId: string): string | null {
+    return this.service.devicesPondOf(projectId) ?? this.service.peoplePondOf(projectId);
+  }
+
+  /**
+   * Once, when the bridge starts: the open Ducks of every shared Pond this Mac owns that have no thread yet are shared, so a
+   * Member can read what the Owner's Ducks already said (the 30-day window). Idempotent: a chat with a thread, private or
+   * not, is left alone; a chat that is Private in its project is never written; a chat that started before the Pond's first
+   * invite (or in a Pond whose first invite time was never recorded) is never shared.
+   */
+  backfillPeoplePonds(): Promise<{ shared: number; failed: number }> {
+    return this.inDevicesQueue(async () => {
+      const out = { shared: 0, failed: 0 };
+      for (const pondId of this.service.peoplePondIds()) {
+        const projectId = this.service.projectIdOf(pondId);
+        if (!projectId) continue;
+        // Threads shared before they carried the Duck's id get it now, so a Member's card finds them.
+        for (const [threadId, local] of Object.entries(this.service.ownThreadsOf(pondId))) {
+          if (local.private || local.duckId || !this.host.getSession(local.sessionId)) continue;
+          const fields = this.duckFields(local.sessionId);
+          if (!fields.duckId) continue;
+          this.track(pondId, threadId);
+          await this.service
+            .updateThread(pondId, threadId, { state: local.state ?? "idle", ...fields })
+            .catch(() => undefined);
+        }
+        // The Pond's rule (docs/ponds.md): Ducks from before its first invite stay Private. A chat is shared here only when it
+        // started after that invite; with no recorded invite time nothing can be proven new, so nothing is shared.
+        const invitedAt = this.service.firstInviteAt(pondId);
+        if (invitedAt === null) continue;
+        for (const sessionId of this.host.openChats?.(projectId) ?? []) {
+          if (this.service.threadOfSession(pondId, sessionId) || this.service.isPrivateDuck(projectId, sessionId))
+            continue;
+          const started = Date.parse(this.host.getSession(sessionId)?.createdAt ?? "");
+          if (!(started > invitedAt)) continue;
+          try {
+            await this.share(pondId, sessionId);
+            out.shared++;
+          } catch {
+            out.failed++;
+          }
+        }
+      }
+      return out;
+    });
   }
 
   /** The newest rows of the chat, as events, so a member who opens the thread sees where it is. */
@@ -410,11 +476,11 @@ export class FlotillaBridge {
   }
 
   /** The Duck's name and Open flag for the thread document (08.4b); nothing when the host cannot say. */
-  private duckFields(sessionId: string | undefined): { duckName?: string; open?: boolean } {
+  private duckFields(sessionId: string | undefined): { duckName?: string; duckId?: string; open?: boolean } {
     const d = sessionId ? this.host.duck?.(sessionId) : undefined;
     if (!d) return {};
     const name = d.name?.trim();
-    return { ...(name ? { duckName: name } : {}), open: d.open };
+    return { ...(name ? { duckName: name } : {}), ...(d.id ? { duckId: d.id } : {}), open: d.open };
   }
 
   // out: host to pond
@@ -641,7 +707,12 @@ export class FlotillaBridge {
       if (!local || local.private) continue;
       const now = this.duckFields(sessionId);
       if (now.open === undefined) continue;
-      if (now.open === local.open && (now.duckName === undefined || now.duckName === local.duckName)) continue;
+      if (
+        now.open === local.open &&
+        (now.duckName === undefined || now.duckName === local.duckName) &&
+        (now.duckId === undefined || now.duckId === local.duckId)
+      )
+        continue;
       this.chain = this.chain.then(
         () =>
           this.service

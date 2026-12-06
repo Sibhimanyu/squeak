@@ -3,7 +3,7 @@
 // the messages. Pure over plain facts (`buildAway`); two readers gather the facts, one for the Owner's own Room (the
 // store and the work cards) and one for a Member's page (what Members are sent: the Tasks' documents and the posts).
 
-import type { RoomDoc, RoomTaskDoc } from "../shared/room-documents.js";
+import type { RoomDoc, RoomTaskDoc, WorkCardDoc } from "../shared/room-documents.js";
 import { countsAsUnread } from "./room-unread.js";
 import type { RoomView } from "./room-view.js";
 import type { NativeStore, RoomPostRow } from "./store.js";
@@ -19,6 +19,9 @@ export interface AwayItem {
   sessionId?: string;
   /** The Room post to jump to (the card's own post, or the first unread message). */
   postId?: string;
+  /** A `needs-you` item about an open question or approval: the request, and the action the Mac sends from the away list (`answer` a question, `allow` an approval). */
+  requestId?: string;
+  action?: "answer" | "allow";
 }
 
 export interface Away {
@@ -36,7 +39,7 @@ export interface AwayCardFact {
   sessionId?: string;
   postId?: string;
   /** What the Duck waits on (status `asking`). */
-  ask?: { kind: "question" | "approval"; text: string };
+  ask?: { kind: "question" | "approval"; text: string; requestId?: string };
   /** The settled fold line ("PR #214 merged", "Failed: Publishing the appcast"). */
   outcome?: string;
   /** Why it needs the person, when the card says only that (a Member's view has no request). */
@@ -84,7 +87,10 @@ export function buildAway(i: { since: number; cards: readonly AwayCardFact[]; po
         ? `${c.duckName} has a question · ${c.title}`
         : `${c.duckName} needs your OK to ${lowerFirst(c.ask.text)} · ${c.title}`
       : `${c.title} needs you${c.reason ? ` · ${c.reason}` : ""}`;
-    items.push({ id: `need:${c.id}`, kind: "needs-you", text, ...ref(c) });
+    const act: Pick<AwayItem, "requestId" | "action"> = c.ask?.requestId
+      ? { requestId: c.ask.requestId, action: c.ask.kind === "question" ? "answer" : "allow" }
+      : {};
+    items.push({ id: `need:${c.id}`, kind: "needs-you", text, ...ref(c), ...act });
   }
   const settled = i.cards
     .filter((c) => (c.status === "done" || c.status === "failed") && !c.reason && c.changedAt > i.since)
@@ -120,6 +126,30 @@ export function readSince(store: NativeStore, projectId: string): number | null 
   return row.seq === marker ? row.at : row.at - 1;
 }
 
+/** One work card (the Owner's own, or a Member's projection of it) as the away list needs it. */
+function cardFact(
+  c: Pick<WorkCardDoc, "id" | "title" | "status" | "postId" | "moment" | "outcome"> & {
+    duck: { name: string; sessionId: string };
+  },
+  changedAt: number,
+): AwayCardFact {
+  const m = c.moment;
+  return {
+    id: c.id,
+    title: c.title,
+    status: c.status,
+    duckName: c.duck.name,
+    // A Member's card carries no chat id (""): nothing to open on their side.
+    ...(c.duck.sessionId ? { sessionId: c.duck.sessionId } : {}),
+    postId: c.postId,
+    ...(c.status === "asking" && m && (m.kind === "question" || m.kind === "approval")
+      ? { ask: { kind: m.kind, text: m.text, requestId: m.requestId } }
+      : {}),
+    ...(c.outcome ? { outcome: c.outcome } : {}),
+    changedAt,
+  };
+}
+
 /** The Owner's own Room: the marker, the work cards and the posts after it. `since` overrides the marker (ms). */
 export function ownerAway(
   d: { store: NativeStore; view: Pick<RoomView, "read"> },
@@ -130,24 +160,7 @@ export function ownerAway(
   if (since === null) return { since: Date.now(), items: [] };
   const cards: AwayCardFact[] = [];
   const read = d.view.read(projectId, { since: d.store.roomMarker(projectId, "read") ?? 0, limit: 500 });
-  for (const t of read.tasks) {
-    const c = t.card;
-    if (!c) continue;
-    const m = c.moment;
-    cards.push({
-      id: c.id,
-      title: c.title,
-      status: c.status,
-      duckName: c.duck.name,
-      sessionId: c.duck.sessionId,
-      postId: c.postId,
-      ...(c.status === "asking" && m && (m.kind === "question" || m.kind === "approval")
-        ? { ask: { kind: m.kind, text: m.text } }
-        : {}),
-      ...(c.outcome ? { outcome: c.outcome } : {}),
-      changedAt: t.updatedAt,
-    });
-  }
+  for (const t of read.tasks) if (t.card) cards.push(cardFact(t.card, t.updatedAt));
   // The marker is a seq; the posts after the read time (a post at the same instant is the read one).
   const rows: RoomPostRow[] = read.rows.filter((r) => countsAsUnread(r) && r.at > since);
   return buildAway({
@@ -158,8 +171,9 @@ export function ownerAway(
 }
 
 /**
- * A Member's view of the Owner's Room: from the page Members are sent. Members get the Tasks' documents, not the cards, so a
- * Task that waits on the person shows only when it says so (`needsYou`); done and stopped Tasks land and fail as on the Owner's.
+ * A Member's view of the Owner's Room: from the page Members are sent. A Task document with a `card` is read as the Owner's own
+ * card is (the real Duck's name, the open question or approval with its request, the outcome). One with no card (an older Owner's
+ * Mac) keeps the fallback: it shows only when it says so (`needsYou`); done and stopped Tasks land and fail as on the Owner's.
  * `since` is the Member's own read time (ms); `selfId` leaves out their own posts.
  */
 export function memberAway(
@@ -169,6 +183,11 @@ export function memberAway(
 ): Away {
   const cards: AwayCardFact[] = [];
   for (const t of page.tasks) {
+    // A card (an Owner's Mac that publishes them) says what a Task's Duck is doing, exactly as on the Owner's own Room.
+    if (t.card) {
+      cards.push(cardFact(t.card, t.updatedAt));
+      continue;
+    }
     const failed = t.state === "dropped" || t.state === "blocked";
     const status: WorkCardStatus =
       t.state === "done"

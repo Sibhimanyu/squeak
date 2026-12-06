@@ -3,21 +3,21 @@
     {
       "v": 1,
       "seq": 1,
-      "id": "b886178b-ecbc-4c2b-83ff-60e194ea9538",
+      "id": "8b4dc9fd-3b17-47e7-87a6-0721fa733c47",
       "author": {
         "kind": "person",
-        "id": "Ex_PzqaJG_Q5TJO8",
+        "id": "kYo0ZdP2cLDmW5TR",
         "name": "Sibhi"
       },
       "kind": "message",
       "level": "room",
       "text": "Shall we start with the irrigation timer?",
-      "at": 1795556478115
+      "at": 1796535623488
     },
     {
       "v": 1,
       "seq": 2,
-      "id": "0fa64427-a44a-4038-9275-7e3393a25325",
+      "id": "a09b94af-5aed-4d9b-9fb2-dffdb6289456",
       "author": {
         "kind": "agent",
         "name": "Maple"
@@ -25,21 +25,26 @@
       "kind": "message",
       "level": "room",
       "text": "On it: reading the timer first.",
-      "at": 1795556478115
+      "card": {
+        "headline": "On it: reading the timer first.",
+        "status": "Done",
+        "points": []
+      },
+      "at": 1796535623488
     },
     {
       "v": 1,
       "seq": 3,
-      "id": "02ff8a5b-3ca3-4aab-8230-75f2518785eb",
+      "id": "9d38df17-dcef-4fee-b6c3-e142d7797106",
       "author": {
         "kind": "person",
-        "id": "Ex_PzqaJG_Q5TJO8",
+        "id": "kYo0ZdP2cLDmW5TR",
         "name": "Sibhi"
       },
       "kind": "message",
       "level": "room",
       "text": "Please make the timer respect the weather",
-      "at": 1795556478115
+      "at": 1796535623488
     }
   ],
   "latestSeq": 3,
@@ -48,14 +53,18 @@
   "tasks": [
     {
       "v": 1,
-      "id": "task:73720f36-f0fe-4c4e-8a77-31f5381c3ce5",
-      "messageId": "02ff8a5b-3ca3-4aab-8230-75f2518785eb",
+      "id": "task:8b9887e9-64c4-4d1f-b498-e9d478d28f0a",
+      "messageId": "9d38df17-dcef-4fee-b6c3-e142d7797106",
       "title": "Please make the timer respect the weather",
       "text": "Please make the timer respect the weather",
       "state": "waiting",
-      "createdAt": 1795556478115,
-      "updatedAt": 1795556478115
+      "createdAt": 1796535623488,
+      "updatedAt": 1796535623488
     }
   ],
-  "canPost": true
+  "canPost": true,
+  "can": {
+    "post-room": true,
+    "make-task": true
+  }
 }

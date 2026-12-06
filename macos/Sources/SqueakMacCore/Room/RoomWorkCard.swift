@@ -34,12 +34,21 @@ public struct WorkFile: Sendable, Equatable, Decodable {
     /// A file NAME (not a path).
     public var path: String
     public var edited: Bool
-    public init(path: String, edited: Bool) { self.path = path; self.edited = edited }
-    private enum CodingKeys: String, CodingKey { case path, edited }
+    /// Lines git counted for the file against the Stream's target; nil when the daemon had no count (never drawn as 0).
+    public var added: Int?
+    public var removed: Int?
+    public init(path: String, edited: Bool, added: Int? = nil, removed: Int? = nil) {
+        self.path = path; self.edited = edited; self.added = added; self.removed = removed
+    }
+    private enum CodingKeys: String, CodingKey { case path, edited, added, removed }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         path = try c.decode(String.self, forKey: .path)
         edited = (try? c.decode(Bool.self, forKey: .edited)) ?? false
+        // Both or neither: half a count would read as a guess.
+        let a = (try? c.decode(Int.self, forKey: .added)).flatMap { $0 >= 0 ? $0 : nil }
+        let r = (try? c.decode(Int.self, forKey: .removed)).flatMap { $0 >= 0 ? $0 : nil }
+        if let a, let r { added = a; removed = r } else { added = nil; removed = nil }
     }
 }
 
@@ -81,7 +90,7 @@ public struct WorkArtifact: Sendable, Equatable, Decodable, Identifiable {
     public var id: String
     public var kind: Kind
     public var title: String
-    /// A web URL for a small picture; nil draws the kind's icon.
+    /// A small picture: a `data:image/jpeg;base64,...` URI the daemon made (or a web URL); nil draws the kind's icon.
     public var thumb: String?
     public var openPath: String
 
@@ -98,11 +107,18 @@ public struct WorkArtifact: Sendable, Equatable, Decodable, Identifiable {
             throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "artifact kind")
         }
         kind = k
-        let path = try c.decode(String.self, forKey: .openPath)
-        guard !path.isEmpty else { throw DecodingError.dataCorruptedError(forKey: .openPath, in: c, debugDescription: "empty openPath") }
-        openPath = path
+        // A Member's card carries no path (it is a file on the owner's Mac): the artifact still decodes, and opening it does nothing.
+        openPath = (try? c.decode(String.self, forKey: .openPath)) ?? ""
         title = (try? c.decode(String.self, forKey: .title)).flatMap { $0.isEmpty ? nil : $0 } ?? ""
         thumb = (try? c.decode(String.self, forKey: .thumb)).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// The bytes of a `data:` thumbnail (base64 only); nil for a web URL, anything else, or a payload that is not base64.
+    public var thumbData: Data? {
+        guard let t = thumb, t.hasPrefix("data:image/"), let comma = t.firstIndex(of: ",") else { return nil }
+        let header = t[t.startIndex..<comma]
+        guard header.hasSuffix(";base64") else { return nil }
+        return Data(base64Encoded: String(t[t.index(after: comma)...]))
     }
 
     /// The chip's words: its title, else the kind.

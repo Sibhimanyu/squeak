@@ -7,6 +7,7 @@ import { IDEMPOTENCY_KEY } from "../shared/pond-wire.js";
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { Room } from "../native/room.js";
+import type { RoomView } from "../native/room-view.js";
 import type { DecidePorts } from "../native/room-task-decide.js";
 import { RoomTasks, type RoomTask } from "../native/room-tasks.js";
 import { NativeStore } from "../native/store.js";
@@ -20,6 +21,7 @@ import {
   readRoomTaskDoc,
   RoomSync,
   ROOM_INBOX_LIFE_MS,
+  AMBIENT_TASK_WRITE_MS,
   ownerOfflineLine,
   roomDocOf,
 } from "./room-sync.js";
@@ -1240,5 +1242,150 @@ describe("the Member publish reads the Room through RoomView", () => {
     });
     await again.publish(pondId);
     expect(await cloud("room")).not.toContain(replaced.id);
+  });
+});
+
+describe("a working Task's ambient card progress is written at most once every 15 s", () => {
+  let A: Mac;
+  let host: ReturnType<typeof ownerHost>;
+  let pondId = "";
+  let sync: RoomSync;
+  let tasks: unknown[] = [];
+  const doc = (over: Record<string, unknown> = {}, card: Record<string, unknown> = {}) => ({
+    id: "t-amb",
+    messageId: "p-amb",
+    text: "Fix",
+    title: "Fix",
+    state: "working",
+    createdAt: 1,
+    updatedAt: clock.now,
+    card: {
+      id: "t-amb",
+      postId: "p-amb",
+      title: "Fix",
+      askedBy: { kind: "person", id: "u1", name: "Asha" },
+      duck: { duckId: "d1", name: "Pip", sessionId: "chat" },
+      status: "working",
+      stepCount: 1,
+      currentStep: "Reading",
+      files: [{ path: "a.ts", edited: true, added: 1, removed: 0 }],
+      startedAt: 1,
+      decisions: [],
+      version: 1,
+      settled: false,
+      ...card,
+    },
+    ...over,
+  });
+  let puts = 0;
+  const putsOf = () => puts;
+
+  beforeAll(async () => {
+    A = mac("Sibhi");
+    host = ownerHost(A.service);
+    // The host's own sync would publish the real (empty) view on a pass and delete the fake Task: only `sync` publishes here.
+    host.sync.stop();
+    pondId = (await A.service.createPond({ name: "Ambient", projectId: host.project.id })).id;
+    const real = A.service.roomPort.bind(A.service);
+    vi.spyOn(A.service, "roomPort").mockImplementation((id: string) => {
+      const port = real(id);
+      return {
+        ...port,
+        put: (kind: string, docId: string, v: unknown) => {
+          if (kind === "rtasks" && docId === "t-amb") puts += 1;
+          return port.put(kind, docId, v);
+        },
+      };
+    });
+    const view = { read: () => ({ rows: [], tasks }) } as unknown as RoomView;
+    sync = new RoomSync({
+      service: A.service,
+      room: host.room,
+      tasks: host.tasks,
+      store: host.store,
+      view,
+      now: () => clock.now,
+      debounceMs: 1,
+    });
+  });
+  afterAll(() => {
+    sync.stop();
+    vi.restoreAllMocks();
+  });
+
+  it("holds ambient-only changes, writes other changes at once, and schedules the final state", async () => {
+    tasks = [doc()];
+    await sync.publish(pondId);
+    expect(putsOf()).toBe(1);
+
+    // step, step count, version and file counts change every second: nothing is written inside the 15 s
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    for (let i = 2; i <= 6; i++) {
+      clock.now += 1_000;
+      tasks = [
+        doc(
+          {},
+          {
+            stepCount: i,
+            currentStep: `Step ${i}`,
+            version: i,
+            files: [{ path: "a.ts", edited: true, added: i, removed: 1 }],
+          },
+        ),
+      ];
+      await sync.publish(pondId);
+    }
+    expect(putsOf()).toBe(1);
+    // a publish is owed once the throttle runs out
+    const owed = timers.mock.calls.find(
+      ([, ms]) => typeof ms === "number" && ms > 9_000 && ms <= AMBIENT_TASK_WRITE_MS + 5,
+    );
+    expect(owed).toBeDefined();
+    timers.mockRestore();
+
+    // any other change writes at once
+    clock.now += 1_000;
+    tasks = [
+      doc({}, { stepCount: 7, status: "asking", moment: { kind: "approval", requestId: "r1", text: "Run it?" } }),
+    ];
+    await sync.publish(pondId);
+    expect(putsOf()).toBe(2);
+    clock.now += 1_000;
+    tasks = [doc({ state: "done" }, { stepCount: 8, status: "done", settled: true, outcome: "Done" })];
+    await sync.publish(pondId);
+    expect(putsOf()).toBe(3);
+  });
+
+  it("writes the held final state once the throttle has run out", async () => {
+    clock.now += 60_000;
+    tasks = [doc({}, { stepCount: 20, version: 20 })];
+    await sync.publish(pondId);
+    const before = putsOf();
+    tasks = [doc({}, { stepCount: 21, version: 21, currentStep: "Last" })];
+    clock.now += 1_000;
+    await sync.publish(pondId);
+    expect(putsOf()).toBe(before);
+    clock.now += AMBIENT_TASK_WRITE_MS;
+    await sync.publish(pondId);
+    expect(putsOf()).toBe(before + 1);
+    const [raw] = (await A.service.roomPort(pondId).list("rtasks")).filter((d) => d.id === "t-amb");
+    expect(readRoomTaskDoc(raw!.value)!.card).toMatchObject({ stepCount: 21, currentStep: "Last" });
+  });
+
+  it("the trailing publish fires by itself", async () => {
+    clock.now += 60_000;
+    tasks = [doc({}, { stepCount: 30, version: 30 })];
+    await sync.publish(pondId);
+    const before = putsOf();
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    tasks = [doc({}, { stepCount: 31, version: 31, currentStep: "Final" })];
+    clock.now += 2_000;
+    await sync.publish(pondId);
+    expect(putsOf()).toBe(before);
+    const fire = timers.mock.calls.filter(([, ms]) => typeof ms === "number" && ms > 9_000).at(-1)![0] as () => void;
+    timers.mockRestore();
+    clock.now += AMBIENT_TASK_WRITE_MS;
+    fire();
+    await vi.waitFor(() => expect(putsOf()).toBe(before + 1));
   });
 });

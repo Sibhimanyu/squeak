@@ -30,6 +30,8 @@ import {
   type StepFacts,
   type WorkCard,
 } from "./room-work-card.js";
+import { Thumbs, type RunTool } from "./room-thumbs.js";
+import { countFor, TaskDiffCounts, type TaskChangesPort, type TaskCounts } from "./work-card-diff.js";
 import { pondOf } from "./pond-of.js";
 import type { NativeStore } from "./store.js";
 import type { Room } from "./room.js";
@@ -55,6 +57,16 @@ export interface WorkCardsDeps {
   pullRequest?: NonNullable<RoomTasksOptions["pullRequest"]>;
   /** A private Duck's chat: nothing of it reaches the Shelf or a card's files. */
   isPrivate?: RoomTasksOptions["isPrivate"];
+  /** The Duck's Stream changes against its target (async, git). Absent: cards carry no counts. */
+  taskChanges?: TaskChangesPort;
+  /** Where a Task's counts are kept across restarts. */
+  countsPath?: string;
+  /** Counts or a thumbnail for a Task arrived after its card was built: draw it again. */
+  onCounts?: (taskId: string) => void;
+  /** Where thumbnails are cached (`<support dir>/thumbs`); absent: no thumbnails. */
+  thumbsDir?: string;
+  /** The image tools (`sips`, `qlmanage`) as a port; tests fake it. */
+  runTool?: RunTool;
 }
 
 /** A Task that is over: done or dropped. The one reading of "over" for a Task (a card's `settled` is the card-level one). */
@@ -62,6 +74,17 @@ export const taskEnded = (t: Pick<RoomTask, "state">): boolean => t.state === "d
 
 const bareTurn = (to: NonNullable<RoomTask["handedTo"]>): string | undefined =>
   to.turnId?.startsWith(`${to.sessionId}:`) ? to.turnId.slice(to.sessionId.length + 1) : to.turnId;
+
+/** The card's files with the counts git gave for each (a name that matches no one changed file stays without). */
+function withCounts(steps: StepFacts, counts: TaskCounts): StepFacts {
+  return {
+    ...steps,
+    files: steps.files.map((f) => {
+      const c = countFor(f.path, counts);
+      return c ? { ...f, added: c.added, removed: c.removed } : f;
+    }),
+  };
+}
 
 export class WorkCards {
   /** Per card, its last content and version (a change bumps it); the first version is the clock, so it only grows across restarts. */
@@ -75,7 +98,31 @@ export class WorkCards {
   /** Each Task row parsed once per version of its data: reading a page or the shelf again parses nothing. */
   private readonly parsed = new Map<string, { data: string; task: RoomTask }>();
 
-  constructor(private readonly d: WorkCardsDeps) {}
+  /** Per-file counts behind the cards' file chips and the result's diffstat (absent without a `taskChanges` port). */
+  private readonly diff?: TaskDiffCounts;
+
+  /** Data-URI thumbnails for the files a card and the Shelf show (absent without a `thumbsDir`). */
+  private readonly thumbs?: Thumbs;
+  /** The Tasks waiting for a file's thumbnail, by the file's path. */
+  private readonly thumbWaiters = new Map<string, Set<string>>();
+
+  constructor(private readonly d: WorkCardsDeps) {
+    if (d.thumbsDir) {
+      this.thumbs = new Thumbs({
+        dir: d.thumbsDir,
+        ...(d.runTool ? { run: d.runTool } : {}),
+        onReady: (file) => this.thumbReady(file),
+      });
+    }
+    if (d.taskChanges) {
+      this.diff = new TaskDiffCounts({
+        read: d.taskChanges,
+        now: d.now,
+        ...(d.countsPath ? { persistPath: d.countsPath } : {}),
+        onReady: (id) => d.onCounts?.(id),
+      });
+    }
+  }
 
   // ---- the interface ----
 
@@ -121,7 +168,7 @@ export class WorkCards {
   /** Room v3: what the Pond's Ducks made, newest first, each linked to its card (`room-shelf.ts`). */
   shelf(projectId: string): ShelfItem[] {
     const rows = this.d.store.listShownArtifacts(projectId).filter((r) => !this.d.isPrivate?.(r.sessionId, projectId));
-    return buildShelf(readShown(rows), this.shelfTasks(projectId));
+    return buildShelf(readShown(rows, this.thumbOf), this.shelfTasks(projectId));
   }
 
   /** The fold line ("PR #214 merged") of the chat's newest Task when that Task is over, for its sidebar caption. */
@@ -141,6 +188,7 @@ export class WorkCards {
   /** A dropped Task's card is gone for good: its version memory goes (a later Task never inherits it). */
   taskDropped(taskId: string): void {
     this.versions.delete(taskId);
+    this.diff?.forget(taskId);
   }
 
   /** A chat ended (archived): its caption goes, and so does the version memory of its dropped Tasks. Returns the ids of the Tasks it held. */
@@ -258,6 +306,7 @@ export class WorkCards {
             over ? task.updatedAt : undefined,
           );
     if (over) this.settledSteps.set(task.id, { at: task.updatedAt, steps });
+    const counts: TaskCounts | undefined = this.diff?.get(task.id, to.sessionId, over, this.isNewestOfChat(task));
     const open = task.state === "working" || task.state === "blocked";
     const facts = factsFromMilestones(task.milestones ?? []);
     const live = this.isNewestOfChat(task) ? (this.d.pullRequest?.(to.sessionId) ?? null) : null;
@@ -266,7 +315,8 @@ export class WorkCards {
       task,
       askedBy: this.askedByOf(task),
       duck: { duckId: duck?.id ?? to.duckId ?? "", name: duck?.name?.trim() || to.title, sessionId: to.sessionId },
-      steps,
+      steps: counts ? withCounts(steps, counts) : steps,
+      ...(counts && task.state === "done" ? { diffstat: counts.totals } : {}),
       request: open ? this.openRequestOf(to.sessionId) : null,
       pr: live ?? facts.pr ?? null,
       release: facts.release ?? null,
@@ -299,11 +349,33 @@ export class WorkCards {
     if (!projectId || this.d.isPrivate?.(sessionId, projectId)) return [];
     const list = artifactsOfTask(
       task.id,
-      readShown(this.d.store.listShownArtifacts(projectId).filter((r) => r.sessionId === sessionId)),
+      readShown(
+        this.d.store.listShownArtifacts(projectId).filter((r) => r.sessionId === sessionId),
+        this.thumbOf,
+      ),
       this.shelfTasks(projectId),
     );
+    // A file whose thumbnail is still being made: its card is drawn again when it is ready.
+    for (const a of list) {
+      if (a.thumb || !this.thumbs || !Thumbs.eligible(a.openPath)) continue;
+      const waiting = this.thumbWaiters.get(a.openPath) ?? new Set<string>();
+      waiting.add(task.id);
+      this.thumbWaiters.set(a.openPath, waiting);
+    }
     this.settledArtifacts.set(task.id, { at: task.updatedAt, list });
     return list;
+  }
+
+  private readonly thumbOf = (file: string): string | undefined => this.thumbs?.get(file);
+
+  /** A thumbnail is new: the cards that name the file forget their kept file list and are sent again. */
+  private thumbReady(file: string): void {
+    const waiting = this.thumbWaiters.get(file);
+    this.thumbWaiters.delete(file);
+    for (const id of waiting ?? []) {
+      this.settledArtifacts.delete(id);
+      this.d.onCounts?.(id);
+    }
   }
 
   /** The Tasks a Duck holds, as the Shelf reads them (PR and release from the git cache for a chat's newest, else the milestones). */

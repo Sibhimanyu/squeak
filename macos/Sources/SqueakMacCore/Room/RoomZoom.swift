@@ -199,11 +199,16 @@ public struct DuckOpenInputs: Sendable, Equatable {
     /// The pond whose page is up, and whether that page is its Room (the Dashboard, a tab or another pond's Room are not).
     public var shownPond: String?
     public var roomShown: Bool
+    /// A Member's remote pond: the Duck's id when the Pond shares its chat for reading (the card has a Duck, it is not Private); nil
+    /// when there is no shared timeline.
+    public var memberDuckId: String?
 
     public init(
         sessionId: String, duckName: String, duckPond: String?, pondIsNative: Bool, chatOnThisMac: Bool, isClosed: Bool = false,
-        cards: [WorkCard] = [], shownPond: String? = nil, roomShown: Bool = false
+        cards: [WorkCard] = [], shownPond: String? = nil, roomShown: Bool = false,
+        memberDuckId: String? = nil
     ) {
+        self.memberDuckId = memberDuckId
         self.sessionId = sessionId; self.duckName = duckName; self.duckPond = duckPond; self.pondIsNative = pondIsNative
         self.chatOnThisMac = chatOnThisMac; self.isClosed = isClosed; self.cards = cards; self.shownPond = shownPond; self.roomShown = roomShown
     }
@@ -232,6 +237,8 @@ public enum DuckOpenRefusal: Sendable, Equatable {
 public enum DuckOpenRoute: Sendable, Equatable {
     case zoom(pond: String, target: RoomZoom.Target, navigate: Bool, setsOpen: Bool)
     case cannot(DuckOpenRefusal)
+    /// A Member's remote pond with the Duck's chat shared: its zoom reads the Owner's Duck read-only (`MemberDuckTimeline`).
+    case memberReadOnly(duckId: String)
 
     /// What a Duck zooms onto: its current card (open work first, newest; else the latest it had), and the bare session when it
     /// holds none.
@@ -243,6 +250,8 @@ public enum DuckOpenRoute: Sendable, Equatable {
     }
 
     public static func decide(_ i: DuckOpenInputs) -> DuckOpenRoute {
+        // A Member holds no session for it (the card's sessionId is blank): the shared timeline is the way in.
+        if !i.pondIsNative, let pond = i.duckPond, !pond.isEmpty, let id = i.memberDuckId, !id.isEmpty { return .memberReadOnly(duckId: id) }
         guard !i.sessionId.isEmpty else { return .cannot(.notOnThisMac(name: i.duckName)) }
         guard let pond = i.duckPond, !pond.isEmpty else { return .cannot(.noPond(name: i.duckName)) }
         guard i.pondIsNative else { return .cannot(.ownerMacOnly(name: i.duckName)) }

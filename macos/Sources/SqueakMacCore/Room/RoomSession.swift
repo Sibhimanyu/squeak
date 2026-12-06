@@ -103,6 +103,7 @@ public final class RoomSession {
                 await react(effect)
             case .task(let j): feed.upsert(job: j)
             case .thread(let t): feed.upsert(thread: t)
+            case .decision(let d): feed.upsert(decision: d)
             case .owner(let line): ownerOffline = RoomOwnerLine.streamed(line)
             case .reconnected: await catchUp()
             }

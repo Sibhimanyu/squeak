@@ -4,6 +4,7 @@ import { checkWorkSplit, splitBrief } from "../fleet/work-split.js";
 import { ASKABLE_ACTIONS } from "../shared/pond-documents.js";
 import { FlotillaBridge } from "./bridge.js";
 import { FlotillaError } from "./types.js";
+import { routeMemberZoom } from "./member-zoom.js";
 import { PlacementError } from "../native/placement.js";
 import type { FlotillaService, PondSummary, StartDecision } from "./service.js";
 import type { RoomSync } from "./room-sync.js";
@@ -546,6 +547,7 @@ export class FlotillaRoutes {
       ctx.json(200, { ok: true });
       return true;
     }
+    if (b === "ducks" && (await routeMemberZoom(ctx, service, pondId))) return true;
     if (b === "threads" && c && d === "events" && parts.length === 5 && method === "GET") {
       const after = Number(ctx.url.searchParams.get("after") ?? 0) || 0;
       ctx.json(200, await service.readEvents(pondId, c, after));
@@ -665,7 +667,7 @@ export class FlotillaRoutes {
   /**
    * A Member's view of the Owner's Room (docs/ponds.md, "The Room reaches Members"): `GET` the page (the Owner's own Room page
    * shape, plus `ownerOffline` and `canPost`), `POST { text }` a message that waits for the Owner's Mac, and `GET .../stream`
-   * (server-sent events: `hello`, `post`, `task`, `owner`).
+   * (server-sent events: `hello`, `post`, `task`, `owner`, `decision`).
    */
   private async room(ctx: RouteContext, pondId: string, sync: RoomSync): Promise<boolean> {
     const { method, parts } = ctx;
@@ -752,7 +754,13 @@ export class FlotillaRoutes {
     const { res, req } = ctx;
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
     let latest = page.latestSeq;
-    const taskSeen = new Map<string, number>(page.tasks.map((t) => [t.id, t.updatedAt]));
+    // A Task's card moves without its `updatedAt` (ambient steps), so the card's version is part of what "changed" means.
+    const taskSig = (t: (typeof page.tasks)[number]): string =>
+      `${t.updatedAt}:${t.card?.version ?? ""}:${t.refusals?.length ?? 0}`;
+    const taskSeen = new Map<string, string>(page.tasks.map((t) => [t.id, taskSig(t)]));
+    const decisionSeen = new Map<string, string>(
+      (page.decisions ?? []).map((d) => [d.key, `${d.state}:${d.line ?? ""}`]),
+    );
     let offline = page.ownerOffline?.line ?? null;
     const owner = (line: string | null): string =>
       `event: owner\ndata: ${JSON.stringify({ offline: line !== null, ...(line ? { line } : {}) })}\n\n`;
@@ -775,9 +783,16 @@ export class FlotillaRoutes {
             latest = Math.max(latest, p.seq);
           }
           for (const t of page.tasks) {
-            if (taskSeen.get(t.id) === t.updatedAt) continue;
-            taskSeen.set(t.id, t.updatedAt);
+            if (taskSeen.get(t.id) === taskSig(t)) continue;
+            taskSeen.set(t.id, taskSig(t));
             res.write(`event: task\ndata: ${JSON.stringify(t)}\n\n`);
+          }
+          // A decision of this Member's moved (applied, refused, failed): said as soon as the read sees it.
+          for (const d of page.decisions ?? []) {
+            const sig = `${d.state}:${d.line ?? ""}`;
+            if (decisionSeen.get(d.key) === sig) continue;
+            decisionSeen.set(d.key, sig);
+            res.write(`event: decision\ndata: ${JSON.stringify(d)}\n\n`);
           }
           const line = page.ownerOffline?.line ?? null;
           if (line !== offline) {
