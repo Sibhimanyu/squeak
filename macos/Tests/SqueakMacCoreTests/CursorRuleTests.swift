@@ -30,6 +30,7 @@ struct CursorRuleTests {
         "PointerHand.swift:shared-clickable-modifier",
         "CommandPaletteView.swift:dismiss-backdrop",
         "NewChatChrome.swift:focus-text-box",
+        "Room/RoomFlatRows.swift:duck-message-body-opens-thread-no-hand-over-selectable-text",
     ]
 
     private static func sources() throws -> [(path: String, text: String)] {

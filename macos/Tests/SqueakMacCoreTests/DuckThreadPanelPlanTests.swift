@@ -6,22 +6,28 @@ import Testing
 @Suite struct DuckThreadPanelPlanTests {
     typealias P = DuckThreadPanelPlan
 
+    private func date(_ ms: Int64) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
     private func person(_ id: String, _ text: String, at: Int64 = 1_000) -> DuckThreadItem {
-        DuckThreadItem(id: id, kind: .person, at: at, author: .init(kind: "me", name: "You"), text: text)
+        DuckThreadItem(id: id, kind: .person, at: date(at), author: .init(kind: .person, name: "You"), text: text)
     }
     private func duck(_ id: String, _ text: String, at: Int64 = 2_000, quote: DuckThreadQuote? = nil) -> DuckThreadItem {
-        DuckThreadItem(id: id, kind: .duck, at: at, author: .init(kind: "duck", name: "Pixel"), text: text, quote: quote)
+        DuckThreadItem(id: id, kind: .duck, at: date(at), author: .init(kind: .duck, name: "Pixel"), text: text, quote: quote)
     }
-    private func ask(open: Bool = true, kind: String = "question") -> DuckThreadItem {
-        DuckThreadItem(id: "a1", kind: .ask, at: 3_000, ask: .init(
+    private func tools(_ id: String, _ count: Int, text: String? = nil) -> DuckThreadItem {
+        DuckThreadItem(id: id, kind: .tools, at: date(0), author: .init(kind: .duck, name: "Pixel"), text: text, count: count)
+    }
+    private func ask(open: Bool = true, kind: DuckThreadAsk.Kind = .question, answer: String? = nil) -> DuckThreadItem {
+        DuckThreadItem(id: "a1", kind: .ask, at: date(3_000), author: .init(kind: .duck, name: "Pixel"), ask: .init(
             requestId: "req-1", kind: kind, question: "Which branch?",
-            options: [.init(label: "main", recommended: true), .init(label: "dev")], open: open))
+            options: [.init(letter: "A", text: "main", recommended: true, decision: kind == .question ? nil : "allow"),
+                      .init(letter: "B", text: "dev", decision: kind == .question ? nil : "deny")],
+            recommended: "A", open: open, answer: answer))
     }
 
     // MARK: Rows
 
     @Test func personDuckAndRoomItemsAreFlatMessageRows() {
-        let room = DuckThreadItem(id: "r1", kind: .room, at: 5_000, author: .init(kind: "room", name: "Room"), text: "Shipped")
+        let room = DuckThreadItem(id: "r1", kind: .room, at: date(5_000), author: .init(kind: .squeak, name: "Room"), text: "Shipped")
         let rows = P.rows([person("p1", "hi"), duck("d1", "hello"), room])
         #expect(rows.map(\.id) == ["p1", "d1", "r1"])
         guard case .message(_, let who0, _, _, let text0, _, let first0) = rows[0],
@@ -44,25 +50,27 @@ import Testing
         #expect(quote == P.Quote(postId: "post-9", text: "ship it"))
     }
 
-    @Test func toolsCollapseToOneQuietLine() {
+    @Test func toolsAreOneQuietLineInTheDaemonsWords() {
         #expect(P.toolsLine(count: 4) == "ran 4 tools")
         #expect(P.toolsLine(count: 1) == "ran 1 tool")
-        let rows = P.rows([
-            DuckThreadItem(id: "t1", kind: .tools, count: 3), DuckThreadItem(id: "t2", kind: .tools, count: 1), duck("d1", "done"),
-            DuckThreadItem(id: "t3", kind: .tools, count: 2),
-        ])
-        #expect(rows.count == 3)
+        let rows = P.rows([tools("t1", 4, text: "ran 4 tools"), duck("d1", "done"), tools("t2", 2)])
         #expect(rows[0] == .tools(id: "t1", line: "ran 4 tools"))
-        #expect(rows[2] == .tools(id: "t3", line: "ran 2 tools"))
+        // Without the daemon's words the count words it.
+        #expect(rows[2] == .tools(id: "t2", line: "ran 2 tools"))
     }
 
     @Test func anOpenAskOffersItsOptionsAndAnAnsweredOneDoesNot() {
         guard case .ask(_, let open) = P.rows([ask()])[0], case .ask(_, let done) = P.rows([ask(open: false)])[0] else {
             Issue.record("not asks"); return
         }
-        #expect(open.isOpen && open.options.map(\.label) == ["main", "dev"] && open.options[0].recommended)
+        #expect(open.isOpen && open.options.map(\.text) == ["main", "dev"] && open.options[0].recommended)
         #expect(!done.isOpen)
-        #expect(P.answer(done, choosing: "main") == nil)
+        #expect(P.answer(done, choosing: "A") == nil)
+    }
+
+    @Test func anAnsweredAskKeepsTheAnswer() {
+        guard case .ask(_, let done) = P.rows([ask(open: false, answer: "main")])[0] else { Issue.record("not an ask"); return }
+        #expect(!done.isOpen && done.answer == "main")
     }
 
     @Test func rowIdsAreStableAcrossReads() {
@@ -81,14 +89,17 @@ import Testing
         #expect(P.statusWords(nil) == "Idle")
     }
 
-    @Test func aQuestionAnswerCarriesTheOptionsWordsAndAnApprovalIsAllowOrDeny() {
-        guard case .ask(_, let q) = P.rows([ask()])[0], case .ask(_, let a) = P.rows([ask(kind: "approval")])[0] else { return }
-        #expect(P.answer(q, choosing: "dev") == .init(requestId: "req-1", allow: true, answers: ["Which branch?": "dev"]))
-        #expect(P.answer(q, choosing: "nope") == nil)
-        let approval = P.Ask(requestId: "req-2", kind: "approval", question: "Run rm?", options: [.init(label: "Allow once", recommended: false), .init(label: "Deny", recommended: false)], isOpen: true)
-        #expect(P.answer(approval, choosing: "Allow once") == .init(requestId: "req-2", allow: true, answers: nil))
-        #expect(P.answer(approval, choosing: "Deny") == .init(requestId: "req-2", allow: false, answers: nil))
-        _ = a
+    @Test func aQuestionAnswerCarriesTheOptionsWordsAndAnApprovalSendsItsDecision() {
+        guard case .ask(_, let q) = P.rows([ask()])[0], case .ask(_, let a) = P.rows([ask(kind: .approval)])[0],
+              case .ask(_, let plan) = P.rows([ask(kind: .plan)])[0] else { return }
+        #expect(P.answer(q, choosing: "B") == .respond(requestId: "req-1", allow: true, answers: ["Which branch?": "dev"]))
+        #expect(P.answer(q, choosing: "Z") == nil)
+        #expect(P.answer(a, choosing: "A") == .respond(requestId: "req-1", allow: true, answers: nil))
+        #expect(P.answer(a, choosing: "B") == .respond(requestId: "req-1", allow: false, answers: nil))
+        #expect(P.answer(plan, choosing: "B") == .respond(requestId: "req-1", allow: false, answers: nil))
+        var edits = a
+        edits.options[0].decision = "allowEditsForChat"
+        #expect(P.answer(edits, choosing: "A") == .allowEditsForChat(requestId: "req-1"))
     }
 
     // MARK: Composer and quote
@@ -140,11 +151,15 @@ import Testing
     }
 
     @Test func escClosesTheThreadPanelBeforeAnythingElseInTheRoom() {
-        #expect(EscapeRule.step(overlayOpen: false, page: .roomThread, turnRunning: false) == .closeThread)
+        #expect(EscapeRule.step(overlayOpen: false, page: .room, turnRunning: false, thread: true) == .closeThread)
+        // Even in full screen: closing the panel never leaves it.
+        #expect(EscapeRule.step(overlayOpen: false, page: .room, turnRunning: false, fullScreen: true, thread: true) == .closeThread)
+        // The Stage sits above the panel.
+        #expect(EscapeRule.step(overlayOpen: false, page: .room, turnRunning: false, stage: .open, thread: true) == .closeStage)
         // Without a panel Esc still leaves the Room, as before.
         #expect(EscapeRule.step(overlayOpen: false, page: .room, turnRunning: false) == .toDashboard)
         // A sheet or popover still owns the key first.
-        #expect(EscapeRule.step(overlayOpen: true, page: .roomThread, turnRunning: false) == .nothing)
+        #expect(EscapeRule.step(overlayOpen: true, page: .room, turnRunning: false, thread: true) == .nothing)
     }
 
     @Test func thePanelBesideTheFeedKeepsItAtFourHundredTwentyAndOverlaysWhenNarrow() {
@@ -156,20 +171,21 @@ import Testing
 
     // MARK: Wire shape and the row hover
 
-    @Test func decodesTheDaemonsThreadAndSkipsItemsItDoesNotKnow() throws {
+    @Test func theDaemonsThreadDrawsAsRows() throws {
         let json = """
         {"sessionId":"s1","duckName":"Pixel","chatStatus":{"activity":"working","working":1,"needsYou":0},
          "items":[
-          {"id":"i1","kind":"person","at":10,"author":{"kind":"me","name":"You"},"text":"hi","quote":{"postId":"p9","text":"old"}},
-          {"id":"i2","kind":"tools","at":11,"count":4},
-          {"id":"i3","kind":"mystery","at":12},
-          {"id":"i4","kind":"ask","at":13,"ask":{"requestId":"r1","kind":"question","question":"Which?","options":[{"label":"A","recommended":true},{"label":"B"}],"open":true}}],
+          {"id":"i1","kind":"person","at":"2026-12-06T10:00:00.000Z","author":{"kind":"person","name":"You"},"text":"hi","quote":{"postId":"p9","text":"old"}},
+          {"id":"i2","kind":"tools","at":"2026-12-06T10:00:05.000Z","author":{"kind":"duck","name":"Pixel"},"text":"ran 4 tools","count":4},
+          {"id":"i3","kind":"mystery","at":"2026-12-06T10:00:06.000Z"},
+          {"id":"i4","kind":"ask","at":"2026-12-06T10:00:07.000Z","author":{"kind":"duck","name":"Pixel"},"ask":{"requestId":"r1","kind":"question","question":"Which?","options":[{"letter":"A","text":"A","recommended":true},{"letter":"B","text":"B"}],"open":true}}],
          "latestSeq":42}
         """
         let t = try JSONDecoder().decode(DuckThread.self, from: Data(json.utf8))
-        #expect(t.duckName == "Pixel" && t.latestSeq == 42 && t.chatStatus?.state == .working)
-        #expect(t.items.map(\.id) == ["i1", "i2", "i4"])
-        #expect(t.items[0].quote?.postId == "p9" && t.items[1].count == 4 && t.items[2].ask?.options.count == 2)
+        let rows = P.rows(t.items)
+        #expect(rows.map(\.id) == ["i1", "i2", "i4"])
+        #expect(rows[1] == .tools(id: "i2", line: "ran 4 tools"))
+        #expect(P.statusWords(t.chatStatus) == "Working")
     }
 
     @Test func theHoverShapeIsRoundedAndInsetNeverNegative() {

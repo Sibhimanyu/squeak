@@ -85,17 +85,21 @@ public enum DuckThreadPanelPlan {
 
     public struct Ask: Equatable, Sendable {
         public struct Option: Equatable, Sendable, Identifiable {
-            public var label: String
+            public var letter: String
+            public var text: String
             public var recommended: Bool
-            public var id: String { label }
+            public var decision: String?
+            public var id: String { letter }
         }
         public var requestId: String
-        public var kind: String
+        public var kind: DuckThreadAsk.Kind
         public var question: String
         public var options: [Option]
-        /// False once answered: the card shows its question and stops offering the options.
+        /// False once answered (here or in the chat): the card shows its question and the answer, and stops offering the options.
         public var isOpen: Bool
-        public var isApproval: Bool { kind == "approval" }
+        /// What was answered, once it is.
+        public var answer: String?
+        public var isApproval: Bool { kind != .question }
     }
 
     public enum Row: Equatable, Identifiable, Sendable {
@@ -112,43 +116,36 @@ public enum DuckThreadPanelPlan {
         }
     }
 
+    /// Only for a tools item that arrives without the daemon's words.
     public static func toolsLine(count: Int) -> String { count == 1 ? "ran 1 tool" : "ran \(max(count, 0)) tools" }
 
-    /// The daemon's items as flat rows, in the daemon's order (append-only; ids are the daemon's, so a row never changes identity).
-    /// Consecutive `tools` items fold into one line under the first one's id. A run by one sender within `RoomMessages.groupGap`
-    /// shares one name line.
+    /// The daemon's items as flat rows, in the daemon's order (append-only; ids are the daemon's, so a row never changes identity). A
+    /// tools item is one quiet line in the daemon's words ("ran 4 tools"). A run by one sender within `RoomMessages.groupGap` shares
+    /// one name line.
     public static func rows(_ items: [DuckThreadItem]) -> [Row] {
         var out: [Row] = []
         var lastSender: (who: Who, name: String, at: Int64)?
-        var toolRun: (id: String, total: Int)?
         for item in items {
+            let at = Int64(item.at.timeIntervalSince1970 * 1000)
             switch item.kind {
             case .tools:
-                let n = item.count ?? 0
-                if let run = toolRun, case .tools(let id, _)? = out.last {
-                    toolRun = (run.id, run.total + n)
-                    out[out.count - 1] = .tools(id: id, line: toolsLine(count: run.total + n))
-                } else {
-                    toolRun = (item.id, n)
-                    out.append(.tools(id: item.id, line: toolsLine(count: n)))
-                }
+                out.append(.tools(id: item.id, line: item.text.flatMap { $0.isEmpty ? nil : $0 } ?? toolsLine(count: item.count ?? 0)))
                 lastSender = nil
             case .ask:
                 guard let ask = item.ask else { continue }
                 out.append(.ask(id: item.id, ask: Ask(
                     requestId: ask.requestId, kind: ask.kind, question: ask.question,
-                    options: ask.options.map { .init(label: $0.label, recommended: $0.recommended) }, isOpen: ask.open)))
+                    options: ask.options.map { .init(letter: $0.letter, text: $0.text, recommended: $0.recommended || $0.letter == ask.recommended, decision: $0.decision) },
+                    isOpen: ask.open, answer: ask.answer)))
                 lastSender = nil
-                toolRun = nil
             case .person, .duck, .room:
                 let who: Who = item.kind == .duck ? .duck : (item.kind == .room ? .room : .person)
-                let name = item.author?.name ?? (who == .room ? "Room" : "")
+                let name = item.author.name.isEmpty && who == .room ? "Room" : item.author.name
                 let first: Bool
-                if let last = lastSender, last.who == who, last.name == name, item.at - last.at <= RoomMessages.groupGap { first = false } else { first = true }
-                lastSender = (who, name, item.at)
-                toolRun = nil
+                if let last = lastSender, last.who == who, last.name == name, at - last.at <= RoomMessages.groupGap { first = false } else { first = true }
+                lastSender = (who, name, at)
                 out.append(.message(
-                    id: item.id, who: who, name: name, at: item.at, text: item.text ?? "",
+                    id: item.id, who: who, name: name, at: at, text: item.text ?? "",
                     quote: item.quote.map { Quote(postId: $0.postId, text: $0.text) }, first: first))
             }
         }
@@ -189,21 +186,22 @@ public enum DuckThreadPanelPlan {
 
     // MARK: Answering an ask
 
-    /// What the existing answer path (`NativeAdapter.respond`) is called with for a press on option `label` of an open ask. A question is
-    /// answered with the option's words under its question; an approval is Allow or Deny.
-    public struct Answer: Equatable, Sendable {
-        public var requestId: String
-        public var allow: Bool
-        public var answers: [String: String]?
+    /// What the existing answer path is called with for a press on an open ask's option (`POST /native/requests/<id>`): a question is
+    /// answered with the option's words under its question; an approval or plan sends the option's decision.
+    public enum Answer: Equatable, Sendable {
+        case respond(requestId: String, allow: Bool, answers: [String: String]?)
+        case allowEditsForChat(requestId: String)
     }
 
-    public static func answer(_ ask: Ask, choosing label: String) -> Answer? {
-        guard ask.isOpen, ask.options.contains(where: { $0.label == label }) else { return nil }
+    public static func answer(_ ask: Ask, choosing letter: String) -> Answer? {
+        guard ask.isOpen, let option = ask.options.first(where: { $0.letter == letter }) else { return nil }
         if ask.isApproval {
-            let word = label.lowercased()
-            let allow = ["allow", "yes", "approve"].contains { word.hasPrefix($0) }
-            return Answer(requestId: ask.requestId, allow: allow, answers: nil)
+            switch option.decision {
+            case "deny": return .respond(requestId: ask.requestId, allow: false, answers: nil)
+            case "allowEditsForChat": return .allowEditsForChat(requestId: ask.requestId)
+            default: return .respond(requestId: ask.requestId, allow: option.decision == "allow", answers: nil)
+            }
         }
-        return Answer(requestId: ask.requestId, allow: true, answers: [ask.question: label])
+        return .respond(requestId: ask.requestId, allow: true, answers: [ask.question: option.text])
     }
 }

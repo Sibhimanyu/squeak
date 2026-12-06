@@ -11,8 +11,13 @@ extension AppModel {
     /// A press on an open ask's option in the thread: the same path a Room card's answer takes (`NativeAdapter.respond`).
     /// Returns nil when the host took it, else the sentence to show.
     func answerDuckThreadAsk(_ answer: DuckThreadPanelPlan.Answer) async -> String? {
-        let json = answer.answers.map { dict in NativeJSON.object(dict.mapValues { NativeJSON.string($0) }) }
-        return RoomAskAnswer.error(await nativeAdapter.respond(requestId: answer.requestId, allow: answer.allow, message: nil, answers: json))
+        switch answer {
+        case .respond(let requestId, let allow, let answers):
+            let json = answers.map { dict in NativeJSON.object(dict.mapValues { NativeJSON.string($0) }) }
+            return RoomAskAnswer.error(await nativeAdapter.respond(requestId: requestId, allow: allow, message: nil, answers: json))
+        case .allowEditsForChat(let requestId):
+            do { try await nativeHost.allowEditsForChat(requestId: requestId); return nil } catch { return RoomAskAnswer.failureLine("") }
+        }
     }
 }
 
@@ -220,15 +225,16 @@ private struct DuckThreadAskCard: View {
             Text(verbatim: ask.question).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
             if case .sending(let choice) = state { chosen(choice, line: nil) }
             else if case .sent(let choice) = state { chosen(choice, line: RoomAskAnswer.sentLine(name: duckName)) }
+            else if !ask.isOpen, let answer = ask.answer, !answer.isEmpty { chosen(answer, line: nil) }
             else if ask.isOpen {
                 if case .failed(let why) = state {
                     Text(verbatim: why).font(.system(size: 12)).foregroundStyle(Theme.negative).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 6) {
                     ForEach(ask.options) { option in
-                        Button(option.label) { press(option.label) }
+                        Button(option.text) { press(option.letter, option.text) }
                             .buttonStyle(SmallButtonStyle(role: option.recommended ? .primary : .secondary)).disabled(locked)
-                            .accessibilityLabel(option.label + (option.recommended ? ", recommended" : ""))
+                            .accessibilityLabel(option.text + (option.recommended ? ", recommended" : ""))
                     }
                 }.padding(.top, 10)
             }
@@ -255,11 +261,11 @@ private struct DuckThreadAskCard: View {
         .padding(.top, 10).accessibilityElement(children: .combine)
     }
 
-    private func press(_ label: String) {
-        guard let answer = DuckThreadPanelPlan.answer(ask, choosing: label), !state.isLocked else { return }
-        state = .sending(choice: label)
+    private func press(_ letter: String, _ text: String) {
+        guard let answer = DuckThreadPanelPlan.answer(ask, choosing: letter), !state.isLocked else { return }
+        state = .sending(choice: text)
         Task { @MainActor in
-            if let why = await model.answerDuckThreadAsk(answer) { state = .failed(why) } else { state = .sent(choice: label) }
+            if let why = await model.answerDuckThreadAsk(answer) { state = .failed(why) } else { state = .sent(choice: text) }
         }
     }
 }

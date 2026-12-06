@@ -105,11 +105,10 @@ final class PondRoomModel {
         defer { duckThreadSending = false }
         let quote = DuckThreadPanelPlan.quote(postId: target.quotePostId, items: duckThreadData?.items ?? [], fallback: duckThreadQuoteText)
         do {
-            let updated = try await client(host).sendToDuckThread(projectId: projectId, sessionId: target.sessionId, text: text, quotePostId: quote?.postId)
+            try await client(host).sendToDuckThread(projectId: projectId, sessionId: target.sessionId, text: text, quotePostId: quote?.postId)
             duckThreadDrafts[target.sessionId] = nil
             if quote != nil, duckThread.target?.sessionId == target.sessionId { removeDuckThreadQuote() }
-            if let updated, duckThread.target?.sessionId == target.sessionId { duckThreadData = updated }
-            else { await loadDuckThread(host: host) }
+            await loadDuckThread(host: host)
         } catch { duckThreadError = RoomTasks.refusal(error) }
     }
 
@@ -647,7 +646,6 @@ struct PondRoomView: View {
                             Rectangle().fill(Theme.line).frame(width: 1)
                             DuckThreadPanel(room: room, target: target).id(target.sessionId).frame(width: CGFloat(place.width))
                         }
-                        .background(Theme.bg)
                         .shadow(color: .black.opacity(beside == 0 ? 0.18 : 0), radius: 6)
                         .transition(Motion.slide(.trailing))
                     }

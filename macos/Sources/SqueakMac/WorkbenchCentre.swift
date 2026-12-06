@@ -134,7 +134,7 @@ struct WorkbenchCentre: View {
                     chatBody(chat: bodyChat, files: bodyFiles, artifact: artifactChat != nil ? artifact : nil)
                         .workbenchLayer(hidden: showingCompose || item != nil)
                 }
-                if !showingCompose, let workspace, let item { PondItemPage(item: item, workspace: workspace) }
+                if !showingCompose, let workspace, let item { PondItemPage(item: item, workspace: workspace, wash: true) }
                 if !showingCompose, let workspace { StageHost(workspace: workspace) }
                 if showingCompose { DesktopComposePage() }
             }
