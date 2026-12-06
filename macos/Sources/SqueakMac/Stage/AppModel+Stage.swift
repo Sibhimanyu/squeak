@@ -9,14 +9,14 @@ import SqueakMacCore
 extension AppModel {
     /// What the window shows now, for the origin of a Stage opened from here.
     var stageContext: StageContext {
-        let pond = screen.workspacePond
-        let zoomed = pond.flatMap { zoomState(pond: $0) }.flatMap { $0.isActive ? $0.sessionKey?.stringValue : nil }
+        // The Duck whose tab is up: closing the Stage comes back to it (`StageOrigin.zoom`, reopened through `openDuck`).
+        let zoomed = WorkPaneActions.tabDuck(model: self)?.key.stringValue
         let roomShown = screen.shows == .pondPage(.room)
         return StageContext(zoomedSessionKey: zoomed, chatSessionKey: location.chatKey?.stringValue, roomShown: roomShown)
     }
 
     /// Opens `way` in the Stage of `pond`. `duck` is the session the work came from (a card's Duck, a diff's chat); nil lets the
-    /// Stage choose (the zoomed Duck, the chat on screen, else the Pond's most recently active Open Duck). False when the Stage does
+    /// Stage choose (the Duck whose tab is up, the chat on screen, else the Pond's most recently active Open Duck). False when the Stage does
     /// not take this way or the Pond has no workspace here; the caller then keeps its old path.
     @discardableResult
     func openStage(_ way: StageWay, pond: String, duck: SessionKey? = nil, chip: StageChipOrigin? = nil) -> Bool {
@@ -37,7 +37,7 @@ extension AppModel {
     /// The chat key of a card's Duck (the card names its native session id).
     func stageDuckKey(forCardSession sessionId: String) -> SessionKey? {
         let known = allSessions.filter { $0.source == .squeak }.map { (id: NativeAdapter.nativeId($0) ?? $0.key.hostSessionId, key: $0.key) }
-        return RoomZoomTarget.sessionKey(forCardSession: sessionId, known: known) ?? pondDuckSession(sessionId)?.key
+        return DuckSessionLookup.sessionKey(forCardSession: sessionId, known: known) ?? pondDuckSession(sessionId)?.key
     }
 
     /// The Stage that is up over the Pond on screen, if any.

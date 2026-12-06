@@ -3,7 +3,7 @@ import Testing
 @testable import SqueakMacCore
 
 /// ADR 0014: the Room and the Stage are the default; a tab is an opt-in pin. Behaviour of the pins: pin, unpin, restore after a
-/// relaunch, ⌘-click routing, a plain click still zooming or opening the Stage, no strip when empty, ⌃Tab cycling only pins.
+/// relaunch, ⌘-click routing, a plain click opening a Duck tab or the Stage, no strip when empty, ⌃Tab cycling only pins.
 @Suite("Tabs are opt-in pins")
 struct PinTests {
     private let pond = "pond-1"
@@ -108,8 +108,8 @@ struct PinTests {
         }
     }
 
-    @Test func aPlainClickStillZoomsADuck() {
-        #expect(PinRoute.forClick(command: false, item: duck) == .zoomDuck)
+    @Test func aPlainClickOpensADucksTab() {
+        #expect(PinRoute.forClick(command: false, item: duck) == .duckTab)
     }
 
     @Test func aPlainClickStillOpensTheStageForCanvasDiffAndFile() {
@@ -119,7 +119,7 @@ struct PinTests {
         }
     }
 
-    @Test func aPlainClickNeverPinsAnythingThatHasAStageOrAZoom() {
+    @Test func aPlainClickNeverPinsAnythingThatHasAStageOrATab() {
         for item in [duck, canvas, diff, file] { #expect(PinRoute.forClick(command: false, item: item) != .pin) }
         // The Stage never takes a Duck pin: a Duck chat is no Stage work.
         #expect(StageRouting.entry(.navigatorItem(duck), context: StageContext()) == nil)

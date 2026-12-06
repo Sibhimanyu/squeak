@@ -35,7 +35,7 @@ struct MemberZoomRoutingTests {
         #expect(MemberZoomOpen.resolve(pond: "pond-a", target: "duck-1", cards: cards, name: "Pip") == .zoom(cardId: "now", duckId: "duck-1"))
         // The route Core decides on, for the opener's caller.
         let inputs = DuckOpenInputs(
-            sessionId: "", duckName: "Pip", duckPond: "pond-a", pondIsNative: false, chatOnThisMac: false, cards: cards, memberDuckId: "duck-1")
+            sessionId: "", duckName: "Pip", duckPond: "pond-a", pondIsNative: false, chatOnThisMac: false, memberDuckId: "duck-1")
         #expect(DuckOpenRoute.decide(inputs) == .memberReadOnly(duckId: "duck-1"))
     }
 
@@ -51,10 +51,9 @@ struct MemberZoomRoutingTests {
 
     @Test func theOwnersOwnDuckRoutesAsBefore() {
         let own = DuckOpenInputs(
-            sessionId: "s1", duckName: "Pip", duckPond: "pond-a", pondIsNative: true, chatOnThisMac: true, cards: [card("c", session: "s1")],
-            memberDuckId: nil)
-        guard case .zoom(let pond, let target, _, _) = DuckOpenRoute.decide(own) else { Issue.record("not a zoom"); return }
-        #expect(pond == "pond-a" && target == .card("c"))
+            sessionId: "s1", duckName: "Pip", duckPond: "pond-a", pondIsNative: true, chatOnThisMac: true, memberDuckId: nil)
+        #expect(DuckOpenRoute.decide(own) == .open(pond: "pond-a", setsOpen: false))
+        #expect(DuckOpenRoute.currentTarget(sessionId: "s1", cards: [card("c", session: "s1")]) == .card("c"))
         let away = DuckOpenInputs(sessionId: "s1", duckName: "Pip", duckPond: "pond-a", pondIsNative: true, chatOnThisMac: false)
         #expect(DuckOpenRoute.decide(away) == .cannot(.notOnThisMac(name: "Pip")))
     }

@@ -39,9 +39,6 @@ enum WindowEscape {
         case .pondPage(let p) where screen.pagePond != nil: page = p == .room ? .room : .dashboard
         default: break
         }
-        // A card zoomed into its Duck's chat closes before Esc leaves the Room (`RoomZoom.escape` says how).
-        let roomZoom = page == .room ? screen.pagePond.flatMap { PondsModel.shared.native(key: $0) }.map { PondRoomStore.shared.model(for: $0.id) } : nil
-        if let roomZoom, roomZoom.zoom.isActive { page = .roomZoomed }
         // The Stage sits above every page: its drawer closes first, then the Stage, and the origin comes back (`StageState.escape`).
         let stage = model.stageOnScreen
         let step = EscapeRule.step(
@@ -61,7 +58,6 @@ enum WindowEscape {
             switch step {
             case .nothing: break
             case .toRoom, .toDashboard: Navigator.shared.send(.escape, pond: pond)
-            case .unzoom: _ = roomZoom?.handleEscape(app: model)
             // Handled above, before the page steps.
             case .closeStageDrawer, .closeStage: break
             }

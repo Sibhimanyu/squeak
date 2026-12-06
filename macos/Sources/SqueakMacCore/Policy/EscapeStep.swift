@@ -12,8 +12,6 @@ public enum EscapeStep: Equatable, Sendable {
     case toRoom
     /// The Room: go to the Pond's Dashboard.
     case toDashboard
-    /// The Room zoomed into a card's chat: close the zoom, back to the card (`RoomZoom.escape` says how).
-    case unzoom
     /// The Stage's chat drawer is open: close the drawer, the Stage stays.
     case closeStageDrawer
     /// The Stage is open: close it (`StageState.escape()` says where it returns to).
@@ -24,8 +22,6 @@ public enum EscapeRule {
     /// Where the person is.
     public enum Page: Equatable, Sendable {
         case duckChat, room, dashboard
-        /// The Room with a card zoomed into its Duck's chat: Esc closes the zoom before it leaves the Room.
-        case roomZoomed
         /// Settings, Usage, composing, Archived, an artifact page: Esc does nothing here.
         case other
     }
@@ -44,7 +40,7 @@ public enum EscapeRule {
         overlayOpen: Bool, page: Page, turnRunning: Bool, stage: Stage = .closed
     ) -> EscapeStep {
         guard !overlayOpen else { return .nothing }
-        // The Stage covers the page: its drawer closes first, then the Stage, before the Room's unzoom or any page step.
+        // The Stage covers the page: its drawer closes first, then the Stage, before any page step.
         switch stage {
         case .drawerOpen: return .closeStageDrawer
         case .open: return .closeStage
@@ -53,7 +49,6 @@ public enum EscapeRule {
         switch page {
         case .duckChat: return .toRoom
         case .room: return .toDashboard
-        case .roomZoomed: return .unzoom
         case .dashboard, .other: return .nothing
         }
     }

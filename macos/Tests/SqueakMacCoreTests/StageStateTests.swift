@@ -246,9 +246,9 @@ import Testing
         func step(_ stage: EscapeRule.Stage, _ page: EscapeRule.Page) -> EscapeStep {
             EscapeRule.step(overlayOpen: false, page: page, turnRunning: false, stage: stage)
         }
-        #expect(step(.drawerOpen, .roomZoomed) == .closeStageDrawer)
-        #expect(step(.open, .roomZoomed) == .closeStage)
-        #expect(step(.closed, .roomZoomed) == .unzoom)
+        #expect(step(.drawerOpen, .room) == .closeStageDrawer)
+        #expect(step(.open, .room) == .closeStage)
+        #expect(step(.closed, .room) == .toDashboard)
         #expect(EscapeRule.step(overlayOpen: true, page: .room, turnRunning: false, stage: .open) == .nothing)
     }
 

@@ -3,8 +3,8 @@ import SqueakIcons
 import SqueakMacCore
 import SwiftUI
 
-// The Stage's prompt bar and chat drawer. The bar is the zoom's visual language (the card surface, radius and border of
-// `DuckChatCard`): the Duck's live line, its last reply in one line, the zoom's own composer (`ChatBottomBar`, composer only: "To
+// The Stage's prompt bar and chat drawer. The bar is a card (surface, radius and border): the Duck's live line, its last reply in
+// one line, the composer (`ChatBottomBar`, composer only: "To
 // <Duck> · steering" comes from `ZoomComposerPlan`), and the Duck's moment (question chips, Allow once / Deny, Ship it) pressed
 // through `WorkCardPress`, the same path the Room card's buttons use. The drawer is the Duck's real chat (`SessionDetail`), never a copy,
 // and it is the SAME card as the bar: one surface whose height grows from the bar to ~45% of the Stage (`StageMorph`). The chat is
@@ -58,13 +58,13 @@ struct StagePromptBar: View {
 
     private var sessionId: String { NativeAdapter.nativeId(session) ?? session.key.hostSessionId }
 
-    /// What the Duck's chat and composer are told about who they belong to (the zoom's own context, `DuckChatCard.zoomContext`).
+    /// What the Duck's chat and composer are told about who they belong to.
     private var zoomContext: ZoomComposerContext {
         let name = model.composerDuckName(session)
         return ZoomComposerContext(
             mode: .steer, presentation: .fullHeight,
             duck: DuckIdentity(name: name.isEmpty ? "Duck" : name, colourSeed: session.duckId ?? sessionId, agent: session.agent),
-            duckName: name, pondName: DuckChatCard.pondName(for: session, projectId: projectId, model: model, pondsModel: pondsModel), cardTitle: nil)
+            duckName: name, pondName: pondsModel.name(key: model.duckPondKey(session) ?? pondsModel.key(forProject: projectId)), cardTitle: nil)
     }
 
     var body: some View {
@@ -178,7 +178,7 @@ struct StagePromptBar: View {
                 }
             }
         }
-        .padding(.horizontal, CGFloat(RoomZoomMetrics.edgeInset)).padding(.vertical, 10)
+        .padding(.horizontal, CGFloat(ChatMetrics.edgeInset)).padding(.vertical, 10)
     }
 
     // MARK: The zoom's composer
@@ -223,7 +223,7 @@ struct StagePromptBar: View {
             if changesOpen { changesField(card: card) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, CGFloat(RoomZoomMetrics.edgeInset)).padding(.vertical, 12)
+        .padding(.horizontal, CGFloat(ChatMetrics.edgeInset)).padding(.vertical, 12)
     }
 
     private func needLine(_ text: String) -> some View {

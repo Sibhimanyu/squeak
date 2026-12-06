@@ -13,14 +13,12 @@ struct RoomWorkContext {
     var openChat: (String) -> Void = { _ in }
     /// The card being pointed at ("jump to"): its row flashes once.
     var flash: String?
-    /// Room v3 zoom: a press or pinch on a card zooms into its Duck's chat (`RoomZoomLayer`).
-    var zoom: (WorkCard) -> Void = { _ in }
+    /// A press on a card, its Duck or its message: a thread with that Duck (`AppModel.openDuckThread`).
+    var openDuck: (WorkCard) -> Void = { _ in }
     /// "Open as tab" in a card's context menu (ADR 0014); nil where a Duck's chat cannot be pinned (a Member's view).
     var pin: ((WorkCard) -> Void)?
-    /// The zoomed card's presence in the feed (its row keeps its place and height either way).
-    var zoomPresence: (String) -> RoomZoom.CardPresence = { _ in .shown }
     /// A chip on a card opens its work: the Stage on a plain click (the Stage grows out of the chip), a pin on ⌘-click or "Open as tab"
-    /// (ADR 0014). Never inside the card or the zoom.
+    /// (ADR 0014). Never inside the card.
     var openChip: (RoomChip, WorkCard, StageChipClick) -> Void = { _, _, _ in }
 }
 
@@ -41,35 +39,21 @@ extension EnvironmentValues {
 struct RoomWorkRowView: View {
     let row: RoomWorkRow
     @Environment(\.roomWork) private var work
-    @Environment(\.roomZoomNamespace) private var zoomNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The card's last drawn height: the row keeps it while the zoom layer stands in for the card, so the feed never shifts.
-    @State private var cardHeight: CGFloat = 0
 
     var body: some View {
         let settled = WorkCardPresentation.isSettled(row.card)
-        let zoomState = work.zoomPresence(row.card.id)
         Group {
             if settled {
                 SettledWorkRowView(row: row)
-            } else if zoomState == .placeholder {
-                Color.clear.frame(height: cardHeight)
             } else {
                 WorkCardView(card: row.card, local: row.local, decision: row.decision, memberView: row.memberView)
-                    .modifier(RoomZoomSource(cardId: row.card.id, namespace: zoomNamespace, isSource: true))
-                    .opacity(zoomState == .landing ? 0 : 1)
-                    .onGeometryChangeCompat { if $0 > 0 { cardHeight = $0 } }
-                    .gesture(MagnifyGesture().onEnded { value in
-                        if RoomZoom.pinch(scale: Double(value.magnification), onCard: true) == .zoomIn { work.zoom(row.card) }
-                    })
-                    .accessibilityAction(named: "Open \(row.card.duck.name)\u{2019}s chat") { work.zoom(row.card) }
+                    .accessibilityAction(named: "Open \(row.card.duck.name)\u{2019}s thread") { work.openDuck(row.card) }
                     .roomSideInsets()
                     .padding(.vertical, 8)
             }
         }
         .contextMenu { if let pin = work.pin { Button("Open as tab") { pin(row.card) } } }
-        // The card shrinking home is drawn over its neighbours until the layer has landed.
-        .zIndex(zoomState == .landing ? 1 : 0)
         .background {
             RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
                 .fill(Theme.info.opacity(work.flash == row.card.id ? 0.16 : 0))
@@ -84,54 +68,42 @@ struct RoomWorkRowView: View {
 
 /// Phase B1: the Duck's finished work in the channel's own message row (`RoomRow`): avatar, Duck name, time, the outcome words, and a
 /// quiet chip row under them ("Done \u{00B7} PR #99 \u{00B7} 12 steps"). A run of one Duck's settled cards shares one header
-/// (`RoomWorkRow.continuesGroup`, decided in Core). A click zooms into the Duck's chat exactly as the card does; hover shows the
+/// (`RoomWorkRow.continuesGroup`, decided in Core). A click opens a thread with the Duck exactly as the card does; hover shows the
 /// normal pill (Copy, and \u{22EF} Open <Duck>).
 struct SettledWorkRowView: View {
     let row: RoomWorkRow
     @Environment(\.roomWork) private var work
-    @Environment(\.roomZoomNamespace) private var zoomNamespace
-    @State private var height: CGFloat = 0
     @State private var hoverDuck = false
 
     var body: some View {
         let m = SettledWorkMessage(row.card, rowAt: row.at)
-        let zoomState = work.zoomPresence(row.card.id)
         let first = !row.continuesGroup
-        Group {
-            if zoomState == .placeholder {
-                Color.clear.frame(height: height)
-            } else {
-                RoomRow(
-                    first: first,
-                    avatar: { DuckHitAvatar(target: .duck(m.sessionId), name: m.duckName, hovering: hoverDuck, set: { hoverDuck = $0 }, avatar: AnyView(DuckAvatar(sessionId: m.sessionId))) },
-                    at: m.at, actions: [.copy], perform: { _ in copy(m) },
-                    openLabel: m.openLabel, open: { work.zoom(row.card) },
-                    id: row.id,
-                    header: {
-                        RoomNameLine(tag: nil, at: m.at) {
-                            Text(verbatim: m.duckName).font(.system(size: CGFloat(RoomRowPlan.nameSize), weight: .semibold)).foregroundStyle(Theme.ink)
-                        }
-                    },
-                    content: {
-                        Button { work.zoom(row.card) } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(verbatim: m.body).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Theme.ink)
-                                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                                Text(verbatim: m.chips.joined(separator: " \u{00B7} ")).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.squeakPlain)
-                        .accessibilityLabel(m.spoken).accessibilityHint(m.openLabel)
-                    })
-                .padding(.top, first ? CGFloat(RoomRowPlan.groupLead) : 0)
-                .modifier(RoomZoomSource(cardId: row.card.id, namespace: zoomNamespace, isSource: true))
-                .opacity(zoomState == .landing ? 0 : 1)
-                .onGeometryChangeCompat { if $0 > 0 { height = $0 } }
-                .accessibilityAction(named: m.openLabel) { work.zoom(row.card) }
-            }
-        }
+        RoomRow(
+            first: first,
+            avatar: { DuckHitAvatar(target: .duck(m.sessionId), name: m.duckName, hovering: hoverDuck, set: { hoverDuck = $0 }, avatar: AnyView(DuckAvatar(sessionId: m.sessionId))) },
+            at: m.at, actions: [.copy], perform: { _ in copy(m) },
+            openLabel: m.openLabel, open: { work.openDuck(row.card) },
+            id: row.id,
+            header: {
+                RoomNameLine(tag: nil, at: m.at) {
+                    Text(verbatim: m.duckName).font(.system(size: CGFloat(RoomRowPlan.nameSize), weight: .semibold)).foregroundStyle(Theme.ink)
+                }
+            },
+            content: {
+                Button { work.openDuck(row.card) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: m.body).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Theme.ink)
+                            .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                        Text(verbatim: m.chips.joined(separator: " \u{00B7} ")).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.squeakPlain)
+                .accessibilityLabel(m.spoken).accessibilityHint(m.openLabel)
+            })
+        .padding(.top, first ? CGFloat(RoomRowPlan.groupLead) : 0)
+        .accessibilityAction(named: m.openLabel) { work.openDuck(row.card) }
     }
 
     private func copy(_ m: SettledWorkMessage) {
@@ -185,8 +157,8 @@ struct WorkCardView: View {
     // MARK: Header
 
     private func header(_ p: WorkCardPresentation) -> some View {
-        // A press on the card's top opens its Duck's chat in place (the zoom); the buttons and fields below act on their own.
-        Button { work.zoom(card) } label: { headerContent(p) }
+        // A press on the card's top opens a thread with its Duck; the buttons and fields below act on their own.
+        Button { work.openDuck(card) } label: { headerContent(p) }
             .buttonStyle(.squeakPlain)
             .accessibilityLabel("Open \(card.duck.name)\u{2019}s chat").accessibilityHint(p.spoken)
     }
@@ -231,10 +203,10 @@ struct WorkCardView: View {
         }
     }
 
-    /// A split card's sub-Task: one quiet line (Duck, title, live step or outcome, steps). A press zooms that child's Duck chat.
+    /// A split card's sub-Task: one quiet line (Duck, title, live step or outcome, steps). A press opens a thread with that child's Duck.
     @ViewBuilder private func childRow(_ line: WorkCardPresentation.ChildLine, _ child: WorkChild) -> some View {
         if let zoomed = card.zooming(into: child) {
-            Button { work.zoom(zoomed) } label: { childContent(line) }
+            Button { work.openDuck(zoomed) } label: { childContent(line) }
                 .buttonStyle(.squeakPlain)
                 .accessibilityLabel(line.spoken).accessibilityHint("Opens \(line.duckName)\u{2019}s chat")
         } else {

@@ -5,8 +5,8 @@ import SwiftUI
 
 // The Stage's model: one per Pond, held by `StageStore` (owned by `AppModel`, so no environment injection: a view reads
 // `model.stages.model(for: pond)`). Every decision is `StageState` and `StageRouting` in Core; this carries them out: it animates
-// the layer first, loads the work on the next turn of the run loop (the zoom's rule), claims the Duck's chat for the bar and the
-// drawer (the zoom's `beginRoomZoomChat` / `endRoomZoomChat` pattern) and, when Esc closes it, puts the origin back.
+// the layer first, loads the work on the next turn of the run loop , claims the Duck's chat for the bar and the
+// drawer (`holdChat` / `releaseHeldChat`) and, when Esc closes it, puts the origin back.
 
 @MainActor @Observable
 final class StageModel {
@@ -42,7 +42,6 @@ final class StageModel {
             // Replacing the work: no layer animation, only the work swaps (its viewer animates itself).
             opened = state.open(entry.work, origin: entry.origin, duck: duck?.stringValue)
         } else {
-            leaveZoom(entry.origin, app: app)
             // The layer grows out of the chip only while that chip is on screen now.
             self.chip = chip.flatMap { StageGeometry.growsFromChip(chip: $0.id, mounted: StageChipRegistry.shared.mounted) ? $0 : nil }
             opened = withAnimation(Motion.standard) { state.open(entry.work, origin: entry.origin, duck: barDuck) }
@@ -153,26 +152,14 @@ final class StageModel {
         guard claimedKey != key else { return }
         if claimedKey == nil { resumeChat = app.lastChat }
         claimedKey = key
-        app.beginRoomZoomChat(key)
+        app.holdChat(key)
     }
 
     private func releaseChat(app: AppModel, reload: Bool) {
         guard claimedKey != nil else { return }
         let restore = resumeChat
         claimedKey = nil; resumeChat = nil
-        app.endRoomZoomChat(restore: restore, reload: reload && app.location.isPondRoute && app.roomZoomChat == app.lastChat)
-    }
-
-    /// A Stage opened from the zoom takes its place: the zoom layer leaves at once, and the chat claim it held is handed over.
-    private func leaveZoom(_ origin: StageOrigin, app: AppModel) {
-        guard case .zoom = origin, let project = PondsModel.shared.native(key: pond) else { return }
-        let room = PondRoomStore.shared.model(for: project.id)
-        guard room.zoom.isActive else { return }
-        resumeChat = room.zoomResume
-        claimedKey = app.roomZoomChat
-        room.dismissZoom(app: app, putBackChat: false)
-        // `dismissZoom` ended the zoom's claim; the Stage holds the same chat from now on.
-        if let key = claimedKey { app.beginRoomZoomChat(key) }
+        app.releaseHeldChat(restore: restore, reload: reload && app.location.isPondRoute && app.heldChat == app.lastChat)
     }
 
     /// The Duck the Pond would put on the bar when the work names none: its most recently active Open Duck.

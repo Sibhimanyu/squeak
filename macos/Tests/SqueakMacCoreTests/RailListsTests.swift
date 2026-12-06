@@ -24,13 +24,12 @@ import Testing
         #expect(state.expand()?.tab == .tool(.people))
     }
 
-    @Test func theRailFollowsAZoomedDuckAndTheRoomKeepsNoColumn() {
-        var zoom = RoomZoom()
-        zoom.zoomIn(target: .session, sessionKey: SessionKey(provider: "squeak", hostSessionId: "s"), feed: RoomFeedPosition(rowIds: [], anchorId: nil))
-        zoom.settle()
-        // While zoomed the rail's context is the Duck's, whose icons carry no People.
-        #expect(RailContext.for(roomZoom: zoom, duckView: nil, onPondPage: true) == .duck(SessionKey(provider: "squeak", hostSessionId: "s")))
-        #expect(RailContext.for(roomZoom: RoomZoom(), duckView: nil, onPondPage: true) == .pond)
+    @Test func theRailFollowsADuckTabAndTheRoomKeepsNoColumn() {
+        let key = SessionKey(provider: "squeak", hostSessionId: "s")
+        // On a Duck's tab the rail's context is the Duck's, whose icons carry no People.
+        #expect(RailContext.for(duckView: key, onPondPage: true) == .duck(key))
+        #expect(RailContext.for(duckView: nil, onPondPage: true) == .pond)
+        #expect(RailContext.for(duckView: nil, onPondPage: false) == .none)
     }
 
     @Test func everyToolOpensAPopoutAndCanExpand() {

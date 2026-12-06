@@ -343,7 +343,7 @@ private struct ChatTranscriptPane: View {
                         }
                     }
                     // Text sits 20 pt inside the composer's edges (a 720 pt column inside the composer's 760).
-                    .padding(.horizontal, zoom == nil ? CGFloat(Tokens.Workbench.transcriptTextInset) + Metrics.readingInset : CGFloat(RoomZoomMetrics.edgeInset))
+                    .padding(.horizontal, zoom == nil ? CGFloat(Tokens.Workbench.transcriptTextInset) + Metrics.readingInset : CGFloat(ChatMetrics.edgeInset))
                     .modifier(TranscriptColumnWidth(container: viewportWidth, cap: CGFloat(ContentColumn.frameMax(available: Double(viewportWidth)))))
                     .padding(.top, zoom == nil ? 44 : 16)
                     // At least the dock fade's height, so the last message is fully readable when scrolled to the end.
@@ -725,7 +725,7 @@ struct ChatBottomBar: View {
 
     @ViewBuilder var body: some View {
         if composerOnly {
-            composer.padding(.horizontal, CGFloat(RoomZoomMetrics.edgeInset)).padding(.vertical, 8)
+            composer.padding(.horizontal, CGFloat(ChatMetrics.edgeInset)).padding(.vertical, 8)
         } else {
             fullBody
         }
@@ -829,7 +829,7 @@ struct ChatBottomBar: View {
         }
         .onChange(of: decisionPending) { _, pending in if !pending { composerExpanded = false } }
         // In a Duck chat card the composer sits on the card's own column edges (the header's inset), on the card's surface.
-        .padding(.horizontal, zoom == nil ? Metrics.readingInset : CGFloat(RoomZoomMetrics.edgeInset))
+        .padding(.horizontal, zoom == nil ? Metrics.readingInset : CGFloat(ChatMetrics.edgeInset))
         // The same column as the transcript above (`ContentColumn`): 780 centred, shrinking to fit beside a rail.
         .frame(maxWidth: zoom == nil ? CGFloat(ContentColumn.frameMax(available: Double(viewportWidth))) : .infinity)
         .padding(.top, 8)
