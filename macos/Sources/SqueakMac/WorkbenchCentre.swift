@@ -135,6 +135,7 @@ struct WorkbenchCentre: View {
                         .workbenchLayer(hidden: showingCompose || item != nil)
                 }
                 if !showingCompose, let workspace, let item { PondItemPage(item: item, workspace: workspace) }
+                if !showingCompose, let workspace { StageHost(workspace: workspace) }
                 if showingCompose { DesktopComposePage() }
             }
         }

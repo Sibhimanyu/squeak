@@ -669,7 +669,7 @@ private struct ChatTranscriptPane: View {
 
 /// The dock under the transcript: banners, queue, the pinned request and the composer. It reads the chat's status and the draft,
 /// not the transcript or the steps, so an event in a working chat does not re-run it (the live row is `DockLiveSection`).
-private struct ChatBottomBar: View {
+struct ChatBottomBar: View {
     @Environment(\.chatView) private var chat
     @Environment(PondsModel.self) private var pondsModel
     @Environment(AppModel.self) private var model
@@ -680,6 +680,9 @@ private struct ChatBottomBar: View {
     let viewportWidth: CGFloat
     @Binding var focusToken: Int
     @Binding var composerExpanded: Bool
+    /// The Stage's prompt bar: only the zoom composer (its banners, queue and pinned request are the chat drawer's, and the
+    /// bar's moment chips carry the decision); no column padding or ground of its own.
+    var composerOnly = false
     /// The long queue/steer explanation shows until the first message sent mid-turn; a short line after.
     @AppStorage("queueSteerExplained") private var queueSteerExplained = false
     private var images: ImageTray { model.imageTray(for: session.key) }
@@ -714,7 +717,15 @@ private struct ChatBottomBar: View {
 
     // MARK: Bottom bar: summary line and the floating composer
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if composerOnly {
+            composer.padding(.horizontal, CGFloat(RoomZoomMetrics.edgeInset)).padding(.vertical, 8)
+        } else {
+            fullBody
+        }
+    }
+
+    private var fullBody: some View {
         VStack(alignment: .leading, spacing: 8) {
             // The progress tracker and the live row / next-attention pill: the one part that reads the steps.
             DockLiveSection(session: session)

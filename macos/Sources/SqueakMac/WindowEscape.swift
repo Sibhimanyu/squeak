@@ -42,9 +42,17 @@ enum WindowEscape {
         // A card zoomed into its Duck's chat closes before Esc leaves the Room (`RoomZoom.escape` says how).
         let roomZoom = page == .room ? screen.pagePond.flatMap { PondsModel.shared.native(key: $0) }.map { PondRoomStore.shared.model(for: $0.id) } : nil
         if let roomZoom, roomZoom.zoom.isActive { page = .roomZoomed }
+        // The Stage sits above every page: its drawer closes first, then the Stage, and the origin comes back (`StageState.escape`).
+        let stage = model.stageOnScreen
         let step = EscapeRule.step(
             overlayOpen: window.attachedSheet != nil,
-            page: page, turnRunning: false)
+            page: page, turnRunning: false, stage: stage?.state.escapeState ?? .closed)
+        if let stage {
+            switch step {
+            case .closeStageDrawer, .closeStage: _ = stage.escape(app: model); return true
+            default: break
+            }
+        }
         if window.attachedSheet == nil, case .item = screen.shows, let pond = screen.workspacePond {
             model.escapeCentre(pond: pond)
             return true
@@ -54,7 +62,7 @@ enum WindowEscape {
             case .nothing: break
             case .toRoom, .toDashboard: Navigator.shared.send(.escape, pond: pond)
             case .unzoom: _ = roomZoom?.handleEscape(app: model)
-            // The Stage is not mounted yet (Lane B); `EscapeRule.step` is never asked with a Stage open until it is.
+            // Handled above, before the page steps.
             case .closeStageDrawer, .closeStage: break
             }
         }

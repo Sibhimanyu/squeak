@@ -15,7 +15,18 @@ final class RailPopoverState {
     /// Changes button always opens the whole list.
     var changesFilter: RailChangeFilter?
 
-    func toggle(_ tool: RailTool) { changesFilter = nil; state.toggle(tool) }
+    /// With the Stage up the toolbar's icons switch what the Stage shows (the kind's last work, else that tool's list) instead of opening a popout.
+    func toggle(_ tool: RailTool) {
+        if switchStage(tool) { return }
+        changesFilter = nil; state.toggle(tool)
+    }
+
+    /// True when the Stage is up and took the icon (Tasks and People have no full view there and open their popout as before).
+    func switchStage(_ tool: RailTool) -> Bool {
+        guard StageWork.tool(tool).tabItem != nil, let stage = AppModel.shared.stageOnScreen, stage.switchTool(tool) else { return false }
+        changesFilter = nil
+        return true
+    }
     func close() { changesFilter = nil; state.close() }
 
     func isOpen(_ tool: RailTool) -> Bool { state.isOpen(tool) }
@@ -35,13 +46,14 @@ final class RailPopoverState {
         }
     }
 
-    /// Expand: the popout's tool, with its selected item, becomes a Pond tab.
+    /// Expand: the popout's tool, with its selected item, fills the window as the Stage (a tool with no full view there stays a pin).
     func expand(model: AppModel) {
         var next = state
         guard let made = next.expand() else { return }
         state = next
         changesFilter = nil
-        model.openPondItem(made.tab)
+        guard let tool = made.tab.railTool else { model.pinPondItem(made.tab); return }
+        model.expandToStage(tool: tool, picked: made.selection)
     }
 
     func tabClosed(_ tool: RailTool) { state.tabClosed(tool) }

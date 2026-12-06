@@ -1327,6 +1327,31 @@ Approved mock: Option A, plus Option B's icon rail.
   asking" shows only while Skip approvals is on; ⇧⇥ still cycles the mode. The mode is injected by the caller
   (`ZoomComposerMode`): the owner's live zoom steers; a Member's zoom posts into the Room as "To Room · @Bean" with an "As of
   9:34" note when the mirror is stale. Other chat surfaces keep the old composer.
+- **Stage.** Big work (a canvas, image, PDF or document; a Duck's changes; a file; an expanded rail tool) opens in FULL VIEW,
+  and the Duck stays present as a floating prompt bar. A plain click opens the Stage, never a tab (a tab is an explicit "Open as
+  tab" pin). The state is `StageState` (Core): one work at a time per Pond, the last work of each kind remembered so a right
+  toolbar icon (Changes, Files, Artifacts, Memory, Terminal) switches kind inside the Stage; every way in is a row of
+  `StageRouting` (Core). Opening animates first (the layer grows from the centre: a fade with a scale from 0.96, opacity only under
+  Reduce Motion) and loads the work on the next turn of the run loop; `stage.open` runs from the open request to the work's first frame.
+  - **Layout.** The work fills the window except the sidebar and the right icon toolbar, drawn by today's viewers (no item composer:
+    the bar is the composer). A 44pt header: a `← Esc` button, then the breadcrumb `Pond / Duck / item` (`StageBreadcrumb`: the Duck's
+    28pt avatar shrinks to 20, the item is semibold ink, the rest muted), and at the right the Duck's live line and the quiet hint
+    "chat ⌘↑". A 1pt line under it.
+  - **Prompt bar.** Floating, centred, 720pt wide, 24pt above the bottom edge, the zoom's own card (surface raised, radius 12, 1pt
+    line, a soft float shadow) with a grab capsule. Top to bottom: the Duck's moment when it holds one (amber border), the Duck's avatar,
+    "Name · live line" (the pixel glyph only while it works) and the "Chat ⌘↑" button, its last reply in one line, then the zoom's
+    composer unchanged ("To Bean · steering" chip, from `ZoomComposerPlan`). Dragging the bar up past 12% of the Stage's height opens the
+    drawer; shorter springs back.
+  - **Drawer.** ⌘↑ or the drag lifts the Duck's REAL chat (`DuckChatCard`, full height, the same chat claim as the zoom) to 45% of the
+    Stage's height, replacing the bar; the work steps back to fit above it (a smaller frame, never a scaled picture). ⌘↓, a drag down
+    or the "Collapse ⌘↓" button closes it.
+  - **Moments.** Question chips, Allow once / Deny and Ship it / Ask for changes / Open PR sit on the bar and are pressed through the
+    Room card's own path (`WorkCardPress`), so the decider stamp is identical. Ask for changes opens the card's words field.
+  - **Esc.** The drawer closes first; then the Stage closes and the origin comes back (`StageEscape`): the Room, the Dashboard, the
+    chat page, or, from a zoom, the same Duck zooms again.
+  - **Figcraft.** When `/state.figcraft` has a render of the open design file, the Stage shows that picture with a "Live from
+    Figcraft" pill and an "Open in Figcraft ↗" button (`open -a <app> <file>`); the picture is replaced in place when the Duck's next
+    step finishes. Without it the normal artifact viewer draws the file.
 - **Item tabs.** Files, diffs, review-all, artifacts and the Notebook open in the centre. A click either selects the
   existing tab or opens one (first among the items, or right after the current item tab). A Duck showing a file adds its tab in the
   background. Order is saved by project id. ⌘W closes the selected item, ⌘1–9 select strip tabs and ⌃Tab cycles them.
