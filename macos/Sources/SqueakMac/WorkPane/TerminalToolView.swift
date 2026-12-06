@@ -28,24 +28,7 @@ struct TerminalToolView: View {
         let selected = folder.flatMap { host.registry.selected($0)?.id }
         VStack(spacing: 0) {
             if let folder {
-                HStack(spacing: 4) {
-                    ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
-                        Button { host.select(workspace: folder, tab.id) } label: {
-                            Text(verbatim: InspectorLowerTab.terminalTitle(number: index + 1)).font(Typo.label).lineLimit(1).fixedSize()
-                                .foregroundStyle(selected == tab.id ? Theme.ink : Theme.muted)
-                                .padding(.horizontal, 8).frame(height: 24)
-                                .background(selected == tab.id ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.squeakPlain)
-                    }
-                    Spacer(minLength: 0)
-                    Button { host.add(workspace: folder, folder: folder) } label: {
-                        Lucide(.plus, size: 14, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.squeakPlain).help("New shell").accessibilityLabel("New shell")
-                }
-                .padding(.horizontal, Space.s).frame(height: 32)
+                header(folder: folder, tabs: tabs, selected: selected)
                 Rectangle().fill(Theme.line).frame(height: 1)
             }
             switch scope {
@@ -65,5 +48,36 @@ struct TerminalToolView: View {
             KeyFocus.shared.setTerminalOpen(true)
         }
         .onDisappear { KeyFocus.shared.setTerminalOpen(false) }
+    }
+
+    /// Shell name and folder at the left, a chip per shell only with a second one, "+" at the right. No "Terminal" title.
+    private func header(folder: String, tabs: [TerminalTab], selected: UUID?) -> some View {
+        let shell = TerminalShell.launch().name
+        let chips = TerminalHeaderPlan.chips(shellName: shell, count: tabs.count)
+        return HStack(spacing: Space.s) {
+            Text(verbatim: shell).font(Typo.footnoteMono).foregroundStyle(Theme.ink).lineLimit(1).fixedSize()
+            Text(verbatim: TerminalHeaderPlan.cwdLabel(folder)).font(Typo.footnoteMono).foregroundStyle(Theme.muted)
+                .lineLimit(1).truncationMode(.head)
+            if !chips.isEmpty {
+                HStack(spacing: 4) {
+                    ForEach(Array(zip(tabs, chips)), id: \.0.id) { tab, title in
+                        Button { host.select(workspace: folder, tab.id) } label: {
+                            Text(verbatim: title).font(Typo.meta).lineLimit(1).fixedSize()
+                                .foregroundStyle(selected == tab.id ? Theme.ink : Theme.muted)
+                                .padding(.horizontal, 8).frame(height: 22)
+                                .background(selected == tab.id ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.squeakPlain)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            Button { host.add(workspace: folder, folder: folder) } label: {
+                Lucide(.plus, size: 14, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
+            }
+            .buttonStyle(.squeakPlain).help("New shell").accessibilityLabel("New shell")
+        }
+        .padding(.horizontal, Space.m).frame(height: 32)
     }
 }

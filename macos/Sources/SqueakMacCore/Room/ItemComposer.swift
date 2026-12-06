@@ -391,11 +391,14 @@ public enum ItemComposerItem {
         }
     }
 
-    /// Every item tab gets the composer; a Duck's own chat has its own, and a Task preview is not a tab.
+    /// "Ask <Duck> about this" shows only under something you look at and can ask about: a file, a Canvas or other artifact,
+    /// a diff (or the whole review). Never on a tool (Terminal, Memory, People, Settings, Changes, Files, Artifacts and
+    /// Tasks lists) or a Task preview: they are not the thing to ask about, and a Duck's own chat has its own composer. In
+    /// the Stage the prompt bar replaces it (`PondItemPage` is called with `composer: false` there).
     public static func hosts(_ item: TabItem) -> Bool {
         switch item.kind {
-        case .file, .artifact, .diff, .reviewAll, .notebook, .tool: true
-        case .task: false
+        case .file, .artifact, .diff, .reviewAll: true
+        case .notebook, .tool, .task: false
         }
     }
 }

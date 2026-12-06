@@ -411,8 +411,31 @@ export class NativeStore {
   }
 
   touchNotebookEntries(ids: string[], at: number): void {
+    this.notebookUsesTable();
     const up = this.db.prepare("UPDATE pond_notebook SET last_used_at=? WHERE id=?");
-    this.db.transaction(() => ids.forEach((id) => up.run(at, id)))();
+    const count = this.db.prepare(
+      "INSERT INTO pond_notebook_uses (id, n) VALUES (?, 1) ON CONFLICT(id) DO UPDATE SET n = n + 1",
+    );
+    this.db.transaction(() =>
+      ids.forEach((id) => {
+        up.run(at, id);
+        count.run(id);
+      }),
+    )();
+  }
+
+  /** How many times each entry of a pond's Memory was given out in a briefing (absent: never). */
+  notebookUseCounts(projectId: string): Map<string, number> {
+    this.notebookUsesTable();
+    const rows = this.db
+      .prepare("SELECT u.id, u.n FROM pond_notebook_uses u JOIN pond_notebook e ON e.id = u.id WHERE e.project_id=?")
+      .all(projectId) as Row[];
+    return new Map(rows.map((r) => [r.id as string, r.n as number]));
+  }
+
+  // Made on first use (like room_jobs), so the schema snapshot and other lanes' migrations stay untouched.
+  private notebookUsesTable(): void {
+    this.db.exec("CREATE TABLE IF NOT EXISTS pond_notebook_uses (id TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0)");
   }
 
   /**
@@ -426,7 +449,7 @@ export class NativeStore {
   private migrateDuckNotebooks(): void {
     this.ducksTable();
     const rows = this.db
-      .prepare("SELECT id, project_id, notebook FROM ducks WHERE notebook <> '' ORDER BY created_at, rowid")
+      .prepare("SELECT id, project_id, name, notebook FROM ducks WHERE notebook <> '' ORDER BY created_at, rowid")
       .all() as Row[];
     if (rows.length === 0) return;
     const now = Date.now();
@@ -442,7 +465,8 @@ export class NativeStore {
             .slice(0, NOTEBOOK_ENTRY_MAX);
           if (!text || have.has(text)) continue;
           have.add(text);
-          this.addNotebookEntry(projectId, text, { kind: "duck", name: "" }, now);
+          // The Duck whose notebook this was is the author (it was once stored as unknown: every surface drew "A Duck").
+          this.addNotebookEntry(projectId, text, { kind: "duck", name: (r.name as string | null) ?? "" }, now);
         }
         touched.add(projectId);
         this.db.prepare("UPDATE ducks SET notebook='' WHERE id=?").run(r.id);

@@ -1,5 +1,6 @@
 import { OWNER_ONLY } from "../shared/pond-policy.js";
 import type { PondRole } from "../shared/shapes.js";
+import { parseLegacyMemory } from "./memory-legacy.js";
 import type { MemoryAuthor, NativeStore, NotebookRow } from "./store.js";
 
 /**
@@ -53,15 +54,19 @@ export interface NotebookView {
   maxChars: number;
 }
 
-/** The per-entry Memory view. */
+/** The per-entry Memory view. `branch`, `useCount` and `by.duckId` are additive: older clients ignore them. */
 export interface MemoryView {
   entries: Array<{
     id: string;
     text: string;
-    by: MemoryAuthor;
+    by: MemoryAuthor & { duckId?: string };
     pinned: boolean;
     createdAt: number;
     lastUsedAt: number;
+    /** The stream a carried-over log line ran on. */
+    branch?: string;
+    /** Times a briefing gave it to a Duck; 0 when never. */
+    useCount: number;
   }>;
   maxEntries: number;
   maxChars: number;
@@ -116,17 +121,31 @@ export class PondNotebook {
     };
   }
 
-  /** The per-entry Memory (`GET .../memory`), oldest first. */
+  /**
+   * The per-entry Memory (`GET .../memory`), oldest first. A carried-over log line ("<date> <prompt> -> <reply> [branch]")
+   * is served as its reply with the branch and the day it was written; a Duck author is matched to the Pond's Duck by name.
+   */
   memory(projectId: string): MemoryView {
+    const ducks = this.store.listDucks(projectId);
+    const uses = this.store.notebookUseCounts(projectId);
     return {
-      entries: this.store.notebookEntries(projectId).map(({ id, text, by, pinned, createdAt, lastUsedAt }) => ({
-        id,
-        text,
-        by,
-        pinned,
-        createdAt,
-        lastUsedAt,
-      })),
+      entries: this.store.notebookEntries(projectId).map((e) => {
+        const legacy = e.by.kind === "duck" ? parseLegacyMemory(e.text) : null;
+        const name = e.by.name.trim().toLowerCase();
+        const duck =
+          e.by.kind === "duck" && name ? ducks.find((d) => (d.name ?? "").trim().toLowerCase() === name) : undefined;
+        return {
+          id: e.id,
+          text: legacy?.text ?? e.text,
+          by: duck ? { ...e.by, duckId: duck.id } : e.by,
+          pinned: e.pinned,
+          // Carried-over lines were all stamped with the day of the move: the line's own date is when it happened.
+          createdAt: legacy?.at ?? e.createdAt,
+          lastUsedAt: e.lastUsedAt,
+          ...(legacy?.branch ? { branch: legacy.branch } : {}),
+          useCount: uses.get(e.id) ?? 0,
+        };
+      }),
       maxEntries: NOTEBOOK_MAX_ENTRIES,
       maxChars: NOTEBOOK_MAX_CHARS,
     };

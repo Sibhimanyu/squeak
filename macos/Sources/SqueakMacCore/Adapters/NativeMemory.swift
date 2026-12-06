@@ -11,16 +11,21 @@ public struct NativeMemory: Sendable, Equatable, Decodable {
         public var name: String
         /// The Task a Duck was doing when it added the entry.
         public var taskTitle: String?
+        /// The Pond's Duck the daemon matched this author to (its avatar and colour); nil for a person or an unknown author.
+        public var duckId: String?
 
-        public init(kind: Kind, name: String, taskTitle: String? = nil) { self.kind = kind; self.name = name; self.taskTitle = taskTitle }
+        public init(kind: Kind, name: String, taskTitle: String? = nil, duckId: String? = nil) {
+            self.kind = kind; self.name = name; self.taskTitle = taskTitle; self.duckId = duckId
+        }
 
-        enum CodingKeys: String, CodingKey { case kind, name, taskTitle }
+        enum CodingKeys: String, CodingKey { case kind, name, taskTitle, duckId }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             // Anything but a person reads as a Duck: an entry is never dropped for a kind this Mac does not know.
             kind = c.lenient(String.self, .kind).flatMap(Kind.init(rawValue:)) ?? .duck
             name = c.lenient(String.self, .name) ?? ""
             taskTitle = c.lenient(String.self, .taskTitle)
+            duckId = c.lenient(String.self, .duckId)
         }
     }
 
@@ -32,12 +37,17 @@ public struct NativeMemory: Sendable, Equatable, Decodable {
         public var lastUsedAt: Date
         /// A person's entry: never dropped to make room.
         public var pinned: Bool
+        /// The stream a carried-over log line ran on (the daemon reads it out of the old "[branch]" suffix).
+        public var branch: String?
+        /// Times a briefing gave it to a Duck; 0 when never (or from a daemon that does not count).
+        public var useCount: Int
 
-        public init(id: String, text: String, by: Author, createdAt: Date, lastUsedAt: Date, pinned: Bool) {
+        public init(id: String, text: String, by: Author, createdAt: Date, lastUsedAt: Date, pinned: Bool, branch: String? = nil, useCount: Int = 0) {
             self.id = id; self.text = text; self.by = by; self.createdAt = createdAt; self.lastUsedAt = lastUsedAt; self.pinned = pinned
+            self.branch = branch; self.useCount = useCount
         }
 
-        enum CodingKeys: String, CodingKey { case id, text, by, createdAt, lastUsedAt, pinned }
+        enum CodingKeys: String, CodingKey { case id, text, by, createdAt, lastUsedAt, pinned, branch, useCount }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decode(String.self, forKey: .id)
@@ -47,6 +57,8 @@ public struct NativeMemory: Sendable, Equatable, Decodable {
             createdAt = Date(timeIntervalSince1970: made / 1000)
             lastUsedAt = Date(timeIntervalSince1970: (c.lenient(Double.self, .lastUsedAt) ?? made) / 1000)
             pinned = c.lenient(Bool.self, .pinned) ?? (by.kind == .person)
+            branch = c.lenient(String.self, .branch)
+            useCount = max(0, c.lenient(Int.self, .useCount) ?? 0)
         }
     }
 
