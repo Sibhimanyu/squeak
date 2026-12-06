@@ -46,7 +46,7 @@ struct DucklingStepsPresentationTests {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/SqueakMac")
         let row = try String(contentsOf: dir.appendingPathComponent("DucklingProgressRow.swift"), encoding: .utf8)
-        #expect(row.contains(".popover(") && row.contains("DucklingStepsView("))
+        #expect(row.contains(".squeakPopover(") && row.contains("DucklingStepsView("))
         let steps = try String(contentsOf: dir.appendingPathComponent("DucklingStepsView.swift"), encoding: .utf8)
         #expect(steps.contains("struct DucklingStepsView"))
         #expect(!steps.contains("TextField") && !steps.contains("TextEditor") && !steps.contains("SecureField"))

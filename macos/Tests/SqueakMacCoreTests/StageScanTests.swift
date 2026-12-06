@@ -14,6 +14,7 @@ import Testing
         "AppModel.swift": "openArtifact(pin: true): a double-click or Open as tab",
         "RailPopoverState.swift": "Expand of a tool the Stage has no view for; a ⌘-click on a toolbar icon or a popout row pins it",
         "AppModel+Pins.swift": "Open as tab and ⌘-click on a Duck: the opt-in pins (ADR 0014)",
+        "ToolPopoutHost.swift": "the popout header's ⋯ \"Open as tab\"",
     ]
 
     @Test func onlyTheExplicitPinSitesOpenATab() throws {

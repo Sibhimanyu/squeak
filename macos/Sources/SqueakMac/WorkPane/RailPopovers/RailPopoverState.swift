@@ -50,7 +50,13 @@ final class RailPopoverState {
         // ⌘-click on a row pins it directly (ADR 0014).
         if PinModifiers.commandHeld, item.kind != .task, AppModel.shared.pinPondItem(item) { return }
         switch container {
-        case .popout: state.pick(item)
+        case .popout:
+            // A tool the Stage has a view for opens the item there (a click on a changed file shows its diff in the Stage); the
+            // rest (Tasks) preview inside the popout.
+            if StageWork.tool(tool).tabItem != nil, state.isOpen(tool) {
+                state.close(); changesFilter = nil
+                AppModel.shared.expandToStage(tool: tool, picked: item)
+            } else { state.pick(item) }
         case .tab: state.pickInTab(tool, item)
         }
     }

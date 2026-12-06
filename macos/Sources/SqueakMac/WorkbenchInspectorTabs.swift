@@ -50,7 +50,7 @@ struct ChatRulesButton: View {
             .buttonStyle(.squeakPlain)
             .help("What this chat is allowed to do without asking")
             .accessibilityLabel("Rules for this chat, \(rules.count)")
-            .popover(isPresented: $open, arrowEdge: .bottom) { popover(rules) }
+            .squeakPopover(isPresented: $open, arrowEdge: .bottom) { popover(rules) }
         }
     }
 

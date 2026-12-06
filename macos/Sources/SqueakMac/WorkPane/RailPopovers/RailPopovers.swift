@@ -7,6 +7,11 @@ import SwiftUI
 // (the host decides what that means); a Task previews too (`RailTaskPreview`). Labels are never cut: a long name widens
 // the row and the list scrolls sideways, like the strip's "all tabs" list.
 
+extension EnvironmentValues {
+    /// True when the list is alone in a popout: it takes the popout's width instead of its fixed list width.
+    @Entry var railListFillsWidth = false
+}
+
 private enum RailPopoverMetrics {
     static let width = CGFloat(ToolPopoutMetrics.listWidth)
 }
@@ -14,10 +19,11 @@ private enum RailPopoverMetrics {
 /// The list's body: fills the room its host gives it (the popout's fixed height, or the whole tab).
 private struct RailListFrame<Content: View>: View {
     @ViewBuilder let content: Content
+    @Environment(\.railListFillsWidth) private var fills
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content }
-            .frame(width: RailPopoverMetrics.width)
+            .frame(minWidth: RailPopoverMetrics.width, maxWidth: fills ? .infinity : RailPopoverMetrics.width)
             .frame(maxHeight: .infinity, alignment: .top)
             .background(Theme.bg)
     }

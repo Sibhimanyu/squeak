@@ -214,7 +214,7 @@ struct ItemComposer: View {
             .buttonStyle(.squeakPlain)
         }
         .accessibilityLabel("\(target.line(host: host)). Press to choose who")
-        .popover(isPresented: $chooser, arrowEdge: .top) { chooserList }
+        .squeakPopover(isPresented: $chooser, arrowEdge: .top) { chooserList }
     }
 
     private var chooserList: some View {

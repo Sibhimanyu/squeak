@@ -48,7 +48,7 @@ struct SqueakMenu<Content: View, Label: View>: View {
             SqueakMenuSurface(close: { presented = false }, perform: {
                 presented = false
                 parent?.dismiss()
-            }, resize: resize, content: content)
+            }, resize: { resize(CGSize(width: 284, height: $0)) }, content: content)
         })
     }
 }
@@ -283,7 +283,7 @@ private struct SqueakContextMenu<Items: View>: ViewModifier {
         content
             .background(SqueakContextAnchor { location in point = location; presented = true })
             .modifier(SqueakMenuPresentation(presented: $presented, point: point) { resize in
-                SqueakMenuSurface(close: { presented = false }, perform: { presented = false }, resize: resize, content: items)
+                SqueakMenuSurface(close: { presented = false }, perform: { presented = false }, resize: { resize(CGSize(width: 284, height: $0)) }, content: items)
             })
     }
 }
@@ -470,17 +470,27 @@ private struct SqueakMenuPresentation<Items: View>: ViewModifier {
     @Binding var presented: Bool
     var submenu = false
     var point: UnitPoint? = nil
-    var items: (@escaping (CGFloat) -> Void) -> Items
+    var items: (@escaping (CGSize) -> Void) -> Items
     func body(content: Content) -> some View {
-        content.background(SqueakMenuPanelAnchor(presented: $presented, submenu: submenu, point: point, items: items))
+        content.background(SqueakPanelAnchor(presented: $presented, submenu: submenu, point: point, items: items))
     }
 }
 
-private struct SqueakMenuPanelAnchor<Items: View>: NSViewRepresentable {
+/// How a popout differs from a menu: where it sits (`PopoutPlacement`), whether it takes the key window on open (a toolbar
+/// popout must not steal the composer's focus until it is clicked), and whether Esc closes it.
+struct SqueakPopoutConfig {
+    var edge: PopoutPlacement.Edge
+    var takesKey = true
+    var escapeCloses = true
+    var onClose: (() -> Void)?
+}
+
+struct SqueakPanelAnchor<Items: View>: NSViewRepresentable {
     @Binding var presented: Bool
-    let submenu: Bool
-    let point: UnitPoint?
-    let items: (@escaping (CGFloat) -> Void) -> Items
+    var submenu = false
+    var point: UnitPoint?
+    var popout: SqueakPopoutConfig?
+    let items: (@escaping (CGSize) -> Void) -> Items
 
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> NSView { AnchorView() }
@@ -491,10 +501,11 @@ private struct SqueakMenuPanelAnchor<Items: View>: NSViewRepresentable {
             anchor.didLayout = { [weak coordinator] in coordinator?.position() }
         }
         coordinator.submenu = submenu
+        coordinator.popout = popout
         coordinator.point = point
         coordinator.dismiss = { presented = false }
         guard presented else { coordinator.close(); return }
-        let root = AnyView(items { [weak coordinator] height in coordinator?.resize(height) }
+        let root = AnyView(items { [weak coordinator] size in coordinator?.resize(size) }
             .environment(\.self, context.environment))
         coordinator.show(root)
     }
@@ -513,7 +524,10 @@ private struct SqueakMenuPanelAnchor<Items: View>: NSViewRepresentable {
         weak var anchor: NSView?
         var submenu = false
         var point: UnitPoint?
+        var popout: SqueakPopoutConfig?
         var dismiss: () -> Void = {}
+        private var width: CGFloat = 284
+        private var key: Any?
         private var panel: Panel?
         private var host: NSHostingView<AnyView>?
         private var height: CGFloat = 104
@@ -543,13 +557,14 @@ private struct SqueakMenuPanelAnchor<Items: View>: NSViewRepresentable {
             panel.contentView = host
             source.addChildWindow(panel, ordered: .above)
             position()
-            panel.makeKeyAndOrderFront(nil)
+            if popout?.takesKey == false { panel.orderFront(nil) } else { panel.makeKeyAndOrderFront(nil) }
             installMonitors(source)
         }
 
-        func resize(_ height: CGFloat) {
-            guard abs(self.height - height) > 0.5 else { return }
-            self.height = height
+        func resize(_ size: CGSize) {
+            guard abs(self.height - size.height) > 0.5 || abs(width - size.width) > 0.5 else { return }
+            self.height = size.height
+            width = size.width
             position()
         }
 
@@ -557,8 +572,13 @@ private struct SqueakMenuPanelAnchor<Items: View>: NSViewRepresentable {
             guard let anchor, let source = anchor.window, let panel else { return }
             let rect = source.convertToScreen(anchor.convert(anchor.bounds, to: nil))
             let screen = source.screen?.visibleFrame ?? rect.insetBy(dx: -400, dy: -400)
-            let frame = MenuPlacement.frame(anchor: rect, menu: NSSize(width: 284, height: height),
-                visibleFrame: screen, submenu: submenu, contextPoint: point.map { CGPoint(x: $0.x, y: $0.y) })
+            let frame: CGRect
+            if let popout {
+                frame = PopoutPlacement.plan(anchor: rect, desired: CGSize(width: width, height: height), visible: source.screen?.visibleFrame ?? screen, edge: popout.edge).frame
+            } else {
+                frame = MenuPlacement.frame(anchor: rect, menu: NSSize(width: width, height: height),
+                    visibleFrame: screen, submenu: submenu, contextPoint: point.map { CGPoint(x: $0.x, y: $0.y) })
+            }
             // Apply size and origin together, including when content changes while open.
             panel.setFrame(frame, display: false)
         }
@@ -583,6 +603,13 @@ private struct SqueakMenuPanelAnchor<Items: View>: NSViewRepresentable {
             global = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] _ in
                 MainActor.assumeIsolated { self?.dismiss(); self?.close() }
             }
+            if popout?.escapeCloses == true {
+                key = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                    guard let self, event.keyCode == 53, self.panel != nil else { return event }
+                    self.dismiss(); self.close()
+                    return nil
+                }
+            }
             let center = NotificationCenter.default
             observers = [
                 center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -600,8 +627,9 @@ private struct SqueakMenuPanelAnchor<Items: View>: NSViewRepresentable {
         func close() {
             if let local { NSEvent.removeMonitor(local) }
             if let global { NSEvent.removeMonitor(global) }
+            if let key { NSEvent.removeMonitor(key) }
             observers.forEach(NotificationCenter.default.removeObserver)
-            local = nil; global = nil; observers = []
+            local = nil; global = nil; key = nil; observers = []
             if let panel {
                 SqueakMenuWindows.unregister(ObjectIdentifier(panel))
                 let source = panel.parent

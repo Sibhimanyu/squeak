@@ -73,7 +73,7 @@ struct RoomPlaceChipView: View {
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().font(.system(size: 12)).foregroundStyle(Theme.muted)
             .accessibilityLabel("Change where this goes")
-            .popover(isPresented: $naming, arrowEdge: .bottom) { namer }
+            .squeakPopover(isPresented: $naming, arrowEdge: .bottom) { namer }
         }
         .accessibilityElement(children: .contain)
     }
@@ -217,7 +217,7 @@ struct RoomTaskCardView: View {
                             Text(verbatim: card.discussionSummary).font(.system(size: 12)).foregroundStyle(Theme.muted)
                         }
                         .buttonStyle(.squeakPlain).accessibilityLabel("Choose the messages this task carries")
-                        .popover(isPresented: $trimming, arrowEdge: .bottom) { trimList }
+                        .squeakPopover(isPresented: $trimming, arrowEdge: .bottom) { trimList }
                     }
                     if card.actions.contains(.approvePlan) {
                         Button("Approve plan") { act(card.taskId, .approvePlan, nil) }.buttonStyle(SmallButtonStyle(role: .primary))
@@ -265,7 +265,7 @@ struct RoomTaskCardView: View {
                         .frame(minHeight: 22).contentShape(Rectangle())
                 }
                 .buttonStyle(.squeakPlain).padding(.top, 4)
-                .popover(isPresented: $showMilestoneDetails, arrowEdge: .bottom) {
+                .squeakPopover(isPresented: $showMilestoneDetails, arrowEdge: .bottom) {
                     ScrollView {
                         Text(verbatim: details).font(.system(size: 14)).lineSpacing(3).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(16)

@@ -29,7 +29,7 @@ struct RoomProfileTrigger<Label: View>: View {
             .buttonStyle(.squeakPlain)
             .help(help ?? "\(card.name)\u{2019}s profile")
             .accessibilityLabel("\(card.name)\u{2019}s profile").accessibilityAddTraits(.isButton)
-            .popover(isPresented: $shown, arrowEdge: .bottom) {
+            .squeakPopover(isPresented: $shown, arrowEdge: .bottom) {
                 RoomProfilePopover(
                     card: card,
                     message: { shown = false; actions.message() },
