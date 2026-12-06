@@ -192,7 +192,7 @@ struct PerfBenchmarkTests {
         feed.apply(page: generatedPage(posts: 500, cards: 100), pageSize: nil)
         let stamp = RoomItemsCache.Stamp(
             feedRevision: 1, owner: "Sibhi", memberView: false, selfId: nil, canMakeMemberTask: false, mentionNames: ["Sibhi"], bucket: 1)
-        Perf.measure("room.itemsBuild500+100", budget: .init(debug: 220, release: 100)) {
+        Perf.measure("room.itemsBuild500+100", budget: .init(debug: 80, release: 5)) {
             let items = RoomItemsCache().items(stamp, feed: feed, filesFor: { _ in nil })
             let divided = RoomReadRules.insertDivider(into: items, readUpTo: 250, through: 500)
             let folded = RoomWorkFold.apply(to: divided, seenAt: nil)
