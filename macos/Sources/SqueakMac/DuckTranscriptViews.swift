@@ -18,8 +18,8 @@ extension AppModel {
 }
 
 /// An agent's words in the transcript. A plain message is SwiftUI `Text` from an `AttributedString` parsed once and cached in
-/// Core (`ReplyTextCache`), selectable as one block; no AppKit text view per row. One with blocks (code, lists, tables) goes
-/// to the markup renderer as before. The cache is read here, so nothing is parsed while a row scrolls.
+/// Core (`ReplyTextCache`), selectable as one block; no AppKit text view per row. One with blocks (code, lists, tables) is a Core
+/// block list drawn by `ReplyBlocksView`, also SwiftUI only. The cache is read here, so nothing is parsed while a row scrolls.
 struct ReplyText: View {
     let id: String
     let markdown: String
@@ -36,8 +36,8 @@ struct ReplyText: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .textSelection(.enabled)
-        case .rich:
-            MessageText(markdown: markdown, style: .reading)
+        case .blocks(let blocks):
+            ReplyBlocksView(blocks: blocks)
         }
     }
 }

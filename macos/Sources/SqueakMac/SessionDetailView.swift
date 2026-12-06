@@ -200,6 +200,8 @@ private struct ChatTranscriptPane: View {
     @Environment(HistoryModel.self) private var historyModel
     /// What the dock's fade dissolves into: the window, or the zoom card's surface.
     @Environment(\.chatGround) private var ground
+    /// Set inside a Duck chat card (the zoom): the transcript's text sits on the card's own 16 pt edge, like its header and composer.
+    @Environment(\.zoomComposer) private var zoom
     /// Mirror of the follow model (`TranscriptFollow`, driven by `TranscriptScrollFollower`): the newest end is followed.
     @State private var atBottom = true
     /// Bumped to put the view back on the newest end: the jump button, or a message just sent.
@@ -309,9 +311,11 @@ private struct ChatTranscriptPane: View {
         } else {
             Group {
                 ScrollView {
-                    // A plain VStack of a bounded window: its layout is exact, so the end is always real content. The top
-                    // sentinel sits in a one-child lazy stack, because only that reports visibility.
-                    VStack(alignment: .leading, spacing: 0) {
+                    // A Squeak chat's turns are a LazyVStack: only the rows near the viewport exist, so a scroll frame's graph update,
+                    // layout and hit test cost a screenful, not the whole chat (measured on a 2,000-event chat: p50 31 ms a frame
+                    // as a plain stack, 0.4 ms lazy). Any other source keeps a plain VStack of its bounded window, whose layout is
+                    // exact. The top sentinel sits in a one-child lazy stack, because only that reports visibility.
+                    TranscriptStack(lazy: usesTimelineView) {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             EarlierRow(paging: model.paging, kind: earlierKind, onLoad: { pageUp() })
                                 .onAppear { topVisible = true; pageUp() }
@@ -333,8 +337,7 @@ private struct ChatTranscriptPane: View {
                         }
                     }
                     // Text sits 20 pt inside the composer's edges (a 720 pt column inside the composer's 760).
-                    .padding(.horizontal, CGFloat(Tokens.Workbench.transcriptTextInset))
-                    .padding(.horizontal, Metrics.readingInset)
+                    .padding(.horizontal, zoom == nil ? CGFloat(Tokens.Workbench.transcriptTextInset) + Metrics.readingInset : CGFloat(RoomZoomMetrics.edgeInset))
                     .modifier(TranscriptColumnWidth(container: viewportWidth, cap: CGFloat(ContentColumn.frameMax(available: Double(viewportWidth)))))
                     .padding(.top, 44)
                     // At least the dock fade's height, so the last message is fully readable when scrolled to the end.
@@ -1054,6 +1057,15 @@ private struct NativeQueueSection: View {
     }
 }
 
+
+/// The transcript's stack: lazy for a timeline chat (see the comment where it is used), plain for the rest.
+private struct TranscriptStack<Content: View>: View {
+    let lazy: Bool
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        if lazy { LazyVStack(alignment: .leading, spacing: 0, content: content) } else { VStack(alignment: .leading, spacing: 0, content: content) }
+    }
+}
 
 /// The transcript column, at most `TranscriptColumn.maxWidth` wide and never wider than the container, so the stack
 /// is proposed a single width and its text is typeset once per width; the flexible cap only until the first reading.

@@ -21,6 +21,13 @@ struct DucklingProgressTests {
         #expect(old.currentStep == nil && old.stepCount == nil && old.lastUpdateAt == nil)
     }
 
+    @Test func onlyARunningSubagentWithAnAgeTicks() {
+        #expect(DucklingProgress.ticks(running(lastUpdate: Date())))
+        #expect(!DucklingProgress.ticks(running(lastUpdate: nil)), "no time from the host: nothing to keep current")
+        let done = Duckling(id: "t2", title: "x", status: .done, startedAt: t0, currentStep: "Read a.ts", stepCount: 2, lastUpdateAt: Date())
+        #expect(!DucklingProgress.ticks(done), "an idle row owns no timer")
+    }
+
     @Test func rowTextIsStepCountAndAge() {
         let p = DucklingProgress.make(running(lastUpdate: t0.addingTimeInterval(-4)), now: t0)
         #expect(p?.stepText == "Comparing class dropdowns…")

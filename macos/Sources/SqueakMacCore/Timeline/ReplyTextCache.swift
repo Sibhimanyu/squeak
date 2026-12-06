@@ -6,7 +6,8 @@ import Foundation
 /// drawn by the markup renderer as before.
 public enum ReplyTextPlan: Equatable, Sendable {
     case paragraphs([AttributedString])
-    case rich
+    /// Code fences, lists, headings, quotes, tables: parsed once into `ReplyBlock`s and drawn by SwiftUI as well.
+    case blocks([ReplyBlock])
 
     /// Whether the text has only paragraphs and inline marks.
     public static func isPlain(_ text: String) -> Bool {
@@ -22,12 +23,12 @@ public enum ReplyTextPlan: Equatable, Sendable {
     }
 
     static func parse(_ text: String) -> ReplyTextPlan {
-        guard isPlain(text) else { return .rich }
+        guard isPlain(text) else { return .blocks(ReplyBlock.blocks(from: text)) }
         let paragraphs = text.components(separatedBy: "\n\n").map { $0.trimmingCharacters(in: .newlines) }.filter { !$0.isEmpty }
         var out: [AttributedString] = []
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         for p in paragraphs {
-            guard let a = try? AttributedString(markdown: p, options: options) else { return .rich }
+            guard let a = try? AttributedString(markdown: p, options: options) else { return .blocks(ReplyBlock.blocks(from: text)) }
             out.append(a)
         }
         return .paragraphs(out)

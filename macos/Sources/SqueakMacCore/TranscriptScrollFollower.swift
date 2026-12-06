@@ -171,7 +171,8 @@ public final class TranscriptScrollFollower: NSView {
         pendingTop = nil
         model.handle(.userScrolled(distanceFromBottom: distanceFromBottom(sv)))
         report()
-        saveMemory()
+        // The place is written when the gesture ends (`liveScrollEnded`), not on every frame of it.
+        if !liveScrolling { saveMemory() }
     }
 
     @objc private func liveScrollStarted(_ note: Notification) { liveScrolling = true }

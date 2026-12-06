@@ -34,7 +34,7 @@ let package = Package(
         .package(path: "../markup"),
     ],
     targets: [
-        .target(name: "SqueakMacCore", dependencies: [.product(name: "SqueakIcons", package: "icons")]),
+        .target(name: "SqueakMacCore", dependencies: [.product(name: "SqueakIcons", package: "icons"), .product(name: "SqueakMarkup", package: "markup")]),
         addonsRegistrar,
         .executableTarget(
             name: "SqueakMac",
@@ -50,6 +50,7 @@ let package = Package(
         .testTarget(
             name: "SqueakMacCoreTests", dependencies: ["SqueakMacCore", .product(name: "SqueakIcons", package: "icons")],
             resources: [.copy("Fixtures/native"), .copy("Fixtures/ponds"), .copy("Fixtures/icons"), .copy("Fixtures/words"), .copy("Fixtures/room-cards"), .copy("Fixtures/room-v3"), .copy("Fixtures/chat-authors"), .copy("Fixtures/desk-glance")]),
+        .testTarget(name: "SqueakMacUITests", dependencies: ["SqueakMac", "SqueakMacCore"]),
     ] + addonTargets,
     swiftLanguageModes: [.v6]
 )

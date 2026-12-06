@@ -24,11 +24,41 @@ final class ReplyTextCacheTests: XCTestCase {
         XCTAssertEqual(cache.parses, 2)
     }
 
-    func testMessagesWithBlocksStayRich() {
-        for text in ["Steps:\n- one\n- two", "```swift\nlet a = 1\n```", "# Title\nbody", "1. first\n2. second", "> quoted", "| a | b |"] {
-            XCTAssertEqual(ReplyTextPlan.parse(text), .rich, text)
+    private func isBlocks(_ plan: ReplyTextPlan) -> Bool { if case .blocks = plan { true } else { false } }
+
+    func testMessagesWithBlocksAreParsedIntoBlocks() {
+        for text in ["Steps:\n- one\n- two", "```swift\nlet a = 1\n```", "# Title\nbody", "1. first\n2. second", "> quoted", "| a | b |\n| - | - |\n| 1 | 2 |"] {
+            XCTAssertTrue(isBlocks(ReplyTextPlan.parse(text)), text)
         }
-        XCTAssertNotEqual(ReplyTextPlan.parse("A version 2.46 note. Not a list."), .rich)
+        XCTAssertFalse(isBlocks(ReplyTextPlan.parse("A version 2.46 note. Not a list.")))
+    }
+
+    func testBlocksCarryEveryKindAndAreParsedOnce() {
+        let cache = ReplyTextCache()
+        let md = "## Result\n\nIt is **done** and `x.swift:3` changed, see [docs](https://example.com/a).\n\n- one\n- two\n\n1. first\n\n> quoted\n\n```swift\nlet a = 1\n```\n\n| a | b |\n| :- | -: |\n| 1 | 2 |\n\n---"
+        guard case .blocks(let blocks) = cache.plan(id: "m", text: md) else { return XCTFail("blocks") }
+        _ = cache.plan(id: "m", text: md)
+        XCTAssertEqual(cache.parses, 1, "a row scrolling back parses nothing")
+        guard case .heading(let level, let h) = blocks[0], case .paragraph(let p) = blocks[1] else { return XCTFail("heading, paragraph") }
+        XCTAssertEqual(level, 2)
+        XCTAssertEqual(String(h.characters), "Result")
+        XCTAssertEqual(String(p.characters), "It is done and x.swift:3 changed, see docs.")
+        XCTAssertEqual(p.runs.filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }.count, 1)
+        XCTAssertEqual(p.runs.compactMap(\.link).map(\.absoluteString), ["https://example.com/a"])
+        XCTAssertTrue(blocks.contains { if case .listItem(let m, _, _) = $0 { m == "\u{2022}" } else { false } })
+        XCTAssertTrue(blocks.contains { if case .listItem(let m, _, _) = $0 { m == "1." } else { false } })
+        XCTAssertTrue(blocks.contains { if case .quote = $0 { true } else { false } })
+        XCTAssertTrue(blocks.contains { if case .code(let l, let c) = $0 { l == "swift" && c == "let a = 1" } else { false } })
+        XCTAssertTrue(blocks.contains { if case .rule = $0 { true } else { false } })
+        guard case .table(let header, let aligns, let rows)? = blocks.first(where: { if case .table = $0 { true } else { false } }) else { return XCTFail("table") }
+        XCTAssertEqual(header.map { String($0.characters) }, ["a", "b"])
+        XCTAssertEqual(aligns, [.leading, .trailing])
+        XCTAssertEqual(rows.map { $0.map { String($0.characters) } }, [["1", "2"]])
+    }
+
+    func testOnlyWebAddressesAreLinks() {
+        guard case .blocks(let blocks) = ReplyTextPlan.parse("- [x](file:///etc/passwd) and [y](javascript:alert(1))"), case .listItem(_, _, let a) = blocks[0] else { return XCTFail() }
+        XCTAssertTrue(a.runs.compactMap(\.link).isEmpty, "a non-web destination stays words")
     }
 
     func testTheCacheIsBounded() {
