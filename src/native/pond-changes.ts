@@ -79,7 +79,7 @@ export function createGate(width: number): <T>(task: () => Promise<T>) => Promis
 // dozens of git processes together (45 s for 500 new files), starving every other route of CPU and spawn slots.
 const gitGate = createGate(POND_CHANGES_GIT_WIDTH);
 
-const defaultRunGit: RunGit = (dir, args) =>
+export const defaultRunGit: RunGit = (dir, args) =>
   gitGate(async () => {
     // `-C dir` (not cwd) as before; a failed run throws with stdout, stderr and code attached.
     const full = ["-C", dir, "-c", "core.quotepath=off", ...args];

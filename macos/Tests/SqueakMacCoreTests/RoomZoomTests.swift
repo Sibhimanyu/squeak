@@ -280,9 +280,9 @@ struct WorkArtifactTests {
     @Test func absentMeansNoneAndBadEntriesAreSkipped() throws {
         #expect(try decode(resultJSON(artifacts: nil)).artifacts.isEmpty)
         let c = try decode(resultJSON(artifacts: """
-        [{"id":"ok","kind":"canvas","openPath":"/p/a"},{"id":"x","kind":"video","openPath":"/p/v"},{"id":"y","kind":"canvas"},{"id":"z","kind":"canvas","openPath":""},"junk"]
+        [{"id":"ok","kind":"canvas","openPath":"/p/a"},{"id":"x","kind":"video","openPath":"/p/v"},"junk"]
         """))
-        #expect(c.artifacts.map(\.id) == ["ok"])
+        #expect(c.artifacts.map(\.id) == ["ok"])  // no openPath is tolerated now (a Member card drops it): see WorkCardCountsTests
     }
 
     @Test func onlyAResultMomentCarriesThem() throws {
@@ -340,7 +340,23 @@ struct DuckOpenRouteTests {
         #expect(DuckOpenRoute.decide(inputs(cards: two)) == .zoom(pond: "pond-a", target: .card("y"), navigate: true, setsOpen: false))
     }
 
-    @Test func aMemberRemotePondCannotZoom() {
+    @Test func aMemberRemotePondReadsASharedDuckReadOnly() {
+        var shared = inputs(native: false, here: false)
+        shared.memberDuckId = "duck-1"
+        #expect(DuckOpenRoute.decide(shared) == .memberReadOnly(duckId: "duck-1"))
+        // The card's session is blank for a Member: still the shared timeline.
+        shared.sessionId = ""
+        #expect(DuckOpenRoute.decide(shared) == .memberReadOnly(duckId: "duck-1"))
+        // A native pond never takes this road, and an empty id is no shared timeline.
+        var own = inputs()
+        own.memberDuckId = "duck-1"
+        #expect(DuckOpenRoute.decide(own) == .zoom(pond: "pond-a", target: .session, navigate: true, setsOpen: false))
+        var none = inputs(native: false, here: false)
+        none.memberDuckId = ""
+        #expect(DuckOpenRoute.decide(none) == .cannot(.ownerMacOnly(name: "Pip")))
+    }
+
+    @Test func aMemberRemotePondWithNoSharedTimelineCannotZoom() {
         let r = DuckOpenRoute.decide(inputs(native: false, here: false))
         #expect(r == .cannot(.ownerMacOnly(name: "Pip")))
         guard case .cannot(let why) = r else { return }

@@ -3,7 +3,7 @@
     {
       "v": 1,
       "seq": 2,
-      "id": "0fa64427-a44a-4038-9275-7e3393a25325",
+      "id": "a09b94af-5aed-4d9b-9fb2-dffdb6289456",
       "author": {
         "kind": "agent",
         "name": "Maple"
@@ -11,35 +11,40 @@
       "kind": "message",
       "level": "room",
       "text": "On it: reading the timer first.",
-      "at": 1795556478115
+      "card": {
+        "headline": "On it: reading the timer first.",
+        "status": "Done",
+        "points": []
+      },
+      "at": 1796535623488
     },
     {
       "v": 1,
       "seq": 3,
-      "id": "02ff8a5b-3ca3-4aab-8230-75f2518785eb",
+      "id": "9d38df17-dcef-4fee-b6c3-e142d7797106",
       "author": {
         "kind": "person",
-        "id": "Ex_PzqaJG_Q5TJO8",
+        "id": "kYo0ZdP2cLDmW5TR",
         "name": "Sibhi"
       },
       "kind": "message",
       "level": "room",
       "text": "Please make the timer respect the weather",
-      "at": 1795556478115
+      "at": 1796535623488
     },
     {
       "v": 1,
       "seq": 4,
-      "id": "m-0mwv7ytgj-rAxw_FT1",
+      "id": "m-0mxbexav4-SaPn72Uz",
       "author": {
         "kind": "person",
-        "id": "-PVAoxewknEOFKeI",
+        "id": "J3CvRtjE0As0FvS_",
         "name": "Aarav"
       },
       "kind": "message",
       "level": "room",
       "text": "Fine by me.",
-      "at": 1795556478115
+      "at": 1796535623488
     }
   ],
   "latestSeq": 4,
@@ -48,17 +53,21 @@
   "tasks": [
     {
       "v": 1,
-      "id": "task:73720f36-f0fe-4c4e-8a77-31f5381c3ce5",
-      "messageId": "02ff8a5b-3ca3-4aab-8230-75f2518785eb",
+      "id": "task:8b9887e9-64c4-4d1f-b498-e9d478d28f0a",
+      "messageId": "9d38df17-dcef-4fee-b6c3-e142d7797106",
       "title": "Please make the timer respect the weather",
       "text": "Please make the timer respect the weather",
       "state": "waiting",
-      "createdAt": 1795556478115,
-      "updatedAt": 1795556478115
+      "createdAt": 1796535623488,
+      "updatedAt": 1796535623488
     }
   ],
   "ownerOffline": {
     "line": "Sibhi's Mac is offline; Ducks will pick this up when it's back"
   },
-  "canPost": true
+  "canPost": true,
+  "can": {
+    "post-room": true,
+    "make-task": true
+  }
 }

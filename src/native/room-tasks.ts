@@ -56,7 +56,7 @@ import { pondOf } from "./pond-of.js";
 import type { BoardOverlap } from "./pond-board.js";
 import type { DuckRow, RoomPostRow } from "./store.js";
 import type { SessionRow } from "./types.js";
-import type { TaskDocumentRef } from "../shared/room-documents.js";
+import { readRefusals, type RoomRefusal, type TaskDocumentRef } from "../shared/room-documents.js";
 
 /**
  * Room Tasks: a person's message that asks for work becomes a Task Squeak routes to a Duck. Squeak never chats (its
@@ -168,6 +168,15 @@ export class RoomTasks extends EventEmitter {
       now: this.now,
       ...(o.pullRequest ? { pullRequest: (sessionId) => o.pullRequest!(sessionId) } : {}),
       ...(o.isPrivate ? { isPrivate: o.isPrivate } : {}),
+      ...(o.taskChanges ? { taskChanges: o.taskChanges } : {}),
+      ...(o.countsPath ? { countsPath: o.countsPath } : {}),
+      ...(o.thumbsDir ? { thumbsDir: o.thumbsDir } : {}),
+      ...(o.runTool ? { runTool: o.runTool } : {}),
+      onCounts: (taskId) => {
+        // Counts arrived behind the card: send it again, the same way a Task write does.
+        const row = o.store.roomTaskRow(taskId);
+        if (row) this.emitTask(row.projectId, JSON.parse(row.data) as RoomTask);
+      },
     });
     this.book = new TaskBook(o, this.now, (projectId, task) => {
       this.emitTask(projectId, task);
@@ -393,6 +402,19 @@ export class RoomTasks extends EventEmitter {
 
   get(id: string): { task: RoomTask; projectId: string } | null {
     return this.book.get(id);
+  }
+
+  /**
+   * Records that a Member's decision on this Task's card was refused (persisted with the Task, last 20, one per `key`: a
+   * second refusal under the same key replaces the first). Saving tells `task` subscribers, so the Owner publishes it at once.
+   * False when no such Task exists.
+   */
+  recordRefusal(taskId: string, refusal: RoomRefusal): boolean {
+    const found = this.book.get(taskId);
+    if (!found) return false;
+    found.task.refusals = readRefusals([...(found.task.refusals ?? []).filter((r) => r.key !== refusal.key), refusal]);
+    this.book.save(found.projectId, found.task);
+    return true;
   }
 
   // ---- making tasks ----

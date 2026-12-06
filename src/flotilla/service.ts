@@ -120,6 +120,8 @@ export interface LocalThread {
   permissionMode?: string;
   /** The Duck's name and whether it is Open (08.4b), kept so every republish carries them; absent until the host says. */
   duckName?: string;
+  /** The Duck's id, so a Member's card finds this thread (`GET /ponds/<id>/ducks/<duckId>/timeline`). */
+  duckId?: string;
   open?: boolean;
   /** The chat's workspace name and branch when it was shared; kept so every republish carries them. */
   workspace?: string;
@@ -192,6 +194,8 @@ export interface LocalPond {
   answered?: string[];
   /** The owner's first invite has been made: Ducks shared before it were set Private then; later ones are visible. */
   invited?: true;
+  /** When that first invite was made (ms). Absent on a Pond invited before this was recorded: its first-invite time is unknown. */
+  invitedAt?: number;
   /** An end (delete, leave, remove) that has not finished: the step that runs next, and why the last try failed (PondEnding). */
   ending?: EndingRecord;
   /** A share was started and has not finished (PondEnding.share): the Pond reads `sharing`. */
@@ -2197,6 +2201,32 @@ export class FlotillaService extends EventEmitter {
       : null;
   }
 
+  /**
+   * The project's Pond when a new Room Duck's chat should be shared into it for Members to read: the Owner's active Pond with
+   * other people in it (or an invite waiting). Read from memory only. Never a local Pond, never one this Mac does not own.
+   */
+  peoplePondOf(projectId: string): string | null {
+    const pond = this.registry.ofProject(projectId);
+    if (!pond || pond.local || pond.status !== "active" || this.endings.busy(pond.id)) return null;
+    if (!this.standing(pond).owner) return null;
+    // A Pond this Mac has not read yet says nothing: "nobody else" and "not known" must not both read as people.
+    const known = this.registry.snapshot(pond.id);
+    return known && this.audienceOfPond(pond, known.counts.members) === "people" ? pond.id : null;
+  }
+
+  /** When the Pond's first invite was made, or null when it was not recorded (a Pond invited before it was). */
+  firstInviteAt(pondId: string): number | null {
+    return this.pond(pondId).invitedAt ?? null;
+  }
+
+  /** The Ponds `peoplePondOf` would answer for, by Pond id (the one-time backfill walks them). */
+  peoplePondIds(): string[] {
+    return this.registry
+      .all()
+      .map((p) => (p.projectId ? this.peoplePondOf(p.projectId) : null))
+      .filter((id): id is string => id !== null);
+  }
+
   /** Back to "Only on this Mac" (PondEnding.unshare): same id and key, nothing in the cloud. */
   async unshare(pondId: string): Promise<void> {
     await this.endings.unshare(pondId);
@@ -2391,6 +2421,7 @@ export class FlotillaService extends EventEmitter {
     for (const key of [
       "sharingStarted",
       "invited",
+      "invitedAt",
       "devices",
       "issued",
       "rotationPending",
@@ -2457,6 +2488,29 @@ export class FlotillaService extends EventEmitter {
     return this.threadHub.threads(pondId);
   }
 
+  /**
+   * What a Member's zoom into a Duck's shared chat needs (`member-zoom.ts`): the Pond's threads, this person's standing read
+   * from the live member list, whether the Owner's Mac is on, and the clock. Throws like any Pond read (no such Pond, cloud down).
+   */
+  async zoomFacts(pondId: string): Promise<{
+    standing: PondStanding;
+    threads: PondThread[];
+    ownerName: string;
+    ownerOnline: boolean;
+    now: number;
+  }> {
+    const pond = this.activePond(pondId);
+    const members = await this.members(pond);
+    const [threads, owner] = await Promise.all([this.threadsOf(pond, members), this.ownerStanding(pond, members)]);
+    return {
+      standing: this.standing(pond, members),
+      threads,
+      ownerName: owner.name,
+      ownerOnline: owner.online,
+      now: this.now(),
+    };
+  }
+
   view(pondId: string): Promise<PondView> {
     return this.threadHub.view(pondId);
   }
@@ -2477,6 +2531,7 @@ export class FlotillaService extends EventEmitter {
       permissionMode?: string;
       state?: PondThread["state"];
       duckName?: string;
+      duckId?: string;
       open?: boolean;
       workspace?: string;
       branch?: string;
@@ -2517,6 +2572,7 @@ export class FlotillaService extends EventEmitter {
       needsYou?: ThreadNeedsYou | null;
       urgency?: AskUrgency | null;
       duckName?: string;
+      duckId?: string;
       open?: boolean;
     },
   ): Promise<void> {

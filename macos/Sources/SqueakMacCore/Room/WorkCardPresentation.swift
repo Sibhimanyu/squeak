@@ -146,14 +146,26 @@ public struct WorkCardPresentation: Sendable, Equatable {
         return now.timeIntervalSince(at) < memberPressWait
     }
 
-    public init(_ card: WorkCard, local: RoomTaskLocal? = nil, now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) {
-        let waiting = WorkCardPresentation.isPressWaiting(local, now: now)
+    /// `decision` and `memberView` are a Member's (Member Room v3): a pending decision holds every button (the one pressed reads as
+    /// working) and shows its line; a refused or failed one frees them and shows its line as the error; Owner-only Ship it is not
+    /// offered to a Member.
+    public init(
+        _ card: WorkCard, local: RoomTaskLocal? = nil, decision: MemberDecision? = nil, memberView: Bool = false, now: Date = Date(),
+        calendar: Calendar = .current, locale: Locale = .current
+    ) {
+        let decisionHeld = decision?.isPending == true
+        let waiting = WorkCardPresentation.isPressWaiting(local, now: now) || (decisionHeld && local?.pending != nil)
         let pending = waiting ? local?.pending : nil
-        note = (local?.notDelivered == true || (local?.pending != nil && !waiting)) ? WorkCardPresentation.notDeliveredNote : nil
+        if decisionHeld {
+            note = decision?.line ?? "Sent."
+        } else {
+            note = (local?.notDelivered == true || (local?.pending != nil && !waiting)) ? WorkCardPresentation.notDeliveredNote : nil
+        }
         func state(_ action: RoomTaskAction) -> Button.State {
-            guard let pending else { return .idle }
+            guard let pending else { return decisionHeld ? .disabled : .idle }
             return pending == action ? .inFlight : .disabled
         }
+        let freeTextHeld = decisionHeld
         func stampText(_ d: WorkDecision?, options: [String] = []) -> Stamp? {
             d.map { Stamp(text: WorkCardPresentation.stamp($0, options: options, calendar: calendar, locale: locale), byId: $0.by.id, byName: $0.by.name) }
         }
@@ -165,7 +177,7 @@ public struct WorkCardPresentation: Sendable, Equatable {
         // Never "Done in 0:00": an ended card with no known time says no time at all.
         elapsedLead = WorkCardPresentation.showsElapsed(card) ? (card.status == .done ? "Done in" : card.status == .failed ? "Failed after" : nil) : nil
         edge = card.status == .asking && (card.moment?.isAsking ?? true)
-        error = local?.error
+        error = local?.error ?? decision?.errorLine
         var out: [Section] = []
         if card.status == .working, let step = card.currentStep { out.append(.liveStep(step)) }
         if !card.files.isEmpty { out.append(.files(card.files)) }
@@ -183,7 +195,7 @@ public struct WorkCardPresentation: Sendable, Equatable {
             if case .answer = pending { answering = true }
             out.append(.question(Question(
                 needLine: "\(duck) needs a decision", text: text, options: buttons, freeText: freeText && answered == nil,
-                freeTextState: pending == nil ? .idle : (answering ? .inFlight : .disabled),
+                freeTextState: pending == nil ? (freeTextHeld ? .disabled : .idle) : (answering ? .inFlight : .disabled),
                 requestId: requestId, stamp: stampText(answered, options: options))))
         case .approval(let requestId, _, let command, let answered):
             var buttons: [Button] = []
@@ -202,11 +214,11 @@ public struct WorkCardPresentation: Sendable, Equatable {
             if !url.isEmpty {
                 buttons.append(Button(id: "open", title: release != nil && pr == nil ? "Open release" : "Open PR", role: .secondary, kind: .openURL(url), state: .idle))
             }
-            if !settled, pr != nil {
+            if !settled, pr != nil, !memberView {
                 buttons.append(Button(id: "ship", title: "Ship it", role: .primary, kind: .act(.ship), state: state(.ship)))
             }
             if !settled {
-                let busy: Button.State = pending == nil ? .idle : .disabled
+                let busy: Button.State = pending == nil && !decisionHeld ? .idle : .disabled
                 buttons.append(Button(id: "changes", title: "Ask for changes", role: .secondary, kind: .askChanges, state: busy))
             }
             out.append(.result(Result(
