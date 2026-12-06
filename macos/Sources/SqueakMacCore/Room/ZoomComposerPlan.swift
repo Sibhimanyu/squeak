@@ -4,6 +4,15 @@ import Foundation
 // INJECTED by whoever shows the zoom: the owner's live zoom steers the Duck's chat; a Member's read-only zoom posts into the Room as
 // an @mention instead. Pure: the view draws what this says.
 
+/// The inset a chat's header, transcript and composer share from the surface's edges (the Stage's bar and drawer, a Duck chat).
+public enum ChatMetrics {
+    public static let edgeInset: Double = 16
+}
+
+/// `fullHeight`: the surface holds the composer with no Room behind it (the Stage, a tab): no "Esc back" hint. `zoomOverlay` is kept
+/// only for the composer plan's hint text, which no surface draws now.
+public enum ZoomPresentation: Equatable, Sendable { case zoomOverlay, fullHeight }
+
 public enum ZoomComposerMode: Equatable, Sendable {
     /// The words steer the Duck's own chat (or answer its open question).
     case steer

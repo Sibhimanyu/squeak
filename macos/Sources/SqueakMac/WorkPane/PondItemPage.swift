@@ -82,9 +82,15 @@ struct PondItemPage: View {
                 // A Task has no page of its own any more: its row in Tasks opens its Duck's thread. Only an old saved tab lands here.
                 unavailable("This Task is shown in Tasks now.")
             case .duck:
-                // The SAME view as the zoom (`DuckChatCard`), full height: one view, two hosts.
-                if let key = item.duckSession.flatMap({ SessionKey(stringValue: $0) }), let session = model.session(key) {
-                    PinnedDuckPage(session: session, projectId: workspace.project.id) { closeItem() }
+                // The Duck's tab: the full chat (`DuckTabChat`), or a Member's read-only mirror of an Owner's Duck.
+                if let key = item.duckSession.flatMap({ SessionKey(stringValue: $0) }) {
+                    if key.provider == "member" {
+                        MemberDuckTab(pond: workspace.pond, duckId: key.hostSessionId)
+                    } else if let session = model.session(key) {
+                        DuckTabChat(session: session, workspace: workspace).id(key)
+                    } else {
+                        unavailable("This Duck’s chat is unavailable.")
+                    }
                 } else {
                     unavailable("This Duck’s chat is unavailable.")
                 }
@@ -96,25 +102,6 @@ struct PondItemPage: View {
 
     private func unavailable(_ message: String) -> some View {
         PondItemUnavailable(message: message) { closeItem() }
-    }
-}
-
-/// A pinned Duck chat: `DuckChatCard(presentation: .fullHeight)`, never the old chat page. It holds the chat the way the zoom does
-/// (`beginRoomZoomChat`) and lets go when the pin is left. Its ⋯ has no "Open as tab" (it is one); Close closes the pin first.
-private struct PinnedDuckPage: View {
-    let session: HostSession
-    let projectId: String
-    let close: () -> Void
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        DuckChatCard(
-            session: session, source: .session, projectId: projectId, composerMode: .steer, presentation: .fullHeight,
-            chatReady: model.roomZoomChat == session.key, onCollapse: nil, onDismiss: close, onOpenAsTab: nil, send: nil)
-            .onAppear { model.beginRoomZoomChat(session.key) }
-            .onDisappear { if model.roomZoomChat == session.key { model.endRoomZoomChat(restore: nil, reload: false) } }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("\(model.composerDuckName(session)) chat, pinned")
     }
 }
 

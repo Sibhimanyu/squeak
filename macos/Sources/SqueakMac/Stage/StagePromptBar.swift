@@ -71,14 +71,14 @@ struct StagePromptBar: View {
 
     private func sessionId(_ session: HostSession) -> String { NativeAdapter.nativeId(session) ?? session.key.hostSessionId }
 
-    /// What the Duck's chat is told about who it belongs to (the zoom's own context, `DuckChatCard.zoomContext`).
+    /// What the Duck's chat is told about who it belongs to.
     private func zoomContext(_ session: HostSession) -> ZoomComposerContext {
         let sessionId = sessionId(session)
         let name = model.composerDuckName(session)
         return ZoomComposerContext(
             mode: .steer, presentation: .fullHeight,
             duck: DuckIdentity(name: name.isEmpty ? "Duck" : name, colourSeed: session.duckId ?? sessionId, agent: session.agent),
-            duckName: name, pondName: DuckChatCard.pondName(for: session, projectId: projectId, model: model, pondsModel: pondsModel), cardTitle: nil)
+            duckName: name, pondName: pondsModel.name(key: model.duckPondKey(session) ?? pondsModel.key(forProject: projectId)), cardTitle: nil)
     }
 
     var body: some View {
@@ -195,7 +195,7 @@ struct StagePromptBar: View {
                 }
             }
         }
-        .padding(.horizontal, CGFloat(RoomZoomMetrics.edgeInset)).padding(.vertical, 10)
+        .padding(.horizontal, CGFloat(ChatMetrics.edgeInset)).padding(.vertical, 10)
     }
 
     // MARK: The Room's composer
@@ -246,7 +246,7 @@ struct StagePromptBar: View {
             if changesOpen { changesField(card: card) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, CGFloat(RoomZoomMetrics.edgeInset)).padding(.vertical, 12)
+        .padding(.horizontal, CGFloat(ChatMetrics.edgeInset)).padding(.vertical, 12)
     }
 
     private func needLine(_ text: String) -> some View {

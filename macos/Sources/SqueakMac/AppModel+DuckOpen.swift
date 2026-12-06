@@ -3,13 +3,43 @@ import SqueakMacCore
 import SwiftUI
 
 extension AppModel {
-    /// A Duck was clicked, anywhere: the one verb. `DuckOpener` (Core) owns the sequence: a Duck zooms in its OWN Pond's Room whatever page
-    /// is on screen (never a tab), and a chat that is not a Duck (a Claude Code or Codex add-on session, Other) keeps its plain chat page.
-    /// `entry` names the click for the log.
-    /// A ⌘-click on a Duck pins its chat instead (`PinRoute.duckPin`, ADR 0014).
-    func openDuck(_ key: SessionKey, from entry: DuckOpenEntry) {
+    /// A Duck was clicked, anywhere: the one verb. `DuckOpener` (Core) decides by where the click came from: a click inside the Room
+    /// (or Reply) opens a thread beside the Room, any other click (Dashboard, sidebar, Search, notifications, deep links) opens the
+    /// Duck's tab. A chat that is not a Duck (a Claude Code or Codex add-on session, Other) keeps its plain chat page.
+    /// `entry` names the click for the log and for the routing (`DuckOpenOrigin.of`).
+    /// A ⌘-click on a Duck pins its chat instead (`PinRoute.duckPin`, ADR 0014): the same tab.
+    func openDuck(_ key: SessionKey, from entry: DuckOpenEntry, quotePostId: String? = nil) {
         if PinRoute.duckPin(command: PinModifiers.commandHeld, entry: entry, session: key.stringValue) != nil, pinDuck(key) { return }
-        duckOpener.open(key, from: entry)
+        if case .memberReadOnly(let pond, let duckId) = duckOpener.open(key, from: entry, quotePostId: quotePostId) {
+            openMemberDuckTab(pond: pond, duckId: duckId)
+        }
+    }
+
+    /// Opens the Duck's tab in `pond` (a pin, the full chat). Pairs with `openDuckThread`: this is the Duck click outside the Room.
+    @discardableResult
+    func openDuckTab(sessionId: String, pond: String) -> Bool {
+        guard let session = pondDuckSession(sessionId) else { return false }
+        return openDuckTab(session.key, pond: pond)
+    }
+
+    @discardableResult
+    func openDuckTab(_ key: SessionKey, pond: String) -> Bool {
+        if screen.workspacePond != pond { openPondHome(pond) }
+        return Navigator.shared.pinItem(.duck(session: key.stringValue), pond: pond)
+    }
+
+    /// The Duck's name from a Member Pond's Room cards ("Duck" when none names it).
+    func memberDuckName(pond: String, duckId: String) -> String {
+        guard let projectId = PondsModel.shared.entry(pond)?.projectId else { return "Duck" }
+        let cards = PondRoomStore.shared.model(for: projectId, member: true).feed.jobs.compactMap(\.card)
+        return cards.first { $0.duck.duckId == duckId }?.duck.name ?? "Duck"
+    }
+
+    /// A Member's read-only Duck, as a tab in the Member's Pond (`MemberDuckTab` draws it): the pin's session is a stand-in key that
+    /// carries the Duck's id.
+    func openMemberDuckTab(pond: String, duckId: String) {
+        let key = SessionKey(provider: "member", hostSessionId: duckId)
+        _ = Navigator.shared.pinItem(.duck(session: key.stringValue), pond: pond)
     }
 }
 
@@ -22,16 +52,13 @@ extension AppModel: DuckOpenHost {
         let cwdPond = own == nil ? PondsModel.shared.cwdPond(of: session) : nil
         let pond = own ?? cwdPond
         let project = pond.flatMap { PondsModel.shared.native(key: $0) }
-        let cards = project.map { PondRoomStore.shared.model(for: $0.id).feed.jobs.compactMap(\.card) } ?? []
         let isOpen = project.flatMap { p in RoomRosterStore.shared.model(for: p.id).ducks?.first { $0.id == session.duckId }?.isOpen }
         let name = composerDuckName(session)
         // A Member's remote Pond: its Room cards carry the Duck's id, and that id is the way into the Owner's shared chat.
         let memberDuckId = project == nil ? memberDuckId(pond: pond, sessionId: sessionId, duckId: session.duckId) : nil
-        let screen = screen
         return DuckOpenInputs(
             sessionId: sessionId, duckName: name.isEmpty ? workbenchTitle(session) : name, duckPond: pond, pondIsNative: project != nil,
-            chatOnThisMac: pondDuckSession(sessionId) != nil, isClosed: isOpen == false, cards: cards,
-            shownPond: screen.pagePond, roomShown: screen.shows == .pondPage(.room), cwdPond: cwdPond, memberDuckId: memberDuckId)
+            chatOnThisMac: pondDuckSession(sessionId) != nil, isClosed: isOpen == false, cwdPond: cwdPond, memberDuckId: memberDuckId)
     }
 
     /// `card.duck.duckId` of the Member's Room card for this Duck; nil when the pond is not a Member's or no card names the Duck.
@@ -48,6 +75,10 @@ extension AppModel: DuckOpenHost {
 
     func markDuckOpen(_ key: SessionKey) { if let s = session(key) { setOpen(s, open: true) } }
 
+    func openTab(_ key: SessionKey, pond: String) { openDuckTab(key, pond: pond) }
+
+    func openThread(_ target: RoomThreadTarget) { openDuckThread(sessionId: target.sessionId, pond: target.pondKey, quotePostId: target.quotePostId) }
+
     /// The Pond's page, with the Room selected. A tab's item or an open Duck chat never stays over it.
     func showRoom(of pond: String) {
         Navigator.shared.deselectItem(pond: pond)
@@ -56,28 +87,12 @@ extension AppModel: DuckOpenHost {
         openPondHome(pond)
     }
 
-    func zoomState(pond: String) -> DuckZoomState? {
-        guard let project = PondsModel.shared.native(key: pond) else { return nil }
-        let zoom = PondRoomStore.shared.model(for: project.id).zoom
-        return DuckZoomState(isActive: zoom.isActive, sessionKey: zoom.sessionKey, phase: zoom.phase)
-    }
-
-    func dismissZoom(pond: String) {
-        guard let project = PondsModel.shared.native(key: pond) else { return }
-        PondRoomStore.shared.model(for: project.id).dismissZoom(app: self)
-    }
-
-    func zoomIn(pond: String, target: RoomZoom.Target, key: SessionKey, sessionId: String) -> RoomZoom.Outcome {
-        guard let project = PondsModel.shared.native(key: pond) else { return .openChat }
-        return PondRoomStore.shared.model(for: project.id).zoomIn(target, sessionId: sessionId, app: self)
-    }
-
     func note(_ words: String) { showDuckOpenNote(words) }
 
     func log(_ line: String, error: Bool) { if error { AppLog.error(line) } else { AppLog.timing(line) } }
 }
 
-/// The short line over the centre when a Duck click could not zoom (`AppModel.showDuckOpenNote`): it clears itself.
+/// The short line over the centre when a Duck click could not open (`AppModel.showDuckOpenNote`): it clears itself.
 struct DuckOpenNoteToast: ViewModifier {
     @Environment(AppModel.self) private var model
 

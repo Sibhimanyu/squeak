@@ -38,7 +38,6 @@ import Testing
             (.item, .drawerOpen, .closeStageDrawer),
             (.room, .open, .closeStage),
             (.dashboard, .open, .closeStage),
-            (.roomZoomed, .closed, .unzoom),
             (.duckChat, .closed, .toRoom),
             (.room, .closed, .toDashboard),
             (.item, .closed, .leaveItem),
