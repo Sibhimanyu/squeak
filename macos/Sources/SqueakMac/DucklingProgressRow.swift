@@ -37,7 +37,7 @@ struct DucklingProgressRow: View {
                 }
                 .contentShape(Rectangle())
                 .clickable { popoverOpen = true }
-                .popover(isPresented: $popoverOpen, arrowEdge: .bottom) {
+                .squeakPopover(isPresented: $popoverOpen, arrowEdge: .bottom) {
                     DucklingStepsView(session: session, duckling: duckling)
                 }
                 .accessibilityElement(children: .combine)

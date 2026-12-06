@@ -121,7 +121,7 @@ struct GitCluster: View {
         } label: {
             Lucide(.chevronDown, size: 12, color: Theme.muted).frame(width: 24, height: 24).contentShape(Rectangle())
         }
-        .popover(isPresented: $checksOpen, arrowEdge: .bottom) { PRTab(session: session, stream: stream).frame(width: 380, height: 420) }
+        .squeakPopover(isPresented: $checksOpen, arrowEdge: .bottom) { PRTab(session: session, stream: stream).frame(width: 380, height: 420) }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .help(GitPresentation.note(status) ?? "Git actions")
         .accessibilityLabel("Git actions")

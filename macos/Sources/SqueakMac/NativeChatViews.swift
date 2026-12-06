@@ -384,7 +384,7 @@ struct NativeModelMenu: View {
                 .padding(.horizontal, 6).frame(height: 28).contentShape(Rectangle())
             }
             .buttonStyle(.squeakPlain)
-            .popover(isPresented: $open, arrowEdge: .top) { pickerList(info: info, choices: choices, current: current) }
+            .squeakPopover(isPresented: $open, arrowEdge: .top) { pickerList(info: info, choices: choices, current: current) }
             .shortcutHint("Model and thinking level", .modelPicker)
             .accessibilityLabel("Model: \(label)")
             // ⌘/ opens the picker; ⇧⌘E steps to the model's next thinking level.
@@ -421,7 +421,7 @@ struct NativeModelMenu: View {
                 }
             }
             if let current, !current.levels.isEmpty {
-                Divider().padding(.vertical, 4)
+                PopoverSeparator().padding(.vertical, 4)
                 Text("Thinking").font(Typo.meta).foregroundStyle(Theme.muted).padding(.horizontal, 10)
                 ForEach(current.levels, id: \.self) { level in
                     row(DaemonChatModel.levelName(level), selected: level == info.effort) {
@@ -431,7 +431,7 @@ struct NativeModelMenu: View {
                 }
             }
         }
-        .padding(6).frame(minWidth: 260, alignment: .leading)
+        .padding(PopoverStyle.inset).frame(minWidth: 260, alignment: .leading)
     }
 
     /// "Presets" at the top, Claude chats only (Codex keeps the plain list): the three shared presets with their models
@@ -479,16 +479,7 @@ struct NativeModelMenu: View {
     }
 
     private func row(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(verbatim: title).font(Typo.body).foregroundStyle(Theme.ink)
-                Spacer(minLength: 12)
-                if selected { Lucide(.check, size: 12, color: Theme.ink) }
-            }
-            .padding(.horizontal, 10).frame(height: 28).contentShape(Rectangle())
-        }
-        .buttonStyle(.squeakPlain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        PopoverRow(checked: selected, action: action) { Text(verbatim: title) }
     }
 
     static func label(info: NativeSession?, current: DaemonChatModel?) -> String {

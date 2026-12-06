@@ -103,7 +103,7 @@ struct RoomComposer: View {
         } leading: {
             RoomAttachButton(tray: tray)
             ComposerTriggerButton(mark: "@", label: "Choose who this goes to", help: "Send to a duck or a person") { chooser.toggle() }
-                .popover(isPresented: $chooser, arrowEdge: .top) {
+                .squeakPopover(isPresented: $chooser, arrowEdge: .top) {
                     picker(RoomMention.candidates(query: "", threads: room.feed.threads, people: people), everyone: true)
                 }
             ComposerToolbarDivider()

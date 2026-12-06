@@ -15,13 +15,13 @@ import Testing
         #expect(!RailTool.shown(pondScope: false).contains(.people))
     }
 
-    @Test func peopleIsAPopoutWithNoPreviewAndNoTab() {
-        #expect(RailTool.people.opens == .popout && !RailTool.people.canExpand && !RailTool.people.hasPreview)
+    @Test func peopleIsAPopoutWithNoPreviewThatExpandsToItsPage() {
+        #expect(RailTool.people.opens == .popout && RailTool.people.canExpand && !RailTool.people.hasPreview)
         #expect(RailTool.people.title == "People")
         var state = ToolPopoutState()
         state.toggle(.people)
         #expect(state.isOpen(.people) && !state.isGrown)
-        #expect(state.expand() == nil)
+        #expect(state.expand()?.tab == .tool(.people))
     }
 
     @Test func theRailFollowsAZoomedDuckAndTheRoomKeepsNoColumn() {
