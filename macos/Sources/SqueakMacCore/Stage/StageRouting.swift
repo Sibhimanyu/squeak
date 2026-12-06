@@ -40,6 +40,9 @@ public enum StageWay: Sendable, Equatable {
     case pondFile(root: String, path: String)
     /// The Room card's artifact chip (`PondRoomView.openArtifact`).
     case roomArtifactChip(WorkArtifact, pond: String)
+    /// The Room card's file chip: an edited file opens that Duck's changes (`duckSessionKey` is its chat's key); a file the Duck only
+    /// read has no path to open (the chip carries its name), so it stays a label.
+    case roomFileChip(WorkFile, duckSessionKey: String)
     /// A rail tool's Expand, with the item picked in its popout when there is one.
     case railExpand(RailTool, picked: TabItem?)
     /// A path linked in a Duck's chat message.
@@ -65,6 +68,8 @@ public enum StageRouting {
             return StageEntry(.file(root: root, path: path), origin: origin)
         case .roomArtifactChip(let artifact, let pond):
             return StageEntry.artifactChip(artifact, pond: pond, origin: origin)
+        case .roomFileChip(let file, let key):
+            return StageEntry.cardFileChip(file, duckSessionKey: key, origin: origin)
         case .railExpand(let tool, let picked):
             // Tasks and People are popout-only: no full view of their own here (a picked task is still the Tasks list).
             let entry = StageEntry.railExpand(tool, picked: picked, origin: origin)
