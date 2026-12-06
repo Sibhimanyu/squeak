@@ -12,9 +12,10 @@ import type { RoomView } from "../room-view.js";
 import { pondUnread } from "../room-unread.js";
 import type { RoomTasks } from "../room-tasks.js";
 import type { NativeStore, RoomPostRow } from "../store.js";
+import { registerDuckThreadRoutes, type DuckThreadRouteDeps } from "./duck-thread.js";
 import type { NativeRoutes } from "./http-adapter.js";
 
-export interface RoomRouteDeps {
+export interface RoomRouteDeps extends Omit<DuckThreadRouteDeps, "room" | "store"> {
   store: NativeStore;
   room: Room;
   tasks: RoomTasks;
@@ -26,6 +27,7 @@ export interface RoomRouteDeps {
 
 export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void {
   const { store, room, tasks, view } = d;
+  registerDuckThreadRoutes(routes, { ...d, store, room });
 
   routes.route("GET", "/native/projects/:id/room/moments", (c) => {
     // The Room moments that need a person (Telegram and Cliq read these; room-moments.ts). Read-only: it does not

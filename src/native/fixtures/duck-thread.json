@@ -1,0 +1,130 @@
+{
+  "sessionId": "s-1",
+  "duckName": "Maple",
+  "chatStatus": {
+    "activity": "idle",
+    "working": 0,
+    "needsYou": 0
+  },
+  "items": [
+    {
+      "id": "p-t1",
+      "kind": "person",
+      "at": "2026-12-06T10:00:00.000Z",
+      "author": {
+        "kind": "person",
+        "name": "Sam"
+      },
+      "text": "fix the bug"
+    },
+    {
+      "id": "tools-a",
+      "kind": "tools",
+      "at": "2026-12-06T10:00:01.000Z",
+      "author": {
+        "kind": "duck",
+        "name": "Maple"
+      },
+      "count": 2,
+      "text": "ran 2 tools"
+    },
+    {
+      "id": "d-native-2",
+      "kind": "duck",
+      "at": "2026-12-06T10:00:03.000Z",
+      "author": {
+        "kind": "duck",
+        "name": "Maple"
+      },
+      "text": "Fixed it. Which database?"
+    },
+    {
+      "id": "ask-r1",
+      "kind": "ask",
+      "at": "2026-12-06T10:00:03.500Z",
+      "author": {
+        "kind": "duck",
+        "name": "Maple"
+      },
+      "text": "Which database?",
+      "ask": {
+        "requestId": "r1",
+        "kind": "question",
+        "question": "Which database?",
+        "format": "choices",
+        "options": [
+          {
+            "letter": "A",
+            "text": "SQLite",
+            "recommended": true
+          },
+          {
+            "letter": "B",
+            "text": "Postgres",
+            "recommended": false
+          }
+        ],
+        "recommended": "A",
+        "open": false,
+        "answer": "SQLite"
+      }
+    },
+    {
+      "id": "p-t2",
+      "kind": "person",
+      "at": "2026-12-06T10:00:06.000Z",
+      "author": {
+        "kind": "person",
+        "name": "Sam"
+      },
+      "text": "why?",
+      "quote": {
+        "postId": "post-9",
+        "text": "Tests are red",
+        "author": "Pip"
+      }
+    },
+    {
+      "id": "room-post-2",
+      "kind": "room",
+      "at": "2026-12-06T10:00:08.000Z",
+      "author": {
+        "kind": "person",
+        "name": "Pip"
+      },
+      "text": "@Maple status?"
+    },
+    {
+      "id": "ask-r2",
+      "kind": "ask",
+      "at": "2026-12-06T10:00:09.000Z",
+      "author": {
+        "kind": "duck",
+        "name": "Maple"
+      },
+      "text": "Allow: Run npm test?",
+      "ask": {
+        "requestId": "r2",
+        "kind": "approval",
+        "question": "Allow: Run npm test?",
+        "format": "choices",
+        "options": [
+          {
+            "letter": "A",
+            "text": "Allow once",
+            "recommended": false,
+            "decision": "allow"
+          },
+          {
+            "letter": "B",
+            "text": "Decline",
+            "recommended": false,
+            "decision": "deny"
+          }
+        ],
+        "open": true
+      }
+    }
+  ],
+  "latestSeq": 7
+}

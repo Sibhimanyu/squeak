@@ -1215,6 +1215,16 @@ export class FlotillaService extends EventEmitter {
     return answer.may ? { ok: true } : { ok: false, sentence: answer.refusal!.sentence };
   }
 
+  /**
+   * May this Mac's person write straight to a Duck of this project (the Room's thread panel)? The same verdict as a direct
+   * message to it (`message-duck`, ADR 0006): `true`, or the refusal sentence. A project with no Pond record is the Owner's own.
+   */
+  duckMayMessage(projectId: string): true | string {
+    const pond = this.pondOfProject({ projectId });
+    if (!pond) return true;
+    return this.standing(pond).can("message-duck", { thread: { starter: "", private: false }, via: "direct" });
+  }
+
   gitRemoteOf(pondId: string): string | null {
     return this.pond(pondId).gitRemote ?? null;
   }

@@ -91,6 +91,8 @@ export interface NativeServerOptions {
   /** Moves a Duck back into its Pond (the Mac's banner), and does so for a woken chat whose Stream was cleaned up. */
   returnToPond: (id: string) => Promise<ReturnedToPond>;
   restoreWoken: (id: string) => Promise<void>;
+  /** The Pond policy's verdict on this Mac's person writing straight to a Duck: `true`, or the refusal sentence. */
+  mayMessageDuck?: (projectId: string) => true | string;
   /** Flotilla's routes (`src/flotilla`), only when it is on. */
   flotilla?: {
     handle(ctx: import("../flotilla/mount.js").RouteContext): Promise<boolean>;
@@ -267,6 +269,9 @@ export class NativeServer {
       room: this.room,
       tasks: this.tasks,
       view: this.view,
+      host,
+      restoreWoken: (id) => this.options.restoreWoken(id),
+      mayMessageDuck: (id) => this.options.mayMessageDuck?.(id) ?? true,
       memberNames: (id) => this.directoryLast?.value.ponds.find((p) => p.id === id)?.members.map((m) => m.name) ?? [],
     });
     registerTaskRoutes(this.native, { store: options.store, tasks: this.tasks });
