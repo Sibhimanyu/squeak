@@ -14,9 +14,11 @@ import Testing
 
     private func plan(
         working: Bool = false, step: String? = nil, words: String = "Waiting", reply: String? = nil, drawer: StageDrawer = .closed,
-        card: WorkCardPresentation? = nil, name: String = "Pip"
+        card: WorkCardPresentation? = nil, name: String = "Pip", outcome: String? = nil, settled: Bool = false
     ) -> StageBarPlan {
-        StageBarPlan(duckName: name, working: working, currentStep: step, statusWords: words, lastReply: reply, drawer: drawer, card: card)
+        StageBarPlan(
+            duckName: name, working: working, currentStep: step, statusWords: words, lastReply: reply, drawer: drawer, card: card,
+            outcome: outcome, settled: settled)
     }
 
     @Test func workingShowsGlyphAndTheLiveStep() {
@@ -34,10 +36,94 @@ import Testing
         #expect(plan(working: true, step: "  ", words: "Working").liveLine == "Working")
     }
 
-    @Test func idleShowsNoGlyphAndTheStatusWords() {
+    @Test func idleShowsNoGlyphAndNoStaleStep() {
         let p = plan(working: false, step: "stale step", words: "Done")
         #expect(!p.showsGlyph)
-        #expect(p.liveLine == "Done")
+        #expect(p.liveLine == "ready")
+    }
+
+    // MARK: Live line in the mock's words
+
+    private func result(pr: WorkMoment.PR.State? = .open, tests: WorkMoment.Tests? = nil, shipped: WorkDecision? = nil) -> WorkMoment {
+        .result(pr: pr.map { WorkMoment.PR(number: 214, url: "https://x/214", state: $0) }, diffstat: nil, tests: tests, release: nil, summary: "Done", shipped: shipped)
+    }
+
+    private func line(_ status: WorkCardStatus, moment: WorkMoment? = nil, outcome: String? = nil, settled: Bool = false, working: Bool = false, step: String? = nil) -> String {
+        plan(working: working, step: step, words: "Working", card: card(status: status, step: step, moment: moment), outcome: outcome, settled: settled).liveLine
+    }
+
+    @Test func theLiveLineFollowsTheMocksWordsForEveryState() {
+        let q = WorkMoment.question(requestId: "r1", text: "Which?", options: ["A"], freeText: false, answered: nil)
+        let a = WorkMoment.approval(requestId: "r2", text: "Run", command: "ls", answered: nil)
+        let table: [(String, String)] = [
+            (line(.waiting), "ready"),
+            (line(.working, working: true, step: "Moving the footer frame"), "now: Moving the footer frame"),
+            (line(.asking, moment: q), "waiting for you"),
+            (line(.asking, moment: a), "waiting for your OK"),
+            (line(.done, moment: result()), "PR #214 is ready"),
+            (line(.done, moment: result(pr: nil)), "waiting for you"),
+            (line(.asking), "waiting for you"),
+            (line(.failed), "failed"),
+            (line(.done, moment: result(pr: .merged), outcome: "PR #214 merged", settled: true), "PR #214 merged"),
+            (line(.failed, outcome: "Failed: tests did not pass", settled: true), "Failed: tests did not pass"),
+        ]
+        for (got, want) in table { #expect(got == want) }
+    }
+
+    @Test func aSettledCardWithNoOutcomeFallsBackToReady() {
+        #expect(line(.done, settled: true) == "ready")
+        #expect(line(.done, outcome: "  ", settled: true) == "ready")
+    }
+
+    @Test func anOutcomeIsOnlyShownOnceSettled() {
+        // An unsettled card with an outcome (a PR still open) keeps what it waits for.
+        #expect(line(.done, moment: result(), outcome: "PR #214 is up", settled: false) == "PR #214 is ready")
+    }
+
+    @Test func aLongOutcomeIsOneClippedLine() {
+        let long = "Merged " + String(repeating: "word ", count: 60)
+        #expect(line(.done, outcome: long, settled: true).count <= StageBarPlan.replyLimit)
+    }
+
+    @Test func theHeaderStatusIsTheMocksShortWords() {
+        func header(_ status: WorkCardStatus, moment: WorkMoment? = nil, settled: Bool = false, working: Bool = false) -> String {
+            plan(working: working, words: "Working", card: card(status: status, moment: moment), settled: settled).headerLine
+        }
+        let q = WorkMoment.question(requestId: "r1", text: "Which?", options: ["A"], freeText: false, answered: nil)
+        #expect(header(.waiting) == "Pip ready")
+        #expect(header(.working, working: true) == "Pip working")
+        #expect(header(.asking, moment: q) == "Pip needs you")
+        #expect(header(.done, moment: result()) == "Pip needs you")
+        #expect(header(.done, settled: true) == "Pip finished")
+        #expect(header(.failed) == "Pip failed")
+        #expect(plan(card: nil).headerLine == "Pip ready")
+    }
+
+    // MARK: Header chat hint
+
+    @Test func theHeaderChatHintIsAKeycapAndTheWordChat() {
+        #expect(plan(drawer: .closed).chatKeycap == "\u{2318}\u{2191}")
+        #expect(plan(drawer: .open).chatKeycap == "\u{2318}\u{2193}")
+        #expect(StageBarPlan.chatHint == "chat")
+    }
+
+    // MARK: Tests pill
+
+    @Test func aResultCarryingATestCountHasAPassedPill() {
+        let moment = result(tests: .init(passed: 128, failed: 0, label: "128 passed"))
+        let p = plan(card: card(status: .done, moment: moment))
+        #expect(p.moment?.testsPill == StageMoment.TestsPill(text: "128 passed", failed: false))
+    }
+
+    @Test func aFailingRunIsAFailedPill() {
+        let moment = result(tests: .init(passed: 120, failed: 3, label: "3 failed"))
+        #expect(plan(card: card(status: .done, moment: moment)).moment?.testsPill == StageMoment.TestsPill(text: "3 failed", failed: true))
+    }
+
+    @Test func noTestCountMeansNoPill() {
+        #expect(plan(card: card(status: .done, moment: result())).moment?.testsPill == nil)
+        let q = WorkMoment.question(requestId: "r1", text: "?", options: ["A"], freeText: false, answered: nil)
+        #expect(plan(card: card(status: .asking, moment: q)).moment?.testsPill == nil)
     }
 
     @Test func steeringPlaceholderNamesTheDuck() {

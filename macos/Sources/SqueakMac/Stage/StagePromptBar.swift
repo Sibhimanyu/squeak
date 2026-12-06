@@ -30,7 +30,8 @@ enum StageBarModel {
         return StageBarPlan(
             duckName: model.composerDuckName(session), working: working, currentStep: held?.card.currentStep,
             statusWords: presentation?.statusWord ?? (session.chatStatus.working ? "Working" : "Ready"),
-            lastReply: model.lastAgentText(session.key) ?? held?.card.outcomeText, drawer: drawer, card: presentation)
+            lastReply: model.lastAgentText(session.key) ?? held?.card.outcomeText, drawer: drawer, card: presentation,
+            outcome: held?.card.outcome, settled: held.map { WorkCardPresentation.isSettled($0.card) } ?? false)
     }
 }
 
@@ -211,7 +212,14 @@ struct StagePromptBar: View {
             case .result(let r):
                 resultLine(r, card: card)
             }
-            FlowLayout(spacing: 8) { ForEach(moment.buttons) { chip($0, card: card) } }
+            HStack(alignment: .center, spacing: 8) {
+                FlowLayout(spacing: 8) { ForEach(moment.buttons) { chip($0, card: card) } }
+                // The result's test count, right-aligned in the row (only when the card's result carries one).
+                if let pill = moment.testsPill {
+                    Spacer(minLength: 8)
+                    testsPill(pill)
+                }
+            }
             if changesOpen { changesField(card: card) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -234,6 +242,20 @@ struct StagePromptBar: View {
                 if let stat = r.diffstat { Text(verbatim: stat).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1) }
             }
         }
+    }
+
+    /// "128 passed": a quiet 24pt chip with a tick (a cross when tests failed).
+    private func testsPill(_ pill: StageMoment.TestsPill) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: pill.failed ? "xmark.circle" : "checkmark.circle").font(.system(size: 12))
+                .foregroundStyle(pill.failed ? Theme.negative : Theme.success)
+            Text(verbatim: pill.text).font(.system(size: 12)).foregroundStyle(Theme.ink)
+        }
+        .padding(.horizontal, 9).frame(height: 24)
+        .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.line))
+        .fixedSize()
+        .accessibilityElement(children: .ignore).accessibilityLabel("Tests, \(pill.text)")
     }
 
     private func chip(_ button: WorkCardPresentation.Button, card: WorkCard) -> some View {

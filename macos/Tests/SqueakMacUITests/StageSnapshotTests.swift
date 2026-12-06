@@ -325,23 +325,30 @@ final class StageSnapshotTests: XCTestCase {
         let canvasPath = "/tmp/heresay/report-sheet.fig"
         let canvas = StageWork.artifact(pond: PondsModel.shared.key(forProject: "proj"), path: canvasPath)
         let figRender = try figcraftRender()
-        let figcraft: (StageWork) -> AnyView? = { work in
-            guard case .artifact = work else { return nil }
-            return AnyView(StageFigcraftView(render: figRender, openApp: "Figcraft", title: "report-sheet.fig") {})
+        func figcraft(editing: Bool) -> (StageWork) -> AnyView? {
+            { work in
+                guard case .artifact = work else { return nil }
+                return AnyView(
+                    StageFigcraftView(
+                        render: figRender, openApp: "Figcraft", title: "report-sheet.fig", duckName: "Bean", duckSeed: "bean-session",
+                        editing: editing ? StageFigcraftPlan.editingText(duckName: "Bean") : nil
+                    ) {})
+            }
         }
         let changes = StageWork.changes(session: Self.fixtureKey().stringValue, path: nil, stream: nil)
         let diff: (StageWork) -> AnyView? = { _ in AnyView(self.diffWork()) }
         let doc: (StageWork) -> AnyView? = { _ in AnyView(self.documentWork()) }
 
-        try await render(name: "stage-2", work: canvas, moment: .none, working: false, drawerOpen: false, standIn: figcraft)
-        try await render(name: "stage-4", work: canvas, moment: .question, working: false, drawerOpen: false, standIn: figcraft)
-        try await render(name: "stage-5", work: canvas, moment: .none, working: true, drawerOpen: true, standIn: figcraft)
-        try await render(name: "stage-6", work: changes, moment: .none, working: true, drawerOpen: false, standIn: diff)
-        try await render(name: "stage-7", work: changes, moment: .result, working: false, drawerOpen: false, standIn: diff)
+        try await render(name: "stage-2-fid", work: canvas, moment: .none, working: false, drawerOpen: false, standIn: figcraft(editing: false))
+        try await render(name: "stage-3-fid", work: canvas, moment: .none, working: true, drawerOpen: false, standIn: figcraft(editing: true))
+        try await render(name: "stage-4-fid", work: canvas, moment: .question, working: false, drawerOpen: false, standIn: figcraft(editing: false))
+        try await render(name: "stage-5-fid", work: canvas, moment: .none, working: true, drawerOpen: true, standIn: figcraft(editing: true))
+        try await render(name: "stage-6-fid", work: changes, moment: .none, working: true, drawerOpen: false, standIn: diff)
+        try await render(name: "stage-7-fid", work: changes, moment: .result, working: false, drawerOpen: false, standIn: diff)
         try await render(
-            name: "stage-9", work: .artifact(pond: PondsModel.shared.key(forProject: "proj"), path: "/tmp/heresay/Release notes 0.2.55.md"),
+            name: "stage-9-fid", work: .artifact(pond: PondsModel.shared.key(forProject: "proj"), path: "/tmp/heresay/Release notes 0.2.55.md"),
             moment: .none, working: true, drawerOpen: false, standIn: doc)
-        try await render(name: "stage-10", work: changes, moment: .approval, working: false, drawerOpen: false, standIn: diff)
+        try await render(name: "stage-10-fid", work: changes, moment: .approval, working: false, drawerOpen: false, standIn: diff)
     }
 }
 

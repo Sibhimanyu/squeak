@@ -1336,16 +1336,17 @@ Approved mock: Option A, plus Option B's icon rail.
 - **Stage.** Big work (a canvas, image, PDF or document; a Duck's changes; a file; an expanded rail tool) opens in FULL VIEW,
   and the Duck stays present as a floating prompt bar. A plain click opens the Stage, never a tab (a tab is an explicit "Open as
   tab" pin). The state is `StageState` (Core): one work at a time per Pond, the last work of each kind remembered so a right
-  toolbar icon (Changes, Files, Artifacts, Memory, Terminal) switches kind inside the Stage; every way in is a row of
+  toolbar icon (Changes, Files, Canvas, Memory, Terminal) switches kind inside the Stage; every way in is a row of
   `StageRouting` (Core). Opening animates first (the layer grows from the centre: a fade with a scale from 0.96, opacity only under
   Reduce Motion) and loads the work on the next turn of the run loop; `stage.open` runs from the open request to the work's first frame.
   - **Layout.** The work fills the window except the sidebar and the right icon toolbar, drawn by today's viewers (no item composer:
     the bar is the composer). A 44pt header: a `← Esc` button, then the breadcrumb `Pond / Duck / item` (`StageBreadcrumb`: the Duck's
-    28pt avatar shrinks to 20, the item is semibold ink, the rest muted), and at the right the Duck's live line and the quiet hint
-    "chat ⌘↑". A 1pt line under it.
+    28pt avatar shrinks to 20, the item is semibold ink, the rest muted), and at the right the Duck's short status ("Bean ready", "Bean working", "Bean needs you",
+    "Bean finished": `StageBarPlan.headerLine`) and the quiet hint "chat" after a `⌘↑` keycap (the same mono 11pt keycap as the `Esc` button,
+    `StageKeycap`). A 1pt line under it.
   - **Prompt bar.** Floating, centred, 720pt wide, 24pt above the bottom edge, the zoom's own card (surface raised, radius 12, 1pt
     line, a soft float shadow) with a grab capsule. Top to bottom: the Duck's moment when it holds one (amber border), the Duck's avatar,
-    "Name · live line" (the pixel glyph only while it works) and the "Chat ⌘↑" button, its last reply in one line, then the zoom's
+    "Name · live line" (the pixel glyph only while it works; the line is `now: <step>` while working, "ready", "waiting for you", "waiting for your OK", "PR #214 is ready", or the card's outcome once settled) and the "Chat ⌘↑" button, its last reply in one line, then the zoom's
     composer unchanged ("To Bean · steering" chip, from `ZoomComposerPlan`). Dragging the bar up past 12% of the Stage's height opens the
     drawer; shorter springs back.
   - **Drawer.** ⌘↑ or the drag lifts the Duck's REAL chat (`DuckChatCard`, full height, the same chat claim as the zoom) to 45% of the
@@ -1357,7 +1358,12 @@ Approved mock: Option A, plus Option B's icon rail.
     chat page, or, from a zoom, the same Duck zooms again.
   - **Figcraft.** When `/state.figcraft` has a render of the open design file, the Stage shows that picture with a "Live from
     Figcraft" pill and an "Open in Figcraft ↗" button (`open -a <app> <file>`); the picture is replaced in place when the Duck's next
-    step finishes. Without it the normal artifact viewer draws the file.
+    step finishes. The picture sits on a dotted ground (the ink at 10%, a dot every 22pt) with "Fit 62%" at the bottom right
+    (`StageZoom`: Fit follows the window, the percent is the scale; pinch and ⌘+ ⌘− walk the Canvas viewer's zoom steps), the pill
+    "Rendered by Figcraft, driven by <Duck> over MCP" beside "Open in Figcraft" (the Duck's name only when the render's session is
+    the Stage's Duck), and "<Duck> is editing" on the canvas while that Duck's running step is a Figcraft tool (a pill with the pixel
+    glyph; the daemon names no frame, so there is no cursor or dashed outline). A result moment carries "128 passed" at the right of
+    its button row when the card's result has a test count. Without a render the normal artifact viewer draws the file.
 - **Pins (tabs are opt-in; ADR 0014).** The Room and the Stage are the default; a tab exists only because the person pinned
   something. A plain click zooms a Duck or opens the Stage; "Open as tab" (a context menu on the item, the ⋯ in the zoom header and
   in the Stage header) or a ⌘-click on the item, Duck, card or toolbar icon pins it. Anything can be pinned: a Duck's chat,
@@ -1368,12 +1374,12 @@ Approved mock: Option A, plus Option B's icon rail.
   closes the current pin and the page underneath resumes, and pins are saved per Pond (by project id) and restored on launch.
   Pinning never changes a Duck's Open or Closed state.
 - **Room = home, no side panel.** The Room has no right panel and no inspector toggle, and neither has the Dashboard: the people and
-  Tasks are in the Dashboard's header and Needs you. Instead the Dashboard, the Room and every Duck carry the same slim icon rail (`RailTool`): Changes, Files, Artifacts,
-  Tasks (when its list ships, #88; the rail already has room for six), Notebook and Terminal. Changes, Files and Artifacts
+  Tasks are in the Dashboard's header and Needs you. Instead the Dashboard, the Room and every Duck carry the same slim icon rail (`RailTool`): Changes, Files, Canvas,
+  Tasks (when its list ships, #88; the rail already has room for six), Notebook and Terminal. Changes, Files and Canvas
   open a one-shot popover list anchored to the icon: no pin; picking a row opens a tab and closes the list; Esc or a click
   away closes it too. Changes: on the Dashboard and in the Room every Duck's changed files grouped by Duck and branch (the
   host's `/native/projects/<id>/changes`), then Main; in a Duck, that Duck's only; each Duck has a "Review all from <Duck>"
-  row. Artifacts: the whole Pond, the current Duck's first. Files: search, Recent (opened or shown by Ducks), then the tree
+  row. Canvas: the whole Pond, the current Duck's first. Files: search, Recent (opened or shown by Ducks), then the tree
   of the Pond's folder (a Duck's Stream in a Duck). The Notebook opens as a tab. Terminal is a popout like the rest (600 × 360, one pane, no preview split) with Expand to a
   Pond tab; there is no side pane. Its shells belong to the app, not the popout: closing the popout (Esc, a click outside, the
   icon, ⌘J) or the expanded tab leaves them running, and reopening or Expand shows the same session; only closing a shell
@@ -1467,7 +1473,7 @@ Approved mock: Option A, plus Option B's icon rail.
   lines, Task owners, working rows): pointer hand, a ring on the avatar and an underline on the name on hover, "Open <name>'s
   chat", through the one open-Duck action (a closed Duck opens and stays closed). A person's avatar opens the Duck their message went to.
 - **Duck view = chat + slim icon rail + work pane (stage 2, built).** A 52pt rail at the right edge of the chat holds
-  Changes, Files, Artifacts and Terminal icons (SF Symbols; selected: `selected` fill and a 3pt duck-yellow bar at its left
+  Changes, Files, Canvas and Terminal icons (SF Symbols; selected: `selected` fill and a 3pt duck-yellow bar at its left
   edge; a duck-yellow count badge on Changes with the changed-file count, "99+" past 99). Clicking an icon opens the work
   pane beside the chat (inside the Duck view, 420pt by default, 300 to 720, resizable); clicking the same icon closes it.
   The pane header carries the Duck's name, a pin and a close control, then the existing view the rail chose (the rail is the

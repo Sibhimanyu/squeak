@@ -14,7 +14,7 @@ public enum RightTab: Hashable, Sendable {
 
     public var title: String {
         switch self {
-        case .artifacts: return "Artifacts"
+        case .artifacts: return "Canvas"
         case .terminal: return "Terminal"
         case .panel(let p): return p.title
         }
@@ -44,7 +44,7 @@ public enum InspectorPlusItem: String, CaseIterable, Sendable {
         case .newTerminal: return "New terminal"
         case .files: return "Files"
         case .code: return "Code"
-        case .artifacts: return "Artifacts"
+        case .artifacts: return "Canvas"
         }
     }
 
