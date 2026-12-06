@@ -37,12 +37,20 @@ extension PondRoomModel {
         let key = RoomZoomTarget.sessionKey(forCardSession: sessionId, known: known)
             ?? app.pondDuckSession(sessionId)?.key
         guard let key else { return .openChat }
-        // The chat loads first (a cached timeline paints at once), then the layer grows over the feed.
+        // The layer grows first (its surface and back bar need nothing from the chat); the chat loads on the next turn of the run
+        // loop, after that frame is committed, and the layer mounts the chat once it is loaded (`RoomZoomLayer.body`). The load
+        // saves the old draft, settles seen and paints the cached timeline: none of it should hold up the first frame.
         zoomResume = app.lastChat
-        app.beginRoomZoomChat(key)
         let feed = feedPosition()
         withAnimation(Motion.standard) { _ = zoom.zoomIn(target: target, sessionKey: key, feed: feed) }
         scheduleZoomSettle(app: app)
+        DispatchQueue.main.async { [weak self, weak app] in
+            MainActor.assumeIsolated {
+                // The zoom may have closed or moved to another Duck before this turn came: then there is nothing to load.
+                guard let self, let app, self.zoom.isActive, self.zoom.sessionKey == key else { return }
+                app.beginRoomZoomChat(key)
+            }
+        }
         return .zoomed
     }
 
@@ -114,7 +122,13 @@ struct RoomZoomLayer: View {
                     Theme.surfaceRaised
                     VStack(spacing: 0) {
                         bar(session: session)
-                        SessionDetail(session: session).id(session.key)
+                        // Mounted once the chat is loaded (a turn after the layer starts to grow), so it never draws the chat that was
+                        // loaded under the Room; its follow starts as it mounts.
+                        if model.roomZoomChat == session.key {
+                            SessionDetail(session: session).id(session.key)
+                        } else {
+                            Color.clear
+                        }
                     }
                     // The final size, always: the growing frame reveals the chat, it never resizes it.
                     .frame(width: geo.size.width, height: geo.size.height)
