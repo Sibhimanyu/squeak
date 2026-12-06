@@ -12,6 +12,10 @@
 - Fixed a spinner that kept turning on idle chats.
 - A chat that's slow to load shows its title and "Still loading…" with Retry, instead of a blank new chat.
 - Members of a shared Pond can open a Duck's chat read-only and reply in the Room.
+- Canvases, diffs and files open full view in the Stage, with the Duck's prompt bar at the bottom: watch the work while you steer. ⌘↑ opens the chat; Esc goes back.
+- Tabs are optional: "Open as tab" or ⌘-click pins a Duck, a Canvas, a diff or a tool. The tab strip shows only what you pinned.
+- Every popover and menu shares one look. Toolbar popouts stay on screen and can expand to full size.
+- Fixed a hang where a stuck helper process could hold up setup for half a minute.
 
 ## 2.47.0
 
