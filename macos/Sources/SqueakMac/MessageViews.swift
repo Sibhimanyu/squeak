@@ -126,7 +126,7 @@ struct MessageView: View {
                     }
                 if !layout.after.isEmpty { MessageText(markdown: layout.after, style: .reading) }
             } else {
-                MessageText(markdown: message.text, style: .reading)
+                ReplyText(id: message.id, markdown: message.text)
             }
             // The actions row sits directly under the last line, left-aligned with the text. It always owns its
             // height (only its opacity changes), so it never covers text and nothing jumps when it appears.

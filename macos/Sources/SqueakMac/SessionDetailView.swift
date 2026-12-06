@@ -512,6 +512,7 @@ private struct ChatTranscriptPane: View {
         NativeTurnsContent(
             feed: feed, details: chat?.details ?? [:], me: nil, fadeFrom: liveTurnFloor, followsEnd: atBottom,
             renderKey: "\(needsYouMessageID ?? "-")|\(model.askCardDisplay(for: session.key) == nil)|\(sendBlock == nil && model.isReachable(session))",
+            duck: model.duckTranscriptIdentity(session),
             filesLine: { t in t.turnId != nil && t.turnId == timeline.turns.last?.turnId && !isWorking ? turnFilesLine : nil },
             stream: chat?.stream,
             message: { m in rowView(.message(m, muted: false), footers: footers, newest: newestReply) },

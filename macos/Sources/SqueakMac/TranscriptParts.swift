@@ -191,7 +191,6 @@ struct ToolCallRow: View {
     @Environment(\.attachedPictures) private var attached
     var expand = TurnExpansion()
     @State private var open = false
-    @State private var hovering = false
     private var expandable: Bool { detail?.expands == true }
     /// The file a Read/Write/Edit row is about, in full (the label keeps only the name).
     private var targetPath: String? { preview.targetIsPath || preview.kind == .edit ? detail?.path : nil }
@@ -222,7 +221,6 @@ struct ToolCallRow: View {
                 withAnimation(Motion.standard) { open.toggle() }
             } label: { row }
                 .buttonStyle(.squeakPlain).pointerHand(expandable || ducklingRef != nil)
-                .modifier(HoverIf(enabled: expandable, hovering: $hovering))
                 .onChange(of: expand) { _, ask in
                     guard expandable else { return }
                     open = ask.open
@@ -244,6 +242,11 @@ struct ToolCallRow: View {
                     StepImageView(path: path, caption: caption, card: card).padding(.leading, 28).padding(.top, 4).padding(.bottom, 4)
                 }
             } else if open, let detail, expandable {
+                // The path actions (the old right-click menu on every row) live here, on an opened row only: a scrolling row
+                // carries no context menu.
+                if linker != nil, !pathActionPaths.isEmpty {
+                    HStack { Spacer(minLength: 0); Menu("Path actions") { pathMenu }.menuStyle(.borderlessButton).fixedSize().font(Typo.meta) }
+                }
                 ToolDetailView(detail: detail).padding(.top, 2).padding(.bottom, 6).transition(.opacity)
             }
         }
@@ -277,16 +280,19 @@ struct ToolCallRow: View {
             }
         }
         .padding(.horizontal, 2).frame(minHeight: 24)
-        .background(hovering && expandable ? Theme.selected.opacity(0.5) : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
         .contentShape(Rectangle())
-        .contextMenu { pathMenu }
     }
 
     /// Right-click: the actions for the file the row names, or for the existing paths in a command (only when they exist).
+    private var pathActionPaths: [String] {
+        guard let linker else { return [] }
+        let paths = targetPath.map { [$0] } ?? (preview.kind == .run ? linker.existing(in: preview.target) : [])
+        return paths.filter { linker.isLinkable($0) }
+    }
+
     @ViewBuilder private var pathMenu: some View {
         if let linker {
-            let paths = targetPath.map { [$0] } ?? (preview.kind == .run ? linker.existing(in: preview.target) : [])
-            ForEach(paths.filter { linker.isLinkable($0) }, id: \.self) { path in
+            ForEach(pathActionPaths, id: \.self) { path in
                 Menu(ChangesPresentation.fileName(path)) {
                     ForEach(PathLinking.Action.allCases, id: \.self) { action in
                         Button(action.title) { linker.perform(action, raw: path) }
@@ -529,14 +535,5 @@ struct StreamingRow<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             if !text.isEmpty { content(text).padding(.top, ChatSpacing.messageToMessage) }
         }
-    }
-}
-
-/// Hover tracking only where the highlight shows (an expandable row): a tracking area per step row is re-hit-tested on every scroll frame.
-private struct HoverIf: ViewModifier {
-    let enabled: Bool
-    @Binding var hovering: Bool
-    @ViewBuilder func body(content: Content) -> some View {
-        if enabled { content.onHover { hovering = $0 } } else { content }
     }
 }
