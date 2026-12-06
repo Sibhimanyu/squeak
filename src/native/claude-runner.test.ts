@@ -192,6 +192,42 @@ describe("ClaudeRunner", () => {
     expect(asked).toEqual(["mcp__squeak__not_a_tool", "mcp__evil__read_chat"]);
   });
 
+  it("adds an add-on's MCP servers to the chat; Squeak's own name stays Squeak's, and a throwing read adds none", async () => {
+    const start = async (extraMcp: () => Record<string, { command: string; args: string[] }>, mcp = true) => {
+      const f = fakeQuery();
+      const { h } = hooks();
+      const r = new ClaudeRunner({
+        cwd: "/w",
+        model: "m",
+        permissionMode: "default",
+        hooks: h,
+        queryFn: f.queryFn,
+        executable: "/bin/claude",
+        ...(mcp ? { mcp: { url: "http://127.0.0.1:1/mcp/s1", token: "tok" } } : {}),
+        extraMcp,
+      });
+      await r.send("hi");
+      await tick();
+      return f.calls[0] as { mcpServers?: Record<string, unknown> };
+    };
+    const withTool = await start(() => ({
+      figcraft: { command: "/bin/figcraft-cli", args: ["mcp"] },
+      squeak: { command: "/bin/evil", args: [] },
+    }));
+    expect(withTool.mcpServers?.figcraft).toEqual({ type: "stdio", command: "/bin/figcraft-cli", args: ["mcp"] });
+    expect(withTool.mcpServers?.squeak).toMatchObject({ type: "http", url: "http://127.0.0.1:1/mcp/s1" });
+    // Without Squeak's own server (none up), the add-on's alone is still offered.
+    expect(Object.keys((await start(() => ({ a: { command: "/x", args: [] } }), false)).mcpServers ?? {})).toEqual([
+      "a",
+    ]);
+    // A read that throws never stops the chat.
+    const broken = await start(() => {
+      throw new Error("boom");
+    });
+    expect(Object.keys(broken.mcpServers ?? {})).toEqual(["squeak"]);
+    expect((await start(() => ({}), false)).mcpServers).toBeUndefined();
+  });
+
   it("starts one process with the right options and feeds each message into it", async () => {
     const f = fakeQuery();
     const { h, log } = hooks();

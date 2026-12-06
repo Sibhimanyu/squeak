@@ -4,6 +4,7 @@ import { createFlotilla, type Flotilla } from "../flotilla/index.js";
 import type { CloudLocation } from "../cloud/location.js";
 import { defaultHookInstallPaths } from "../fleet/hook-install.js";
 import { logger } from "../utils/logger.js";
+import { readAddonMcpServers } from "./addon-mcp.js";
 import { AgentSettings } from "./agent-settings.js";
 import { AgentTools } from "./agent-tools.js";
 import { Artifacts } from "./artifacts.js";
@@ -198,6 +199,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     store,
     // Before the server exists (host.start() restarts queued turns) the address is still known: never run without tools.
     mcpFor: (id) => late.server?.mcpEndpoint(id) ?? mcpEndpointAt(tokenPath, port, id),
+    extraMcp: () => readAddonMcpServers(supportDir),
     claudeAiConnectors: () => new AgentSettings(supportDir).get().claudeAiConnectors,
     ownerName: ponds.ownerName,
     onStopped: (id, by) => late.tasks?.noteStopped(id, by),
