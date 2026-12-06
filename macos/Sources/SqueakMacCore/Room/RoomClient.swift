@@ -325,6 +325,33 @@ public extension RoomClient {
     }
 }
 
+public extension RoomClient {
+    private func duckThreadPath(_ project: String, _ session: String) -> String {
+        "/native/projects/\(NativeHostClient.id(project))/room/ducks/\(NativeHostClient.id(session))/thread"
+    }
+
+    /// A Duck's thread for the Room's panel: the daemon decides what is in it. nil from a Member's view (a Member reads a Duck through
+    /// the pond's published chat) or a host without the route.
+    func duckThread(projectId: String, sessionId: String) async throws -> DuckThread? {
+        guard !member else { return nil }
+        do {
+            let data = try await host.call("GET", duckThreadPath(projectId, sessionId), timeout: 15)
+            do { return try JSONDecoder().decode(DuckThread.self, from: data) } catch { throw NativeHostError.badResponse }
+        } catch where PondsClient.isAbsent(error) { return nil }
+    }
+
+    /// Writes straight to that Duck's chat (a working Duck is steered, like the normal composer). With `quotePostId` the daemon
+    /// quotes that Room post for the Duck; the Mac sends only the id. A Pond that refuses it answers its sentence as the error.
+    @discardableResult
+    func sendToDuckThread(projectId: String, sessionId: String, text: String, quotePostId: String? = nil, clientNonce: String? = nil) async throws -> DuckThreadSendResult {
+        var fields: [String: NativeJSON] = ["text": .string(text)]
+        if let quotePostId { fields["quotePostId"] = .string(quotePostId) }
+        if let clientNonce { fields["clientNonce"] = .string(clientNonce) }
+        let data = try await host.call("POST", duckThreadPath(projectId, sessionId), body: .object(fields), timeout: 20, maybeSent: true)
+        do { return try JSONDecoder().decode(DuckThreadSendResult.self, from: data) } catch { throw NativeHostError.badResponse }
+    }
+}
+
 /// A field of a duck PATCH: left alone, set, or cleared (null).
 public enum RoomDuckField: Sendable, Equatable {
     case unchanged, set(String), clear

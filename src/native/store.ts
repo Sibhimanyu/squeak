@@ -1510,6 +1510,13 @@ export class NativeStore {
     ) as Row[];
     return rows.map(request);
   }
+  /** A chat's newest `limit` requests, open and answered, oldest first (the Room's thread panel). */
+  recentRequests(sessionId: string, limit = 60): RequestRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM requests WHERE session_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?")
+      .all(sessionId, limit) as Row[];
+    return rows.map(request).reverse();
+  }
   /** False when it was already resolved. */
   resolveRequest(id: string, resolution: Resolution): boolean {
     const info = this.db
@@ -1717,6 +1724,17 @@ export class NativeStore {
         .prepare("SELECT * FROM room_posts WHERE project_id=? AND (id=? OR thread_of=?) ORDER BY seq ASC LIMIT 500")
         .all(projectId, threadId, threadId) as Row[]
     ).map(roomPostRow);
+  }
+
+  /** The Room messages addressed to a chat (`to_session_id`), newest `limit`, oldest first. */
+  roomPostsTo(sessionId: string, limit = 100): RoomPostRow[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM room_posts WHERE to_session_id=? AND kind='message' ORDER BY seq DESC LIMIT ?")
+        .all(sessionId, limit) as Row[]
+    )
+      .map(roomPostRow)
+      .reverse();
   }
 
   deleteRoomPost(id: string): void {
