@@ -31,16 +31,21 @@ private func body(_ r: HTTPRequest?) -> String {
 private let now = Date(timeIntervalSince1970: 1_800_000_000)
 private func ms(_ ago: TimeInterval) -> Int { Int((now.timeIntervalSince1970 - ago) * 1000) }
 
-private func entry(_ id: String, _ text: String, by: String, name: String = "", task: String? = nil, created: TimeInterval, used: TimeInterval? = nil, branch: String? = nil, count: Int? = nil, duckId: String? = nil) -> String {
+private func entry(_ id: String, _ text: String, by: String, name: String = "", task: String? = nil, created: TimeInterval, used: TimeInterval? = nil, branch: String? = nil, count: Int? = nil, duckId: String? = nil, topic: String? = nil, isNew: Bool? = nil) -> String {
     let t = task.map { #","taskTitle":"\#($0)""# } ?? ""
     let d = duckId.map { #","duckId":"\#($0)""# } ?? ""
     let b = branch.map { #","branch":"\#($0)""# } ?? ""
     let c = count.map { #","useCount":\#($0)"# } ?? ""
-    return #"{"id":"\#(id)","text":"\#(text)","by":{"kind":"\#(by)","name":"\#(name)"\#(t)\#(d)},"createdAt":\#(ms(created)),"lastUsedAt":\#(ms(used ?? created)),"pinned":\#(by == "person")\#(b)\#(c)}"#
+    let tp = topic.map { #","topic":"\#($0)""# } ?? ""
+    let nw = isNew.map { #","isNew":\#($0)"# } ?? ""
+    return #"{"id":"\#(id)","text":"\#(text)","by":{"kind":"\#(by)","name":"\#(name)"\#(t)\#(d)},"createdAt":\#(ms(created)),"lastUsedAt":\#(ms(used ?? created)),"pinned":\#(by == "person")\#(b)\#(c)\#(tp)\#(nw)}"#
 }
 
-private func memory(_ rows: [String]) throws -> NativeMemory {
-    let json = #"{"entries":[\#(rows.joined(separator: ","))],"maxEntries":40,"maxChars":6000}"#
+private let topicsJSON = #"[{"id":"run","label":"How to run it"},{"id":"preferences","label":"Your preferences"},{"id":"watch","label":"Watch out for"},{"id":"people","label":"People and access"},{"id":"other","label":"Other"}]"#
+
+private func memory(_ rows: [String], topics: String? = nil) throws -> NativeMemory {
+    let t = topics.map { #","topics":\#($0)"# } ?? ""
+    let json = #"{"entries":[\#(rows.joined(separator: ","))],"maxEntries":40,"maxChars":6000\#(t)}"#
     return try JSONDecoder().decode(NativeMemory.self, from: Data(json.utf8))
 }
 
@@ -120,7 +125,9 @@ private func memory(_ rows: [String]) throws -> NativeMemory {
         let m = MemoryListModel(try memory([]), canEdit: true, now: now)
         #expect(m.rows.isEmpty && m.isEmpty)
         #expect(m.emptyText == "Your Ducks will note things worth remembering here, like how to run the app or what you prefer. You can add your own too.")
-        #expect(m.subtitle == "What your Ducks remember about this Pond")
+        #expect(m.title == "What your Ducks remember")
+        #expect(m.intro(pond: "heresay") == "Ducks read this before they start work in heresay. Grouped by topic; edit any line in place.")
+        #expect(MemoryListModel(try memory([]), canEdit: false, now: now).intro(pond: "heresay").hasSuffix("only the Owner can change it."))
         #expect(m.addPlaceholder == "Add something your Ducks should remember")
     }
 
@@ -144,6 +151,128 @@ private func memory(_ rows: [String]) throws -> NativeMemory {
         let m = try JSONDecoder().decode(NativeMemory.self, from: Data(#"{"entries":[{"nope":1},{"id":"a","text":"t","by":{"kind":"odd"}}]}"#.utf8))
         #expect(m.entries.map(\.id) == ["a"] && m.entries[0].by.kind == .duck && m.maxEntries == 40 && m.maxChars == 6000)
         #expect(try JSONDecoder().decode(NativeMemory.self, from: Data("{}".utf8)).entries.isEmpty)
+    }
+}
+
+@Suite struct MemoryTopicTests {
+    private func grouped(_ extra: [String] = []) throws -> MemoryListModel {
+        MemoryListModel(try memory([
+            entry("a", "npm run dev", by: "duck", name: "Kiwi", created: 2 * 86_400, topic: "run", isNew: false),
+            entry("b", "Newest first", by: "person", created: 100, topic: "preferences"),
+            entry("c", "Mind 429", by: "duck", name: "Kiwi", created: 3600, topic: "watch", isNew: true),
+            entry("d", "Never sparse clone", by: "duck", name: "Roti", created: 7200, topic: "watch", isNew: true),
+            entry("e", "Older run note", by: "duck", name: "Roti", created: 5 * 86_400, topic: "run", isNew: false),
+        ] + extra, topics: topicsJSON), canEdit: true, now: now)
+    }
+
+    @Test func groupsUnderTheDaemonsTopicsInItsOrderNewestFirstInside() throws {
+        let sections = try grouped().sections(matching: .init())
+        #expect(sections.map(\.title) == ["How to run it", "Your preferences", "Watch out for"])
+        #expect(sections.map(\.count) == [2, 1, 2])
+        #expect(sections[0].rows.map(\.id) == ["a", "e"])
+        #expect(sections[2].rows.map(\.id) == ["c", "d"])
+        #expect(sections.map(\.newCount) == [0, 0, 2])
+    }
+
+    @Test func aTopicTheMacDoesNotKnowFallsIntoOtherNeverDropped() throws {
+        let m = try grouped([entry("z", "strange", by: "duck", name: "Kiwi", created: 5, topic: "from-the-future")])
+        let sections = m.sections(matching: .init())
+        #expect(sections.last?.id == "other" && sections.last?.rows.map(\.id) == ["z"])
+    }
+
+    @Test func aHostWithoutTopicsGetsOnePlainList() throws {
+        let m = MemoryListModel(try memory([entry("a", "t", by: "duck", name: "Kiwi", created: 5)]), canEdit: true, now: now)
+        let sections = m.sections(matching: .init())
+        #expect(sections.count == 1 && !sections[0].showsHeader && sections[0].rows.map(\.id) == ["a"])
+    }
+
+    @Test func searchAndChipsWorkAcrossGroupsAndDropEmptyOnes() throws {
+        let m = try grouped()
+        #expect(m.sections(matching: .init(query: "run")).map(\.id) == ["run"])
+        #expect(m.sections(matching: .init(who: .you)).map(\.id) == ["preferences"])
+        #expect(m.sections(matching: .init(who: .ducks)).map(\.id) == ["run", "watch"])
+        #expect(m.sections(matching: .init(who: .ducks)).flatMap(\.rows).allSatisfy { $0.author != .you })
+        #expect(MemoryListModel.chips.map(MemoryListModel.label) == ["Everyone", "You", "Ducks"])
+        #expect(m.sections(matching: .init(query: "zzz")).isEmpty)
+    }
+
+    @Test func aLongOtherFoldsToOneLineUntilShownOrSearched() throws {
+        let many = (0..<8).map { entry("o\($0)", "other \($0)", by: "duck", name: "Kiwi", created: TimeInterval(10 + $0), topic: "other") }
+        let m = try grouped(many)
+        let folded = m.sections(matching: .init()).last!
+        #expect(folded.id == "other" && folded.count == 8 && folded.rows.isEmpty && folded.collapsedNote == "8 more notes")
+        let open = m.sections(matching: .init(), showAllOther: true).last!
+        #expect(open.rows.count == 8 && open.collapsedNote == nil)
+        let searched = m.sections(matching: .init(query: "other")).last!
+        #expect(searched.rows.count == 8 && searched.collapsedNote == nil)
+        // A short Other is never folded.
+        let few = try grouped([entry("o", "x", by: "duck", name: "Kiwi", created: 9, topic: "other")]).sections(matching: .init()).last!
+        #expect(few.rows.count == 1 && few.collapsedNote == nil)
+    }
+
+    @Test func theRightHandSideOfARowIsTheShortAgeThenTheTaskOrTheUses() throws {
+        let m = MemoryListModel(try memory([
+            entry("a", "t", by: "duck", name: "Kiwi", task: "Relay deploy", created: 3 * 3600, count: 4, topic: "watch"),
+            entry("b", "t", by: "duck", name: "Roti", created: 5 * 3600, count: 3, topic: "watch"),
+            entry("c", "t", by: "person", created: 2 * 86_400, count: 2, topic: "watch"),
+            entry("d", "t", by: "duck", name: "Roti", created: 40, topic: "watch"),
+            entry("e", "t", by: "duck", name: "Roti", created: 20 * 86_400),
+        ]), canEdit: true, now: now)
+        let byId = Dictionary(uniqueKeysWithValues: m.rows.map { ($0.id, $0) })
+        #expect(byId["a"]?.shortWhen == "3h" && byId["a"]?.detail == "while doing \u{2018}Relay deploy\u{2019}")
+        #expect(byId["b"]?.detail == "used 3\u{00D7}")
+        #expect(byId["c"]?.shortWhen == "2d" && byId["c"]?.detail == "used 2\u{00D7}")
+        #expect(byId["d"]?.shortWhen == "now" && byId["d"]?.detail == nil)
+        #expect(byId["e"]?.shortWhen == "2w")
+    }
+
+    @Test func newNotesCountForTheHeaderAndAreTheDaemonsCall() throws {
+        let m = try grouped()
+        #expect(m.rows.filter(\.isNew).map(\.id).sorted() == ["c", "d"])
+        #expect(m.summary == "5 notes \u{00B7} 2 new since you looked")
+        #expect(MemoryListModel(try memory([entry("a", "t", by: "duck", name: "Kiwi", created: 5)]), canEdit: true, now: now).summary == "1 note")
+    }
+
+    @Test func requestShapesCarryTheTopic() async throws {
+        let one = #"{"entry":{"id":"e1","text":"t","by":{"kind":"person","name":"Me"},"createdAt":1,"lastUsedAt":1,"pinned":true,"topic":"watch"}}"#
+        let move = Tape(one)
+        let moved = try await client(move).moveMemory(projectId: "p1", entryId: "e1", topic: "watch")
+        #expect(move.requests.last?.method == "PATCH" && move.requests.last?.url.path == "/native/projects/p1/memory/e1")
+        #expect(body(move.requests.last) == #"{"topic":"watch"}"# && moved.topic == "watch")
+        let add = Tape(one)
+        _ = try await client(add).addMemory(projectId: "p1", text: "Use pnpm", topic: "run")
+        #expect(add.requests.last?.method == "POST" && body(add.requests.last) == #"{"text":"Use pnpm","topic":"run"}"#)
+    }
+
+    @Test func decodesTheTopicsAndStaysLenientWithoutThem() throws {
+        let m = try memory([entry("a", "t", by: "duck", name: "K", created: 5, topic: "run", isNew: true)], topics: topicsJSON)
+        #expect(m.topics.map(\.id) == ["run", "preferences", "watch", "people", "other"])
+        #expect(m.entries[0].topic == "run" && m.entries[0].isNew)
+        let old = try memory([entry("a", "t", by: "duck", name: "K", created: 5)])
+        #expect(old.topics.isEmpty && old.entries[0].topic == "other" && !old.entries[0].isNew)
+    }
+
+    @Test @MainActor func sessionMovesAndAddsUnderATopicAndKeepsTheBlueDotsWhileOpen() async throws {
+        let host = FakeMemoryHost(try memory([
+            entry("a", "text", by: "duck", name: "Kiwi", created: 5, topic: "other", isNew: true),
+        ], topics: topicsJSON))
+        let s = MemorySession(host: host, projectId: "p1", canEdit: true)
+        await s.open()
+        // The daemon's marker has moved: a reload no longer says new, the open Memory still does.
+        host.stored.entries[0].isNew = false
+        await s.reload()
+        #expect(s.model().rows[0].isNew)
+        await s.move("a", to: "watch")
+        #expect(host.calls.last == "move:a:watch" && s.model().rows[0].topic == "watch")
+        await s.add("Fresh", topic: "run")
+        #expect(host.calls.last == "add:Fresh@run" && s.entries.last?.topic == "run")
+        await s.move("a", to: "watch")
+        #expect(host.calls.filter { $0.hasPrefix("move") }.count == 1)
+        let member = MemorySession(host: host, projectId: "p1", canEdit: false)
+        await member.open()
+        let before = host.calls.count
+        await member.move("a", to: "run")
+        #expect(host.calls.count == before)
     }
 }
 
@@ -194,6 +323,18 @@ private final class FakeMemoryHost: MemoryHost, @unchecked Sendable {
         calls.append("edit:\(entryId):\(text)")
         let i = stored.entries.firstIndex { $0.id == entryId }!
         stored.entries[i].text = text
+        return stored.entries[i]
+    }
+    func addMemory(projectId: String, text: String, topic: String) async throws -> NativeMemory.Entry {
+        calls.append("add:\(text)@\(topic)")
+        let e = NativeMemory.Entry(id: "n\(stored.entries.count)", text: text, by: .init(kind: .person, name: "Me"), createdAt: now, lastUsedAt: now, pinned: true, topic: topic)
+        stored.entries.append(e)
+        return e
+    }
+    func moveMemory(projectId: String, entryId: String, topic: String) async throws -> NativeMemory.Entry {
+        calls.append("move:\(entryId):\(topic)")
+        let i = stored.entries.firstIndex { $0.id == entryId }!
+        stored.entries[i].topic = topic
         return stored.entries[i]
     }
     func deleteMemory(projectId: String, entryId: String) async throws {
@@ -251,7 +392,7 @@ private final class FakeMemoryHost: MemoryHost, @unchecked Sendable {
         await s.delete("a")
         #expect(s.undoable == "keep me")
         await s.undoDelete()
-        #expect(host.calls.last == "add:keep me" && s.undoable == nil && s.entries.map(\.text) == ["keep me"])
+        #expect(host.calls.last == "add:keep me@other" && s.undoable == nil && s.entries.map(\.text) == ["keep me"])
     }
 
     @Test func aRefusalShowsTheHostsSentence() async throws {

@@ -38,7 +38,7 @@ struct ToolHost: View {
     @ViewBuilder private var notebook: some View {
         if let workspace = model.pondWorkspace {
             PondMemoryView(project: workspace.project, canEdit: pondsModel.chrome(key: workspace.pond).can.allows(.editMemory))
-                .frame(maxWidth: container == .tab ? 640 : .infinity, alignment: .leading)
+                .frame(maxWidth: container == .tab ? 828 : .infinity, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .top)
         }
     }

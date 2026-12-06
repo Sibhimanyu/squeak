@@ -191,12 +191,47 @@ final class PopoutContentSnapshotTests: XCTestCase {
         func deleteMemory(projectId: String, entryId: String) async throws {}
         func markMemorySeen(projectId: String) async throws {}
 
+        static let topics = [
+            NativeMemory.Topic(id: "run", label: "How to run it"), NativeMemory.Topic(id: "preferences", label: "Your preferences"),
+            NativeMemory.Topic(id: "watch", label: "Watch out for"), NativeMemory.Topic(id: "people", label: "People and access"),
+            NativeMemory.Topic(id: "other", label: "Other"),
+        ]
+
         static func build(_ entries: [NativeMemory.Entry]) throws -> NativeMemory {
-            let json = #"{"entries":[]}"#
-            var memory = try JSONDecoder().decode(NativeMemory.self, from: Data(json.utf8))
-            memory.entries = entries
-            return memory
+            NativeMemory(entries: entries, topics: topics)
         }
+    }
+
+    /// The expanded Memory page (780 pt column) with demo data like the approved mock; written to SQUEAK_ZOOM_SHOTS_DIR as `memory.png`.
+    func testMemoryPage() async throws {
+        try enabled()
+        let now = Date()
+        func e(_ id: String, _ text: String, _ by: NativeMemory.Author, _ ago: TimeInterval, _ topic: String, new: Bool = false, used: Int = 0) -> NativeMemory.Entry {
+            NativeMemory.Entry(id: id, text: text, by: by, createdAt: now.addingTimeInterval(-ago), lastUsedAt: now, pinned: by.kind == .person,
+                               useCount: used, topic: topic, isNew: new)
+        }
+        let kiwi = NativeMemory.Author(kind: .duck, name: "Kiwi", duckId: "d1")
+        let roti = NativeMemory.Author(kind: .duck, name: "Roti", duckId: "d2")
+        let you = NativeMemory.Author(kind: .person, name: "")
+        let kiwiTask = NativeMemory.Author(kind: .duck, name: "Kiwi", taskTitle: "Relay deploy", duckId: "d1")
+        let d: TimeInterval = 86_400
+        var entries = [
+            e("1", "npm run dev starts the web app on :5173; the API needs .env.local from 1Password.", kiwi, 2 * d, "run", used: 4),
+            e("2", "Run npm run ci with VITEST_MAX_WORKERS=4 on this Mac or it freezes.", you, 5 * d, "run"),
+            e("3", "The iOS app builds only from Xcode 26; swift test misses UIKit code.", roti, 6 * d, "run", used: 2),
+            e("4", "Every list is newest first, projects by latest activity.", you, 9 * d, "preferences"),
+            e("5", "Short neutral words in the UI (\u{201C}Report\u{201D}, never \u{201C}Bug\u{201D}).", you, 11 * d, "preferences"),
+            e("6", "Catalyst dev returns 429 under load; read Get_Logs before redeploying.", kiwiTask, 3 * 3600, "watch", new: true),
+            e("7", "Never commit from a sparse clone of the Pages repo.", roti, 5 * 3600, "watch", new: true),
+        ]
+        for i in 0..<8 { entries.append(e("o\(i)", "Other note number \(i + 1) the Ducks kept.", i.isMultiple(of: 2) ? kiwi : roti, Double(12 + i) * d, "other")) }
+        let project = try JSONDecoder().decode(NativeProject.self, from: Data(#"{"id":"proj","name":"heresay","rootPath":"/tmp/heresay","defaultBranch":"main"}"#.utf8))
+        let session = MemorySession(host: FakeMemory(entries: entries), projectId: "proj", canEdit: true)
+        await session.open()
+        let page = PondMemoryView(project: project, canEdit: true, session: session)
+            .frame(width: 828, alignment: .topLeading).frame(width: 1100, height: 760, alignment: .top)
+            .background(Theme.bg)
+        try write(page, size: CGSize(width: 1100, height: 760), as: "memory", model: makeModel())
     }
 
     func testMemoryPopout() async throws {
@@ -225,6 +260,6 @@ final class PopoutContentSnapshotTests: XCTestCase {
         let view = popout(.notebook) {
             PondMemoryView(project: project, canEdit: true, session: session)
         }
-        try write(view, size: PopoutSize.desired(.notebook), as: "memory", model: makeModel())
+        try write(view, size: PopoutSize.desired(.notebook), as: "memory-popout", model: makeModel())
     }
 }

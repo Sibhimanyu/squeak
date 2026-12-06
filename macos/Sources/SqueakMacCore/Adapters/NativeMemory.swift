@@ -41,13 +41,18 @@ public struct NativeMemory: Sendable, Equatable, Decodable {
         public var branch: String?
         /// Times a briefing gave it to a Duck; 0 when never (or from a daemon that does not count).
         public var useCount: Int
+        /// The topic the daemon filed it under (`run`, `preferences`, `watch`, `people`, `other`); "other" from a daemon that does not file.
+        public var topic: String
+        /// Written by a Duck since this Mac last opened Memory (the daemon's marker).
+        public var isNew: Bool
 
-        public init(id: String, text: String, by: Author, createdAt: Date, lastUsedAt: Date, pinned: Bool, branch: String? = nil, useCount: Int = 0) {
+        public init(id: String, text: String, by: Author, createdAt: Date, lastUsedAt: Date, pinned: Bool, branch: String? = nil, useCount: Int = 0,
+                    topic: String = "other", isNew: Bool = false) {
             self.id = id; self.text = text; self.by = by; self.createdAt = createdAt; self.lastUsedAt = lastUsedAt; self.pinned = pinned
-            self.branch = branch; self.useCount = useCount
+            self.branch = branch; self.useCount = useCount; self.topic = topic; self.isNew = isNew
         }
 
-        enum CodingKeys: String, CodingKey { case id, text, by, createdAt, lastUsedAt, pinned, branch, useCount }
+        enum CodingKeys: String, CodingKey { case id, text, by, createdAt, lastUsedAt, pinned, branch, useCount, topic, isNew }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decode(String.self, forKey: .id)
@@ -59,23 +64,35 @@ public struct NativeMemory: Sendable, Equatable, Decodable {
             pinned = c.lenient(Bool.self, .pinned) ?? (by.kind == .person)
             branch = c.lenient(String.self, .branch)
             useCount = max(0, c.lenient(Int.self, .useCount) ?? 0)
+            topic = c.lenient(String.self, .topic) ?? "other"
+            isNew = c.lenient(Bool.self, .isNew) ?? false
         }
     }
 
+    /// A topic the daemon groups entries under: its id and the words to show.
+    public struct Topic: Sendable, Equatable, Decodable, Identifiable {
+        public var id: String
+        public var label: String
+        public init(id: String, label: String) { self.id = id; self.label = label }
+    }
+
     public var entries: [Entry]
+    /// The topics in the order the daemon wants them drawn; empty from a daemon that does not group.
+    public var topics: [Topic]
     /// What the host keeps: entries and characters in all.
     public var maxEntries: Int
     public var maxChars: Int
 
-    public init(entries: [Entry] = [], maxEntries: Int = 40, maxChars: Int = 6000) {
-        self.entries = entries; self.maxEntries = maxEntries; self.maxChars = maxChars
+    public init(entries: [Entry] = [], maxEntries: Int = 40, maxChars: Int = 6000, topics: [Topic] = []) {
+        self.entries = entries; self.maxEntries = maxEntries; self.maxChars = maxChars; self.topics = topics
     }
 
-    enum CodingKeys: String, CodingKey { case entries, maxEntries, maxChars }
+    enum CodingKeys: String, CodingKey { case entries, maxEntries, maxChars, topics }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         entries = c.lenient([Failable<Entry>].self, .entries)?.compactMap(\.value) ?? []
         maxEntries = c.lenient(Int.self, .maxEntries) ?? 40
         maxChars = c.lenient(Int.self, .maxChars) ?? 6000
+        topics = c.lenient([Failable<Topic>].self, .topics)?.compactMap(\.value) ?? []
     }
 }
