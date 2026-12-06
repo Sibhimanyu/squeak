@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.47.0
+
+**People you invite to a Pond now get the same Room you do.**
+
+- Members see the full work cards, finished work as Duck messages, and the Shelf.
+- Members can act from "While you were away": Allow right there, or jump to the card to answer.
+- When a Member's decision is refused or fails, they see it within a second, with the reason, instead of nothing.
+- Your Mac shares the chats of non-private Room Ducks with Members, read-only, for chats started after you first invited someone. Private Ducks never leave your Mac. (The Member view of those chats arrives in the next update.)
+- Cards show real thumbnails, and file chips show lines added and removed.
+
 ## 2.46.0
 
 **The Room reads like a conversation, and it's faster.**
