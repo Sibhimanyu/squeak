@@ -21,6 +21,7 @@ struct WorkPaneRail: View {
                 switch tool.opens {
                 case .popout:
                     RailButton(title: tool.title, symbol: tool.symbol, selected: popovers.isOpen(tool), badge: badge(tool), dot: tool == .notebook && MemoryDot.shows(unseen: unseenMemory, open: popovers.isOpen(tool))) {
+                        if PinModifiers.commandHeld, popovers.pin(tool) { return }
                         if tool == .terminal, !popovers.switchStage(tool) { TerminalActions.toggle(AppModel.shared) } else if tool != .terminal { popovers.toggle(tool) }
                     }
                     .help(tool.title)

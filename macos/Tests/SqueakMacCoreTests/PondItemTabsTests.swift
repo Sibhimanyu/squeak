@@ -86,11 +86,9 @@ import Testing
     }
 
     @Test func theKindsAreItemsOnly() {
-        let kinds = Set(["file", "artifact", "diff", "reviewAll", "notebook", "tool", "task"])
-        for kind in ["duck", "duckling"] {
-            #expect(!kinds.contains(kind))
-            #expect(TabItem.Kind(rawValue: kind) == nil)
-        }
+        // A pin is an item or a Duck's chat; a Duckling is never a pin.
+        let kinds = Set(["file", "artifact", "diff", "reviewAll", "notebook", "tool", "task", "duck"])
+        #expect(TabItem.Kind(rawValue: "duckling") == nil)
         for kind in kinds { #expect(TabItem.Kind(rawValue: kind) != nil) }
     }
 }

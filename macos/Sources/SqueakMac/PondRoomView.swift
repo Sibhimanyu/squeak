@@ -689,6 +689,9 @@ struct PondRoomView: View {
                     act: { id, a in Task { await room.act(jobId: id, a, host: model.nativeHost) } },
                     openChat: openThread, flash: flashCard,
                     zoom: { card in zoomCard(card, room) },
+                    pin: member ? nil : { card in
+                        if let key = model.stageDuckKey(forCardSession: card.duck.sessionId) { model.pinDuck(key) }
+                    },
                     zoomPresence: { room.zoom.presence(of: $0) },
                     openArtifact: { openArtifact($0, room) }))
                 .environment(\.roomSearchMarks, RoomSearchMarks(found: Set(found.map(\.target)), active: search.activeId))
@@ -847,6 +850,8 @@ struct PondRoomView: View {
     /// mid-way) the Duck is opened the one way every Duck click goes (`openDuck`), which zooms it or says why it cannot.
     private func zoomCard(_ card: WorkCard, _ room: PondRoomModel) {
         if member { openMemberDuck(card.duck.duckId, name: card.duck.name); return }
+        // ⌘-click pins the Duck's chat as a tab instead of zooming (ADR 0014).
+        if PinModifiers.commandHeld, let key = model.stageDuckKey(forCardSession: card.duck.sessionId), model.pinDuck(key) { return }
         if room.zoomIn(card: card, app: model) != .zoomed { openThread(card.duck.sessionId) }
     }
 

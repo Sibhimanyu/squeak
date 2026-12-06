@@ -80,7 +80,7 @@ public enum StageRouting {
     public static func opensInStage(_ item: TabItem) -> Bool {
         switch item.kind {
         case .artifact, .file, .diff, .reviewAll: true
-        case .tool, .notebook, .task: false
+        case .tool, .notebook, .task, .duck: false
         }
     }
 

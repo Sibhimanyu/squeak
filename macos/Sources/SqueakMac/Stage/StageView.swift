@@ -150,9 +150,22 @@ private struct StageHeader: View {
             breadcrumb(crumb)
             Spacer(minLength: 8)
             if let session { trailing(session) }
+            if let item = work.tabItem { moreMenu(item) }
         }
         .padding(.horizontal, Space.l).frame(height: Metrics.header)
         .background(WindowDragArea())
+    }
+
+    /// ⋯: "Open as tab" pins the work (ADR 0014); the Stage leaves and the pin takes its place.
+    private func moreMenu(_ item: TabItem) -> some View {
+        Menu {
+            Button("Open as tab") { model.openAsTab(item) }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
+                .frame(width: 28, height: 28).contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help("More").accessibilityLabel("More")
     }
 
     private func breadcrumb(_ crumb: StageBreadcrumb) -> some View {

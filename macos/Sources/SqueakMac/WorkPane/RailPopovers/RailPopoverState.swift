@@ -17,6 +17,7 @@ final class RailPopoverState {
 
     /// With the Stage up the toolbar's icons switch what the Stage shows (the kind's last work, else that tool's list) instead of opening a popout.
     func toggle(_ tool: RailTool) {
+        if PinModifiers.commandHeld, pin(tool) { return }
         if switchStage(tool) { return }
         changesFilter = nil; state.toggle(tool)
     }
@@ -27,6 +28,12 @@ final class RailPopoverState {
         changesFilter = nil
         return true
     }
+    /// ⌘-click on a toolbar icon pins the tool directly (ADR 0014), whatever the tool: its own full view as a tab.
+    func pin(_ tool: RailTool) -> Bool {
+        let item = StageWork.tool(tool).tabItem ?? .tool(tool)
+        return AppModel.shared.pinPondItem(item)
+    }
+
     func close() { changesFilter = nil; state.close() }
 
     func isOpen(_ tool: RailTool) -> Bool { state.isOpen(tool) }
@@ -40,6 +47,8 @@ final class RailPopoverState {
 
     /// A row was picked: previews in the popout (or in the expanded tab of `tool`).
     func pick(_ item: TabItem, in container: ToolContainer, tool: RailTool) {
+        // ⌘-click on a row pins it directly (ADR 0014).
+        if PinModifiers.commandHeld, item.kind != .task, AppModel.shared.pinPondItem(item) { return }
         switch container {
         case .popout: state.pick(item)
         case .tab: state.pickInTab(tool, item)

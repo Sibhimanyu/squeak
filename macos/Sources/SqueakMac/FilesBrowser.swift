@@ -411,7 +411,10 @@ private struct FileContextMenu: View {
     let isDirectory: Bool
 
     var body: some View {
-        if !isDirectory { Button("Open") { files.openFile(path) } }
+        if !isDirectory {
+            Button("Open") { files.openFile(path) }
+            Button("Open as tab") { AppModel.shared.openAsTab(.pondFile(root: files.root, path: path)) }
+        }
         FolderMenu(files: files, folder: isDirectory ? path : FileTree.parent(of: path))
         Divider()
         Button("Rename") { files.beginRename(path) }
