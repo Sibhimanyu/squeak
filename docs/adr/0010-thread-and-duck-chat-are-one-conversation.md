@@ -10,3 +10,9 @@ reads like work to the decider, anything else wakes no Duck.
 
 The owner decided this on 2026-11-30: as two separate pipes, a discussion about one piece of work split between the
 thread and the Duck's chat and each side missed the other.
+
+Addendum 2026-12-06: Members of a shared Pond can read a Room Duck's chat by default, read-only. The Owner's Mac seals
+every non-Private Room Duck's chat into the Pond's `threads`/`tevents` documents (ADR 0005; Private Ducks are never
+written), and a Member zooming into that Duck's card reads it from there, stamped "as of" when the Owner's Mac is offline.
+A Member steers through the Room with an @mention of the Duck; a direct message goes only where the Pond policy allows
+`message-duck` (ADR 0006). The owner decided this on 2026-12-06 so a Member's Room is the Owner's Room, not a summary of it.
