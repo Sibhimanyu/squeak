@@ -116,15 +116,14 @@ describe("Only on this Mac -> On my devices", () => {
     expect(mine[0]!.mode).toBe("own");
   });
 
-  it("stops sharing new chats once anyone is invited (it is Shared now)", async () => {
+  it("keeps sharing new chats once anyone is invited: a Shared Pond shares each Room Duck for Members to read", async () => {
     const { mac, startChat } = await ownerMac();
     const made = mac.service.ensureLocalPond({ name: "Delta", projectId: "proj-d" });
     await mac.service.shareToDevices(made.id);
     await mac.service.invites.inviteEmails(made.id, ["asha@example.com"], "member");
     expect((await row(mac, made.id)).audience).toBe("people");
     startChat("late", "proj-d");
-    await new Promise((r) => setTimeout(r, 30));
-    expect(await titles(mac, made.id)).toEqual([]);
+    await vi.waitFor(async () => expect(await titles(mac, made.id)).toHaveLength(1), { timeout: 5000 });
   });
 });
 

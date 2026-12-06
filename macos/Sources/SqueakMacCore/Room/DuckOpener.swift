@@ -15,6 +15,8 @@ public enum DuckOpenResult: Sendable, Equatable {
     case openedAsChatPage
     /// The Duck cannot zoom; the reason was said over the centre.
     case refused(DuckOpenRefusal)
+    /// A Member's Duck in a remote pond: nothing zoomed here; the caller opens the read-only zoom (`MemberDuckTimeline`) for `duckId`.
+    case memberReadOnly(pond: String, duckId: String)
     /// The Pond's page never mounted in time: a note says so, nothing zoomed.
     case pageNeverMounted
     /// A later click began while this one waited for the page; that click owns the window now.
@@ -148,6 +150,8 @@ public final class DuckOpener {
             host.log("duck open refused from=\(entry.word) session=\(Self.short(inputs)) why=\(Self.word(refusal))", error: true)
             host.note(refusal.words)
             return .done(.refused(refusal))
+        case .memberReadOnly(let duckId):
+            return .done(.memberReadOnly(pond: inputs.duckPond ?? "", duckId: duckId))
         case .zoom(let pond, _, let navigate, let setsOpen):
             host.rememberWorkspace(key)
             if setsOpen { host.markDuckOpen(key) }
@@ -216,6 +220,7 @@ public final class DuckOpener {
             switch target { case .card: t = "card"; case .session: t = "session" }
             return "zoom pond=\(pond.prefix(8)) target=\(t) navigate=\(navigate) opens=\(setsOpen)"
         case .cannot(let why): return "cannot \(word(why))"
+        case .memberReadOnly: return "memberReadOnly"
         }
     }
 

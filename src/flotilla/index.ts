@@ -114,7 +114,8 @@ export function hostPortFor(deps: Pick<FlotillaDeps, "host" | "store" | "tools">
         .map((s) => s.id),
     duck: (id) => {
       const d = store.duckOf(id);
-      return { name: d.name, open: d.state === "open" };
+      const duckId = store.duckBySession(id)?.id;
+      return { name: d.name, open: d.state === "open", ...(duckId ? { id: duckId } : {}) };
     },
     workspace: (id) => {
       const w = store.getWorkspace(id);
@@ -249,6 +250,8 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
     ...(deps.starter.onCreated
       ? { chatStarted: (onStarted: (sessionId: string) => void) => deps.starter.onCreated!(onStarted) }
       : {}),
+    // Once after start, the Owner's open Ducks in shared Ponds are shared so Members can read them (read-only).
+    backfillPeopleMs: 20_000,
     // A member's thread on this Mac: in the pond's folder (Main for a git pond), always asking first.
     startChat: (projectId, spec) => startInPond(deps.starter, projectId, spec),
     // What a member of a pond may be handed: outputs from non-private chats, never source code.

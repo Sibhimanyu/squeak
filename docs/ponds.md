@@ -105,6 +105,15 @@ Other readers see who is answering.
   whose `ref` is the `requestId`, which is how the Member's Mac stops showing "Waiting for <Owner>". A request lapses
   after a day; at most ten wait per Member; one from someone no longer a Member cannot be approved. The sender's Mac
   does not refuse a start any more; only a Viewer is refused ("Viewers can read but not send.").
+- **A Member reads a Duck read-only (Member zoom).** In a shared (people) Pond the Owner's Mac shares every non-Private Room Duck's
+  chat into the Pond by default (`FlotillaBridge.onChatStarted`, `FlotillaService.peoplePondOf`; once after start
+  `backfillPeoplePonds` shares the open Ducks that have no thread and stamps older threads with `duckId`), through the same sealed
+  `threads`/`tevents` documents (30-day window; no new relay kind). The thread document carries the optional `duckId`.
+  `GET /native/ponds/<id>/ducks/<duckId>/timeline?after=<seq>` (`src/flotilla/member-zoom.ts`, a Member only) answers
+  `{ threadId, events, lastSeq, gap, composer, asOf?, ownerOffline?, asOfLine? }`: `composer` is `{ mode: "room-mention" | "direct",
+mention, canPost, refusal? }` from `decide(..., "message-duck")` (direct only when the policy allows it, else the Room @mention and the
+  policy's own sentence); `asOf`/`asOfLine` appear only while the Owner's Mac is away. The Mac's source is `MemberDuckTimeline`
+  (`macos/Sources/SqueakMacCore/Room/MemberDuckTimeline.swift`); `DuckOpenRoute.memberReadOnly` is the route a Member's Duck click takes.
 - **Private Ducks.** A Private Duck is its starter's alone: its thread document and events are never written to the cloud,
   and every reader skips one that says `private`. Ducks shared in a Pond before its first invite are set Private by that
   invite (`LocalPond.invited`; a Pond that already has other members is past it); Ducks shared after are visible. Making
@@ -863,6 +872,7 @@ the Task's own Duck (`handedTo`; "Retry from <failed step>"), the person as auth
 `{since, items:[{id, kind: needs-you|landed|failed|messages, text, cardId?, sessionId?, postId?}]}`; needs-you first,
 then landed/failed newest first, then one "<names> posted N messages" line. No marker or nothing new: `items: []`.
 A Member's variant is built from the Tasks' documents (no requests travel), so it shows `needsYou` Tasks, not approvals.
+
 - Outside work (`RoomTasks.fromOutside`, flag `roomCards` as an off switch): work started from Create or a Duck tab's
   composer gets a card too. NEW WORK is a `turn.started` in a Pond Duck's chat that no Room mention or Task started (no
   `room`, no `fromRoom`, not the agent's own `auto` turn, not sent by a Duck) while the chat's newest Task is settled
@@ -877,7 +887,7 @@ A Member's variant is built from the Tasks' documents (no requests travel), so i
   `openPath` is the file's path on this Mac, what the Mac's artifact tab opens (`model.openCanvas(pond:path:)`).
   Absent when none; thumbnails are absent for now.
 - Shelf (`room-shelf.ts`, `RoomTasks.shelf`): `shelf: [{id, kind: canvas|screenshot|pr|release, title, url?, thumb?,
-  cardId, at}]` on `GET .../room` (the Owner's page), newest first, at most 40. Files are the shown canvases and images
+cardId, at}]` on `GET .../room` (the Owner's page), newest first, at most 40. Files are the shown canvases and images
   that still exist; a PR or release comes from a Task's milestones (the git cache for a chat's newest Task). A file
   belongs to the newest Task of its chat made at or before it was shown; one no Task owns, and design files, are left
   out. `cardId` is that Task's id. A Member's page (cloud documents) does not carry cards or the Shelf yet.
