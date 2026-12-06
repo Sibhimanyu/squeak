@@ -1299,15 +1299,31 @@ Approved mock: Option A, plus Option B's icon rail.
     appears after them while its chat shows and closes (to the Room) with the hover close control; closing never opens or closes the
     Duck. Items follow. An item opened from the Dashboard, the Room or a Duck goes first among the items, right after the
     Duck tabs; one opened from an item tab goes right after that tab.
-- **Zoom header.** A Duck's chat is never a tab: it is shown zoomed in its Pond's Room (from a card, or as a bare session), and
-  the layer carries one compact row above the chat (`RoomZoomLayer`, `ZoomHeaderTrail`; what shows is `ZoomHeaderPlan`). It is the
-  Room column's width (`.roomColumn`, 780pt plus the side inset, centred), with a hairline under it spanning the layer. Left: a
-  "Room" back button (Esc too) and the Duck's avatar and title. Then the Duck's Stream or branch chips (a chip opens the rail's
-  Changes list narrowed to it; "+N" for those that do not fit), the context meter ("context 72%" in `Typo.meta`, only while the
-  percent is known, `subtle`, `warning` from 80%, `negative` from 95%), the Git cluster (commit and push, create PR, merge) for a
-  Squeak chat with code, the rules shield (only when the chat has rules) and the ⋯ menu (Copy branch name, Reveal folder, Share
-  this duck's chat… when allowed, Open in, Close or Bring back, Delete Duck…). Close folds the zoom back first, then rests the
-  Duck. A card zoom and a bare-session zoom draw the same row. A remote Pond keeps no chips and no Git.
+- **Zoom (the card grown).** A Duck's chat is never a tab (a pinned tab, later, hosts the same view full height): it is the work
+  card grown in place in its Pond's Room, from a card or as a bare session. It is ONE view, `DuckChatCard`; `RoomZoomLayer` only
+  wraps it. The surface is the card's own (`surface-raised`, `radius-card`, 1pt `line` border); it is the Room column (780pt plus
+  the side inset, `.roomColumn`, centred) with the Room dimmed behind (the Room at 22%, a click on the dim collapses). The header,
+  transcript and composer share one edge inset (`RoomZoomMetrics.edgeInset`, 16pt); nothing in it has a different background.
+  Motion: the card's frame grows into the layer (one matched geometry); the content keeps its final size and is revealed by the
+  growing frame, never resized mid-animation; Esc, ⤡ and a pinch out shrink it back onto the card. The layer grows first, the chat
+  loads on the next turn.
+- **Zoom header.** The card's header, grown (`DuckChatHeader`; what shows is `ZoomHeaderPlan`): the Duck's avatar (28pt), the task's
+  title (the chat's title for a bare-session zoom; 14pt medium) over the subline "Sibhi asked Roti · 7 steps · anyone in
+  heresay can steer" (12pt `muted`; a part that is not known is dropped, the Duck's name is always there; no "Pond" word, no
+  "Room" back button). At the right: ONE quiet cluster (the Git cluster for a Squeak chat with code, the rules shield only when the
+  chat has rules, the context meter only once it is a warning from 80%, then ⋯), then the status word with the card's timer (the
+  pixel glyph animates only while the Duck works; idle shows no icon), then the collapse ⤡ (= Esc; absent when the card is full
+  height). The ⋯ menu holds: a "Context 26% used" line, one "Show changes in <Stream>" row per Stream, Model (and thinking),
+  Approvals (Ask, Accept edits, Plan, Skip approvals), Copy branch name, Reveal folder, Share this duck's chat… when allowed, Open
+  in, Open as tab (only when the caller offers it), Close or Bring back, Delete Duck…. Close dismisses the surface first, then
+  rests the Duck. There is never a second bar. A remote Pond keeps no Streams and no Git.
+- **Zoom composer.** The chat's composer card, but its words say who they go to (`ZoomComposerPlan`, Core): placeholder "Steer
+  Roti, or ask a question"; one chip "To Roti · steering" (warm, "To Roti · answering", while a question or approval is open);
+  and at the right the hint "Esc back to the Room" (absent when full height; there is no ⌘L hint). The model picker and the mode
+  chip are not in the composer (they are in ⋯); a quiet line "Approvals are skipped: Roti runs commands and edits without
+  asking" shows only while Skip approvals is on; ⇧⇥ still cycles the mode. The mode is injected by the caller
+  (`ZoomComposerMode`): the owner's live zoom steers; a Member's zoom posts into the Room as "To Room · @Bean" with an "As of
+  9:34" note when the mirror is stale. Other chat surfaces keep the old composer.
 - **Item tabs.** Files, diffs, review-all, artifacts and the Notebook open in the centre. A click either selects the
   existing tab or opens one (first among the items, or right after the current item tab). A Duck showing a file adds its tab in the
   background. Order is saved by project id. ⌘W closes the selected item, ⌘1–9 select strip tabs and ⌃Tab cycles them.
