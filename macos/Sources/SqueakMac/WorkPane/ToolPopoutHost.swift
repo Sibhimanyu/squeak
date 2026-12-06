@@ -48,6 +48,7 @@ private struct ToolPopoutContent: View {
 
     private var header: some View {
         PopoutHeaderRow(symbol: tool.symbol, title: tool.title, status: status, canExpand: tool.canExpand,
+                        showsOpenAsTab: ExpandedHeaderPlan(tool: tool, host: .popout, alreadyTab: model.isPinned(.tool(tool))).showsOpenAsTab,
                         expand: { RailPopoverState.shared.expand(model: model) },
                         openAsTab: { RailPopoverState.shared.close(); model.pinPondItem(.tool(tool)) })
     }
@@ -72,6 +73,8 @@ struct PopoutHeaderRow: View {
     let title: String
     var status: String?
     var canExpand = true
+    /// The visible "Open as tab" icon (`ExpandedHeaderPlan`); the menu keeps its entry either way.
+    var showsOpenAsTab = true
     let expand: () -> Void
     let openAsTab: () -> Void
 
@@ -82,6 +85,7 @@ struct PopoutHeaderRow: View {
             if let status { Text(verbatim: status).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1) }
             Spacer(minLength: Space.m)
             if canExpand { ExpandButton(action: expand) }
+            if showsOpenAsTab { OpenAsTabButton(action: openAsTab) }
             SqueakMenu {
                 Button(action: openAsTab) { Text("Open as tab") }
             } label: {

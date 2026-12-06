@@ -1390,11 +1390,16 @@ Approved mock: Option A, plus Option B's icon rail.
   (`PondPageChrome`). The header has the same height and the switch the same place on both pages; the Room keeps its scroll
   position and loaded feed across switches. The swipe follows the fingers and settles on the same curve.
 - **Esc steps back one level** (`EscapeRule`): anything that owns Esc first (popover, menu, @ or / list, sheet, inline
-  editor), then a Duck's chat goes to the Pond's Room, then the Room to the
-  Dashboard; on the Dashboard or anywhere else it does nothing. Esc never leaves full screen (the window's
-  `cancelOperation:` swallows it); Ctrl-Cmd-F and the green button still do. Esc is not bound to stopping a turn or
-  clearing the composer, and a draft is kept per Duck, so nothing is lost on the way. The classic layout keeps its behaviour
-  except that Esc does not leave full screen.
+  editor), then the Stage (its drawer, then the Stage, back to where it was opened from), then a pinned item or expanded
+  tool (back to the page underneath), then a Duck's chat goes to the Pond's Room, then the Room to the Dashboard. Only when
+  there is nothing left to close does Esc leave full screen (`EscapeStep.leaveFullScreen`); an Esc that closes something never
+  does. Ctrl-Cmd-F and the green button still toggle it. Esc is not bound to stopping a turn or clearing the composer, and a
+  draft is kept per Duck, so nothing is lost on the way.
+- **Expanded-view headers (Stage work, toolbar popouts).** One visible "Open as tab" icon sits next to the ellipsis menu
+  (`OpenAsTabButton`, rule `ExpandedHeaderPlan`), hidden when the view already is a tab; the menu keeps its entry. The
+  breadcrumb names the Duck only for a Duck's own work (its Changes, a file under its Stream): Memory, Terminal, Tasks, People,
+  Canvas and the Pond's files read "Pond / item" (`StageBreadcrumb`, `StageWork.scope`). Every expanded view wears the Room's
+  top gradient (`pondWashTop`, the same `DuckPondGradient`).
 - **For you (Dashboard card retired 2026-11-26).** The Dashboard no longer has a For-you card; what waits on the person is its
   Needs you block (below). The sidebar's yellow Pond badge is still `PondForYou`'s count, and Duck rows everywhere are labelled by
   the Duck's name, the chat title only as secondary text; the Room's header counts open Ducks only. The grey count beside a
