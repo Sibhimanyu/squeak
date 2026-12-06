@@ -24,6 +24,7 @@ import type { WatchSpec } from "./fleet/change-watcher.js";
 import { CORE_COMMAND_KINDS } from "./remote/command-kinds.js";
 import type { RemoteAddonPhone } from "./remote/remote-bridge.js";
 import { builtinChatModels } from "./native/model-catalog.js";
+import { cleanMcpServers, writeAddonMcpServers, type AddonMcpServer } from "./native/addon-mcp.js";
 import { logger } from "./utils/logger.js";
 import { writeJsonAtomic } from "./utils/json-file.js";
 
@@ -134,6 +135,7 @@ export class AddonHost {
       this.loaded.push(entry);
     }
     this.present = result.present;
+    this.syncDuckMcp();
     // Maintenance runs enabled or not: an add-on puts back what it once changed so an install stays safe.
     for (const { manifest, handle } of this.loaded) {
       try {
@@ -230,8 +232,36 @@ export class AddonHost {
         // a listener must never break the switch
       }
     }
+    this.syncDuckMcp();
     this.refreshFn();
     return { ok: true };
+  }
+
+  /** The MCP servers enabled add-ons offer to Squeak's own chats; one that throws offers none. */
+  duckMcpServers(): Record<string, AddonMcpServer> {
+    const out: Record<string, AddonMcpServer> = {};
+    for (const entry of this.active()) {
+      try {
+        Object.assign(out, cleanMcpServers(entry.handle.duckMcpServers?.()));
+      } catch (error) {
+        logger.warn("add-on MCP servers not read", {
+          addon: entry.manifest.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Writes what `duckMcpServers` says for the session host to read (removing the file when nothing is offered). */
+  syncDuckMcp(): void {
+    try {
+      writeAddonMcpServers(this.supportDir, this.duckMcpServers());
+    } catch (error) {
+      logger.warn("could not save add-on MCP servers", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   /** Told after any add-on is turned on or off. */
@@ -467,6 +497,7 @@ export class AddonHost {
 
   /** Tells every loaded add-on the daemon is up. */
   async start(): Promise<void> {
+    this.syncDuckMcp();
     for (const { manifest, handle } of this.loaded) {
       try {
         await handle.start?.();

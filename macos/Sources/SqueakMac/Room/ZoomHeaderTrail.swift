@@ -3,31 +3,24 @@ import SqueakIcons
 import SqueakMacCore
 import SwiftUI
 
-// DESIGN.md "Zoom header": the right-hand side of the zoom layer's one header row (the back button and title are the layer's own).
-// It carries what the retired Duck subheader did, from the same sources, and decides nothing: `ZoomHeaderPlan` (SqueakMacCore)
-// says what shows. Flow per control: a Stream chip opens the rail's Changes list narrowed to that Stream; the Git cluster
-// commits, pushes, opens a pull request or merges; the shield lists what this chat may do without asking; the ⋯ menu holds
-// Open in, sharing the chat with a shared Pond, Close and Delete Duck. Close folds the zoom back, then rests the Duck.
+// DESIGN.md "Zoom header": the ONE quiet trailing cluster of the zoom's header (the card header's avatar, title, status and collapse
+// are `DuckChatHeader`'s). `ZoomHeaderPlan` (SqueakMacCore) says what shows and decides everything; this only draws it. Flow per
+// control: the Git cluster commits, pushes, opens a pull request or merges; the shield lists what this chat may do without asking;
+// the context meter shows only once it is a warning (before that it is a line in the menu); the ⋯ menu holds the Streams (each
+// opens the rail's Changes narrowed to it), Model, Approvals, Copy branch, Reveal folder, sharing the chat with a shared Pond,
+// Open in, Open as tab (when the caller offers it), Close and Delete Duck. Close dismisses the surface, then rests the Duck.
 
 struct ZoomHeaderTrail: View {
-    let room: PondRoomModel
+    let projectId: String
     let session: HostSession
-    let target: ZoomHeaderPlan.Target
+    let plan: ZoomHeaderPlan
+    let onDismiss: () -> Void
+    let onOpenAsTab: (() -> Void)?
     @Environment(PondsModel.self) private var pondsModel
     @Environment(AppModel.self) private var model
-    @AppStorage(ContextMeter.key) private var contextMeterOn = true
 
     private var pondKey: String? { model.duckPondKey(session) }
     private var branch: String? { session.branch.flatMap { $0.isEmpty ? nil : $0 } }
-    private var duckChrome: DuckHeaderChrome {
-        let row = model.duckRow(session)
-        return DuckHeaderChrome.of(branch: model.gitStatus(session)?.branch ?? row.branch, isMain: row.isMain, membership: model.focus.access)
-    }
-
-    /// The Streams this Duck is in, from the host's roster (join order).
-    private var duckStreams: [RoomStream] {
-        RoomRosterStore.shared.model(for: room.projectId).list.first { $0.id == session.duckId }?.streams ?? []
-    }
 
     private var share: (pondId: String, hostId: String)? {
         guard let pondKey, let pond = pondsModel.pond(key: pondKey), let hostId = model.hostId(session) else { return nil }
@@ -39,24 +32,11 @@ struct ZoomHeaderTrail: View {
         return offered ? (pond.id, hostId) : nil
     }
 
-    private var plan: ZoomHeaderPlan {
-        ZoomHeaderPlan(
-            .init(
-                target: target, showsCode: model.focus.access.showsCode, streams: duckStreams, contextPercent: session.contextPercent,
-                contextMeterOn: contextMeterOn, isSqueakChat: session.source == .squeak, ducksMode: model.ducksMode,
-                showsCreatePR: duckChrome.showsCreatePR, hasBranch: branch != nil,
-                hasFolder: session.cwd.map { FileManager.default.fileExists(atPath: $0) } ?? false, canShare: share != nil,
-                offersOpenIn: OpenInItems.isOffered(session, model: model), hasDuckLife: model.hasDuckLife(session),
-                isOpen: model.isOpen(session)))
-    }
-
     var body: some View {
-        let plan = plan
-        HStack(spacing: Space.m) {
-            if plan.chips.isEmpty { Spacer(minLength: Space.m) } else { StreamChipRow(chips: plan.chips).layoutPriority(-1) }
+        HStack(spacing: Space.s) {
             // Reads the Duck's changes now and then so the rail's badge and review-all stay current; draws nothing.
             HeaderDiffstat(sessionKey: session.key.hostSessionId, activityStamp: model.activity.count).hidden().frame(width: 0)
-            if let words = plan.meterText { contextMeter(words, level: plan.meterLevel) }
+            if plan.meterInline, let words = plan.meterText { contextMeter(words, level: plan.meterLevel) }
             if plan.showsGit { GitCluster(session: session, showsBranch: false, ghost: true) }
             ChatRulesButton(session: session, hidesWhenEmpty: true)
             moreMenu(plan.menu)
@@ -81,12 +61,23 @@ struct ZoomHeaderTrail: View {
             Lucide(.ellipsis, size: 15, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .accessibilityLabel("More for this duck").help("Open in, share the chat, Close, Delete Duck")
+        .accessibilityLabel("More for this duck").help("Streams, model, approvals, Open in, Close, Delete Duck")
+    }
+
+    static func openChanges(_ chip: DuckStreamChip, model: AppModel) {
+        if WorkPaneActions.showRail(.changes, model: model) {
+            RailPopoverState.shared.showChanges(chip.workspaceId.map(RailChangeFilter.stream) ?? .pond)
+        }
     }
 
     @ViewBuilder private func menuRow(_ item: ZoomHeaderPlan.MenuItem) -> some View {
         switch item {
         case .divider: Divider()
+        case .context(let words): Text(verbatim: words)
+        case .stream(let chip):
+            Button(chip.isPond ? "Show changes" : "Show changes in \(chip.label)") { Self.openChanges(chip, model: model) }
+        case .model: modelMenu
+        case .approvals: approvalsMenu
         case .copyBranch(let enabled):
             Button("Copy branch name") {
                 if let b = branch { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(b, forType: .string) }
@@ -104,12 +95,13 @@ struct ZoomHeaderTrail: View {
                 }
             }
         case .openIn: OpenInItems(session: session)
+        case .openAsTab: Button("Open as tab") { onOpenAsTab?() }
         case .close:
-            // The zoom folds back first (the chat it showed is the one being rested), then the Duck is set Closed.
+            // The surface folds away first (the chat it showed is the one being rested), then the Duck is set Closed.
             Button("Close") {
                 for step in ZoomHeaderPlan.closeSteps {
                     switch step {
-                    case .dismissZoom: room.dismissZoom(app: model)
+                    case .dismissZoom: onDismiss()
                     case .setClosed: model.setOpen(session, open: false)
                     }
                 }
@@ -118,117 +110,47 @@ struct ZoomHeaderTrail: View {
         case .deleteDuck: Button("Delete Duck\u{2026}", role: .destructive) { model.confirmDeleteDuck(session) }
         }
     }
-}
 
-private enum StreamChipWidths: PreferenceKey {
-    static let defaultValue: [String: CGFloat] = [:]
-    static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) { value.merge(nextValue()) { $1 } }
-}
+    // MARK: Model and approvals (moved out of the composer)
 
-private struct StreamRowWidth: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
-}
-
-/// The Duck's Stream chips on one row that never clips. Flow: the person reads which Streams the Duck is in now; when the width
-/// cannot hold them all, the rest sit behind a "+N" chip whose menu opens the same Changes as a chip (DESIGN.md, Zoom header). The
-/// fitting is `StreamChipFit` (SqueakMacCore); this view only measures the chips (hidden, offscreen of layout) and draws.
-private struct StreamChipRow: View {
-    let chips: [DuckStreamChip]
-    @Environment(AppModel.self) private var model
-    @State private var widths: [String: CGFloat] = [:]
-    @State private var available: CGFloat = 0
-    private static let plusId = "+"
-
-    private var shown: Int {
-        let measured = chips.map { Double(widths[$0.id] ?? 0) }
-        return StreamChipFit.visibleCount(
-            widths: measured, overflowWidth: Double(widths[Self.plusId] ?? 0), spacing: Double(Space.xs), available: Double(available))
-    }
-
-    var body: some View {
-        let n = shown
-        HStack(spacing: Space.xs) {
-            ForEach(chips.prefix(n)) { chip in StreamChip(chip: chip) }
-            if n < chips.count { overflow(Array(chips.dropFirst(n))) }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(GeometryReader { g in Color.clear.preference(key: StreamRowWidth.self, value: g.size.width) })
-        .onPreferenceChange(StreamRowWidth.self) { available = $0 }
-        .background(alignment: .leading) {
-            // Every chip and the widest "+N" at their natural width, for measuring only.
-            HStack(spacing: Space.xs) {
-                ForEach(chips) { chip in
-                    StreamChip(chip: chip).background(GeometryReader { g in Color.clear.preference(key: StreamChipWidths.self, value: [chip.id: g.size.width]) })
+    /// The model and thinking level of a Squeak chat: the same choices the composer's picker had.
+    @ViewBuilder private var modelMenu: some View {
+        let info = model.chat(session.key)?.info
+        let choices = model.chatModels.filter { $0.agent == session.agent }
+        let current = ModelNames.match(info?.model, in: choices)
+        if let info, !choices.isEmpty {
+            SqueakMenu("Model") {
+                Section("Model") {
+                    ForEach(choices) { m in
+                        Toggle(m.label, isOn: Binding(get: { m.id == current?.id }, set: { _ in
+                            let level = info.effort.flatMap { m.levels.contains($0) ? $0 : nil } ?? m.defaultLevel
+                            model.nativeSetModel(session, modelId: m.id, effort: level)
+                        }))
+                    }
                 }
-                StreamPlusLabel(text: StreamChipFit.overflowLabel(hidden: chips.count))
-                    .background(GeometryReader { g in Color.clear.preference(key: StreamChipWidths.self, value: [Self.plusId: g.size.width]) })
-            }
-            .fixedSize().hidden().allowsHitTesting(false).accessibilityHidden(true)
-        }
-        .onPreferenceChange(StreamChipWidths.self) { widths = $0 }
-    }
-
-    /// "+N": a menu of the Streams that did not fit. Picking one is the same as tapping its chip.
-    private func overflow(_ rest: [DuckStreamChip]) -> some View {
-        SqueakMenu {
-            ForEach(rest) { chip in
-                Button {
-                    StreamChip.openChanges(chip, model: model)
-                } label: {
-                    HStack(spacing: 6) {
-                        Lucide(.gitBranch, size: 11, color: Theme.muted)
-                        Text(verbatim: chip.label).font(Typo.code)
+                if let current, !current.levels.isEmpty {
+                    Section("Thinking") {
+                        ForEach(current.levels, id: \.self) { level in
+                            Toggle(DaemonChatModel.levelName(level), isOn: Binding(get: { level == info.effort }, set: { _ in
+                                model.nativeSetModel(session, modelId: current.id, effort: level)
+                            }))
+                        }
                     }
                 }
             }
-        } label: {
-            StreamPlusLabel(text: StreamChipFit.overflowLabel(hidden: rest.count))
-        }
-        .help("\(rest.count) more \(rest.count == 1 ? "Stream" : "Streams"): " + rest.map(\.label).joined(separator: ", "))
-        .accessibilityLabel("\(rest.count) more \(rest.count == 1 ? "Stream" : "Streams")")
-    }
-}
-
-/// The "+N" chip's face: the Stream chips' ghost shape (26pt capsule, `Typo.code`, `muted`), a light fill so it reads as a control.
-private struct StreamPlusLabel: View {
-    let text: String
-    var body: some View {
-        Text(verbatim: text).font(Typo.code).foregroundStyle(Theme.muted).fixedSize()
-            .padding(.horizontal, 10).frame(height: 26)
-            .background(Theme.selected.opacity(0.6), in: Capsule())
-            .contentShape(Capsule())
-    }
-}
-
-/// One Stream chip in the zoom header. Flow: the person sees which Stream the Duck works in and clicks the chip to read what
-/// changed there: the rail's Changes list opens narrowed to that Stream ("Pond": the Pond's own folder). The label is never cut.
-private struct StreamChip: View {
-    let chip: DuckStreamChip
-    @Environment(AppModel.self) private var model
-    @State private var hovering = false
-
-    static func openChanges(_ chip: DuckStreamChip, model: AppModel) {
-        if WorkPaneActions.showRail(.changes, model: model) {
-            RailPopoverState.shared.showChanges(chip.workspaceId.map(RailChangeFilter.stream) ?? .pond)
         }
     }
 
-    var body: some View {
-        Button {
-            Self.openChanges(chip, model: model)
-        } label: {
-            HStack(spacing: 4) {
-                if !chip.isPond { Lucide(.gitBranch, size: 11, color: Theme.muted) }
-                Text(verbatim: chip.label).font(Typo.code).foregroundStyle(Theme.muted).fixedSize()
+    /// Ask, Accept edits, Plan, Skip approvals: the mode chip's menu, moved here. A quiet note in the composer shows only when skipped.
+    @ViewBuilder private var approvalsMenu: some View {
+        if let mode = ComposerMode.chip(source: session.source, mode: model.chat(session.key)?.mode) {
+            SqueakMenu("Approvals") {
+                ForEach(NativeModes.menu, id: \.self) { m in
+                    Toggle(m.word, isOn: Binding(get: { m == mode }, set: { _ in model.nativeSetMode(session, m) }))
+                }
+                Divider()
+                Text(NativeModes.skipWarning)
             }
-            // A ghost button on the surface: no border, a soft fill only on hover.
-            .padding(.horizontal, 10).frame(height: 26)
-            .background(hovering ? Color.primary.opacity(0.09) : .clear, in: Capsule())
-            .contentShape(Capsule())
         }
-        .buttonStyle(.squeakPlain).onHover { hovering = $0 }
-        .help(DuckStreams.chipHelp(chip))
-        .accessibilityLabel(chip.isPond ? "Pond. Shows its changes" : "Stream \(chip.label). Shows its changes")
     }
 }

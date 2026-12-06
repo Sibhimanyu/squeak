@@ -25,10 +25,13 @@ struct DucklingProgressRow: View {
                         Text(verbatim: "· \(count)").font(Typo.meta).foregroundStyle(Theme.subtle).fixedSize()
                     }
                     Spacer(minLength: 8)
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        if let p = DucklingProgress.make(duckling, now: context.date), let age = p.ageText {
-                            Text(verbatim: age).font(Typo.meta).monospacedDigit()
-                                .foregroundStyle(p.isStale ? Theme.warning : Theme.subtle).lineLimit(1).fixedSize()
+                    // Ticks only while there is an age to show (a running subagent); an idle row owns no timer.
+                    if DucklingProgress.ticks(duckling) {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            if let p = DucklingProgress.make(duckling, now: context.date), let age = p.ageText {
+                                Text(verbatim: age).font(Typo.meta).monospacedDigit()
+                                    .foregroundStyle(p.isStale ? Theme.warning : Theme.subtle).lineLimit(1).fixedSize()
+                            }
                         }
                     }
                 }

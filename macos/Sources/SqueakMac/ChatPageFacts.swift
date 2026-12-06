@@ -1,3 +1,4 @@
+import Foundation
 import SqueakMacCore
 
 /// What the chat page's child views (transcript, bottom bar, live row, tasks) each need to know about the chat, in one place so
@@ -50,7 +51,7 @@ struct ChatPageFacts {
         return model.chatCaches.caches(for: session.key).dock.resolve(
             drawnState: shownState, messages: model.displayMessages, awaitingApproval: awaitingApproval,
             backgroundCount: session.backgroundCount ?? 0, backgroundWaiting: session.backgroundWaiting == true,
-            hostStatus: info?.status, hostBackgroundCount: info?.backgroundCount, optimistic: model.optimistic[session.key]?.isStarted == true,
+            hostStatus: info?.status, hostBackgroundCount: info?.backgroundCount, optimistic: model.optimistic[session.key]?.isLive(at: Date()) == true,
             hostOwnsState: isNative, hasStopRoute: hasStopRoute,
             activity: model.activity, model: chatModelName, ducklings: ducklings, turnOpen: session.turnOpen == true,
             chatStatus: dockStatus)

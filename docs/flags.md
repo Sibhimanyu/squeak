@@ -80,6 +80,10 @@ daemon's `.env` (the host reads the same file) or the launchd environment.
 - `SQUEAK_FLOTILLA=off` disables Ponds. The host checks for the literal value `off`. Ponds are on by default.
 - `SQUEAK_ADDONS` lists extra add-on IDs to load, separated by commas. Distributed add-ons load automatically.
   Enable an add-on in Settings › Extensions to run it.
+- The `figcraft` add-on is off by default and inert unless `figcraft-cli` is installed. Enabled, it offers Figcraft's MCP
+  server to Squeak's own Claude chats (via `addon-mcp-servers.json`, which the session host reads at each start) and
+  renders a Duck's finished Figcraft tool calls to PNGs, shown as `/state.figcraft` (`installed`, `enabled`, `openApp`,
+  `renders[]`). Codex chats do not get the server.
 - `SQUEAK_NATIVE_COMPACT`: on; `off` skips the compaction of `native.db` at start.
 - `SQUEAK_AGENT_SDK_PREFETCH`: on; `off` skips fetching the Claude Agent SDK at start.
 - `SQUEAK_API_STALL_MIN`: minutes without a stream event before the host gives up on a request (default 10, `0` = never).

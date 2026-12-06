@@ -219,6 +219,11 @@ final class PondsModel {
         (entry(key)?.projectId ?? key).flatMap { id in projects.first { $0.id == id } }
     }
 
+    /// The pond whose project folder holds the chat's cwd (`DuckCwdPond`): where a Duck with no project opens.
+    func cwdPond(of session: HostSession) -> String? {
+        DuckCwdPond.pond(cwd: session.cwd, roots: projects.map { (key(forProject: $0.id), $0.rootPath) })
+    }
+
     /// The pond key a chat sits under, by the directory's placement (nil = Other).
     func key(of session: HostSession) -> String? {
         directory?.place(sessionKey: session.key.hostSessionId, cwd: session.cwd, pondId: session.pondId)

@@ -76,6 +76,7 @@ final class NewThreadState {
     var splitRun: String? { get { form.splitRun } set { form.splitRun = newValue } }
     let images = ImageTray()
     @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var watchdog: Task<Void, Never>?
 
     var pondName: String? {
         if let c = hostWorkspace { return c.repoName }
@@ -121,6 +122,16 @@ final class NewThreadState {
         starting = false
         duck = DuckStart()
         focus += 1
+        // A read that never answers must not hold "Loading…" forever: after `NewThreadLoading.giveUpAfter` the card shows.
+        let began = Date()
+        watchdog?.cancel()
+        watchdog = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(NewThreadLoading.giveUpAfter))
+            guard let self, !Task.isCancelled, NewThreadLoading.shouldGiveUp(loading: loading, since: began, now: Date()) else { return }
+            loadTask?.cancel()
+            if self.error == nil { self.error = NewThreadLoading.timedOutWords }
+            loading = false
+        }
         loadTask = Task { [weak self] in
             let models = await model.newChatModels()
             guard let self, !Task.isCancelled else { return }
@@ -182,6 +193,7 @@ final class NewThreadState {
                 }
             }
             loading = false
+            watchdog?.cancel()
             focus += 1
         }
     }

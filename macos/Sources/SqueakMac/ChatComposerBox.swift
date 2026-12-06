@@ -48,6 +48,9 @@ struct ChatComposerBox<Setup: View>: View {
     var status: AnyView?
     /// The chat's folder: a sent picture's token names a path inside it (its chip reads the thumbnail from there).
     var folder: String?
+    /// Inside a Duck chat card (the zoom, a pinned tab): who the words go to, as one chip, in place of the model picker and the
+    /// mode chip (both live in the header's ⋯ menu); no ⌘L hint. Nil everywhere else.
+    var zoomPlan: ZoomComposerPlan?
     @ViewBuilder var setup: () -> Setup
 
     @State private var dictation = DictationController()
@@ -117,15 +120,28 @@ struct ChatComposerBox<Setup: View>: View {
             }
             DictationNotice(dictation: dictation)
         } leading: {
-            newTools
-            ComposerToolbarDivider()
-            HStack(spacing: 6) {
-                ComposerToolbarChip { setup() }
-                if let mode { ModeChip(mode: mode, onPick: onMode, toolbar: true) }
+            if let zoomPlan {
+                // The zoom's one hint row under the field (like the mock): the chip, who can steer and who sends, Esc, Send.
+                // No attach, @ or / buttons and no mic: paste or drop attaches, typing @ or / opens the pickers, and the
+                // dictation shortcut stays.
+                zoomTarget(zoomPlan)
+            } else {
+                newTools
+                ComposerToolbarDivider()
+                HStack(spacing: 6) {
+                    ComposerToolbarChip { setup() }
+                    if let mode { ModeChip(mode: mode, onPick: onMode, toolbar: true) }
+                }
             }
         } trailing: {
-            if let contextUsed { ContextRing(used: contextUsed, low: contextLow, words: contextText, popover: contextPopover, onCompact: onCompact) }
-            micButton
+            if let hint = zoomPlan?.hint { ZoomEscHint(text: hint) }
+            if zoomPlan == nil {
+                if let contextUsed { ContextRing(used: contextUsed, low: contextLow, words: contextText, popover: contextPopover, onCompact: onCompact) }
+                micButton
+            } else {
+                // Dictation keeps its shortcut (⇧⌘D) with no button in the zoom's row.
+                micButton.frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+            }
             if let hint = ComposerDesign.sendHint(working: working, hasText: canSend, primary: sendDefault.primary),
                ComposerPrompt.button(phase: phase, hasContent: canSend, canStop: canStop) != .stop {
                 ComposerSendHint(text: hint)
@@ -161,10 +177,22 @@ struct ChatComposerBox<Setup: View>: View {
         )
         .composerFieldFrame(contentHeight)
         .overlay(alignment: .topTrailing) {
-            if editable, text.isEmpty {
+            if editable, text.isEmpty, zoomPlan == nil {
                 Text("\u{2318}L").font(.system(size: 11)).foregroundStyle(Theme.subtle).allowsHitTesting(false)
                     .padding(.top, 8).padding(.trailing, 6)
                     .accessibilityHidden(true).help("\u{2318}L focuses the message field")
+            }
+        }
+    }
+
+    /// The zoom's target row, shared with the Member's zoom (`ZoomTargetRow`); ⇧⇥ still cycles the mode (the chip itself is in ⋯).
+    @ViewBuilder private func zoomTarget(_ plan: ZoomComposerPlan) -> some View {
+        HStack(spacing: 8) {
+            ZoomTargetRow(plan: plan)
+            if let mode, let onMode {
+                Button("") { onMode(NativeModes.next(after: mode)) }
+                    .keyboardShortcut(.tab, modifiers: .shift)
+                    .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
             }
         }
     }
@@ -489,5 +517,44 @@ private struct OptionalImageDrop: ViewModifier {
     let tray: ImageTray?
     func body(content: Content) -> some View {
         if let tray { content.imageDrop(tray) } else { content }
+    }
+}
+
+/// "Esc back to the Room" at the right of the zoom composer's toolbar: a keycap and quiet words.
+struct ZoomEscHint: View {
+    let text: String
+    var body: some View {
+        let words = text.hasPrefix("Esc ") ? String(text.dropFirst(4)) : text
+        HStack(spacing: 5) {
+            KeyCap(text: "Esc")
+            Text(verbatim: words).font(.system(size: 11.5)).foregroundStyle(Theme.muted).lineLimit(1)
+        }
+        .fixedSize().padding(.trailing, 6)
+        .accessibilityElement(children: .ignore).accessibilityLabel(text)
+    }
+}
+
+/// The zoom composer's hint row, one view for the owner's and the Member's zoom: the chip ("To Bean · steering", warm while answering),
+/// a stale note, and one quiet line (the open question's words, else approvals skipped, else who can steer and who sends, else the
+/// caller's own `note`, e.g. the Pond policy's sentence).
+struct ZoomTargetRow: View {
+    let plan: ZoomComposerPlan
+    var note: String?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(verbatim: plan.chipText).font(.system(size: 12, weight: .medium))
+                .foregroundStyle(plan.chipKind == .answering ? Theme.warning : Theme.ink).lineLimit(1).fixedSize()
+                .padding(.horizontal, 8).frame(height: 28)
+                .background(Theme.selected, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                .accessibilityLabel(plan.chipText)
+            if let stale = plan.staleNote {
+                Text(verbatim: stale).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1)
+            }
+            if let line = plan.answersLine ?? plan.approvalsNote ?? plan.audienceNote ?? note {
+                Text(verbatim: line).font(.system(size: 12)).foregroundStyle(plan.answersLine == nil ? Theme.muted : Theme.ink)
+                    .lineLimit(1).truncationMode(.tail)
+            }
+        }
     }
 }

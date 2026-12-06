@@ -95,7 +95,7 @@ struct MessageView: View {
                     // The host's copy of our own send replaces the dimmed local one: it fades up to full.
                     .opacity(look == .taken && message.clientId != nil && !settled ? SentBubble.sendingOpacity : SentBubble.opacity(look))
                     .animation(Motion.standard, value: look)
-                    .onAppear { if reduceMotion { settled = true } else { withAnimation(Motion.standard) { settled = true } } }
+                    .onAppear { if reduceMotion || message.clientId == nil { settled = true } else { withAnimation(Motion.standard) { settled = true } } }
                     .modifier(FailureHelp(reason: message.failureReason))
             } }
             HStack(spacing: 8) {
@@ -118,15 +118,15 @@ struct MessageView: View {
     private var agentBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let layout {
-                if !layout.before.isEmpty { MessageText(markdown: layout.before, style: .reading) }
+                if !layout.before.isEmpty { ReplyText(id: message.id + "#before", markdown: layout.before) }
                 QuestionCardView(model: QuestionCardModel(layout: layout), agent: agentName,
                                  choose: canAnswer ? { i in if i < layout.cards.count { onChoose(layout.cards[i]) } } : nil)
                     .cardKeys(.question, optionCount: layout.cards.count, composerHasText: !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, busy: !canAnswer) { action in
                         if case .answer(let i) = action, i < layout.cards.count { onChoose(layout.cards[i]) }
                     }
-                if !layout.after.isEmpty { MessageText(markdown: layout.after, style: .reading) }
+                if !layout.after.isEmpty { ReplyText(id: message.id + "#after", markdown: layout.after) }
             } else {
-                MessageText(markdown: message.text, style: .reading)
+                ReplyText(id: message.id, markdown: message.text)
             }
             // The actions row sits directly under the last line, left-aligned with the text. It always owns its
             // height (only its opacity changes), so it never covers text and nothing jumps when it appears.
@@ -196,11 +196,6 @@ struct CardPressStyle: ButtonStyle {
             .pressFeedback(configuration.isPressed)
             .pointerHand(isEnabled)
     }
-}
-
-struct ConversationHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// The top of the conversation: "Load earlier messages" while there are some (it loads by itself when

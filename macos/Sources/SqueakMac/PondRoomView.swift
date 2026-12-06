@@ -46,6 +46,8 @@ final class PondRoomModel {
     func requestJump(to cardId: String) { jumpRequest = CardJump(target: RoomWorkRow.id(cardId), flash: cardId, n: (jumpRequest?.n ?? 0) + 1) }
     /// Room v3 zoom (`RoomZoomLayer`): a card opened into its Duck's chat in a layer above the feed. The feed is never touched by it.
     var zoom = RoomZoom()
+    /// A Member's read-only zoom: the Owner's Duck read through the Pond (set with `zoom`, nil for the Owner's own zooms).
+    var memberZoom: MemberDuckTimeline?
     /// The chat that was loaded under the Room when the zoom began (loaded again when it ends), and the pending end-of-animation step.
     @ObservationIgnored var zoomResume: SessionKey?
     @ObservationIgnored var zoomSettleTask: Task<Void, Never>?
@@ -809,14 +811,26 @@ struct PondRoomView: View {
     private func openTarget(_ target: PondOpenTarget) {
         let name = room.feed.threads.first { $0.sessionId == target.duck }?.title
         if member {
-            AppLog.error("duck open refused from=room why=ownerMacOnly")
-            model.showDuckOpenNote(DuckOpenRefusal.ownerMacOnly(name: name ?? "That duck").words)
+            openMemberDuck(target.duck, name: name)
             return
         }
         guard model.openFromPond(target, pond: key, page: .room, from: "room") else {
             AppLog.error("duck open refused from=room why=noChat")
             model.showDuckOpenNote(PondOpenResolver.failureNote(name: name))
             return
+        }
+    }
+
+    /// A Member's click on a Duck: `MemberZoomOpen` (Core, the same rule as `DuckOpener`) opens the read-only zoom of its card, or says why not.
+    private func openMemberDuck(_ target: String, name: String?) {
+        let cards = room.feed.jobs.compactMap(\.card)
+        switch MemberZoomOpen.resolve(pond: key, target: target, cards: cards, name: name) {
+        case .zoom(let cardId, _):
+            if let card = cards.first(where: { $0.id == cardId }), let key, room.zoomInMember(card: card, pond: key, app: model) == .zoomed { return }
+            AppLog.error("duck open refused from=room why=memberZoomBusy")
+        case .refused(let why):
+            AppLog.error("duck open refused from=room why=ownerMacOnly")
+            model.showDuckOpenNote(why.words)
         }
     }
 
@@ -832,6 +846,7 @@ struct PondRoomView: View {
     /// A press or pinch on a card: it zooms into its Duck's real chat, onto this card. When it cannot (no chat on this Mac, or a zoom is
     /// mid-way) the Duck is opened the one way every Duck click goes (`openDuck`), which zooms it or says why it cannot.
     private func zoomCard(_ card: WorkCard, _ room: PondRoomModel) {
+        if member { openMemberDuck(card.duck.duckId, name: card.duck.name); return }
         if room.zoomIn(card: card, app: model) != .zoomed { openThread(card.duck.sessionId) }
     }
 

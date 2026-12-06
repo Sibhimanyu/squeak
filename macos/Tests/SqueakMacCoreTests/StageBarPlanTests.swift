@@ -1,0 +1,125 @@
+import Testing
+
+@testable import SqueakMacCore
+
+@Suite struct StageBarPlanTests {
+    private let duck = WorkDuck(duckId: "d", name: "Pip", sessionId: "s1")
+    private let asker = WorkPerson(kind: .person, id: "u", name: "Sibhi")
+
+    private func card(
+        status: WorkCardStatus, step: String? = nil, moment: WorkMoment? = nil
+    ) -> WorkCardPresentation {
+        WorkCardPresentation(WorkCard(id: "t", postId: "p", title: "Fix it", askedBy: asker, duck: duck, status: status, currentStep: step, moment: moment))
+    }
+
+    private func plan(
+        working: Bool = false, step: String? = nil, words: String = "Waiting", reply: String? = nil, drawer: StageDrawer = .closed,
+        card: WorkCardPresentation? = nil, name: String = "Pip"
+    ) -> StageBarPlan {
+        StageBarPlan(duckName: name, working: working, currentStep: step, statusWords: words, lastReply: reply, drawer: drawer, card: card)
+    }
+
+    @Test func workingShowsGlyphAndTheLiveStep() {
+        let p = plan(working: true, step: "Running the tests", words: "Working")
+        #expect(p.showsGlyph)
+        #expect(p.liveLine == "now: Running the tests")
+    }
+
+    @Test func workingTakesTheStepFromTheCardWhenNoneIsGiven() {
+        let p = plan(working: true, words: "Working", card: card(status: .working, step: "Editing a.ts"))
+        #expect(p.liveLine == "now: Editing a.ts")
+    }
+
+    @Test func workingWithNoStepFallsBackToTheWords() {
+        #expect(plan(working: true, step: "  ", words: "Working").liveLine == "Working")
+    }
+
+    @Test func idleShowsNoGlyphAndTheStatusWords() {
+        let p = plan(working: false, step: "stale step", words: "Done")
+        #expect(!p.showsGlyph)
+        #expect(p.liveLine == "Done")
+    }
+
+    @Test func steeringPlaceholderNamesTheDuck() {
+        #expect(plan().placeholder == "To Pip \u{00B7} steering")
+        #expect(plan(name: "  ").placeholder == "To Duck \u{00B7} steering")
+    }
+
+    @Test func chatAffordanceFollowsTheDrawer() {
+        #expect(plan(drawer: .closed).chatAffordance == "Chat \u{2318}\u{2191}")
+        #expect(plan(drawer: .open).chatAffordance == "Collapse \u{2318}\u{2193}")
+    }
+
+    @Test func lastReplyIsOneClippedLine() {
+        #expect(plan(reply: "\n  First   line here\nsecond line").lastReply == "First line here")
+        #expect(plan(reply: "   \n ").lastReply == nil)
+        #expect(plan(reply: nil).lastReply == nil)
+        let long = String(repeating: "word ", count: 60)
+        let clipped = try! #require(plan(reply: long).lastReply)
+        #expect(clipped.count <= StageBarPlan.replyLimit && clipped.hasSuffix("\u{2026}"))
+    }
+
+    // MARK: Moment
+
+    @Test func aQuestionMomentCarriesTheCardsOwnButtons() throws {
+        let m = WorkMoment.question(requestId: "r1", text: "Which branch?", options: ["Main", "Dev"], freeText: false, answered: nil)
+        let p = plan(card: card(status: .asking, moment: m))
+        guard case .question(let q)? = p.moment else { Issue.record("no question"); return }
+        #expect(q.options.map(\.title) == ["Main", "Dev"])
+        #expect(q.options[0].kind == .act(.answer(requestId: "r1", choice: "Main", text: nil)))
+        #expect(p.moment?.buttons.count == 2)
+    }
+
+    @Test func anApprovalMomentIsAllowOnceAndDeny() {
+        let m = WorkMoment.approval(requestId: "r2", text: "Run", command: "rm -rf x", answered: nil)
+        let p = plan(card: card(status: .asking, moment: m))
+        guard case .approval(let a)? = p.moment else { Issue.record("no approval"); return }
+        #expect(a.buttons.map(\.title) == ["Allow once", "Deny"])
+        #expect(a.buttons[0].kind == .act(.allowRequest(requestId: "r2")))
+        #expect(a.command == "rm -rf x")
+    }
+
+    @Test func aResultMomentOffersShipAskAndOpen() {
+        let pr = WorkMoment.PR(number: 214, url: "https://x/214", state: .open)
+        let m = WorkMoment.result(pr: pr, diffstat: nil, tests: nil, release: nil, summary: "Done", shipped: nil)
+        let p = plan(card: card(status: .done, moment: m))
+        guard case .result(let r)? = p.moment else { Issue.record("no result"); return }
+        #expect(r.buttons.map(\.title) == ["Open PR", "Ship it", "Ask for changes"])
+        #expect(r.buttons[1].kind == .act(.ship))
+    }
+
+    @Test func answeredOrShippedMomentsAreHistoryNotMoments() {
+        let by = WorkDecision.By(id: "u", name: "Sibhi")
+        let answered = WorkDecision(kind: .answer, choice: "Main", by: by, at: 0)
+        let q = WorkMoment.question(requestId: "r", text: "?", options: ["Main"], freeText: false, answered: answered)
+        #expect(plan(card: card(status: .working, moment: q)).moment == nil)
+        let shipped = WorkDecision(kind: .ship, by: by, at: 0)
+        let r = WorkMoment.result(pr: .init(number: 1, url: "u", state: .merged), diffstat: nil, tests: nil, release: nil, summary: nil, shipped: shipped)
+        #expect(plan(card: card(status: .done, moment: r)).moment == nil)
+    }
+
+    @Test func noCardOrAPlainWorkingCardHasNoMoment() {
+        #expect(plan(card: nil).moment == nil)
+        #expect(plan(card: card(status: .working, step: "x")).moment == nil)
+    }
+
+    // MARK: Breadcrumb
+
+    @Test func breadcrumbTitlesByWork() {
+        func title(_ w: StageWork) -> String { StageBreadcrumb(pondName: "squeak", work: w).itemTitle }
+        #expect(title(.file(root: "/r", path: "src/auth.ts")) == "auth.ts")
+        #expect(title(.artifact(pond: "p", path: "/a/b/mock.png")) == "mock.png")
+        #expect(title(.changes(session: "s", path: nil, stream: nil)) == "Changes")
+        #expect(title(.changes(session: "s", path: "src/auth.ts", stream: nil)) == "Changes \u{00B7} auth.ts")
+        #expect(title(.tool(.terminal)) == "Terminal")
+        #expect(title(.tool(.notebook)) == "Memory")
+    }
+
+    @Test func breadcrumbSegmentsIncludeTheDuckOnlyWhenThereIsOne() {
+        let w = StageWork.tool(.files)
+        #expect(StageBreadcrumb(pondName: "squeak", duckName: "Pip", work: w).segments == ["squeak", "Pip", "Files"])
+        #expect(StageBreadcrumb(pondName: "squeak", duckName: nil, work: w).segments == ["squeak", "Files"])
+        #expect(StageBreadcrumb(pondName: "squeak", duckName: " ", work: w).segments == ["squeak", "Files"])
+        #expect(StageBreadcrumb(pondName: "squeak", duckName: "Pip", work: w).text == "squeak \u{203A} Pip \u{203A} Files")
+    }
+}

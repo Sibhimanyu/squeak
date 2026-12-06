@@ -46,6 +46,7 @@ public enum ShortcutID: String, CaseIterable, Sendable, Hashable {
     case inspectorTabs
     case gitCreatePR, gitCommitPush, gitMerge, gitFixErrors, gitReview, gitPullLatest
     case terminalNewTab, terminalClear, terminalLeave
+    case stageChatOpen, stageChatClose
 }
 
 /// Where a chord is live. Two shortcuts may share a chord only in different scopes (↵ sends in the composer and
@@ -84,7 +85,7 @@ public enum ShortcutRegistry {
     private static let s = KeyChord.Modifiers.shift
 
     /// The areas, in the order the sheet shows them.
-    public static let areas = ["General", "Panes", "Stream", "Chat tabs", "Chat", "Composer", "Cards", "Inspector", "Git", "Terminal"]
+    public static let areas = ["General", "Panes", "Stream", "Chat tabs", "Chat", "Composer", "Cards", "Inspector", "Git", "Terminal", "Stage"]
 
     public static let all: [ShortcutEntry] = [
         e(.palette, "General", "Command palette", KeyChord("K", c)),
@@ -156,6 +157,9 @@ public enum ShortcutRegistry {
         e(.terminalNewTab, "Terminal", "New terminal tab (from anywhere; ⌘T is always a chat tab)", KeyChord("`", [.control, s])),
         e(.terminalClear, "Terminal", "Clear (terminal focused)", KeyChord("K", c)),
         e(.terminalLeave, "Terminal", "Back to the message field (also ⌘L)", KeyChord("`", .control)),
+        // The Stage's chat drawer: ⌘↑ lifts the Duck's chat under the work, ⌘↓ folds it away.
+        e(.stageChatOpen, "Stage", "Open the Duck's chat under the work", KeyChord("↑", c)),
+        e(.stageChatClose, "Stage", "Collapse the Duck's chat", KeyChord("↓", c)),
     ]
 
     private static func e(_ id: ShortcutID, _ area: String, _ title: String, _ chords: KeyChord...) -> ShortcutEntry {

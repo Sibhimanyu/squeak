@@ -199,15 +199,18 @@ public struct DuckOpenInputs: Sendable, Equatable {
     /// The pond whose page is up, and whether that page is its Room (the Dashboard, a tab or another pond's Room are not).
     public var shownPond: String?
     public var roomShown: Bool
+    /// The pond whose folder the Duck's cwd lies in, used only when the directory places the Duck in no pond; nil when none.
+    public var cwdPond: String?
     /// A Member's remote pond: the Duck's id when the Pond shares its chat for reading (the card has a Duck, it is not Private); nil
     /// when there is no shared timeline.
     public var memberDuckId: String?
 
     public init(
         sessionId: String, duckName: String, duckPond: String?, pondIsNative: Bool, chatOnThisMac: Bool, isClosed: Bool = false,
-        cards: [WorkCard] = [], shownPond: String? = nil, roomShown: Bool = false,
+        cards: [WorkCard] = [], shownPond: String? = nil, roomShown: Bool = false, cwdPond: String? = nil,
         memberDuckId: String? = nil
     ) {
+        self.cwdPond = cwdPond
         self.memberDuckId = memberDuckId
         self.sessionId = sessionId; self.duckName = duckName; self.duckPond = duckPond; self.pondIsNative = pondIsNative
         self.chatOnThisMac = chatOnThisMac; self.isClosed = isClosed; self.cards = cards; self.shownPond = shownPond; self.roomShown = roomShown
@@ -232,6 +235,23 @@ public enum DuckOpenRefusal: Sendable, Equatable {
     }
 }
 
+/// Which pond a folder belongs to.
+public enum DuckCwdPond {
+    /// The pond whose folder holds `cwd` (the folder itself or anything under it, matched on whole path parts; the deepest folder wins).
+    public static func pond(cwd: String?, roots: [(pond: String, root: String)]) -> String? {
+        guard let cwd, !cwd.isEmpty else { return nil }
+        func norm(_ p: String) -> String { (URL(fileURLWithPath: p).standardizedFileURL.path as NSString).standardizingPath }
+        let at = norm(cwd)
+        var best: (pond: String, len: Int)?
+        for r in roots where !r.root.isEmpty {
+            let root = norm(r.root)
+            guard at == root || at.hasPrefix(root.hasSuffix("/") ? root : root + "/") else { continue }
+            if best == nil || root.count > best!.len { best = (r.pond, root.count) }
+        }
+        return best?.pond
+    }
+}
+
 /// A Duck clicked, anywhere: it always zooms into the Duck's own pond Room, never a tab. `navigate` says the window must first go to
 /// that pond's Room (false when that Room is already the page); `setsOpen` says the Duck is Closed and zooming opens it.
 public enum DuckOpenRoute: Sendable, Equatable {
@@ -253,7 +273,9 @@ public enum DuckOpenRoute: Sendable, Equatable {
         // A Member holds no session for it (the card's sessionId is blank): the shared timeline is the way in.
         if !i.pondIsNative, let pond = i.duckPond, !pond.isEmpty, let id = i.memberDuckId, !id.isEmpty { return .memberReadOnly(duckId: id) }
         guard !i.sessionId.isEmpty else { return .cannot(.notOnThisMac(name: i.duckName)) }
-        guard let pond = i.duckPond, !pond.isEmpty else { return .cannot(.noPond(name: i.duckName)) }
+        // A Duck the directory places in no pond (no project) opens in the Room of the pond its folder belongs to, if any.
+        let own = i.duckPond.flatMap { $0.isEmpty ? nil : $0 }
+        guard let pond = own ?? i.cwdPond.flatMap({ $0.isEmpty ? nil : $0 }) else { return .cannot(.noPond(name: i.duckName)) }
         guard i.pondIsNative else { return .cannot(.ownerMacOnly(name: i.duckName)) }
         guard i.chatOnThisMac else { return .cannot(.notOnThisMac(name: i.duckName)) }
         let target = currentTarget(sessionId: i.sessionId, cards: i.cards)

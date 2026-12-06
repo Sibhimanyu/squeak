@@ -259,6 +259,11 @@ export interface AddonHandle {
   /** Repository icons by name, shrunk for the phone, and the refresh that reads them again. */
   projectIcons?: { current(): Record<string, string>; refresh(): Promise<boolean> };
   routes?: AddonRoute[];
+  /**
+   * Stdio MCP servers offered to Squeak's own chats while enabled (`{ name: { command, args } }`; tools appear as
+   * `mcp__<name>__...`). Core writes them to `addon-mcp-servers.json`, which the session host reads at each Claude start.
+   */
+  duckMcpServers?(): Record<string, { command: string; args: string[]; env?: Record<string, string> }>;
   /** Fields merged into `/state` (while enabled). */
   stateFields?(): Record<string, unknown>;
   /** Marks sessions with what this add-on knows about them (a workflow waiting on the person); runs while enabled. */

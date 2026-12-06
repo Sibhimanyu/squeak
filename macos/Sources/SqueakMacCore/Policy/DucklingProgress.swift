@@ -23,6 +23,10 @@ public struct DucklingProgress: Equatable, Sendable {
             isStale: age.map { $0 > staleAfter } ?? false)
     }
 
+    /// Whether the row has an age to keep current: only a running subagent that has taken a step. Anything else draws nothing and
+    /// must not wake the view every second (the age line is mounted in a ticking TimelineView only while this holds).
+    public static func ticks(_ d: Duckling) -> Bool { make(d, now: Date())?.ageText != nil }
+
     /// "4s ago", "2m ago", "1h ago".
     static func ago(_ seconds: TimeInterval) -> String {
         let s = Int(seconds)

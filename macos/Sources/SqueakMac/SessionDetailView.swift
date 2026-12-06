@@ -198,6 +198,10 @@ private struct ChatTranscriptPane: View {
     @Binding var composerExpanded: Bool
     @Environment(AppModel.self) private var model
     @Environment(HistoryModel.self) private var historyModel
+    /// What the dock's fade dissolves into: the window, or the zoom card's surface.
+    @Environment(\.chatGround) private var ground
+    /// Set inside a Duck chat card (the zoom): the transcript's text sits on the card's own 16 pt edge, like its header and composer.
+    @Environment(\.zoomComposer) private var zoom
     /// Mirror of the follow model (`TranscriptFollow`, driven by `TranscriptScrollFollower`): the newest end is followed.
     @State private var atBottom = true
     /// Bumped to put the view back on the newest end: the jump button, or a message just sent.
@@ -299,7 +303,7 @@ private struct ChatTranscriptPane: View {
         if case .unsupported(let why) = session.capabilities.readTranscript {
             note(.eyeOff, "Can't show this conversation", why)
         } else if model.transcriptPhase == .loading {
-            LoadingSkeleton(shape: .messages, word: "Opening chat…")
+            ChatLoadingBody(session: session, retry: { Task { await chat?.sync?.open() } })
                 .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         } else if rows.count == 1, rows[0] == .empty {
             note(.messageSquareText, "No messages yet", "Send one below to start. Messages appear here as the agent and you exchange them.")
@@ -307,11 +311,13 @@ private struct ChatTranscriptPane: View {
         } else {
             Group {
                 ScrollView {
-                    // A plain VStack of a bounded window: its layout is exact, so the end is always real content. The top
-                    // sentinel sits in a one-child lazy stack, because only that reports visibility.
-                    VStack(alignment: .leading, spacing: 0) {
+                    // A Squeak chat's turns are a LazyVStack: only the rows near the viewport exist, so a scroll frame's graph update,
+                    // layout and hit test cost a screenful, not the whole chat (measured on a 2,000-event chat: p50 31 ms a frame
+                    // as a plain stack, 0.4 ms lazy). Any other source keeps a plain VStack of its bounded window, whose layout is
+                    // exact. The top sentinel sits in a one-child lazy stack, because only that reports visibility.
+                    TranscriptStack(lazy: usesTimelineView) {
                         LazyVStack(alignment: .leading, spacing: 0) {
-                            EarlierRow(paging: model.paging, kind: earlierKind, onLoad: { pageUp() })
+                            EarlierRow(paging: model.paging, kind: zoom != nil && earlierKind == .start ? .none : earlierKind, onLoad: { pageUp() })
                                 .onAppear { topVisible = true; pageUp() }
                                 .onDisappear { topVisible = false }
                         }
@@ -331,14 +337,14 @@ private struct ChatTranscriptPane: View {
                         }
                     }
                     // Text sits 20 pt inside the composer's edges (a 720 pt column inside the composer's 760).
-                    .padding(.horizontal, CGFloat(Tokens.Workbench.transcriptTextInset))
-                    .padding(.horizontal, Metrics.readingInset)
+                    .padding(.horizontal, zoom == nil ? CGFloat(Tokens.Workbench.transcriptTextInset) + Metrics.readingInset : CGFloat(RoomZoomMetrics.edgeInset))
                     .modifier(TranscriptColumnWidth(container: viewportWidth, cap: CGFloat(ContentColumn.frameMax(available: Double(viewportWidth)))))
-                    .padding(.top, 44)
+                    .padding(.top, zoom == nil ? 44 : 16)
                     // At least the dock fade's height, so the last message is fully readable when scrolled to the end.
                     .padding(.bottom, TranscriptBottomInset.value(base: Space.l, pillShown: WorkbenchNav.attention(model) != nil))
                     // Short chats sit on the composer: the content is at least as tall as the scroll view, whose measured height already excludes the dock inset.
-                    .frame(maxWidth: .infinity, minHeight: TranscriptMinHeight.value(viewport: viewportHeight), alignment: .bottom)
+                    // In the zoom the transcript is top-anchored in the card: a short chat reads from the header down.
+                    .frame(maxWidth: .infinity, minHeight: TranscriptMinHeight.value(viewport: viewportHeight), alignment: zoom == nil ? .bottom : .top)
                     // The follow model (TranscriptFollow): keeps the newest end in view while the reader is on it, never moves them otherwise.
                     .background(TurnJumpDriver(chat: session.key.stringValue, rows: usesTimelineView
                         ? model.timeline(for: session.key).turns.map { ChatTurnJump.Row(id: $0.id, turnId: $0.turnId) } : []))
@@ -360,7 +366,7 @@ private struct ChatTranscriptPane: View {
                     bottomBar.overlay(alignment: .top) { jumpButton() }
                         // Text dissolves into the dock instead of being cut: the background fading in over the last 48 pt.
                         .background(alignment: .top) {
-                            LinearGradient(colors: [Theme.bg.opacity(0), Theme.bg], startPoint: .top, endPoint: .bottom)
+                            LinearGradient(colors: [ground.opacity(0), ground], startPoint: .top, endPoint: .bottom)
                                 .frame(height: CGFloat(Tokens.Workbench.dockFadeHeight))
                                 .offset(y: -CGFloat(Tokens.Workbench.dockFadeHeight))
                                 .allowsHitTesting(false).accessibilityHidden(true)
@@ -512,6 +518,7 @@ private struct ChatTranscriptPane: View {
         NativeTurnsContent(
             feed: feed, details: chat?.details ?? [:], me: nil, fadeFrom: liveTurnFloor, followsEnd: atBottom,
             renderKey: "\(needsYouMessageID ?? "-")|\(model.askCardDisplay(for: session.key) == nil)|\(sendBlock == nil && model.isReachable(session))",
+            duck: zoom?.duck ?? model.duckTranscriptIdentity(session), hidingPrompt: zoom?.cardTitle,
             filesLine: { t in t.turnId != nil && t.turnId == timeline.turns.last?.turnId && !isWorking ? turnFilesLine : nil },
             stream: chat?.stream,
             message: { m in rowView(.message(m, muted: false), footers: footers, newest: newestReply) },
@@ -567,7 +574,7 @@ private struct ChatTranscriptPane: View {
     @ViewBuilder private var topFade: some View {
         // A Duck page's chat starts below the subheader, which has its own hairline: a ground-coloured fade would be a grey
         // band across the Pond gradient there.
-        if WorkPaneActions.isDuckView(session) {
+        if zoom != nil || WorkPaneActions.isDuckView(session) {
             Color.clear.frame(height: 0)
         } else {
             LinearGradient(colors: [Theme.bg, Theme.bg.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 24)
@@ -666,6 +673,9 @@ private struct ChatBottomBar: View {
     @Environment(\.chatView) private var chat
     @Environment(PondsModel.self) private var pondsModel
     @Environment(AppModel.self) private var model
+    /// Set only inside a Duck chat card (the zoom, a pinned tab): its composer says who the words go to.
+    @Environment(\.zoomComposer) private var zoom
+    @Environment(\.chatGround) private var ground
     let session: HostSession
     let viewportWidth: CGFloat
     @Binding var focusToken: Int
@@ -801,13 +811,14 @@ private struct ChatBottomBar: View {
             }
         }
         .onChange(of: decisionPending) { _, pending in if !pending { composerExpanded = false } }
-        .padding(.horizontal, Metrics.readingInset)
+        // In a Duck chat card the composer sits on the card's own column edges (the header's inset), on the card's surface.
+        .padding(.horizontal, zoom == nil ? Metrics.readingInset : CGFloat(RoomZoomMetrics.edgeInset))
         // The same column as the transcript above (`ContentColumn`): 780 centred, shrinking to fit beside a rail.
-        .frame(maxWidth: CGFloat(ContentColumn.frameMax(available: Double(viewportWidth))))
+        .frame(maxWidth: zoom == nil ? CGFloat(ContentColumn.frameMax(available: Double(viewportWidth))) : .infinity)
         .padding(.top, 8)
-        .padding(.bottom, 8)
+        .padding(.bottom, zoom == nil ? 8 : 12)
         .frame(maxWidth: .infinity)
-        .squeakWindowCanvas()
+        .background { ground.ignoresSafeArea() }
     }
 
     /// The request the agent waits on, directly above the composer. A long plan scrolls inside its own box.
@@ -834,8 +845,25 @@ private struct ChatBottomBar: View {
         return working ? .working : .idle
     }
 
+    /// The zoom's composer words (nil elsewhere): who the words go to, in the placeholder and one chip.
+    private var zoomPlan: ZoomComposerPlan? {
+        guard let zoom else { return nil }
+        return ZoomComposerPlan(
+            .init(
+                mode: zoom.mode, duckName: zoom.duckName, phase: composerPhase,
+                approvals: ComposerMode.chip(source: session.source, mode: isNative ? chat?.mode : nil), presentation: zoom.presentation,
+                pondName: zoom.pondName, youName: pondsModel.myName, question: nativeCard?.question?.question ?? ""))
+    }
+
+    /// A Room post (a Member's zoom): the typed words go to the Room instead of the Duck's chat.
+    private var roomPost: ((String) -> Void)? {
+        guard let zoom, case .roomMention = zoom.mode else { return nil }
+        return zoom.send
+    }
+
     private var placeholder: String {
-        ComposerPrompt.placeholder(
+        if let plan = zoomPlan, problemNote == nil || roomPost != nil { return plan.placeholder }
+        return ComposerPrompt.placeholder(
             agent: agent, workspace: model.sidebarTree.place(of: session.key)?.workspace.displayTitle, phase: composerPhase,
             readOnlyReason: sendBlock, offline: model.isOffline(for: session), waitingOnDuckling: session.turnOpen == true,
             duck: session.duckId == nil ? nil : model.composerDuckName(session))
@@ -870,7 +898,10 @@ private struct ChatBottomBar: View {
 
     private var hasText: Bool { !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     /// While a card waits the duck primary is on the card and Send is off (DESIGN.md §8.10).
-    private var canSend: Bool { nativeCard == nil && sendBlock == nil && model.isReachable(session) && (hasText || images.hasImages) }
+    private var canSend: Bool {
+        if roomPost != nil { return hasText }
+        return nativeCard == nil && sendBlock == nil && model.isReachable(session) && (hasText || images.hasImages)
+    }
 
     private func cardReply(_ text: String) {
         guard let card = nativeCard else { return }
@@ -882,7 +913,7 @@ private struct ChatBottomBar: View {
     }
 
     private var composer: some View {
-        let editable = sendBlock == nil && model.isReachable(session)
+        let editable = roomPost != nil || (sendBlock == nil && model.isReachable(session))
         return ChatComposerBox(
             text: Binding(get: { model.draft }, set: { model.setDraft($0) }),
             placeholder: placeholder, editable: editable, focusToken: focusToken,
@@ -907,7 +938,8 @@ private struct ChatBottomBar: View {
             picker: pickerSource,
             pondId: pondsModel.key(of: session),
             status: ducklingStatus,
-            folder: session.cwd
+            folder: session.cwd,
+            zoomPlan: zoomPlan
         ) {
             if let extras = model.chatExtras, session.hostSessionId != nil {
                 ChatSetupLine(session: session, extras: extras, inline: true)
@@ -953,6 +985,13 @@ private struct ChatBottomBar: View {
     private func send(_ mode: SendMode) {
         let typed = model.draft
         guard canSend else { return }
+        // A Room post (a Member's zoom) goes to the Room, never to the Duck's chat.
+        if let post = roomPost {
+            post(typed.trimmingCharacters(in: .whitespacesAndNewlines))
+            model.setDraft("")
+            focusToken += 1
+            return
+        }
         // Images are saved into the chat's folder only now; if that fails nothing is sent and everything stays.
         guard let t = images.prepareToSend(text: typed, folder: session.cwd) else { return }
         let sentImages = images.hasImages
@@ -1021,6 +1060,15 @@ private struct NativeQueueSection: View {
 }
 
 
+/// The transcript's stack: lazy for a timeline chat (see the comment where it is used), plain for the rest.
+private struct TranscriptStack<Content: View>: View {
+    let lazy: Bool
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        if lazy { LazyVStack(alignment: .leading, spacing: 0, content: content) } else { VStack(alignment: .leading, spacing: 0, content: content) }
+    }
+}
+
 /// The transcript column, at most `TranscriptColumn.maxWidth` wide and never wider than the container, so the stack
 /// is proposed a single width and its text is typeset once per width; the flexible cap only until the first reading.
 private struct TranscriptColumnWidth: ViewModifier {
@@ -1081,5 +1129,40 @@ private struct PinnedQuestionStrip: View {
         .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Waiting on you: \(text)")
+    }
+}
+
+/// The body while the chat's first read is out (`ChatLoadState`): the chat's title over a quiet skeleton, never the empty state;
+/// after a few seconds "Still loading…" with Retry, and a read that gave up in words.
+private struct ChatLoadingBody: View {
+    let session: HostSession
+    let retry: () -> Void
+    @Environment(AppModel.self) private var model
+    @State private var since = Date()
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let state = ChatLoadState.decide(phase: .loading, elapsed: context.date.timeIntervalSince(since), failure: nil)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(verbatim: model.workbenchTitle(session)).font(Typo.title).foregroundStyle(Theme.ink).lineLimit(2)
+                    .frame(maxWidth: 820, alignment: .leading).padding(.horizontal, 16).padding(.top, 14)
+                switch state {
+                case .failed(let words):
+                    Text(verbatim: words).font(Typo.body).foregroundStyle(Theme.negative).padding(.horizontal, 16)
+                    retryButton
+                case .skeleton(let slow):
+                    LoadingSkeleton(shape: .messages, word: slow ? "Still loading…" : "Opening chat…")
+                    if slow { retryButton }
+                case .content, .empty:
+                    LoadingSkeleton(shape: .messages, word: "Opening chat…")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .onChange(of: session.key) { since = Date() }
+    }
+
+    private var retryButton: some View {
+        Button("Retry", action: retry).buttonStyle(SecondaryButtonStyle()).padding(.horizontal, 16)
     }
 }

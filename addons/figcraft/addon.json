@@ -1,0 +1,6 @@
+{
+  "id": "figcraft",
+  "name": "Figcraft",
+  "blurb": "Let Ducks drive Figcraft when its command-line tool is installed, and see a live picture of the design in the Stage as they work. Does nothing if Figcraft is not installed.",
+  "distributed": true
+}
