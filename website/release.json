@@ -1,15 +1,15 @@
 {
-  "version": "2.45.0",
-  "build": "24500",
-  "fileName": "Squeak-2.45.0.dmg",
-  "downloadUrl": "https://github.com/Sibhimanyu/squeak/releases/download/v2.45.0/Squeak-2.45.0.dmg",
-  "downloadPath": "/Sibhimanyu/squeak/releases/download/v2.45.0/Squeak-2.45.0.dmg",
-  "length": 72837084,
-  "sha256": "5e67c33bf882626bc0e47389daf4ee3b51b57163c5569e0248883f123591cc48",
-  "edSignature": "/dJntCM4L0eqv8MuzFjJdZklktjDhRCXQi/TpXtgqBm/GGCXDcvAOX1mZr6sZCfdOaV7V5XnOzbc5wF+BKv/Bg==",
-  "publishedAt": "Sat, 05 Dec 2026 09:56:52 +0000",
+  "version": "2.46.0",
+  "build": "24600",
+  "fileName": "Squeak-2.46.0.dmg",
+  "downloadUrl": "https://github.com/Sibhimanyu/squeak/releases/download/v2.46.0/Squeak-2.46.0.dmg",
+  "downloadPath": "/Sibhimanyu/squeak/releases/download/v2.46.0/Squeak-2.46.0.dmg",
+  "length": 73396742,
+  "sha256": "bbebe15ebe758c8b64409a117397a8981fa49e8e6249cb2fde082c43cad32d9b",
+  "edSignature": "5tmCbZGImp1NFlTXMLoB1XnK/cnoHy0pT7SpuW+1Zuie9j7A6OcrDrZq8HPmf5oWgOn/yDP5rdmgr4EgfcQcBA==",
+  "publishedAt": "Sun, 06 Dec 2026 02:27:37 +0000",
   "minimumSystemVersion": "14.0",
   "releaseNotesUrl": null,
   "appcastUrl": "https://sibhimanyu.github.io/squeak/appcast.xml",
-  "checkedAt": "2026-12-05T10:01:16.518Z"
+  "checkedAt": "2026-12-06T02:32:11.287Z"
 }
