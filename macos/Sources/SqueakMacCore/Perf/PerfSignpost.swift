@@ -24,6 +24,8 @@ public enum PerfSignpost {
         case dashboardOpen = "dashboard.open"
         /// A chat shown -> its first timeline row drawn.
         case chatFirstPaint = "chat.firstPaint"
+        /// A Stage open request -> the work's first frame drawn.
+        case stageOpen = "stage.open"
 
         var name: StaticString {
             switch self {
@@ -33,6 +35,7 @@ public enum PerfSignpost {
             case .pondSwitch: "pond.switch"
             case .dashboardOpen: "dashboard.open"
             case .chatFirstPaint: "chat.firstPaint"
+            case .stageOpen: "stage.open"
             }
         }
     }

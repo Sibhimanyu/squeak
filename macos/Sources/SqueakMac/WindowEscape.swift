@@ -54,6 +54,8 @@ enum WindowEscape {
             case .nothing: break
             case .toRoom, .toDashboard: Navigator.shared.send(.escape, pond: pond)
             case .unzoom: _ = roomZoom?.handleEscape(app: model)
+            // The Stage is not mounted yet (Lane B); `EscapeRule.step` is never asked with a Stage open until it is.
+            case .closeStageDrawer, .closeStage: break
             }
         }
         return true
