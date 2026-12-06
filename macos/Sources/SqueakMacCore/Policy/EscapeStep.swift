@@ -14,6 +14,10 @@ public enum EscapeStep: Equatable, Sendable {
     case toDashboard
     /// The Room zoomed into a card's chat: close the zoom, back to the card (`RoomZoom.escape` says how).
     case unzoom
+    /// The Stage's chat drawer is open: close the drawer, the Stage stays.
+    case closeStageDrawer
+    /// The Stage is open: close it (`StageState.escape()` says where it returns to).
+    case closeStage
 }
 
 public enum EscapeRule {
@@ -26,13 +30,26 @@ public enum EscapeRule {
         case other
     }
 
+    /// The Stage's state, as far as Esc cares. It sits above every page, so it is asked before the page.
+    public enum Stage: Equatable, Sendable {
+        case closed
+        case open
+        case drawerOpen
+    }
+
     /// The first rung that applies wins. `overlayOpen` (a sheet or anything else that owns Esc) comes first and leaves the key to
     /// it. Esc is not bound to stopping a turn or clearing the
     /// composer anywhere, so `turnRunning` and a draft never change the step: a draft is kept per Duck and survives the move.
     public static func step(
-        overlayOpen: Bool, page: Page, turnRunning: Bool
+        overlayOpen: Bool, page: Page, turnRunning: Bool, stage: Stage = .closed
     ) -> EscapeStep {
         guard !overlayOpen else { return .nothing }
+        // The Stage covers the page: its drawer closes first, then the Stage, before the Room's unzoom or any page step.
+        switch stage {
+        case .drawerOpen: return .closeStageDrawer
+        case .open: return .closeStage
+        case .closed: break
+        }
         switch page {
         case .duckChat: return .toRoom
         case .room: return .toDashboard
