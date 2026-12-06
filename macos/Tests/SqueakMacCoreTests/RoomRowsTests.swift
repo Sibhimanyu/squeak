@@ -324,10 +324,9 @@ import Testing
 
     @Test func clickTargetsBySenderKind() {
         typealias P = RoomRowPlan
-        // Only a Duck's name and avatar open its chat, and only when there is a chat.
+        // A Duck's name, avatar and message open its thread, and only when there is a chat.
         for part in P.ClickPart.allCases {
-            let expected: P.ClickResult = (part == .name || part == .avatar) ? .openChat : .nothing
-            #expect(P.click(part, sender: .duck, canOpen: true) == expected)
+            #expect(P.click(part, sender: .duck, canOpen: true) == .openChat)
             #expect(P.click(part, sender: .duck, canOpen: false) == .nothing)
             for sender in [P.Sender.person, .you, .system] {
                 #expect(P.click(part, sender: sender, canOpen: true) == .nothing)

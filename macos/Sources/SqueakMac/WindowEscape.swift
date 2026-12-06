@@ -43,12 +43,14 @@ enum WindowEscape {
         // A card zoomed into its Duck's chat closes before Esc leaves the Room (`RoomZoom.escape` says how).
         let roomZoom = page == .room ? screen.pagePond.flatMap { PondsModel.shared.native(key: $0) }.map { PondRoomStore.shared.model(for: $0.id) } : nil
         if let roomZoom, roomZoom.zoom.isActive { page = .roomZoomed }
+        // A Duck thread panel closes before anything else in the Room (`EscapeRule` puts it between the Stage and the page).
+        let thread = roomZoom?.duckThread.isOpen ?? false
         // The Stage sits above every page: its drawer closes first, then the Stage, and the origin comes back (`StageState.escape`).
         let stage = model.stageOnScreen
         let step = EscapeRule.step(
             overlayOpen: window.attachedSheet != nil,
             page: page, turnRunning: false, stage: stage?.state.escapeState ?? .closed,
-            fullScreen: window.styleMask.contains(.fullScreen))
+            fullScreen: window.styleMask.contains(.fullScreen), thread: thread)
         switch step {
         case .nothing: break
         // Nothing was left to close: only now does Esc leave full screen.
@@ -57,6 +59,7 @@ enum WindowEscape {
         case .leaveItem: if let pond = screen.workspacePond { model.escapeCentre(pond: pond) }
         case .toRoom, .toDashboard: if let pond = screen.pond { Navigator.shared.send(.escape, pond: pond) }
         case .unzoom: _ = roomZoom?.handleEscape(app: model)
+        case .closeThread: roomZoom?.closeDuckThread()
         }
         return true
     }

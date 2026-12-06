@@ -16,6 +16,8 @@ public enum EscapeStep: Equatable, Sendable {
     case toRoom
     /// The Room: go to the Pond's Dashboard.
     case toDashboard
+    /// The Room with a Duck thread panel open: close the panel (the Room stays).
+    case closeThread
     /// The Room zoomed into a card's chat: close the zoom, back to the card (`RoomZoom.escape` says how).
     case unzoom
     /// The Stage's chat drawer is open: close the drawer, the Stage stays.
@@ -52,22 +54,24 @@ public enum EscapeRule {
     /// panel is above the page and below the Stage). Only when the chain returns `.nothing` and the window is full screen does Esc
     /// leave full screen; a layer that closes something never does.
     public static func step(
-        overlayOpen: Bool, page: Page, turnRunning: Bool, stage: Stage = .closed, fullScreen: Bool = false
+        overlayOpen: Bool, page: Page, turnRunning: Bool, stage: Stage = .closed, fullScreen: Bool = false, thread: Bool = false
     ) -> EscapeStep {
         guard !overlayOpen else { return .nothing }
-        let layer = closing(page: page, stage: stage)
+        let layer = closing(page: page, stage: stage, thread: thread)
         if layer == .nothing, fullScreen { return .leaveFullScreen }
         return layer
     }
 
     /// The layers from the top down; the first one that has something to close wins.
-    private static func closing(page: Page, stage: Stage) -> EscapeStep {
+    private static func closing(page: Page, stage: Stage, thread: Bool) -> EscapeStep {
         // The Stage covers the page: its drawer closes first, then the Stage, before the Room's unzoom or any page step.
         switch stage {
         case .drawerOpen: return .closeStageDrawer
         case .open: return .closeStage
         case .closed: break
         }
+        // The Room's Duck thread panel sits above the page and below the Stage: it closes before any page step.
+        if thread { return .closeThread }
         switch page {
         case .duckChat: return .toRoom
         case .room: return .toDashboard
