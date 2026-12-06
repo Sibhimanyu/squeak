@@ -11,6 +11,8 @@ struct RoomAwayHeader: View {
     @Binding var state: AwayState
     let jump: (AwayItem) -> Void
     let openChat: (String) -> Void
+    /// A Member's Allow once on an item that carries one (nil for an Owner: the card is where they decide).
+    var allow: ((String, String) -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -70,6 +72,14 @@ struct RoomAwayHeader: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.squeakPlain).disabled(item.target == nil)
+            if let a = item.cardAction, let allow {
+                switch a {
+                case .allow(let taskId, let requestId):
+                    Button { allow(taskId, requestId) } label: { Text("Allow once") }.buttonStyle(WorkButtonStyle(role: .primary))
+                case .answer:
+                    Button { jump(item) } label: { Text("Answer") }.buttonStyle(WorkButtonStyle(role: .primary))
+                }
+            }
             if let session = item.sessionId {
                 Button { openChat(session) } label: { Text("Open chat") }
                     .buttonStyle(WorkButtonStyle(role: .secondary))

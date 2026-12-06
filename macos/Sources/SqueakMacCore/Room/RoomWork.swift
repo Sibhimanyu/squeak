@@ -17,11 +17,15 @@ public struct RoomWorkRow: Sendable, Equatable, Identifiable {
     /// Phase B1: a settled card drawn as a Duck message continues the run above it (same Duck, within `RoomMessages.groupGap`):
     /// no avatar or name of its own. Set by `RoomWorkMessages.group`; false for a live card.
     public var continuesGroup = false
+    /// Member Room v3: what became of the Member's last press on this card (the Member's daemon computed it); nil for an Owner.
+    public var decision: MemberDecision?
+    /// A Member's view of someone else's Pond: Owner-only buttons (Ship it) are not offered.
+    public var memberView = false
 
     public static func id(_ taskId: String) -> String { "w:" + taskId }
 
-    public init(card: WorkCard, at: Int64, local: RoomTaskLocal? = nil, folded: Bool = false) {
-        self.card = card; self.at = at; self.local = local; self.folded = folded
+    public init(card: WorkCard, at: Int64, local: RoomTaskLocal? = nil, folded: Bool = false, decision: MemberDecision? = nil, memberView: Bool = false) {
+        self.card = card; self.at = at; self.local = local; self.folded = folded; self.decision = decision; self.memberView = memberView
     }
 }
 
@@ -129,10 +133,18 @@ public struct AwayItem: Sendable, Equatable, Decodable, Identifiable {
     public var cardId: String?
     public var sessionId: String?
     public var postId: String?
-    public init(id: String, kind: Kind, text: String, cardId: String? = nil, sessionId: String? = nil, postId: String? = nil) {
+    /// Member Room v3 (additive): the open question or approval this item is about, and what the person can do with it from here.
+    public var requestId: String?
+    public var action: Action?
+    public enum Action: String, Sendable, Equatable { case answer, allow }
+    public init(
+        id: String, kind: Kind, text: String, cardId: String? = nil, sessionId: String? = nil, postId: String? = nil,
+        requestId: String? = nil, action: Action? = nil
+    ) {
         self.id = id; self.kind = kind; self.text = text; self.cardId = cardId; self.sessionId = sessionId; self.postId = postId
+        self.requestId = requestId; self.action = action
     }
-    private enum CodingKeys: String, CodingKey { case id, kind, text, cardId, sessionId, postId }
+    private enum CodingKeys: String, CodingKey { case id, kind, text, cardId, sessionId, postId, requestId, action }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -140,6 +152,22 @@ public struct AwayItem: Sendable, Equatable, Decodable, Identifiable {
         kind = (try? c.decode(String.self, forKey: .kind)).flatMap(Kind.init(rawValue:)) ?? .other
         func opt(_ k: CodingKeys) -> String? { (try? c.decode(String.self, forKey: k)).flatMap { $0.isEmpty ? nil : $0 } }
         cardId = opt(.cardId); sessionId = opt(.sessionId); postId = opt(.postId)
+        requestId = opt(.requestId)
+        action = opt(.action).flatMap(Action.init(rawValue:))
+    }
+
+    /// What the away list offers on the card's behalf: Allow once presses through the card's own decide path; Answer opens the card
+    /// (its options and words field are the card's). Nil without an action, a request and a card to act on.
+    public enum CardAction: Sendable, Equatable {
+        case allow(taskId: String, requestId: String)
+        case answer(taskId: String)
+    }
+    public var cardAction: CardAction? {
+        guard let action, let cardId else { return nil }
+        switch action {
+        case .allow: return requestId.map { .allow(taskId: cardId, requestId: $0) }
+        case .answer: return .answer(taskId: cardId)
+        }
     }
 
     /// Where a click goes: its card, else its post; nil when the item names neither.

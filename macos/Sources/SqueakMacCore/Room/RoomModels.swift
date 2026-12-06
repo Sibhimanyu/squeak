@@ -532,14 +532,16 @@ public struct RoomPage: Sendable, Equatable, Decodable {
     public var postThreads: Bool
     /// What the Pond's Ducks made, from the host's `shelf[]`; nil when the host sent none (an empty Shelf).
     public var shelf: [ShelfItem]?
+    /// A Member's page only: what became of the decisions they pressed (Member Room v3); nil when the host sent none.
+    public var decisions: [MemberDecision]?
 
-    public init(posts: [RoomPost] = [], latestSeq: Int = 0, threads: [RoomThread] = [], turns: [RoomTurn]? = nil, tasks: [RoomTask]? = nil, ownerOffline: String? = nil, canPost: Bool = true, needsYouOrder: [String]? = nil, postThreads: Bool = false, shelf: [ShelfItem]? = nil) {
-        self.postThreads = postThreads; self.shelf = shelf
+    public init(posts: [RoomPost] = [], latestSeq: Int = 0, threads: [RoomThread] = [], turns: [RoomTurn]? = nil, tasks: [RoomTask]? = nil, ownerOffline: String? = nil, canPost: Bool = true, needsYouOrder: [String]? = nil, postThreads: Bool = false, shelf: [ShelfItem]? = nil, decisions: [MemberDecision]? = nil) {
+        self.postThreads = postThreads; self.shelf = shelf; self.decisions = decisions
         self.posts = posts; self.latestSeq = latestSeq; self.threads = threads; self.turns = turns; self.tasks = tasks
         self.ownerOffline = ownerOffline; self.canPost = canPost; self.needsYouOrder = needsYouOrder
     }
 
-    private enum CodingKeys: String, CodingKey { case posts, latestSeq, threads, turns, tasks, ownerOffline, canPost, needsYouOrder, postThreads, shelf }
+    private enum CodingKeys: String, CodingKey { case posts, latestSeq, threads, turns, tasks, ownerOffline, canPost, needsYouOrder, postThreads, shelf, decisions }
     private struct OfflineLine: Decodable { var line: String? }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -553,5 +555,6 @@ public struct RoomPage: Sendable, Equatable, Decodable {
         needsYouOrder = (try? c.decode([Failable<String>].self, forKey: .needsYouOrder)).map { $0.compactMap(\.value) }
         postThreads = (try? c.decode(Bool.self, forKey: .postThreads)) ?? false
         shelf = (try? c.decode([Failable<ShelfItem>].self, forKey: .shelf)).map { $0.compactMap(\.value) }
+        decisions = (try? c.decode([Failable<MemberDecision>].self, forKey: .decisions)).map { $0.compactMap(\.value) }
     }
 }

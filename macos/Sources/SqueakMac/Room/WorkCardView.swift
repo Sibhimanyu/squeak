@@ -46,7 +46,7 @@ struct RoomWorkRowView: View {
             } else if zoomState == .placeholder {
                 Color.clear.frame(height: cardHeight)
             } else {
-                WorkCardView(card: row.card, local: row.local)
+                WorkCardView(card: row.card, local: row.local, decision: row.decision, memberView: row.memberView)
                     .modifier(RoomZoomSource(cardId: row.card.id, namespace: zoomNamespace, isSource: true))
                     .opacity(zoomState == .landing ? 0 : 1)
                     .onGeometryChangeCompat { if $0 > 0 { cardHeight = $0 } }
@@ -135,12 +135,14 @@ struct SettledWorkRowView: View {
 struct WorkCardView: View {
     let card: WorkCard
     var local: RoomTaskLocal?
+    var decision: MemberDecision?
+    var memberView = false
     @Environment(\.roomWork) private var work
     @State private var changesOpen = false
     @State private var changesText = ""
     @State private var freeText = ""
 
-    private var p: WorkCardPresentation { WorkCardPresentation(card, local: local) }
+    private var p: WorkCardPresentation { WorkCardPresentation(card, local: local, decision: decision, memberView: memberView) }
 
     var body: some View {
         let p = p
