@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.49.0
+
+**The Stage, finished: thumbnails grow into full view, and the chat rises out of the prompt bar.**
+
+- Click a thumbnail or file on a card and it grows into the Stage. Esc shrinks it back onto the card.
+- Drag the prompt bar up (or ⌘↑) and it grows into the Duck's chat in one motion, without losing what you were typing.
+- The toolbar shows which kind of work is open.
+- The Canvas popout is a grid of thumbnails grouped by Duck, plus the Shelf. The Files popout is a tree that stays a tree while you search.
+- "Open as tab" works on card thumbnails, file chips, Canvas tiles and file rows.
+
 ## 2.48.1
 
 **A readable Memory page and a proper Terminal.**
