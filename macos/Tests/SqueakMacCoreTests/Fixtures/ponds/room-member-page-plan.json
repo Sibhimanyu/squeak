@@ -2,22 +2,8 @@
   "posts": [
     {
       "v": 1,
-      "seq": 6,
-      "id": "ecd56290-9a2d-41ba-9033-f733281915cf",
-      "author": {
-        "kind": "person",
-        "id": "Ex_PzqaJG_Q5TJO8",
-        "name": "Sibhi"
-      },
-      "kind": "message",
-      "level": "room",
-      "text": "Could the timer also log each run?",
-      "at": 1795556778115
-    },
-    {
-      "v": 1,
-      "seq": 7,
-      "id": "4d572dc6-bc6c-4fe7-97cc-34e70661a781",
+      "seq": 9,
+      "id": "216d588d-8ff4-4297-8aaf-257c66ac0ce3",
       "author": {
         "kind": "agent",
         "name": "Maple"
@@ -26,12 +12,12 @@
       "level": "room",
       "text": "Plan: weather-aware timer",
       "detail": "Spec: skip a run when rain is forecast.\nPlan: 1. read the forecast 2. gate the run",
-      "at": 1795556778115
+      "at": 1796527983260
     },
     {
       "v": 1,
-      "seq": 8,
-      "id": "1baa1599-23d8-49fc-92af-5f928cfe7563",
+      "seq": 10,
+      "id": "a18d7790-642d-48e3-9915-11cb79777a7f",
       "author": {
         "kind": "agent",
         "name": "Maple"
@@ -43,55 +29,70 @@
         {
           "id": "c0ffee",
           "title": "Timer sketch",
-          "kind": "deck",
           "artboards": 3
         }
       ],
-      "at": 1795556778115
+      "at": 1796527983260
     },
     {
       "v": 1,
-      "seq": 9,
-      "id": "m-0mwv858xv-w8k-IL6M",
+      "seq": 11,
+      "id": "m-0mxbadjmk-LujnR903",
       "author": {
         "kind": "person",
-        "id": "-PVAoxewknEOFKeI",
-        "name": "Aarav"
+        "id": "RcjQ3F6Wc6-_0wVP",
+        "name": "Squeak member"
+      },
+      "kind": "message",
+      "level": "room",
+      "text": "Anyone there?",
+      "at": 1796527983260
+    },
+    {
+      "v": 1,
+      "seq": 12,
+      "id": "m-0mxbadjmk-RpFkp8u0",
+      "author": {
+        "kind": "person",
+        "id": "RcjQ3F6Wc6-_0wVP",
+        "name": "Squeak member"
       },
       "kind": "message",
       "level": "room",
       "text": "Keep the manual override.",
-      "replyTo": "4d572dc6-bc6c-4fe7-97cc-34e70661a781",
-      "at": 1795556778115
+      "replyTo": "216d588d-8ff4-4297-8aaf-257c66ac0ce3",
+      "threadOf": "216d588d-8ff4-4297-8aaf-257c66ac0ce3",
+      "at": 1796527983260
     }
   ],
-  "latestSeq": 9,
+  "latestSeq": 12,
   "threads": [],
   "turns": [],
   "tasks": [
     {
       "v": 1,
-      "id": "task:73720f36-f0fe-4c4e-8a77-31f5381c3ce5",
-      "messageId": "02ff8a5b-3ca3-4aab-8230-75f2518785eb",
+      "id": "task:26509397-e3bd-4db3-a3df-e480074b1900",
+      "messageId": "84af0698-8334-4701-b58b-032135dd6e18",
       "title": "Please make the timer respect the weather",
       "text": "Please make the timer respect the weather",
       "state": "waiting",
-      "createdAt": 1795556478115,
-      "updatedAt": 1795556478115
+      "createdAt": 1796527863260,
+      "updatedAt": 1796527863260
     },
     {
       "v": 1,
-      "id": "task:5d7d4893-8634-456c-a61d-bde211b7fc1e",
-      "messageId": "ecd56290-9a2d-41ba-9033-f733281915cf",
+      "id": "task:62e454de-09c6-4c79-83a5-682130011306",
+      "messageId": "b0172759-933b-49fe-8aad-4d09a9d5c9e0",
       "title": "Could the timer also log each run",
       "text": "Could the timer also log each run?",
       "state": "waiting",
-      "needsApproval": {
-        "name": "Aarav"
-      },
-      "createdAt": 1795556778115,
-      "updatedAt": 1795556778115
+      "createdAt": 1796527983260,
+      "updatedAt": 1796527983260
     }
   ],
-  "canPost": true
+  "canPost": true,
+  "can": {
+    "post-room": true,
+    "make-task": true
+  }
 }

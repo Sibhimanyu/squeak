@@ -2,63 +2,65 @@
   "posts": [
     {
       "v": 1,
-      "seq": 2,
-      "id": "0fa64427-a44a-4038-9275-7e3393a25325",
-      "author": {
-        "kind": "agent",
-        "name": "Maple"
-      },
-      "kind": "message",
-      "level": "room",
-      "text": "On it: reading the timer first.",
-      "at": 1795556478115
-    },
-    {
-      "v": 1,
-      "seq": 3,
-      "id": "02ff8a5b-3ca3-4aab-8230-75f2518785eb",
+      "seq": 6,
+      "id": "84af0698-8334-4701-b58b-032135dd6e18",
       "author": {
         "kind": "person",
-        "id": "Ex_PzqaJG_Q5TJO8",
+        "id": "q7AusAHeFJcOJ9vX",
         "name": "Sibhi"
       },
       "kind": "message",
       "level": "room",
       "text": "Please make the timer respect the weather",
-      "at": 1795556478115
+      "at": 1796527863260
     },
     {
       "v": 1,
-      "seq": 4,
-      "id": "m-0mwv7ytgj-rAxw_FT1",
+      "seq": 7,
+      "id": "m-0mxbaaz18-sGZt7FhX",
       "author": {
         "kind": "person",
-        "id": "-PVAoxewknEOFKeI",
-        "name": "Aarav"
+        "id": "RcjQ3F6Wc6-_0wVP",
+        "name": "Squeak member"
       },
       "kind": "message",
       "level": "room",
       "text": "Fine by me.",
-      "at": 1795556478115
+      "at": 1796527863260
+    },
+    {
+      "v": 1,
+      "seq": 8,
+      "id": "m-0mxbadjmk-LujnR903",
+      "author": {
+        "kind": "person",
+        "id": "RcjQ3F6Wc6-_0wVP",
+        "name": "Squeak member"
+      },
+      "kind": "message",
+      "level": "room",
+      "text": "Anyone there?",
+      "at": 1796527983260
     }
   ],
-  "latestSeq": 4,
+  "latestSeq": 8,
   "threads": [],
   "turns": [],
   "tasks": [
     {
       "v": 1,
-      "id": "task:73720f36-f0fe-4c4e-8a77-31f5381c3ce5",
-      "messageId": "02ff8a5b-3ca3-4aab-8230-75f2518785eb",
+      "id": "task:26509397-e3bd-4db3-a3df-e480074b1900",
+      "messageId": "84af0698-8334-4701-b58b-032135dd6e18",
       "title": "Please make the timer respect the weather",
       "text": "Please make the timer respect the weather",
       "state": "waiting",
-      "createdAt": 1795556478115,
-      "updatedAt": 1795556478115
+      "createdAt": 1796527863260,
+      "updatedAt": 1796527863260
     }
   ],
-  "ownerOffline": {
-    "line": "Sibhi's Mac is offline; Ducks will pick this up when it's back"
-  },
-  "canPost": true
+  "canPost": true,
+  "can": {
+    "post-room": true,
+    "make-task": true
+  }
 }

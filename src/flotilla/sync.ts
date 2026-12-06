@@ -524,6 +524,8 @@ export class Sync {
         this.stats.skippedOwnEcho += 1;
         return;
       }
+      // Anyone reading this pond live (a Member's open Room) hears at once; the read below still waits out its debounce.
+      this.host.emit("notice", pondId);
     }
     // The start already read it (or is about to): the watch's own first call adds nothing.
     if (source === "first" && this.host.now() - (this.lastRunAt.get(pondId) ?? -Infinity) < 10_000) return;

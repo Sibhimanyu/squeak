@@ -118,6 +118,18 @@ the phone's stamp is the newest turn's id, `answersTurn` null meaning "none". Wi
 unchanged; `conductorSessionId` is still emitted for old phones (phone-view.ts) and `routeOf` is the only core code that
 treats a host-session-only chat as Conductor's. The phone's reply gate is stricter for non-host chats than the chat apps'
 (`canReply()` vs `canAnswer()`); that difference is pinned by `chat-route.characterisation.test.ts`.
+
 - Command kinds `withdraw`, `edit-queued`, `steer-queued` (21.12b, `queuedId`, `text` for edit) act on a Duck's waiting messages; strict reader, additive (the Swift side ignores them), fixtures unchanged.
 
+- Member Room parity (all optional, additive, in the Owner-only `rtasks` kind; no relay change, older readers ignore them; code in
+  `src/shared/room-card-documents.ts`): `RoomTaskDoc.card` is the Task's work card projected for a Member by `memberCardOf` (chat
+  ids blanked, artifact `openPath` dropped, `thumb` only `data:`/`https:`); `RoomTaskDoc.refusals` is why the Owner's Mac refused a
+  Member's card decision (`{ key, by, action, reason, at }`, last 20, one per key, persisted on the Task, `RoomTasks.recordRefusal`);
+  the document id `_shelf` is `{ v: 1, items }` (the Shelf, at most 40; not a Task, listings skip it). The Member's page gains
+  `shelf?` and `decisions?` (`MemberDecision`, states `pending|applied|refused|failed`, kept 24 h in
+  `<supportDir>/flotilla/member-decisions.json`), the decision POST's 202 body gains `decision`, the room stream emits
+  `event: decision`, and a stream notice from the cloud makes an open Member Room re-read at once (`notice` event of the service).
+  `AwayItem` gains `requestId?` and `action?` ("answer"/"allow"). An applied decision is a stamp by this account in `card.decisions`
+  (or the moment's `answered`/`shipped`) at or after the decision's `at`. A card's ambient steps now change the document, so a
+  working Task republishes about once a second.
 - 19.5b: a Member's `react`, `editPost`, `deletePost` and thread reply travel as queued `rposts` acts; the Owner's Mac applies them (`StartQueue.applyRoomAct`) and republishes the post's `room` document, which also carries `reactions` now (no shape change).

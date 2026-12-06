@@ -1,0 +1,13 @@
+{
+  "queued": true,
+  "id": "0mxbadjmk-YibsKVoK",
+  "offline": false,
+  "decision": {
+    "key": "fixture-applied-0001",
+    "taskId": "task-fx-open",
+    "action": "changes",
+    "at": 1796527983260,
+    "state": "pending",
+    "line": "Sent. Waiting for Squeak's Mac."
+  }
+}

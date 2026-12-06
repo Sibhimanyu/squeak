@@ -1,0 +1,188 @@
+{
+  "posts": [
+    {
+      "v": 1,
+      "seq": 12,
+      "id": "m-0mxbadjmk-RpFkp8u0",
+      "author": {
+        "kind": "person",
+        "id": "RcjQ3F6Wc6-_0wVP",
+        "name": "Squeak member"
+      },
+      "kind": "message",
+      "level": "room",
+      "text": "Keep the manual override.",
+      "replyTo": "216d588d-8ff4-4297-8aaf-257c66ac0ce3",
+      "threadOf": "216d588d-8ff4-4297-8aaf-257c66ac0ce3",
+      "at": 1796527983260
+    }
+  ],
+  "latestSeq": 12,
+  "threads": [],
+  "turns": [],
+  "tasks": [
+    {
+      "v": 1,
+      "id": "task-fx-done",
+      "messageId": "p-task-fx-done",
+      "title": "Job task-fx-done",
+      "text": "Job task-fx-done",
+      "state": "done",
+      "result": "The timer now skips a run when rain is forecast. Tested on three schedules.",
+      "card": {
+        "id": "task-fx-done",
+        "postId": "p-task-fx-done",
+        "title": "Job task-fx-done",
+        "askedBy": {
+          "kind": "person",
+          "id": "owner",
+          "name": "Sibhi"
+        },
+        "duck": {
+          "duckId": "101dbf83-bcff-416f-ab01-bb8fea47ce51",
+          "name": "Pav",
+          "sessionId": ""
+        },
+        "status": "done",
+        "stepCount": 0,
+        "files": [],
+        "startedAt": 1796527863260,
+        "endedAt": 1796527983260,
+        "moment": {
+          "kind": "result",
+          "summary": "The timer now skips a run when rain is forecast. Tested on three schedules.",
+          "artifacts": [
+            {
+              "id": "a7cbf736e7764779",
+              "kind": "screenshot",
+              "title": "timer-shot"
+            }
+          ]
+        },
+        "decisions": [],
+        "outcome": "Done",
+        "outcomeText": "The timer now skips a run when rain is forecast.",
+        "durationMs": 120000,
+        "version": 1796527983261,
+        "settled": true
+      },
+      "createdAt": 1796527863260,
+      "updatedAt": 1796527983260
+    },
+    {
+      "v": 1,
+      "id": "task-fx-open",
+      "messageId": "p-task-fx-open",
+      "title": "Job task-fx-open",
+      "text": "Job task-fx-open",
+      "state": "working",
+      "card": {
+        "id": "task-fx-open",
+        "postId": "p-task-fx-open",
+        "title": "Job task-fx-open",
+        "askedBy": {
+          "kind": "person",
+          "id": "owner",
+          "name": "Sibhi"
+        },
+        "duck": {
+          "duckId": "1eef33f3-1f8d-4d52-9e8e-364d08b7f002",
+          "name": "Cleo",
+          "sessionId": ""
+        },
+        "status": "asking",
+        "stepCount": 0,
+        "files": [],
+        "startedAt": 1796527863260,
+        "moment": {
+          "kind": "question",
+          "requestId": "8f10e97b-6187-448e-9b88-f487aeae9eb9",
+          "text": "Which forecast service?",
+          "options": [
+            "Open-Meteo",
+            "NOAA"
+          ],
+          "freeText": true
+        },
+        "decisions": [
+          {
+            "kind": "changes",
+            "choice": "Also log each skipped run.",
+            "by": {
+              "id": "RcjQ3F6Wc6-_0wVP",
+              "name": "Squeak member"
+            },
+            "at": 1796527983260
+          }
+        ],
+        "version": 1796527983261,
+        "settled": false
+      },
+      "refusals": [
+        {
+          "key": "fixture-refused-0001",
+          "by": {
+            "id": "RcjQ3F6Wc6-_0wVP",
+            "name": "Squeak member"
+          },
+          "action": "ship",
+          "reason": "That task is not finished yet",
+          "at": 1796527983260
+        }
+      ],
+      "createdAt": 1796527863260,
+      "updatedAt": 1796527983260
+    },
+    {
+      "v": 1,
+      "id": "task:26509397-e3bd-4db3-a3df-e480074b1900",
+      "messageId": "84af0698-8334-4701-b58b-032135dd6e18",
+      "title": "Please make the timer respect the weather",
+      "text": "Please make the timer respect the weather",
+      "state": "waiting",
+      "createdAt": 1796527863260,
+      "updatedAt": 1796527863260
+    },
+    {
+      "v": 1,
+      "id": "task:62e454de-09c6-4c79-83a5-682130011306",
+      "messageId": "b0172759-933b-49fe-8aad-4d09a9d5c9e0",
+      "title": "Could the timer also log each run",
+      "text": "Could the timer also log each run?",
+      "state": "waiting",
+      "createdAt": 1796527983260,
+      "updatedAt": 1796527983260
+    }
+  ],
+  "shelf": [
+    {
+      "id": "a7cbf736e7764779",
+      "kind": "screenshot",
+      "title": "timer-shot",
+      "cardId": "task-fx-done",
+      "at": 1796527983260
+    }
+  ],
+  "decisions": [
+    {
+      "key": "fixture-applied-0001",
+      "taskId": "task-fx-open",
+      "action": "changes",
+      "at": 1796527983260,
+      "state": "applied"
+    },
+    {
+      "key": "fixture-refused-0001",
+      "taskId": "task-fx-open",
+      "action": "ship",
+      "at": 1796527983260,
+      "state": "refused",
+      "line": "That task is not finished yet"
+    }
+  ],
+  "canPost": true,
+  "can": {
+    "post-room": true,
+    "make-task": true
+  }
+}
