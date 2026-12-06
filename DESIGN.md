@@ -1496,6 +1496,33 @@ Approved mock: Option A, plus Option B's icon rail.
 - **Stages.** 1: setting, Duck row, Pond panel, Pond rows (built). 2: icon rail and work pane (built). 3: composer and
   hover-only footer (built). The new layout becomes the default only after a debug-build pass by the owner.
 
+#### The one popover style
+
+Every popover, picker, menu and toolbar popout looks like the sidebar's "⋯" menu (Check for updates / Check automatically /
+Settings…) and nothing else: the menu surface colour, a 1pt `line` border, a 10pt radius, **no arrow**, 34pt rows with a subtle
+`selected` rounded rect under the pointer (6pt radius, 6pt inset), separators inset from both edges, regular 13pt text (14pt
+semibold only for a popout's title), a trailing checkmark for the chosen row, `muted` 12pt detail text at the row's end. No lighter
+grey bubble, no arrow, no small grey title, no bold large rows. One component draws it (`PopoverChrome`, `PopoverRow`,
+`PopoverSeparator`, `SqueakPopover.swift`) and one presenter shows it: a borderless child panel placed by `PopoutPlacement`
+(Core), the same one the menus use. The system popover cannot draw without an arrow, so it is not used anywhere
+(`OnePopoverStyleTests` scans for it). New popovers use `.squeakPopover(...)`; toolbar tools use `.squeakPopout(...)`.
+
+#### Toolbar popouts
+
+The right icon toolbar's tools (Changes, Files, Canvas, Tasks, People, Memory, Terminal) each open one popout, in the one popover
+style. It is anchored to its icon, opens leftward, is clamped to the window's visible frame (an 8pt margin; a short window
+shrinks it and the content scrolls inside; with no room to the left it flips to the right), and its top aligns with the icon
+unless that would leave the frame. Sizes: Changes and Files 420 x 560, Terminal 560 x 360, Canvas 460 x 520, Memory 440 x 520,
+People 380 x 460, Tasks 380 x 480 (740 wide with a preview). Header (44pt): the tool's icon and name (14pt semibold), a short
+count or status in `muted` ("42 files"), Expand (arrow up right) and a "⋯" menu with "Open as tab". Then the content, then a
+footer only when the tool has actions. Same type, spacing and colours as the zoom and the Stage. Changes lists files with +N and
+-M and a click opens the diff in the Stage; Files is the tree with search; Canvas the thumbnail grid and Shelf; Tasks a list;
+People a list with Invite; Memory the readable list; Terminal a live mini terminal.
+Expand: Changes, Files and Canvas open the Stage; Terminal, Memory, Tasks and People open their full page. Command-click on a
+toolbar icon pins the tool as a tab at once. Esc (not in the Terminal, which needs it) or a click outside closes the popout; one
+popout at a time; opening one never takes the keyboard from the composer until you click in it. The count badge on an icon
+(Changes) stays.
+
 ## 9. Voice and copy
 
 ### Vocabulary

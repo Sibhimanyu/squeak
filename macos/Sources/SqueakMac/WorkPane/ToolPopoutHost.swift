@@ -46,34 +46,41 @@ private struct ToolPopoutContent: View {
     }
 
     private var header: some View {
-        HStack(spacing: Space.s) {
-            Image(systemName: tool.symbol).font(.system(size: 14)).foregroundStyle(Theme.muted).accessibilityHidden(true)
-            Text(verbatim: tool.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink)
-            if let status {
-                Text(verbatim: status).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
-            }
-            Spacer(minLength: Space.m)
-            if tool.canExpand { ExpandButton { RailPopoverState.shared.expand(model: model) } }
-            moreMenu
-        }
-        .padding(.horizontal, Space.m).frame(height: 44)
+        PopoutHeaderRow(symbol: tool.symbol, title: tool.title, status: status, canExpand: tool.canExpand,
+                        expand: { RailPopoverState.shared.expand(model: model) },
+                        openAsTab: { RailPopoverState.shared.close(); model.pinPondItem(.tool(tool)) })
     }
 
     private var status: String? {
         PopoutStatus.line(tool, count: tool == .changes ? RailChanges.total(RailChangesSource.sections(scope: scope, model: model)) : nil)
     }
+}
 
-    /// ⋯: "Open as tab" pins the tool as a tab (the explicit way to make a tab; a plain click never does).
-    private var moreMenu: some View {
-        SqueakMenu {
-            Button {
-                RailPopoverState.shared.close()
-                model.pinPondItem(.tool(tool))
-            } label: { Text("Open as tab") }
-        } label: {
-            Lucide(.ellipsis, size: 14, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
+/// The popout's header: the tool's name, a short count or status, Expand, and ⋯ ("Open as tab" pins the tool as a tab: the explicit
+/// way to make one; a plain click never does).
+struct PopoutHeaderRow: View {
+    let symbol: String
+    let title: String
+    var status: String?
+    var canExpand = true
+    let expand: () -> Void
+    let openAsTab: () -> Void
+
+    var body: some View {
+        HStack(spacing: Space.s) {
+            Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(Theme.muted).accessibilityHidden(true)
+            Text(verbatim: title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink)
+            if let status { Text(verbatim: status).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1) }
+            Spacer(minLength: Space.m)
+            if canExpand { ExpandButton(action: expand) }
+            SqueakMenu {
+                Button(action: openAsTab) { Text("Open as tab") }
+            } label: {
+                Lucide(.ellipsis, size: 14, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
+            }
+            .accessibilityLabel("More")
         }
-        .accessibilityLabel("More")
+        .padding(.horizontal, Space.m).frame(height: 44)
     }
 }
 

@@ -75,4 +75,12 @@ import Testing
         #expect(PopoutSize.desired(.terminal) == CGSize(width: 560, height: 360))
         for tool in RailTool.allCases { #expect(PopoutSize.desired(tool).width >= 360 && PopoutSize.desired(tool).height >= 360) }
     }
+
+    @Test func headerStatusIsShort() {
+        #expect(PopoutStatus.line(.changes, count: 42) == "42 files")
+        #expect(PopoutStatus.line(.changes, count: 1) == "1 file")
+        #expect(PopoutStatus.line(.changes, count: 0) == "No changes")
+        #expect(PopoutStatus.line(.files, count: 5) == nil)
+        #expect(PopoutStatus.line(.changes, count: nil) == nil)
+    }
 }

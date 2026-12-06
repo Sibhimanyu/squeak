@@ -62,3 +62,11 @@ public enum PopoutSize {
         }
     }
 }
+
+/// The short count or status a popout's header shows beside the tool's name.
+public enum PopoutStatus {
+    public static func line(_ tool: RailTool, count: Int?) -> String? {
+        guard tool == .changes, let count else { return nil }
+        return count == 0 ? "No changes" : (count == 1 ? "1 file" : "\(count) files")
+    }
+}
