@@ -133,7 +133,9 @@ struct PondItemLabel {
         let nativeId = source.flatMap(NativeAdapter.nativeId)
         let duck = workspace.roster.ducks?.first { $0.id == source?.duckId || (nativeId != nil && $0.currentSessionId == nativeId) }
         let duckName = duck?.name ?? source.map { model.workbenchTitle($0) }
-        colourSeed = item.diffSource == nil ? nil : (duck?.colourSeed ?? source.map { $0.duckId ?? $0.key.stringValue })
+        let pinned = item.duckSession.flatMap { SessionKey(stringValue: $0) }.flatMap { model.session($0) }
+        colourSeed = item.diffSource == nil && pinned == nil ? nil
+            : (duck?.colourSeed ?? (source ?? pinned).map { $0.duckId ?? $0.key.stringValue })
         switch item.kind {
         case .file:
             let path = item.fileSource?.path ?? item.id
@@ -167,6 +169,11 @@ struct PondItemLabel {
             title = "Memory"
             help = "Pond Memory"
             symbol = "book.closed"
+        case .duck:
+            let session = item.duckSession.flatMap { SessionKey(stringValue: $0) }.flatMap { model.session($0) }
+            title = session.map { model.composerDuckName($0) } ?? "Duck"
+            help = "\(title) chat"
+            symbol = "bubble.left"
         case .task:
             title = "Task"
             help = title

@@ -1293,13 +1293,13 @@ Approved mock: Option A, plus Option B's icon rail.
     "Working · 3 of 5" or "Working", "Needs you", "Idle · 4m", "Closed". It is prefixed by the Duck's name while the Duck
     wears one: "Pip · Working · editing auth.ts". Names are masks worn while open (the host sends no name for a
     Closed Duck), so a Closed Duck's tab shows its title and "Closed".
-  - **Item tabs** (file, diff, review-all, artifact, notebook) use the same oval with an icon and name; diff and review
+  - **Item pins** (file, diff, review-all, artifact, notebook, tool, Duck chat; section "Pins") use the same oval with an icon and name; diff and review
     tabs carry a dot in their Duck's colour; a quiet blue dot marks "updated".
   - **Order.** Open Ducks always have a tab, first, never closable. A Closed Duck opened from the roster or search
     appears after them while its chat shows and closes (to the Room) with the hover close control; closing never opens or closes the
     Duck. Items follow. An item opened from the Dashboard, the Room or a Duck goes first among the items, right after the
     Duck tabs; one opened from an item tab goes right after that tab.
-- **Zoom (the card grown).** A Duck's chat is never a tab (a pinned tab, later, hosts the same view full height): it is the work
+- **Zoom (the card grown).** A Duck's chat is a tab only when pinned (a pin hosts the same view full height, see Pins): by default it is the work
   card grown in place in its Pond's Room, from a card or as a bare session. It is ONE view, `DuckChatCard`; `RoomZoomLayer` only
   wraps it. The surface is the card's own (`surface-raised`, `radius-card`, 1pt `line` border); it is the Room column (780pt plus
   the side inset, `.roomColumn`, centred) with the Room dimmed behind (the Room at 22%, a click on the dim collapses). The header,
@@ -1352,9 +1352,15 @@ Approved mock: Option A, plus Option B's icon rail.
   - **Figcraft.** When `/state.figcraft` has a render of the open design file, the Stage shows that picture with a "Live from
     Figcraft" pill and an "Open in Figcraft ↗" button (`open -a <app> <file>`); the picture is replaced in place when the Duck's next
     step finishes. Without it the normal artifact viewer draws the file.
-- **Item tabs.** Files, diffs, review-all, artifacts and the Notebook open in the centre. A click either selects the
-  existing tab or opens one (first among the items, or right after the current item tab). A Duck showing a file adds its tab in the
-  background. Order is saved by project id. ⌘W closes the selected item, ⌘1–9 select strip tabs and ⌃Tab cycles them.
+- **Pins (tabs are opt-in; ADR 0014).** The Room and the Stage are the default; a tab exists only because the person pinned
+  something. A plain click zooms a Duck or opens the Stage; "Open as tab" (a context menu on the item, the ⋯ in the zoom header and
+  in the Stage header) or a ⌘-click on the item, Duck, card or toolbar icon pins it. Anything can be pinned: a Duck's chat,
+  Terminal, Memory, a Canvas or artifact, a diff, a file. The strip shows only pins and draws NOTHING when there are none (no
+  empty row, no placeholder); it is the same low oval tab, with the Duck's colour dot on a Duck pin. A pinned Duck chat is the
+  zoom's `DuckChatCard` full height (the Room's column, the same header, transcript and composer), never the old chat page or
+  Duck subheader. A new pin goes first among the pins, or right after the current one. ⌃Tab and ⇧⌃Tab cycle the pins only, ⌘W
+  closes the current pin and the page underneath resumes, and pins are saved per Pond (by project id) and restored on launch.
+  Pinning never changes a Duck's Open or Closed state.
 - **Room = home, no side panel.** The Room has no right panel and no inspector toggle, and neither has the Dashboard: the people and
   Tasks are in the Dashboard's header and Needs you. Instead the Dashboard, the Room and every Duck carry the same slim icon rail (`RailTool`): Changes, Files, Artifacts,
   Tasks (when its list ships, #88; the rail already has room for six), Notebook and Terminal. Changes, Files and Artifacts

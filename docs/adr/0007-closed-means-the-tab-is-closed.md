@@ -1,5 +1,8 @@
 # Closed means the Duck's tab is closed
 
+Status: amended by [ADR 0014](0014-room-and-stage-by-default-tabs-are-opt-in-pins.md). The Duck's Open flag is still the daemon's one
+flag, but it is no longer "its tab is open": a Duck has no tab by default, and a pin neither opens nor closes it.
+
 A Duck is Open when its tab is open and Closed when its tab is closed; nothing else. The daemon keeps the one flag per
 Duck (Pond-wide), the Mac's tab bar draws the Open Ducks, and closing or opening a tab is the only way the flag changes,
 apart from a Closed Duck being given work, which opens its tab. Nothing closes on a timer: the 1-hour idle close

@@ -30,9 +30,15 @@ An AI agent teammate in a Pond that you chat with like a normal session, and tha
 either Open or Closed.
 _Avoid_: Thread, bot, session (in user-facing words)
 
+**Pin**:
+A tab the person asked for ("Open as tab", or a ⌘-click) to keep a Duck's chat, Terminal, Memory, a Canvas, a diff or a file at
+hand. Nothing opens as a tab by itself: a click zooms a Duck in the Room or opens the Stage. The strip shows only pins and does
+not exist with none. Pinning does not change a Duck's Open or Closed state (ADR 0014).
+_Avoid_: Tab (for something Squeak opened), favourite
+
 **Closed**:
-A Duck whose tab is closed. It keeps its name, stays on the Room's roster and can still be given work, which opens its tab
-again. Only closing its tab closes it; nothing closes on a timer (ADR 0007).
+A Duck set Closed (Close, from its menu). It keeps its name, stays on the Room's roster and can still be given work, which opens
+it again. Nothing closes on a timer, and pinning or unpinning its chat does not change it (ADR 0007, amended by ADR 0014).
 _Avoid_: Archived, dead, off duty
 
 **Canvas** (Beta):

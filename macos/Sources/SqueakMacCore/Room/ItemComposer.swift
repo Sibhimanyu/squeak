@@ -376,7 +376,7 @@ public enum ItemComposerItem {
             return ItemContextChip(id: "item:\(item.id)", kind: .tool, label: tool.title)
         case .notebook:
             return ItemContextChip(id: "item:\(item.id)", kind: .tool, label: RailTool.notebook.title)
-        case .task:
+        case .task, .duck:
             return nil
         }
     }
@@ -395,7 +395,7 @@ public enum ItemComposerItem {
     public static func hosts(_ item: TabItem) -> Bool {
         switch item.kind {
         case .file, .artifact, .diff, .reviewAll, .notebook, .tool: true
-        case .task: false
+        case .task, .duck: false
         }
     }
 }

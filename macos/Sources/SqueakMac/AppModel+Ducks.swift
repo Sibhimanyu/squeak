@@ -89,6 +89,10 @@ struct DuckMenuItems: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        if model.isDuckChat(session) {
+            Divider()
+            Button("Open as tab") { model.openAsTab(.duck(session: session.key.stringValue)) }
+        }
         if model.showsDuckMenu(session) {
             let onMain = model.duckRow(session).isMain
             Divider()
