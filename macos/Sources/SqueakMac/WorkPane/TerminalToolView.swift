@@ -53,19 +53,39 @@ struct TerminalToolView: View {
     /// Shell name and folder at the left, a chip per shell only with a second one, "+" at the right. No "Terminal" title.
     private func header(folder: String, tabs: [TerminalTab], selected: UUID?) -> some View {
         let shell = TerminalShell.launch().name
-        let chips = TerminalHeaderPlan.chips(shellName: shell, count: tabs.count)
-        return HStack(spacing: Space.s) {
+        return TerminalHeaderRow(
+            shell: shell, folder: folder, chips: TerminalHeaderPlan.chips(shellName: shell, count: tabs.count),
+            tabIds: tabs.map(\.id), selected: selected,
+            select: { host.select(workspace: folder, $0) }, add: { host.add(workspace: folder, folder: folder) })
+    }
+}
+
+/// The Terminal's header row (drawn once, by the popout, the tab and the offscreen shot): shell name and folder, a chip per shell
+/// only with a second one, "+" at the right.
+struct TerminalHeaderRow: View {
+    let shell: String
+    let folder: String
+    let chips: [String]
+    let tabIds: [UUID]
+    let selected: UUID?
+    /// The folder shows as ~/... under this home.
+    var home = NSHomeDirectory()
+    let select: (UUID) -> Void
+    let add: () -> Void
+
+    var body: some View {
+        HStack(spacing: Space.s) {
             Text(verbatim: shell).font(Typo.footnoteMono).foregroundStyle(Theme.ink).lineLimit(1).fixedSize()
-            Text(verbatim: TerminalHeaderPlan.cwdLabel(folder)).font(Typo.footnoteMono).foregroundStyle(Theme.muted)
+            Text(verbatim: TerminalHeaderPlan.cwdLabel(folder, home: home)).font(Typo.footnoteMono).foregroundStyle(Theme.muted)
                 .lineLimit(1).truncationMode(.head)
             if !chips.isEmpty {
                 HStack(spacing: 4) {
-                    ForEach(Array(zip(tabs, chips)), id: \.0.id) { tab, title in
-                        Button { host.select(workspace: folder, tab.id) } label: {
+                    ForEach(Array(zip(tabIds, chips)), id: \.0) { id, title in
+                        Button { select(id) } label: {
                             Text(verbatim: title).font(Typo.meta).lineLimit(1).fixedSize()
-                                .foregroundStyle(selected == tab.id ? Theme.ink : Theme.muted)
+                                .foregroundStyle(selected == id ? Theme.ink : Theme.muted)
                                 .padding(.horizontal, 8).frame(height: 22)
-                                .background(selected == tab.id ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
+                                .background(selected == id ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.squeakPlain)
@@ -73,7 +93,7 @@ struct TerminalToolView: View {
                 }
             }
             Spacer(minLength: 0)
-            Button { host.add(workspace: folder, folder: folder) } label: {
+            Button(action: add) {
                 Lucide(.plus, size: 14, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
             }
             .buttonStyle(.squeakPlain).help("New shell").accessibilityLabel("New shell")

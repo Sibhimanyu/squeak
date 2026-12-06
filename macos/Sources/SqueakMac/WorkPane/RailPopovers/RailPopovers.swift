@@ -257,7 +257,6 @@ struct RailArtifactsPopover: View {
     let pick: (TabItem) -> Void
     @Environment(AppModel.self) private var model
     @State private var query = ""
-
     private var projectId: String? { model.pondWorkspace?.project.id }
 
     var body: some View {
@@ -274,25 +273,9 @@ struct RailArtifactsPopover: View {
                         : Artifacts.noMatch(query))
                     Spacer(minLength: 0)
                 } else {
-                    RailListScroll {
-                        ForEach(groups) { group in
-                            Text(verbatim: group.title).font(Typo.meta).fontWeight(.semibold).foregroundStyle(Theme.muted)
-                                .fixedSize().padding(.horizontal, Space.s).padding(.top, Space.s).padding(.bottom, 2)
-                                .accessibilityAddTraits(.isHeader)
-                            ForEach(group.items) { item in
-                                RailPickRow(title: item.name, detail: Artifacts.meta(item), action: { open(item, projectId: projectId) },
-                                            leading: { Lucide(item.kind.lucide, size: 16, color: Theme.muted) }, trailing: { EmptyView() })
-                            }
-                        }
-                        if !shelf.isEmpty {
-                            Text(verbatim: RoomShelf.header(shelf.count)).font(Typo.meta).fontWeight(.semibold).foregroundStyle(Theme.muted)
-                                .fixedSize().padding(.horizontal, Space.s).padding(.top, Space.s).padding(.bottom, 2)
-                                .accessibilityAddTraits(.isHeader)
-                            ForEach(shelf) { item in
-                                ShelfRow(item: item, openCard: { goToCard($0, projectId: projectId) }).frame(minWidth: RailPopoverMetrics.width - 2 * Space.s)
-                            }
-                        }
-                    }
+                    // Thumbnails two or three across (`CanvasGrid`), a Duck's group under its name; the Shelf's rows below.
+                    CanvasPopoutList(groups: groups, shelf: shelf, pick: { open($0, projectId: projectId) },
+                                     openAsTab: { openAsTab($0, projectId: projectId) }, openCard: { goToCard($0, projectId: projectId) })
                 }
             } else {
                 RailEmptyLine(text: "This Pond has no artifacts yet.")
@@ -309,19 +292,7 @@ struct RailArtifactsPopover: View {
         if case .duck(let s) = scope { s.duckId } else { nil }
     }
 
-    private var searchField: some View {
-        HStack(spacing: Space.s) {
-            Lucide(.search, size: 13, color: Theme.muted)
-            TextField("Find an artifact", text: $query).textFieldStyle(.plain).font(Typo.body)
-                .accessibilityLabel("Find an artifact")
-            if !query.isEmpty {
-                Button { query = "" } label: { Lucide(.x, size: 12, color: Theme.muted).frame(width: 20, height: 20) }
-                    .buttonStyle(.squeakPlain).accessibilityLabel("Clear the search")
-            }
-        }
-        .padding(.horizontal, Space.m).frame(height: 36)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
-    }
+    private var searchField: some View { PopoutSearchField(prompt: "Find an artifact", text: $query) }
 
     /// A Shelf row goes to the card it came from in the Room.
     private func goToCard(_ cardId: String, projectId: String) {
@@ -331,6 +302,12 @@ struct RailArtifactsPopover: View {
 
     private func open(_ item: ArtifactItem, projectId: String) {
         pick(.artifact(pond: pondsModel.key(forProject: projectId), path: item.path))
+    }
+
+    /// The context menu's "Open as tab": pins it, the one explicit way to make a tab.
+    private func openAsTab(_ item: ArtifactItem, projectId: String) {
+        RailPopoverState.shared.close()
+        model.openAsTab(.artifact(pond: pondsModel.key(forProject: projectId), path: item.path))
     }
 }
 
@@ -466,11 +443,15 @@ struct RailFilesPopover: View {
     }
 }
 
-private struct FilesList: View {
+struct FilesList: View {
     let files: FilesModel
     let root: String
     let pick: (TabItem) -> Void
+    /// Recent's files, when not read from this window's history (a snapshot's).
+    var recentOverride: [String]?
     @Environment(AppModel.self) private var model
+    /// Folders the person closed inside a search's narrowed tree (a search opens every folder it needs).
+    @State private var closed: Set<String> = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -478,7 +459,7 @@ private struct FilesList: View {
                 Lucide(.search, size: 13, color: Theme.muted)
                 TextField("Find a file", text: Bindable(files).filter).textFieldStyle(.plain).font(Typo.body)
                     .accessibilityLabel("Find a file")
-                    .onSubmit { if let first = files.filtered.first { choose(first) } }
+                    .onSubmit { if let best = FileTreeFilter.result(matches: files.filtered).best { choose(best) } }
                 if files.isFiltering {
                     Button { files.filter = "" } label: { Lucide(.x, size: 12, color: Theme.muted).frame(width: 20, height: 20) }
                         .buttonStyle(.squeakPlain).accessibilityLabel("Clear the search")
@@ -487,33 +468,53 @@ private struct FilesList: View {
             .padding(.horizontal, Space.m).frame(height: 36)
             Rectangle().fill(Theme.line).frame(height: 1)
             RailListScroll {
-                if files.isFiltering {
-                    if files.filtered.isEmpty { RailEmptyLine(text: "No file matches.") }
-                    ForEach(files.filtered, id: \.self) { path in fileRow(path) }
-                } else {
-                    recent
-                    heading("All files")
-                    let rows = files.rows
-                    if rows.isEmpty { RailEmptyLine(text: files.children[""] == nil ? "Reading the folder…" : "This folder is empty.") }
-                    ForEach(rows) { row in treeRow(row) }
-                }
+                if files.isFiltering { narrowed } else { whole }
             }
         }
         .task(id: root) { await files.warm(maxAge: 5) }
+        .onChange(of: files.filter) { closed = [] }
+    }
+
+    /// Typing narrows the tree itself: only the matching files, every folder above them open.
+    @ViewBuilder private var narrowed: some View {
+        let result = FileTreeFilter.result(matches: files.filtered)
+        if result.rows.isEmpty {
+            RailEmptyLine(text: "No file matches.")
+        } else {
+            if let line = FileTreeFilter.countLine(result) { heading(line) }
+            ForEach(FileTreeFilter.collapsing(result.rows, collapsed: closed)) { row in
+                treeRow(row, toggle: { path in
+                    if closed.contains(path) { closed.remove(path) } else { closed.insert(path) }
+                })
+            }
+        }
+    }
+
+    @ViewBuilder private var whole: some View {
+        recent
+        heading("All files")
+        let rows = files.rows
+        if rows.isEmpty { RailEmptyLine(text: files.children[""] == nil ? "Reading the folder\u{2026}" : "This folder is empty.") }
+        ForEach(rows) { row in treeRow(row, toggle: { files.toggle($0) }) }
+    }
+
+    private var recentIds: [String] {
+        if let recentOverride { return recentOverride.map { TabItem.pondFile(root: root, path: $0).id } }
+        guard let workspace = model.pondWorkspace else { return [] }
+        return RailRecentStore.shared.ids(in: workspace.project.id, openTabs: model.tabStore.pondItems(workspace.project.id))
     }
 
     @ViewBuilder private var recent: some View {
-        if let workspace = model.pondWorkspace {
-            let ids = RailRecentStore.shared.ids(in: workspace.project.id, openTabs: model.tabStore.pondItems(workspace.project.id))
-            if !ids.isEmpty {
-                heading("Recent")
-                ForEach(ids, id: \.self) { id in
-                    let item = TabItem(.file, id)
-                    let path = item.fileSource?.path ?? id
-                    RailPickRow(title: ChangesPresentation.fileName(path), detail: ChangeListing.split(path).folder.nilIfEmpty,
-                                action: { pick(item) },
-                                leading: { Lucide(.fileText, size: 13, color: Theme.muted) }, trailing: { EmptyView() })
-                }
+        let ids = recentIds
+        if !ids.isEmpty {
+            heading("Recent")
+            ForEach(ids, id: \.self) { id in
+                let item = TabItem(.file, id)
+                let path = item.fileSource?.path ?? id
+                RailPickRow(title: ChangesPresentation.fileName(path), detail: ChangeListing.split(path).folder.nilIfEmpty,
+                            action: { pick(item) },
+                            leading: { Lucide(.fileText, size: 13, color: Theme.muted) }, trailing: { EmptyView() })
+                    .contextMenu { Button("Open as tab") { openAsTab(item) } }
             }
         }
     }
@@ -524,15 +525,10 @@ private struct FilesList: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func fileRow(_ path: String) -> some View {
-        RailPickRow(title: ChangesPresentation.fileName(path), detail: ChangeListing.split(path).folder.nilIfEmpty,
-                    action: { choose(path) }, leading: { Lucide(.fileText, size: 13, color: Theme.muted) }, trailing: { EmptyView() })
-    }
-
-    private func treeRow(_ row: FileRow) -> some View {
+    private func treeRow(_ row: FileRow, toggle: @escaping (String) -> Void) -> some View {
         let e = row.entry
-        return Button {
-            if e.isDirectory { files.toggle(e.path) } else { choose(e.path) }
+        let button = Button {
+            if e.isDirectory { toggle(e.path) } else { choose(e.path) }
         } label: {
             HStack(spacing: 5) {
                 Group {
@@ -549,7 +545,16 @@ private struct FilesList: View {
         }
         .buttonStyle(.squeakPlain)
         .accessibilityLabel(e.isDirectory ? "\(e.name), folder, \(row.expanded ? "open" : "closed")" : e.name)
+        return Group {
+            if e.isDirectory { button } else { button.contextMenu { Button("Open as tab") { openAsTab(.pondFile(root: root, path: e.path)) } } }
+        }
     }
 
     private func choose(_ path: String) { pick(.pondFile(root: root, path: path)) }
+
+    /// The context menu's "Open as tab": pins it, the one explicit way to make a tab.
+    private func openAsTab(_ item: TabItem) {
+        RailPopoverState.shared.close()
+        model.openAsTab(item)
+    }
 }

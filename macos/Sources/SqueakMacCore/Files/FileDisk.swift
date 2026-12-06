@@ -116,7 +116,10 @@ public enum FileDisk {
             return Array(list)
         }
         var out: [String] = []
-        let base = URL(fileURLWithPath: root).resolvingSymlinksInPath()
+        // realpath, not `resolvingSymlinksInPath`: that one leaves /var and /tmp alone while the enumerator reports /private/var,
+        // so a folder under one of them lost the wrong number of characters and every path came out cut.
+        let real = realpath(root, nil).map { p -> String in defer { free(p) }; return String(cString: p) } ?? root
+        let base = URL(fileURLWithPath: real)
         guard let walker = FileManager.default.enumerator(at: base, includingPropertiesForKeys: [.isDirectoryKey]) else { return [] }
         for case let u as URL in walker {
             if ["node_modules", ".git"].contains(u.lastPathComponent) { walker.skipDescendants(); continue }
