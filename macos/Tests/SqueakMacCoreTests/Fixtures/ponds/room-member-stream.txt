@@ -1,12 +1,5 @@
 event: hello
-data: {"latestSeq":4}
-
-event: owner
-data: {"offline":true,"line":"Sibhi's Mac is offline; Ducks will pick this up when it's back"}
-
-id: 5
-event: post
-data: {"v":1,"seq":5,"id":"m-0mwv858xv-U1nXyymy","author":{"kind":"person","id":"-PVAoxewknEOFKeI","name":"Aarav"},"kind":"message","level":"room","text":"Anyone there?","at":1795556778115}
+data: {"latestSeq":8}
 
 event: owner
 data: {"offline":false}

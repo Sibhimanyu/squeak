@@ -13,7 +13,7 @@ import type { MessageAuthor, SessionRow } from "./types.js";
 import type { TaskFileRef, TaskFolders } from "./room-task-folder.js";
 import type { WorkCard, WorkDecision } from "./room-work-card.js";
 import type { DecidePorts } from "./room-task-decide.js";
-import type { TaskDocumentRef, TaskMilestoneCard, TaskState } from "../shared/room-documents.js";
+import type { RoomRefusal, TaskDocumentRef, TaskMilestoneCard, TaskState } from "../shared/room-documents.js";
 
 /** A Task's state: waiting (not taken up yet), working (a Duck has it), blocked (its turn did not finish), done, dropped. */
 export type { TaskState };
@@ -161,6 +161,11 @@ export interface RoomTask {
    * text is not kept) so the answered card still reads "Asha chose Wait for #214". Written by the Task actions only.
    */
   asked?: TaskMomentMemo;
+  /**
+   * Member Room parity: why this Mac refused a Member's decision on the card (last 20, one per `key`), in plain words for
+   * that Member. Persisted with the Task like `decisions`; published to Members as `RoomTaskDoc.refusals`. Written by `recordRefusal` only.
+   */
+  refusals?: RoomRefusal[];
   /** Room v3: a person denied what the Duck asked to run; the card reads as failed with Retry until a retry or changes clears it. */
   denied?: { requestId: string; title: string; retryFrom?: string; by: string };
   /**

@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import { defaultGit } from "../utils/git.js";
 
 /** A pond thread the person starts without naming a mode begins in Skip approvals, like `NEW_THREAD_PERMISSION_MODE` in native/server.ts. */
@@ -272,6 +274,7 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
           tasks: deps.tasks,
           ...(deps.view ? { view: deps.view } : {}),
           store: deps.store,
+          decisionsFile: path.join(deps.supportDir, "flotilla", "member-decisions.json"),
           ...(deps.notebook ? { notebook: deps.notebook, shareMemory: () => flag("shareMemory") } : {}),
         })
       : null;
