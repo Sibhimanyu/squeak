@@ -84,11 +84,31 @@ public enum RoomReadRules {
 /// `mentions`, so both sides agree), case-insensitive, any run of spaces in a name matching.
 public enum RoomMentionYou {
     public static func mentions(_ text: String, names: [String]) -> Bool {
-        names.contains { name in
+        guard !names.isEmpty else { return false }
+        let range = NSRange(text.startIndex..., in: text)
+        return names.contains { name in
+            guard let re = patterns.pattern(for: name) else { return false }
+            return re.firstMatch(in: text, range: range) != nil
+        }
+    }
+
+    /// Compiled once per name for the life of the process: a Room rebuild asks about every post, and compiling an
+    /// `NSRegularExpression` per post per name was about 98% of the rebuild. A name that cannot match is cached as nil.
+    private static let patterns = PatternCache()
+
+    private final class PatternCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var byName: [String: NSRegularExpression?] = [:]
+
+        func pattern(for name: String) -> NSRegularExpression? {
+            lock.lock(); defer { lock.unlock() }
+            if let hit = byName[name] { return hit }
             let words = name.split(whereSeparator: \.isWhitespace).map { NSRegularExpression.escapedPattern(for: String($0)) }
-            guard !words.isEmpty,
-                  let re = try? NSRegularExpression(pattern: "(?:^|[^\\w@])@" + words.joined(separator: "\\s+") + "(?![\\w])", options: .caseInsensitive) else { return false }
-            return re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+            let re = words.isEmpty ? nil
+                : try? NSRegularExpression(pattern: "(?:^|[^\\w@])@" + words.joined(separator: "\\s+") + "(?![\\w])", options: .caseInsensitive)
+            if byName.count > 256 { byName.removeAll() }
+            byName[name] = .some(re)
+            return re
         }
     }
 }
