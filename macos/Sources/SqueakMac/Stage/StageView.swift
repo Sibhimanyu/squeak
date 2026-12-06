@@ -164,7 +164,7 @@ private struct StageHeader: View {
             Image(systemName: "ellipsis").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
                 .frame(width: 28, height: 28).contentShape(Rectangle())
         }
-        .menuStyle(.button).buttonStyle(.squeakPlain).menuIndicator(.hidden).fixedSize()
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .help("More").accessibilityLabel("More")
     }
 
