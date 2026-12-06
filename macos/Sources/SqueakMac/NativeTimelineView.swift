@@ -53,6 +53,7 @@ struct NativeTurnsContent<Message: View, Queued: View>: View {
                 .insertFade(TurnFade.fades(index: index, floor: fadeFrom, followsEnd: followsEnd))
                 .padding(.top, index == 0 ? ChatSpacing.turnToMessage : ChatSpacing.messageToMessage)
                 .id(turn.id)
+                .onAppear { PerfSignpost.end(.chatFirstPaint); PerfSignpost.end(.duckOpen) }
         }
     }
 }

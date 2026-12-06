@@ -162,7 +162,8 @@ public struct WorkCardPresentation: Sendable, Equatable {
         statusWord = WorkCardPresentation.statusWord(card.status)
         mark = WorkCardPresentation.mark(card.status)
         meta = WorkCardPresentation.meta(card)
-        elapsedLead = card.status == .done ? "Done in" : card.status == .failed ? "Failed after" : nil
+        // Never "Done in 0:00": an ended card with no known time says no time at all.
+        elapsedLead = WorkCardPresentation.showsElapsed(card) ? (card.status == .done ? "Done in" : card.status == .failed ? "Failed after" : nil) : nil
         edge = card.status == .asking && (card.moment?.isAsking ?? true)
         error = local?.error
         var out: [Section] = []
@@ -271,11 +272,31 @@ public struct WorkCardPresentation: Sendable, Equatable {
             sessionId: c.duck?.sessionId, spoken: "\(name),\(title), \(word)\(detail.map { ", \($0)" } ?? ""), \(steps)")
     }
 
-    /// "Sibhi asked Pip · 3 steps" (1 step).
+    /// "Sibhi asked Pip · 3 steps" (1 step). Never "Pip asked Pip" (the daemon names no asker then) and never "0 steps": a part
+    /// that is not known is left out, and the line may be empty.
     public static func meta(_ c: WorkCard) -> String {
         let who = c.askedBy.name.trimmingCharacters(in: .whitespaces)
-        let asked = who.isEmpty ? "Asked of \(c.duck.name)" : "\(who) asked \(c.duck.name)"
-        return "\(asked) \u{00B7} \(c.stepCount) \(c.stepCount == 1 ? "step" : "steps")"
+        var parts: [String] = []
+        if !who.isEmpty, who.caseInsensitiveCompare(c.duck.name.trimmingCharacters(in: .whitespaces)) != .orderedSame {
+            parts.append("\(who) asked \(c.duck.name)")
+        }
+        if c.stepCount > 0 { parts.append("\(c.stepCount) \(c.stepCount == 1 ? "step" : "steps")") }
+        return parts.joined(separator: " \u{00B7} ")
+    }
+
+    /// Whether the right-hand time is drawn: an open card always (it ticks); an ended one only with a known time above zero.
+    public static func showsElapsed(_ c: WorkCard) -> Bool {
+        guard c.status == .done || c.status == .failed else { return true }
+        if let d = c.durationMs { return d > 0 }
+        guard let end = c.endedAt else { return true }
+        return end - c.startedAt > 0
+    }
+
+    /// The right-hand time of an ended card, from the daemon's `durationMs` when it sends one; nil when not known above zero.
+    public static func duration(_ c: WorkCard) -> String? {
+        guard c.status == .done || c.status == .failed, showsElapsed(c) else { return nil }
+        if let d = c.durationMs { return clock(ms: d) }
+        return c.endedAt.map { clock(ms: $0 - c.startedAt) }
     }
 
     /// Elapsed time as m:ss (h:mm:ss from an hour).

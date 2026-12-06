@@ -9,6 +9,8 @@ import {
   buildSplitCard,
   buildWorkCard,
   CARD_FILES_MAX,
+  OUTCOME_TEXT_MAX,
+  outcomeSentence,
   cardTitle,
   factsFromMilestones,
   plainStep,
@@ -442,5 +444,54 @@ describe("cardTitle", () => {
   it("buildWorkCard draws the chosen title", () => {
     const i = input({ task: task({ title: "A", text: "A" }), sessionTitle: "Standardize Interfaces", outside: true });
     expect(buildWorkCard(i).title).toBe("Standardize Interfaces");
+  });
+});
+
+// Phase B1: a settled card reads as a chat message, so the daemon sends its words and only the stats it knows.
+describe("outcome text and clean stats (B1)", () => {
+  const done = (over: Partial<RoomTask> = {}, extra: Partial<WorkCardInput> = {}) =>
+    buildWorkCard(input({ task: task({ state: "done", ...over }), ...extra }));
+
+  it("outcomeText is the first sentence of the summary, plain, capped", () => {
+    expect(done({ summary: "The footer fits at every width. I also tidied Tokens." }).outcomeText).toBe(
+      "The footer fits at every width.",
+    );
+    expect(done({ summary: "**Fixed** the `footer` in [Footer.swift](http://x/y). More." }).outcomeText).toBe(
+      "Fixed the footer in Footer.swift.",
+    );
+    expect(done({ result: "Shipped v1.2 today" }).outcomeText).toBe("Shipped v1.2 today");
+    const long = done({ summary: "word ".repeat(100) }).outcomeText!;
+    expect(long.length).toBe(OUTCOME_TEXT_MAX);
+    expect(long.endsWith("…")).toBe(true);
+  });
+
+  it("outcomeText is absent without words and on open or failed cards", () => {
+    expect("outcomeText" in done({ summary: "  " })).toBe(false);
+    expect(outcomeSentence(undefined)).toBeUndefined();
+    expect("outcomeText" in buildWorkCard(input())).toBe(false);
+    expect("outcomeText" in buildWorkCard(input({ task: task({ state: "dropped", summary: "x." }) }))).toBe(false);
+  });
+
+  it("never says X asked X: a Duck that asked itself names no asker", () => {
+    const byId = done(
+      {},
+      { askedBy: { kind: "duck", id: "d1", name: "Pebble" }, duck: { duckId: "d1", name: "Pebble", sessionId: "s1" } },
+    );
+    expect(byId.askedBy).toEqual({ kind: "duck", id: "d1", name: "" });
+    const byName = done(
+      {},
+      { askedBy: { kind: "person", id: "x", name: "pebble" }, duck: { duckId: "d9", name: "Pebble", sessionId: "s1" } },
+    );
+    expect(byName.askedBy.name).toBe("");
+    expect(done().askedBy.name).toBe("Sibhi");
+  });
+
+  it("durationMs only when the Task ended and took time", () => {
+    const steps = { stepCount: 1, files: [], startedAt: T0 + 1000 };
+    expect(done({ updatedAt: T0 + 61_000 }, { steps }).durationMs).toBe(60_000);
+    const zero = done({ updatedAt: T0 + 1000 }, { steps });
+    expect("durationMs" in zero).toBe(false);
+    expect(zero.endedAt).toBe(T0 + 1000);
+    expect("durationMs" in buildWorkCard(input())).toBe(false);
   });
 });

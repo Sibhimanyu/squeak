@@ -107,6 +107,22 @@ struct RoomReadRulesTests {
         for (text, names, want) in rows { #expect(RoomMentionYou.mentions(text, names: names) == want, "\(text) \(names)") }
     }
 
+    /// Pins the matcher for tricky names so the compiled-pattern cache cannot change a result (Phase B2).
+    @Test func aMentionHoldsForTrickyNamesAndRepeatsFromTheCache() {
+        let rows: [(String, [String], Bool)] = [
+            ("hi @Zoë!", ["Zoë"], true), ("hi @zoë", ["ZOË"], true), ("@Zoëlle", ["Zoë"], false),
+            ("@Ann-Marie said", ["Ann-Marie"], true), ("@Ann said", ["Ann-Marie"], false), ("@Ann-Marie", ["Ann"], true),
+            ("@O'Neil ok", ["O'Neil"], true), ("@(x) ok", ["(x)"], true), ("@a|b", ["a|b"], true), ("@a", ["a|b"], false),
+            ("@José María", ["José María"], true), ("@José\tMaría", ["José   María"], true),
+            ("@Sibhi and @Asha", ["Asha", "Nobody"], true), ("@Sibhi", ["Nobody", "  "], false),
+            ("line one\n@Sibhi", ["Sibhi"], true), ("@Sibhi_2", ["Sibhi"], false), ("@Sibhi2", ["Sibhi"], false),
+            ("日本 @太郎 です", ["太郎"], true), ("@太郎さん", ["太郎"], false),
+        ]
+        for _ in 0..<2 { // the second pass answers from the cache
+            for (text, names, want) in rows { #expect(RoomMentionYou.mentions(text, names: names) == want, "\(text) \(names)") }
+        }
+    }
+
     // MARK: Building the Room
 
     private func feed(_ posts: [RoomPost], threadsOn: Bool) -> RoomFeed {

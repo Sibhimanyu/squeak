@@ -1396,6 +1396,17 @@ Approved mock: Option A, plus Option B's icon rail.
   Duck it went to). To answer a specific line, choose Reply to quote it above the Room draft, @mention the sender and focus the
   composer; Remove quote drops the excerpt. The feed is append-only and id-stable. The empty Room explains you can talk to
   everyone or @ a Duck. Pure parts are `RoomRowPlan`, `RoomUnread`, `ChatTurnJump`, `RoomMoment`.
+- **Finished work reads like chat, not a log (owner, 2026-12-05).** Settled work is a Duck message; live work is a card.
+  A **settled** work card (`card.settled`: an outcome and nothing left to decide) is drawn in the channel's own message row:
+  the Duck's avatar, its name and the time it ended, the body in 14pt `ink` (the daemon's `outcomeText`, the first sentence of
+  the result, at most three lines; the card's title when it sent none), and under it one quiet chip row in 12pt `subtle`, such
+  as "Done · PR #99 · 12 steps". Only stats that are known appear: a PR number, a release, steps above zero, a duration above
+  zero ("0 steps", "Done in 0:00" and "Pip asked Pip" are never drawn). Consecutive settled cards of one Duck group under one
+  header by the chat's own rule (one sender, five minutes: `RoomRowPlan.continuesGroup`; the rest of the run shows its text with
+  the time in the gutter on hover), never a second rule. A click on the message zooms into the Duck's chat as the card does; hover
+  shows the normal message pill (Copy, and ⋯ Open <Duck>). **Live** cards (working, waiting, asking) keep the card shape
+  unchanged. A card that settles turns into a message in place under the same row id (the feed stays append-only and id-stable).
+  Pure parts are `SettledWorkMessage` and `RoomWorkMessages.group`; the daemon decides the words (`outcomeText`, `durationMs`).
 - **A Duck's avatar and name are one button** everywhere in the Room (message groups, a note's sender and its "\u2192 receiver", moment
   lines, Task owners, working rows): pointer hand, a ring on the avatar and an underline on the name on hover, "Open <name>'s
   chat", through the one open-Duck action (a closed Duck opens and stays closed). A person's avatar opens the Duck their message went to.

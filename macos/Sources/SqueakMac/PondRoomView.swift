@@ -462,6 +462,9 @@ struct PondRoomView: View {
     @State private var paneWidth: CGFloat = 0
     /// Room v3 zoom: the namespace the cards' frames and the zoom layer share.
     @Namespace private var zoomNamespace
+    /// First drawn row id (`RoomWindow`): only the newest rows are laid out; older loaded rows are drawn when the person reaches the top
+    /// or a jump needs one. Nil: the newest rows. Appends and older pages never move it.
+    @State private var windowStart: String?
 
     private var room: PondRoomModel { roomStore.model(for: projectId, member: member) }
 
@@ -499,7 +502,7 @@ struct PondRoomView: View {
         // Files dropped anywhere in the room are attached to the next message.
         .dropDestination(for: URL.self) { urls, _ in room.tray.add(urls); return !urls.isEmpty }
         .task(id: projectId) { await room.run(host: model.nativeHost) }
-        .onAppear { room.beginVisit() }
+        .onAppear { PerfSignpost.begin(.roomFirstPaint); room.beginVisit() }
         .environment(\.roomPlaceContext, RoomPlaceContext(streams: streams, taken: taken, choose: { id, p in room.choosePlace(jobId: id, p) }, include: { id, m, on in room.setIncluded(taskId: id, messageId: m, on) }))
     }
 
@@ -528,7 +531,7 @@ struct PondRoomView: View {
             let unfolded = room.readServed
                 ? RoomReadRules.insertDivider(into: built, readUpTo: room.visitReadUpTo, through: room.visitThroughSeq)
                 : RoomUnread.insert(into: built, seenAt: room.visitSeenAt, through: room.visitThrough)
-            let items = RoomWorkFold.apply(to: unfolded, seenAt: room.visitSeenAt)
+            let items = RoomWorkMessages.group(RoomWorkFold.apply(to: unfolded, seenAt: room.visitSeenAt))
             let working = RoomMessages.working(feed: room.feed)
             let mainColumn = VStack(spacing: 0) {
                 conversation(room, items, working)
@@ -633,10 +636,17 @@ struct PondRoomView: View {
         let atBottomNow = atBottom
         room.feedPosition = { RoomFeedPosition(rowIds: items.map(\.id), anchorId: atBottomNow ? items.last?.id : nil) }
         let viewState = RoomStates.decide(load: .ready, hasContent: !(items.isEmpty && working.isEmpty), olderLoading: room.loadingOlder, olderFailed: room.olderFailed)
+        // The newest window of rows (`RoomWindow`, the chat's rule): older loaded rows are drawn on reaching the top, then the host's page.
+        let rowIDs = items.map(\.id)
+        let drawn = Array(items[RoomWindow.visible(rowIDs: rowIDs, start: windowStart)])
+        let top = RoomWindow.nearTop(
+            rowIDs: rowIDs, start: windowStart,
+            autoLoadsOlder: RoomStates.autoLoadsOlder(hasMoreBefore: room.feed.hasMoreBefore, olderFailed: room.olderFailed))
         return ScrollViewReader { proxy in
             ScrollView {
-                // Eager, not lazy: every row of the newest window is laid out at once, so the bottom anchor is exact from the
-                // first layout and the slide's picture of the Room shows real rows while the page is off screen.
+                // Eager, not lazy (a lazy stack estimates heights and can land the bottom in an unrealized gap): the rows of the
+                // window are laid out at once, so the bottom anchor is exact from the first layout and the slide's picture of the
+                // Room shows real rows while the page is off screen. The window, not laziness, bounds the cost.
                 VStack(alignment: .leading, spacing: 0) {
                     switch viewState {
                     case .empty: RoomEmptyView(name: channelName)
@@ -650,7 +660,7 @@ struct PondRoomView: View {
                             jump: { item in awayJump(item, items: items, room: room) }, openChat: openThread)
                             .id("room-away")
                     }
-                    ForEach(items) { item in
+                    ForEach(drawn) { item in
                         RoomItemView(
                             item: item, ducks: room.feed.threads, ledger: ledger, open: openThread, openTarget: openTarget, answer: answer,
                             retry: { id in Task { await room.retry(id, host: model.nativeHost) } },
@@ -690,7 +700,13 @@ struct PondRoomView: View {
                 .roomColumn()
                 .background(ScrollMemory(
                     id: "pond:\(key ?? projectId):room", fromBottom: true,
-                    onNearTop: RoomStates.autoLoadsOlder(hasMoreBefore: room.feed.hasMoreBefore, olderFailed: room.olderFailed) ? { Task { await room.loadOlder(host: model.nativeHost) } } : nil))
+                    onNearTop: top == .none ? nil : {
+                        switch top {
+                        case .reveal(let start): windowStart = start
+                        case .loadOlder: Task { await room.loadOlder(host: model.nativeHost) }
+                        case .none: break
+                        }
+                    }))
             }
 
             .defaultScrollAnchor(.bottom)
@@ -699,14 +715,14 @@ struct PondRoomView: View {
             .background { Button("") { search.open() }.keyboardShortcut("f", modifiers: .command).frame(width: 0, height: 0).opacity(0).accessibilityHidden(true) }
             .onChange(of: room.jumpRequest) { _, req in
                 guard let req else { return }
-                jumpToCard(req, proxy: proxy)
+                jumpToCard(req, items: items, proxy: proxy)
             }
             .onChange(of: search.activeId) { _, id in
                 guard let id else { return }
-                withAnimation(reduceMotion ? nil : Motion.standard) { proxy.scrollTo(id, anchor: .center) }
+                revealThen(id, items: items) { withAnimation(reduceMotion ? nil : Motion.standard) { proxy.scrollTo(id, anchor: .center) } }
             }
             .scrollIndicators(.hidden)   // no scroll bar riding along in the Dashboard/Room slide
-            .onAppear { ledger.freeze(items.map(\.id)); room.noteVisitEdge(items); readTick(room, proxy, items) }
+            .onAppear { PerfSignpost.end(.roomFirstPaint); ledger.freeze(items.map(\.id)); room.noteVisitEdge(items); readTick(room, proxy, items) }
             .onDisappear {
                 room.dismissZoom(app: model)
                 room.markSeen(items)
@@ -768,7 +784,7 @@ struct PondRoomView: View {
             scrolledToNew = true
             Task {
                 try? await Task.sleep(for: .milliseconds(80))
-                proxy.scrollTo("unread", anchor: .top)
+                revealThen("unread", items: items) { proxy.scrollTo("unread", anchor: .top) }
                 // Short feeds are still at the bottom after the scroll: once the position settles, read as usual.
                 try? await Task.sleep(for: .milliseconds(200))
                 readTick(room, proxy, items)
@@ -824,9 +840,20 @@ struct PondRoomView: View {
         model.openCanvas(pond: key, path: artifact.openPath)
     }
 
+    /// Runs a scroll to a row id once that row is drawn: when the window hides it, the window widens first and the scroll waits one
+    /// turn of the run loop for the row to be laid out.
+    private func revealThen(_ id: String, items: [RoomItem], _ scroll: @escaping () -> Void) {
+        if let start = RoomWindow.revealing(id, rowIDs: items.map(\.id), start: windowStart) {
+            windowStart = start
+            DispatchQueue.main.async { scroll() }
+        } else {
+            scroll()
+        }
+    }
+
     /// Scrolls to a work card and flashes its row once.
-    private func jumpToCard(_ req: PondRoomModel.CardJump, proxy: ScrollViewProxy) {
-        withAnimation(reduceMotion ? nil : Motion.standard) { proxy.scrollTo(req.target, anchor: .center) }
+    private func jumpToCard(_ req: PondRoomModel.CardJump, items: [RoomItem], proxy: ScrollViewProxy) {
+        revealThen(req.target, items: items) { withAnimation(reduceMotion ? nil : Motion.standard) { proxy.scrollTo(req.target, anchor: .center) } }
         guard let id = req.flash else { return }
         flashCard = id
         Task {

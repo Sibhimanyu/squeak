@@ -202,6 +202,7 @@ public final class RoomSession {
             guard let page = try await port.page(project: projectId, since: nil, before: nil, limit: Self.pageSize) else { return .absent }
             if yieldIfLoaded && feed.loaded { return .superseded }
             apply(page, pageSize: Self.pageSize)
+            PerfSignpost.lap(.roomFirstPaint, "firstPageApplied")
             if withReadState { await loadReadState() }
             phase = .ready
         case .since:

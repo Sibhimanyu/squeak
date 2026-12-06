@@ -292,6 +292,7 @@
       ],
       "startedAt": 1700000001000,
       "endedAt": 1700000060000,
+      "durationMs": 59000,
       "moment": {
         "kind": "result",
         "pr": {
@@ -327,6 +328,7 @@
       },
       "decisions": [],
       "outcome": "Done",
+      "outcomeText": "The footer fits at every width.",
       "version": 1,
       "settled": false
     }
@@ -395,6 +397,7 @@
       ],
       "startedAt": 1700000001000,
       "endedAt": 1700000060000,
+      "durationMs": 59000,
       "moment": {
         "kind": "result",
         "pr": {
@@ -425,6 +428,7 @@
         }
       ],
       "outcome": "PR #214 merged",
+      "outcomeText": "Merged and released.",
       "version": 1,
       "settled": true
     }
@@ -477,6 +481,7 @@
       "files": [],
       "startedAt": 1700000001000,
       "endedAt": 1700000060000,
+      "durationMs": 59000,
       "moment": {
         "kind": "failure",
         "title": "Publishing the appcast",
