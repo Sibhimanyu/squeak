@@ -317,7 +317,7 @@ private struct ChatTranscriptPane: View {
                     // exact. The top sentinel sits in a one-child lazy stack, because only that reports visibility.
                     TranscriptStack(lazy: usesTimelineView) {
                         LazyVStack(alignment: .leading, spacing: 0) {
-                            EarlierRow(paging: model.paging, kind: earlierKind, onLoad: { pageUp() })
+                            EarlierRow(paging: model.paging, kind: zoom != nil && earlierKind == .start ? .none : earlierKind, onLoad: { pageUp() })
                                 .onAppear { topVisible = true; pageUp() }
                                 .onDisappear { topVisible = false }
                         }
@@ -339,11 +339,12 @@ private struct ChatTranscriptPane: View {
                     // Text sits 20 pt inside the composer's edges (a 720 pt column inside the composer's 760).
                     .padding(.horizontal, zoom == nil ? CGFloat(Tokens.Workbench.transcriptTextInset) + Metrics.readingInset : CGFloat(RoomZoomMetrics.edgeInset))
                     .modifier(TranscriptColumnWidth(container: viewportWidth, cap: CGFloat(ContentColumn.frameMax(available: Double(viewportWidth)))))
-                    .padding(.top, 44)
+                    .padding(.top, zoom == nil ? 44 : 16)
                     // At least the dock fade's height, so the last message is fully readable when scrolled to the end.
                     .padding(.bottom, TranscriptBottomInset.value(base: Space.l, pillShown: WorkbenchNav.attention(model) != nil))
                     // Short chats sit on the composer: the content is at least as tall as the scroll view, whose measured height already excludes the dock inset.
-                    .frame(maxWidth: .infinity, minHeight: TranscriptMinHeight.value(viewport: viewportHeight), alignment: .bottom)
+                    // In the zoom the transcript is top-anchored in the card: a short chat reads from the header down.
+                    .frame(maxWidth: .infinity, minHeight: TranscriptMinHeight.value(viewport: viewportHeight), alignment: zoom == nil ? .bottom : .top)
                     // The follow model (TranscriptFollow): keeps the newest end in view while the reader is on it, never moves them otherwise.
                     .background(TurnJumpDriver(chat: session.key.stringValue, rows: usesTimelineView
                         ? model.timeline(for: session.key).turns.map { ChatTurnJump.Row(id: $0.id, turnId: $0.turnId) } : []))
@@ -517,7 +518,7 @@ private struct ChatTranscriptPane: View {
         NativeTurnsContent(
             feed: feed, details: chat?.details ?? [:], me: nil, fadeFrom: liveTurnFloor, followsEnd: atBottom,
             renderKey: "\(needsYouMessageID ?? "-")|\(model.askCardDisplay(for: session.key) == nil)|\(sendBlock == nil && model.isReachable(session))",
-            duck: model.duckTranscriptIdentity(session),
+            duck: zoom?.duck ?? model.duckTranscriptIdentity(session), hidingPrompt: zoom?.cardTitle,
             filesLine: { t in t.turnId != nil && t.turnId == timeline.turns.last?.turnId && !isWorking ? turnFilesLine : nil },
             stream: chat?.stream,
             message: { m in rowView(.message(m, muted: false), footers: footers, newest: newestReply) },
@@ -573,7 +574,7 @@ private struct ChatTranscriptPane: View {
     @ViewBuilder private var topFade: some View {
         // A Duck page's chat starts below the subheader, which has its own hairline: a ground-coloured fade would be a grey
         // band across the Pond gradient there.
-        if WorkPaneActions.isDuckView(session) {
+        if zoom != nil || WorkPaneActions.isDuckView(session) {
             Color.clear.frame(height: 0)
         } else {
             LinearGradient(colors: [Theme.bg, Theme.bg.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 24)
@@ -849,8 +850,9 @@ private struct ChatBottomBar: View {
         guard let zoom else { return nil }
         return ZoomComposerPlan(
             .init(
-                mode: zoom.mode, duckName: model.composerDuckName(session), phase: composerPhase,
-                approvals: ComposerMode.chip(source: session.source, mode: isNative ? chat?.mode : nil), presentation: zoom.presentation))
+                mode: zoom.mode, duckName: zoom.duckName, phase: composerPhase,
+                approvals: ComposerMode.chip(source: session.source, mode: isNative ? chat?.mode : nil), presentation: zoom.presentation,
+                pondName: zoom.pondName, youName: pondsModel.myName, question: nativeCard?.question?.question ?? ""))
     }
 
     /// A Room post (a Member's zoom): the typed words go to the Room instead of the Duck's chat.

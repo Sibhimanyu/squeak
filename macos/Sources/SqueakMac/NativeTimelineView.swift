@@ -42,6 +42,8 @@ struct NativeTurnsContent<Message: View, Queued: View>: View {
     /// steers are bubbles (`DuckTranscript`). Nil: the chat as every other native chat draws it. The rows come from `feed` and
     /// `details`, never from the live chat, so a read-only source draws the same.
     var duck: DuckIdentity?
+    /// The zoom's title: a prompt that says the same is not drawn (the task is the card's title).
+    var hidingPrompt: String?
     var filesLine: (TimelineTurn) -> String?
     /// The text being written: drawn as the running turn's last row, the place its finished message takes.
     var stream: StreamingTextBuffer?
@@ -52,7 +54,7 @@ struct NativeTurnsContent<Message: View, Queued: View>: View {
     var body: some View {
         let plans = duck == nil ? [:] : DuckTranscript.plan(turns: feed.turns, details: details, me: me, timeText: { DuckTranscript.clock($0) })
         ForEach(Array(feed.turns.enumerated()), id: \.element.id) { index, turn in
-            NativeTurnView(turn: turn, duck: duck, plan: plans[turn.id], details: details, me: me, filesLine: filesLine(turn), renderKey: renderKey,
+            NativeTurnView(turn: turn, duck: duck, hidingPrompt: hidingPrompt, plan: plans[turn.id], details: details, me: me, filesLine: filesLine(turn), renderKey: renderKey,
                            waitingSteers: feed.waitingSteers.isEmpty ? [] : feed.waitingSteers.filter { id in turn.steps.contains { $0.id == id } },
                            stream: turn.id == feed.streamingTurn ? stream : nil,
                            message: message, queuedActions: queuedActions)
@@ -70,12 +72,13 @@ struct NativeTurnsContent<Message: View, Queued: View>: View {
 /// being written updates on its own (`StreamingRow` reads the buffer), without evaluating this.
 private struct NativeTurnView<Message: View, Queued: View>: View, Equatable {
     nonisolated static func == (a: NativeTurnView<Message, Queued>, b: NativeTurnView<Message, Queued>) -> Bool {
-        a.turn == b.turn && a.duck == b.duck && a.plan == b.plan && a.me == b.me && a.filesLine == b.filesLine && a.renderKey == b.renderKey && a.details == b.details && a.waitingSteers == b.waitingSteers
+        a.turn == b.turn && a.duck == b.duck && a.hidingPrompt == b.hidingPrompt && a.plan == b.plan && a.me == b.me && a.filesLine == b.filesLine && a.renderKey == b.renderKey && a.details == b.details && a.waitingSteers == b.waitingSteers
             && (a.stream == nil) == (b.stream == nil)
     }
 
     let turn: TimelineTurn
     let duck: DuckIdentity?
+    let hidingPrompt: String?
     let plan: DuckTranscript.TurnPlan?
     let details: [String: ToolDetail]
     let me: String?
@@ -136,7 +139,8 @@ private struct NativeTurnView<Message: View, Queued: View>: View, Equatable {
     @ViewBuilder private var promptRow: some View {
         switch ChatFeed.promptStyle(turn) {
         case .queuedLine: queuedActions(turn)
-        case .bubble: if let prompt = turn.promptMessage(me: me) { message(prompt) }
+        case .bubble:
+            if let prompt = turn.promptMessage(me: me), !DuckTranscript.hidesPrompt(turn.prompt, title: hidingPrompt) { message(prompt) }
         case .none: EmptyView()
         }
     }

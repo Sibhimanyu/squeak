@@ -169,6 +169,14 @@ public enum DuckTranscript {
         return out
     }
 
+    /// The task's prompt is the zoom's title, so the opening prompt that says the same thing is not drawn again (case and
+    /// whitespace aside). Any other prompt, and every steer, still shows.
+    public static func hidesPrompt(_ prompt: String, title: String?) -> Bool {
+        func norm(_ s: String) -> String { s.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased() }
+        guard let title, !norm(title).isEmpty else { return false }
+        return norm(prompt) == norm(title)
+    }
+
     /// "Sibhi · 9:34 · steer"; your own steer has no name to give, so it reads "You".
     public static func steerCaption(name: String?, time: String) -> String {
         [name ?? "You", time, "steer"].filter { !$0.isEmpty }.joined(separator: " · ")

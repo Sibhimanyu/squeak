@@ -72,4 +72,32 @@ import Testing
         #expect(ZoomComposerPlan(.init(mode: .roomMention(duckName: "", asOf: nil), duckName: "Bean")).chipText == "To Room \u{00B7} @Bean")
         #expect(ZoomComposerPlan(.init(mode: .roomMention(duckName: "", asOf: nil), duckName: "")).chipText == "To Room")
     }
+
+    @Test func theChipNamesTheDuckNeverTheChatTitle() {
+        #expect(ZoomComposerPlan.duckName(cardDuck: "Bean", rosterName: "Other") == "Bean")
+        #expect(ZoomComposerPlan.duckName(cardDuck: " ", rosterName: "Pip") == "Pip")
+        #expect(ZoomComposerPlan.duckName(cardDuck: nil, rosterName: nil) == "")
+        // With no name known the chip is "the Duck", not a title.
+        #expect(ZoomComposerPlan(.init(duckName: ZoomComposerPlan.duckName(cardDuck: nil, rosterName: nil))).chipText == "To the Duck \u{00B7} steering")
+        #expect(ZoomComposerPlan(.init(duckName: "Bean")).chipText == "To Bean \u{00B7} steering")
+    }
+
+    @Test func theLineUnderTheFieldNamesWhoCanSteerAndWhoSends() {
+        #expect(ZoomComposerPlan(.init(duckName: "Bean", pondName: "heresay", youName: "Sibhi")).audienceNote
+            == "Anyone in heresay can steer. Sending as Sibhi.")
+        #expect(ZoomComposerPlan(.init(duckName: "Bean", pondName: "heresay")).audienceNote == "Anyone in heresay can steer.")
+        #expect(ZoomComposerPlan(.init(duckName: "Bean", youName: "Sibhi")).audienceNote == "Sending as Sibhi.")
+        #expect(ZoomComposerPlan(.init(duckName: "Bean")).audienceNote == nil)
+        #expect(ZoomComposerPlan(.init(mode: .roomMention(duckName: "Bean", asOf: nil), duckName: "Bean", pondName: "heresay")).audienceNote == nil)
+    }
+
+    @Test func anOpenQuestionIsQuotedUnderTheAnsweringChip() {
+        let plan = ZoomComposerPlan(.init(duckName: "Pip", phase: .question, question: "Ship 0.2.55 now,\n or wait for #214?"))
+        #expect(plan.chipText == "To Pip \u{00B7} answering")
+        #expect(plan.answersLine == "Answers \u{201C}Ship 0.2.55 now, or wait for #214?\u{201D}")
+        #expect(ZoomComposerPlan(.init(duckName: "Pip", phase: .question)).answersLine == nil)
+        #expect(ZoomComposerPlan(.init(duckName: "Pip", phase: .idle, question: "stale words")).answersLine == nil)
+        let long = ZoomComposerPlan(.init(duckName: "Pip", phase: .question, question: String(repeating: "word ", count: 40)))
+        #expect(long.answersLine?.hasSuffix("\u{2026}\u{201D}") == true)
+    }
 }

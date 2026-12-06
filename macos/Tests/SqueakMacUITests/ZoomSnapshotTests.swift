@@ -186,6 +186,9 @@ final class ZoomSnapshotTests: XCTestCase {
         setenv("SQUEAK_MAC_CAPTURE", "1", 1)
         setenv("SQUEAK_HOST_PORT", "1", 1)
         let model = AppModel()
+        // The Pond's name comes from the directory (a demo directory: id = project id), as it does in the app.
+        let project = try JSONDecoder().decode(NativeProject.self, from: Data(#"{"id":"proj","name":"heresay","rootPath":"/tmp/heresay","defaultBranch":"main"}"#.utf8))
+        PondsModel.shared.useDemoDirectory([project])
         let status = ChatStatus(working: steering, busy: steering, needsYou: steering ? nil : .init(reason: .question), recent: true)
         let session = HostSession(
             key: Self.fixtureKey(), title: "Fix the footer cutoff in the report sheet", agent: "claude", state: steering ? .working : .blocked,

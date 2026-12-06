@@ -129,4 +129,12 @@ final class DuckTranscriptTests: XCTestCase {
         XCTAssertEqual(text.replacingOccurrences(of: "\u{202F}", with: " "), "12:00 AM")
         XCTAssertEqual(DuckTranscript.clock(nil), "")
     }
+
+    func testTheOpeningPromptThatIsTheCardTitleIsHidden() {
+        XCTAssertTrue(DuckTranscript.hidesPrompt("Fix the footer cutoff in the report sheet", title: "Fix the footer cutoff in the report sheet"))
+        XCTAssertTrue(DuckTranscript.hidesPrompt("  fix the footer\ncutoff in the report sheet ", title: "Fix the footer cutoff in the report sheet"))
+        XCTAssertFalse(DuckTranscript.hidesPrompt("also check the two-line case", title: "Fix the footer cutoff in the report sheet"))
+        XCTAssertFalse(DuckTranscript.hidesPrompt("anything", title: nil))
+        XCTAssertFalse(DuckTranscript.hidesPrompt("", title: ""))
+    }
 }

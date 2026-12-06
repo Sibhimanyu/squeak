@@ -15,6 +15,15 @@ struct ZoomComposerContext {
     var presentation: ZoomPresentation = .zoomOverlay
     /// A Room post (the `.roomMention` mode): called with the typed words instead of sending to the Duck's chat.
     var send: ((String) -> Void)?
+    /// Who the chat belongs to: its transcript draws the Duck's name and avatar on the first message of a run, steps inline.
+    /// This is the zoom's own truth (it holds a Duck by construction), not the sidebar's `isDuckView` gate, which also needs a
+    /// pond match and so left a zoom of a Duck outside it drawing the old chat.
+    var duck: DuckIdentity?
+    /// The Duck's own name for the composer chip, never the chat's title.
+    var duckName = ""
+    var pondName = ""
+    /// The task's title: the opening prompt that says the same thing is not drawn again.
+    var cardTitle: String?
 }
 
 extension EnvironmentValues {
@@ -45,10 +54,45 @@ struct DuckChatCard: View {
     var onOpenAsTab: (() -> Void)?
     var send: ((String) -> Void)?
     @Environment(AppModel.self) private var model
+    @Environment(PondsModel.self) private var pondsModel
+
+    private var sessionId: String { NativeAdapter.nativeId(session) ?? session.key.hostSessionId }
+
+    /// The Duck, as the roster and the card name it (the chat's title is never its name).
+    private var duckName: String {
+        let ducks = RoomRosterStore.shared.model(for: projectId).list
+        let roster = RoomRoster.roster(ducks, threads: [])
+        let rosterName = (roster.open + roster.closed).first { $0.sessionId == sessionId }?.name
+        if case .card(let c) = source { return ZoomComposerPlan.duckName(cardDuck: c.duck.name, rosterName: rosterName) }
+        return ZoomComposerPlan.duckName(cardDuck: nil, rosterName: rosterName)
+    }
+
+    private var zoomContext: ZoomComposerContext {
+        let name = duckName
+        var card: WorkCard?
+        if case .card(let c) = source { card = c }
+        let seed = card?.duck.duckId ?? session.duckId ?? sessionId
+        return ZoomComposerContext(
+            mode: composerMode, presentation: presentation, send: send,
+            duck: DuckIdentity(name: name.isEmpty ? "Duck" : name, colourSeed: seed, agent: session.agent), duckName: name,
+            pondName: Self.pondName(for: session, projectId: projectId, model: model, pondsModel: pondsModel), cardTitle: card?.title)
+    }
+
+    /// The Pond's name from the directory (a local Pond has no Pond record yet, so `pond(key:)` would say nothing).
+    static func pondName(for session: HostSession, projectId: String, model: AppModel, pondsModel: PondsModel) -> String {
+        let key = model.duckPondKey(session) ?? pondsModel.key(forProject: projectId)
+        return pondsModel.name(key: key)
+    }
 
     var body: some View {
+        // Full height has no Room column around it, so the card takes the Room's own column (centred, 780 plus the inset): the
+        // header, transcript and composer then share its edges and the status never sits at the window's edge.
+        if presentation == .fullHeight { card.roomColumn(padded: true) } else { card }
+    }
+
+    private var card: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             DuckChatHeader(
                 session: session, source: source, projectId: projectId, presentation: presentation, onCollapse: onCollapse,
                 onDismiss: onDismiss, onOpenAsTab: onOpenAsTab)
@@ -56,7 +100,7 @@ struct DuckChatCard: View {
             // Mounted once the chat is loaded, so it never draws the chat that was loaded under the Room; its follow starts as it mounts.
             if chatReady {
                 SessionDetail(session: session).id(session.key)
-                    .environment(\.zoomComposer, ZoomComposerContext(mode: composerMode, presentation: presentation, send: send))
+                    .environment(\.zoomComposer, zoomContext)
                     .environment(\.chatGround, Theme.surfaceRaised)
             } else {
                 Color.clear
@@ -116,7 +160,7 @@ private struct DuckChatHeader: View {
         }
     }
 
-    private var pondName: String { model.duckPondKey(session).flatMap { pondsModel.pond(key: $0)?.name } ?? "" }
+    private var pondName: String { DuckChatCard.pondName(for: session, projectId: projectId, model: model, pondsModel: pondsModel) }
 
     var body: some View {
         let plan = headerPlan
@@ -177,7 +221,8 @@ private struct DuckChatHeader: View {
     private func statusView(_ plan: ZoomHeaderPlan) -> some View {
         HStack(spacing: 8) {
             if plan.status.animatesGlyph {
-                WorkingGlyph(slot: TideGlyph.Grid.micro.size.width, alignment: .center, grid: .micro).scaleEffect(1.5).frame(width: 18, height: 18)
+                // The shared tide glyph on its own grid at its own size (DESIGN.md: a glyph is never scaled).
+                WorkingGlyph(slot: TideGlyph.Grid.compact.size.width, alignment: .center, grid: .compact)
             } else if plan.status == .asking {
                 Lucide(.triangleAlert, size: 14, color: Theme.warning)
             } else if plan.status == .failed {

@@ -120,11 +120,14 @@ struct ChatComposerBox<Setup: View>: View {
             }
             DictationNotice(dictation: dictation)
         } leading: {
-            newTools
-            ComposerToolbarDivider()
             if let zoomPlan {
+                // The zoom's one hint row under the field (like the mock): the chip, who can steer and who sends, Esc, Send.
+                // No attach, @ or / buttons and no mic: paste or drop attaches, typing @ or / opens the pickers, and the
+                // dictation shortcut stays.
                 zoomTarget(zoomPlan)
             } else {
+                newTools
+                ComposerToolbarDivider()
                 HStack(spacing: 6) {
                     ComposerToolbarChip { setup() }
                     if let mode { ModeChip(mode: mode, onPick: onMode, toolbar: true) }
@@ -132,8 +135,13 @@ struct ChatComposerBox<Setup: View>: View {
             }
         } trailing: {
             if let hint = zoomPlan?.hint { ZoomEscHint(text: hint) }
-            if let contextUsed { ContextRing(used: contextUsed, low: contextLow, words: contextText, popover: contextPopover, onCompact: onCompact) }
-            micButton
+            if zoomPlan == nil {
+                if let contextUsed { ContextRing(used: contextUsed, low: contextLow, words: contextText, popover: contextPopover, onCompact: onCompact) }
+                micButton
+            } else {
+                // Dictation keeps its shortcut (⇧⌘D) with no button in the zoom's row.
+                micButton.frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+            }
             if let hint = ComposerDesign.sendHint(working: working, hasText: canSend, primary: sendDefault.primary),
                ComposerPrompt.button(phase: phase, hasContent: canSend, canStop: canStop) != .stop {
                 ComposerSendHint(text: hint)
@@ -189,8 +197,10 @@ struct ChatComposerBox<Setup: View>: View {
             if let stale = plan.staleNote {
                 Text(verbatim: stale).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1)
             }
-            if let note = plan.approvalsNote {
-                Text(verbatim: note).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
+            // The one quiet line: the open question's words, else approvals skipped (it matters then), else the audience.
+            if let line = plan.answersLine ?? plan.approvalsNote ?? plan.audienceNote {
+                Text(verbatim: line).font(.system(size: 12)).foregroundStyle(plan.answersLine == nil ? Theme.muted : Theme.ink)
+                    .lineLimit(1).truncationMode(.tail)
             }
             if let mode, let onMode {
                 Button("") { onMode(NativeModes.next(after: mode)) }
