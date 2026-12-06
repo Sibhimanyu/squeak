@@ -37,6 +37,7 @@ public final class ChatViewCaches {
     public let derived = RowDerivedCache()
     public let rowCache = TranscriptRowCache()
     public let activity = ActivityDerivedCache()
+    public let dock = ChatDockMemo()
     public init() {}
 }
 

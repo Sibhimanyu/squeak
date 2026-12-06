@@ -87,14 +87,117 @@ struct SessionDetail: View {
 
 private struct SessionDetailContent: View {
     @Environment(\.chatView) private var chat
-    @Environment(PondsModel.self) private var pondsModel
     let session: HostSession
     @Environment(AppModel.self) private var model
     @Environment(HistoryModel.self) private var historyModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.workbenchVisible) private var workbenchVisible
     @State private var focusToken = 0
-    private var images: ImageTray { model.imageTray(for: session.key) }
+    /// While a decision waits the composer is folded to one quiet button; this opens it.
+    @State private var composerExpanded = false
+
+    /// The page itself reads nothing that changes while a turn runs: the transcript, the bottom bar and the live row each read
+    /// what they draw (`ChatTranscriptPane`, `ChatBottomBar`, `DockLiveSection`), and the polls live in `ChatPageTasks`.
+    var body: some View {
+        VStack(spacing: 0) {
+            ChatOfflineBanner(session: session)
+            // No context-meter row here: it would start the transcript below it, so text was cut in a hard line there instead of
+            // fading in under the top area (2026-12-03).
+            ChatTranscriptPane(session: session, focusToken: $focusToken, composerExpanded: $composerExpanded)
+        }
+        .onAppear { focusToken += 1 }
+        .onReceive(NotificationCenter.default.publisher(for: .squeakFocusComposer)) { _ in composerExpanded = true; focusToken += 1 }
+        .sheet(item: Bindable(historyModel).restoreAsk) { RestoreSheet(ask: $0) }
+        .sheet(isPresented: Binding(get: { model.native.handoff != nil && chat != nil },
+                                    set: { if !$0 { model.native.handoff = nil } })) {
+            if let draft = model.native.handoff {
+                HandoffSheet(draft: draft,
+                             onStart: { text in Task { await model.nativeFinishHandoff(session, text: text) } },
+                             onCancel: { model.native.handoff = nil })
+            }
+        }
+        .background { ChatPageTasks(session: session) }
+    }
+}
+
+/// The "not connected" card above the chat: the only thing in it that reads the connection.
+private struct ChatOfflineBanner: View {
+    @Environment(AppModel.self) private var model
+    let session: HostSession
+
+    var body: some View {
+        if model.isOffline(for: session) {
+            ConnectionNotice(compact: true).padding(.horizontal, 16).padding(.bottom, Space.s)
+        }
+    }
+}
+
+/// The page's polls, tasks, the fork shortcut: no pixels of its own. It reads `isWorking` (which the polls restart on) and
+/// whether the chat is on screen, so those re-runs happen here and not in the transcript or the composer.
+private struct ChatPageTasks: View {
+    @Environment(\.chatView) private var chat
+    @Environment(AppModel.self) private var model
+    @Environment(\.workbenchVisible) private var workbenchVisible
+    let session: HostSession
+
+    private var facts: ChatPageFacts { ChatPageFacts(model: model, session: session, chat: chat) }
+    /// Whether this chat is on screen: not under a page (`\.workbenchVisible`) and the window not hidden.
+    private var active: Bool { workbenchVisible && model.windowVisible }
+
+    var body: some View {
+        let isNative = facts.isNative
+        let isWorking = facts.dock.isWorking
+        let liveInFlight = facts.liveInFlight
+        ZStack {
+            Color.clear
+            // ⌘⌥↵ forks this chat at its latest turn.
+            if isNative {
+                Button("Fork this chat") { model.forkChat(session) }
+                    .keyboardShortcut(.return, modifiers: [.command, .option])
+                    .disabled(isWorking || liveInFlight)
+                    .opacity(0).accessibilityHidden(true)
+            }
+        }
+        // The chat's model, stuck state and background work, from the daemon, while the chat is on screen.
+        .task(id: session.key.stringValue) {
+            model.chatExtras = nil
+            model.chatNote = nil
+        }
+        // Paused while the chat is covered by a page or the window is hidden; resumes (and reads at once) on show.
+        .task(id: "extras-\(session.key.stringValue)-\(active)") {
+            guard active else { return }
+            // A Squeak chat has no daemon extras: its model and status ride the host's stream (no poll at all).
+            guard ChatPolling.pollsExtras(isNative: isNative, hasHostId: session.hostSessionId != nil) else { return }
+            while !Task.isCancelled {
+                await model.refreshChatExtras(session)
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+        // A Squeak chat's turns and what each changed (Edit, Fork, Restore, "N files changed"); read again when a turn ends.
+        .task(id: "turns-\(session.key.stringValue)-\(isWorking)") {
+            guard isNative else { return }
+            await model.loadTurns(session)
+        }
+        // The turn's steps: read once on opening (a finished turn folds to "Worked · N steps"), and every 2 s while it works.
+        .task(id: "\(session.key.stringValue)-\(isWorking)-\(active)") {
+            if model.usesTimeline(session.key) || !active { return }
+            await model.refreshActivity()
+            guard ChatPolling.pollsActivity(usesTimeline: false, active: active, working: isWorking) else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                await model.refreshActivity()
+            }
+        }
+    }
+}
+
+/// The transcript: the scroll view, its rows, the follow and paging state. The one child that reads the messages, the steps and the
+/// paging, because it draws them; the dock under it (`ChatBottomBar`) is a sibling that does not.
+private struct ChatTranscriptPane: View {
+    @Environment(\.chatView) private var chat
+    let session: HostSession
+    @Binding var focusToken: Int
+    @Binding var composerExpanded: Bool
+    @Environment(AppModel.self) private var model
+    @Environment(HistoryModel.self) private var historyModel
     /// Mirror of the follow model (`TranscriptFollow`, driven by `TranscriptScrollFollower`): the newest end is followed.
     @State private var atBottom = true
     /// Bumped to put the view back on the newest end: the jump button, or a message just sent.
@@ -116,19 +219,18 @@ private struct SessionDetailContent: View {
     /// First rendered row (`TranscriptWindow`): only the newest rows are laid out, in a plain stack, so the bottom is exact.
     @State private var windowStart: String?
     @State private var topVisible = false
-    /// The long queue/steer explanation shows until the first message sent mid-turn; a short line after.
-    @AppStorage("queueSteerExplained") private var queueSteerExplained = false
-    /// While a decision waits the composer is folded to one quiet button; this opens it.
-    @State private var composerExpanded = false
 
-    private var agent: String { SessionText.agentName(session.agent) ?? "Agent" }
-    /// Whether the chat reads working: the daemon's status, or the press of Send (`OptimisticWork`), so the live
-    /// row, Stop and the composer's ↵ / ⌘↵ routing never wait for the host's first word.
-    private var liveWorking: Bool { model.effectiveWorking(session) }
-    /// The status as the timeline and dock take it, built from `chatStatus` (`HostSession.drawnState`).
-    /// The gate twin of `liveWorking`: the turn is running, including a stalled or looping one (`chatStatus.busy`).
-    private var liveInFlight: Bool { model.effectiveTurnInFlight(session) }
-    private var shownState: SessionState { session.drawnState(working: liveWorking) }
+    private var facts: ChatPageFacts { ChatPageFacts(model: model, session: session, chat: chat) }
+    private var agent: String { facts.agent }
+    private var liveWorking: Bool { facts.liveWorking }
+    private var liveInFlight: Bool { facts.liveInFlight }
+    private var shownState: SessionState { facts.shownState }
+    private var nativeCard: NativeCard? { facts.nativeCard }
+    private var sendBlock: String? { facts.sendBlock }
+    private var needsYouMessageID: String? { facts.needsYouMessageID }
+    /// The dock, resolved once per change of its inputs (`ChatDockMemo`), not once per read.
+    private var dock: ChatDock.Resolved { facts.dock }
+    private var isWorking: Bool { dock.isWorking }
     /// The timeline's rows without its working row: the working row is drawn last, below the turn's steps.
     /// Computed once per change (`ChatRowsCache`), not once per read: the body asks for it many times.
     private var rows: [ChatTimeline.Row] { rowsCache.rows(messages: model.displayMessages, state: shownState) }
@@ -137,34 +239,6 @@ private struct SessionDetailContent: View {
     private var derivedCache: RowDerivedCache { model.chatCaches.caches(for: session.key).derived }
     /// Per-message products the rows need (turn footers, lettered options), built once per change, not once per body pass.
     private var rowCache: TranscriptRowCache { model.chatCaches.caches(for: session.key).rowCache }
-    /// The dock's one line, the working row and Stop (`ChatDock`: one rule the replay tests read too).
-    private var dock: ChatDock.Resolved {
-        let info = chat?.info
-        return ChatDock.resolve(
-            drawnState: shownState, messages: model.displayMessages,
-            awaitingApproval: session.awaitingApproval == true || nativeCard?.kind == .approval,
-            backgroundCount: session.backgroundCount ?? 0, backgroundWaiting: session.backgroundWaiting == true,
-            hostStatus: info?.status, hostBackgroundCount: info?.backgroundCount, optimistic: model.optimistic[session.key]?.isStarted == true,
-            hostOwnsState: isNative, hasStopRoute: session.hostSessionId != nil || isNative,
-            activity: model.activity, model: chatModelName, ducklings: ducklings, turnOpen: session.turnOpen == true,
-            chatStatus: dockStatus)
-    }
-    /// The daemon's status for the dock, with Send's optimistic "working" until the daemon reports (`OptimisticWork`).
-    private var dockStatus: ChatStatus {
-        liveWorking && !session.chatStatus.working
-            ? ChatStatus(working: true, busy: true, recent: session.chatStatus.recent, ducklingsRunning: session.chatStatus.ducklingsRunning)
-            : session.chatStatus
-    }
-    /// The chat's background helpers: what the session carries, else the host's record while the chat is open.
-    private var ducklings: DucklingSet? {
-        session.ducklings ?? chat?.info?.ducklings
-    }
-    private var indicator: ChatIndicator { dock.indicator }
-    /// The model this chat runs, named: Squeak's own chat from its host, any other from the daemon's session (nil when unknown).
-    private var chatModelName: String? {
-        let name = isNative ? chat?.info.map { ModelNames.label($0.model, in: model.chatModels) } : model.chatExtras?.model
-        return name.flatMap { $0.isEmpty ? nil : $0 }
-    }
     /// What the turn's steps derive (listed steps, tracker, block, clock start): once per change of the steps, not per body pass.
     private var activityCache: ActivityDerivedCache { model.chatCaches.caches(for: session.key).activity }
     private var turn: TurnBlock { activityCache.block(model.activity, working: isWorking) }
@@ -207,90 +281,21 @@ private struct SessionDetailContent: View {
               let turn = NativeHistory.turn(forMessageId: m.id, in: historyModel.turns(for: hid)) else { return nil }
         return HistoryHandle(session: session, turn: turn, disabled: NativeHistory.disabledReason(working: isWorking || liveInFlight))
     }
-    private var canStop: Bool { dock.canStop }
-    /// Stop on the stall strip acts on what is silent: the Duck's turn, or the one Duckling (its stop route).
-    private func stopStalled(_ strip: StallStrip) -> () -> Void {
-        guard case .duckling(let taskId) = strip.target else { return { stop() } }
-        return { Task { _ = await model.stopDuckling(session: session, taskId: taskId) } }
-    }
-    private func stop() { Task { if isNative { await model.nativeInterrupt(session) } else { await model.stopChat(session) } } }
-    /// The card a Squeak-run chat waits on, once the host has said what it is.
-    private var nativeCard: NativeCard? { isNative ? chat?.card : nil }
     /// Cheap stand-in for the row ids (count, first, last): O(1) per body pass where `rows.map(\.id)` was O(n).
     private var rowsToken: RowsToken {
         let m = model.displayMessages
         return RowsToken(count: m.count, first: m.first?.id, last: m.last?.id)
     }
     private var firstMessageID: String? { model.displayMessages.first?.id }
-    private var isWorking: Bool { dock.isWorking }
-    /// Whether this chat is on screen: not under a page (`\.workbenchVisible`) and the window not hidden.
-    private var active: Bool { workbenchVisible && model.windowVisible }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            if model.isOffline(for: session) {
-                ConnectionNotice(compact: true).padding(.horizontal, 16).padding(.bottom, Space.s)
-            }
-            // No context-meter row here: it would start the transcript below it, so text was cut in a hard line there instead of
-            // fading in under the top area (2026-12-03).
-            transcript
-        }
-        .onAppear { focusToken += 1 }
-        .onReceive(NotificationCenter.default.publisher(for: .squeakFocusComposer)) { _ in composerExpanded = true; focusToken += 1 }
-        // The chat's model, stuck state and background work, from the daemon, while the chat is on screen.
-        .task(id: session.key.stringValue) {
-            model.chatExtras = nil
-            model.chatNote = nil
-        }
-        // Paused while the chat is covered by a page or the window is hidden; resumes (and reads at once) on show.
-        .task(id: "extras-\(session.key.stringValue)-\(active)") {
-            guard active else { return }
-            // A Squeak chat has no daemon extras: its model and status ride the host's stream (no poll at all).
-            guard ChatPolling.pollsExtras(isNative: isNative, hasHostId: session.hostSessionId != nil) else { return }
-            while !Task.isCancelled {
-                await model.refreshChatExtras(session)
-                try? await Task.sleep(for: .seconds(3))
-            }
-        }
-        // A Squeak chat's turns and what each changed (Edit, Fork, Restore, "N files changed"); read again when a turn ends.
-        .task(id: "turns-\(session.key.stringValue)-\(isWorking)") {
-            guard isNative else { return }
-            await model.loadTurns(session)
-        }
-        .sheet(item: Bindable(historyModel).restoreAsk) { RestoreSheet(ask: $0) }
-        .sheet(isPresented: Binding(get: { model.native.handoff != nil && chat != nil },
-                                    set: { if !$0 { model.native.handoff = nil } })) {
-            if let draft = model.native.handoff {
-                HandoffSheet(draft: draft,
-                             onStart: { text in Task { await model.nativeFinishHandoff(session, text: text) } },
-                             onCancel: { model.native.handoff = nil })
-            }
-        }
-        .background {
-            // ⌘⌥↵ forks this chat at its latest turn.
-            if isNative {
-                Button("Fork this chat") { model.forkChat(session) }
-                    .keyboardShortcut(.return, modifiers: [.command, .option])
-                    .disabled(isWorking || liveInFlight)
-                    .opacity(0).accessibilityHidden(true)
-            }
-        }
-        // The turn's steps: read once on opening (a finished turn folds to "Worked · N steps"), and every 2 s while it works.
-        .task(id: "\(session.key.stringValue)-\(isWorking)-\(active)") {
-            if model.usesTimeline(session.key) || !active { return }
-            await model.refreshActivity()
-            guard ChatPolling.pollsActivity(usesTimeline: false, active: active, working: isWorking) else { return }
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
-                await model.refreshActivity()
-            }
-        }
+    private var bottomBar: some View {
+        ChatBottomBar(session: session, viewportWidth: viewportWidth, focusToken: $focusToken, composerExpanded: $composerExpanded)
     }
 
     // MARK: Transcript
 
     @ViewBuilder
-    private var transcript: some View {
+    var body: some View {
         if case .unsupported(let why) = session.capabilities.readTranscript {
             note(.eyeOff, "Can't show this conversation", why)
         } else if model.transcriptPhase == .loading {
@@ -539,21 +544,6 @@ private struct SessionDetailContent: View {
 
     private func indexedRows(_ rows: [ChatTimeline.Row], visible: Range<Int>) -> [IndexedRow] { visible.map { IndexedRow(index: $0, row: rows[$0]) } }
 
-    /// The agent's progress tracker (Squeak's set_progress), newest update of the turn; gone once cleared.
-    private var tracker: ProgressTracker? {
-        guard isNative, case .progress(let steps, let current, let percent, let status)? =
-            activityCache.progressDetail(model.activity), !steps.isEmpty else { return nil }
-        return ProgressTracker(steps: steps, current: current, percent: percent, status: status)
-    }
-
-    /// The live row, in the dock (§8.10): reserved while a turn runs, so nothing can clip it.
-    private var liveRow: some View {
-        WorkbenchLiveRow(
-            steps: activityCache.listed(model.activity), since: activityCache.turnStart(messages: model.displayMessages, activity: model.activity),
-            label: dock.line,
-            onStop: canStop ? { stop() } : nil)
-    }
-
     /// The footers of the finished turns (elapsed, time, copy), by their last message's id.
     private var footers: [String: TurnFooter] { rowCache.footers(model.displayMessages, working: liveWorking) }
 
@@ -628,24 +618,6 @@ private struct SessionDetailContent: View {
                 ? (title: "Open in \(model.openHostName ?? "app")", action: { model.openInHost() }) : nil)
     }
 
-    /// An answer card or lettered options are waiting on the person and can still be answered.
-    private var decisionPending: Bool {
-        if let d = model.askCardDisplay(for: session.key) { return d.phase == .live }
-        guard sendBlock == nil, model.isReachable(session), let id = needsYouMessageID,
-              let m = model.displayMessages.first(where: { $0.id == id }) else { return false }
-        return ChoiceLayout.make(m.text) != nil
-    }
-
-    private var composerFolded: Bool {
-        ComposerFold.isFolded(decisionPending: decisionPending, expanded: composerExpanded, hasDraft: hasText || images.hasImages)
-    }
-
-    /// The agent's last message, when it is the last thing in the chat and the chat needs you.
-    private var needsYouMessageID: String? {
-        guard !liveInFlight, session.chatStatus.needsYou?.reason != .failed, let last = model.displayMessages.last, last.role == .assistant else { return nil }
-        return last.id
-    }
-
     private func choose(_ c: ChoiceCard) {
         guard sendBlock == nil, model.isReachable(session) else { return }
         let key = session.key
@@ -686,22 +658,56 @@ private struct SessionDetailContent: View {
         // Sits its own height plus a gap above the bar's real top edge (the overlay's top), whatever the bar holds.
         .alignmentGuide(.top) { $0[.bottom] + Self.jumpGap }
     }
+}
+
+/// The dock under the transcript: banners, queue, the pinned request and the composer. It reads the chat's status and the draft,
+/// not the transcript or the steps, so an event in a working chat does not re-run it (the live row is `DockLiveSection`).
+private struct ChatBottomBar: View {
+    @Environment(\.chatView) private var chat
+    @Environment(PondsModel.self) private var pondsModel
+    @Environment(AppModel.self) private var model
+    let session: HostSession
+    let viewportWidth: CGFloat
+    @Binding var focusToken: Int
+    @Binding var composerExpanded: Bool
+    /// The long queue/steer explanation shows until the first message sent mid-turn; a short line after.
+    @AppStorage("queueSteerExplained") private var queueSteerExplained = false
+    private var images: ImageTray { model.imageTray(for: session.key) }
+
+    private var facts: ChatPageFacts { ChatPageFacts(model: model, session: session, chat: chat) }
+    private var agent: String { facts.agent }
+    private var isNative: Bool { facts.isNative }
+    private var liveInFlight: Bool { facts.liveInFlight }
+    private var nativeCard: NativeCard? { facts.nativeCard }
+    private var ducklings: DucklingSet? { facts.ducklings }
+    private var canStop: Bool { facts.canStop }
+    private var needsYouMessageID: String? { facts.needsYouMessageID }
+    private var usesTimelineView: Bool { isNative && model.usesTimeline(session.key) }
+    private func stop() { facts.stop() }
+    /// Stop on the stall strip acts on what is silent: the Duck's turn, or the one Duckling (its stop route).
+    private func stopStalled(_ strip: StallStrip) -> () -> Void {
+        guard case .duckling(let taskId) = strip.target else { return { stop() } }
+        return { Task { _ = await model.stopDuckling(session: session, taskId: taskId) } }
+    }
+
+    /// An answer card or lettered options are waiting on the person and can still be answered.
+    private var decisionPending: Bool {
+        if let d = model.askCardDisplay(for: session.key) { return d.phase == .live }
+        guard sendBlock == nil, model.isReachable(session), let id = needsYouMessageID,
+              let m = model.displayMessages.first(where: { $0.id == id }) else { return false }
+        return ChoiceLayout.make(m.text) != nil
+    }
+
+    private var composerFolded: Bool {
+        ComposerFold.isFolded(decisionPending: decisionPending, expanded: composerExpanded, hasDraft: hasText || images.hasImages)
+    }
 
     // MARK: Bottom bar: summary line and the floating composer
 
-    private var bottomBar: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let tracker { tracker }
-            // One row, one pill: the live row (when a turn runs) at the left, the next-attention pill at the right.
-            let attentionRow = DockAttentionRow.layout(showsLiveRow: dock.showsRow, hasAttentionJump: WorkbenchNav.attention(model) != nil)
-            if attentionRow.showsRow {
-                HStack(spacing: 10) {
-                    if attentionRow.showsLive { liveRow }
-                    Spacer(minLength: 8)
-                    if attentionRow.showsPill { NextAttentionPill() }
-                }
-                .frame(height: 40)
-            }
+            // The progress tracker and the live row / next-attention pill: the one part that reads the steps.
+            DockLiveSection(session: session)
             // The ducklings are the composer card's status line (`ducklingStatus`), not a bar of their own.
             if isNative, working, let loop = session.looping {
                 LoopCard(loop: loop) { Task { await model.stopRetrying(sessionKey: session.key.hostSessionId) } }
@@ -748,8 +754,7 @@ private struct SessionDetailContent: View {
                 QueueStack(model: model, sessionId: session.key.hostSessionId, isWorking: working,
                            onEdit: { model.setDraft($0) })
             } else if isNative {
-                NativeQueueStack(session: session, transcriptHoldsQueue: usesTimelineView,
-                                 inTranscript: Set(model.timeline(for: session.key).turns.compactMap { $0.turnId == nil && $0.state == .queued ? $0.queuedId : nil }))
+                NativeQueueSection(session: session, transcriptHoldsQueue: usesTimelineView)
             }
             // 27.12: a Needs-you row opened this chat; its question stays in view until the chat stops waiting.
             if let pinned = NeedsYouPin.visibleText(
@@ -844,27 +849,6 @@ private struct SessionDetailContent: View {
         return nil
     }
 
-    private var hintKeys: [KeyHint] {
-        if let card = nativeCard {
-            switch card.kind {
-            // With words in the composer a bare ↵ or ⌫ is the text's; the ⌘ forms and the typed reply remain.
-            case .approval:
-                return hasText
-                    ? [KeyHint(key: "↵", label: "denies with your words"), KeyHint(key: "⌘↵", label: "allow for this chat"), KeyHint(key: "⌘⌫", label: "deny")]
-                    : [KeyHint(key: "↵", label: "allow once"), KeyHint(key: "⌘↵", label: "this chat"), KeyHint(key: "⌫", label: "deny")]
-            case .plan:
-                return hasText
-                    ? [KeyHint(key: "↵", label: "sends your note"), KeyHint(key: "⌘↵", label: "approve"), KeyHint(key: "⌘⌫", label: "keep planning")]
-                    : [KeyHint(key: "↵", label: "approve"), KeyHint(key: "⌫", label: "keep planning")]
-            case .question:
-                return hasText
-                    ? [KeyHint(key: "↵", label: "sends your own answer"), KeyHint(key: "⌘1–9", label: "answer")]
-                    : [KeyHint(key: "1–9", label: "answer"), KeyHint(key: "0", label: "other")]
-            }
-        }
-        return ComposerHints.keys(phase: composerPhase, canStop: canStop, primary: model.sendDefault.primary)
-    }
-
     private var destinationNote: String {
         if let why = sendBlock { return "Can't reply here: \(why)" }
         if model.isOffline(for: session) { return "Not connected. Replies wait until Squeak's service is back." }
@@ -944,7 +928,7 @@ private struct SessionDetailContent: View {
         guard let set = ducklings else { return nil }
         let key = session.key
         return AnyView(DucklingStatusLine(
-            parentId: key.stringValue, set: set, readyLine: dock.readyLine,
+            parentId: key.stringValue, set: set, readyLine: facts.readyLine,
             onStop: session.turnOpen == true ? { stop() } : nil,
             isOpen: { [model] d in model.isDucklingOpen(DucklingRef(session: key, taskId: d.id)) },
             open: { [model] d in model.openDucklingAnywhere(DucklingRef(session: key, taskId: d.id)) },
@@ -982,6 +966,60 @@ private struct SessionDetailContent: View {
         Task { _ = await model.send(t, to: key, mode: effective) }
     }
 }
+
+/// The dock's progress tracker and its live row (working glyph, clock, Stop) with the next-attention pill: the only part of the
+/// bottom bar that reads the steps and the resolved dock, so it alone re-runs on every event of a working chat.
+private struct DockLiveSection: View {
+    @Environment(\.chatView) private var chat
+    @Environment(AppModel.self) private var model
+    let session: HostSession
+
+    private var facts: ChatPageFacts { ChatPageFacts(model: model, session: session, chat: chat) }
+    private var activityCache: ActivityDerivedCache { model.chatCaches.caches(for: session.key).activity }
+
+    /// The agent's progress tracker (Squeak's set_progress), newest update of the turn; gone once cleared.
+    private var tracker: ProgressTracker? {
+        guard facts.isNative, case .progress(let steps, let current, let percent, let status)? =
+            activityCache.progressDetail(model.activity), !steps.isEmpty else { return nil }
+        return ProgressTracker(steps: steps, current: current, percent: percent, status: status)
+    }
+
+    /// The live row, in the dock (§8.10): reserved while a turn runs, so nothing can clip it.
+    private func liveRow(_ dock: ChatDock.Resolved) -> some View {
+        WorkbenchLiveRow(
+            steps: activityCache.listed(model.activity), since: activityCache.turnStart(messages: model.displayMessages, activity: model.activity),
+            label: dock.line,
+            onStop: facts.canStop ? { facts.stop() } : nil)
+    }
+
+    var body: some View {
+        if let tracker { tracker }
+        // One row, one pill: the live row (when a turn runs) at the left, the next-attention pill at the right.
+        let dock = facts.dock
+        let attentionRow = DockAttentionRow.layout(showsLiveRow: dock.showsRow, hasAttentionJump: WorkbenchNav.attention(model) != nil)
+        if attentionRow.showsRow {
+            HStack(spacing: 10) {
+                if attentionRow.showsLive { liveRow(dock) }
+                Spacer(minLength: 8)
+                if attentionRow.showsPill { NextAttentionPill() }
+            }
+            .frame(height: 40)
+        }
+    }
+}
+
+/// A Squeak chat's queued-message stack. It reads the timeline's turns (which move with every event), so it is its own view.
+private struct NativeQueueSection: View {
+    @Environment(AppModel.self) private var model
+    let session: HostSession
+    let transcriptHoldsQueue: Bool
+
+    var body: some View {
+        NativeQueueStack(session: session, transcriptHoldsQueue: transcriptHoldsQueue,
+                         inTranscript: Set(model.timeline(for: session.key).turns.compactMap { $0.turnId == nil && $0.state == .queued ? $0.queuedId : nil }))
+    }
+}
+
 
 /// The transcript column, at most `TranscriptColumn.maxWidth` wide and never wider than the container, so the stack
 /// is proposed a single width and its text is typeset once per width; the flexible cap only until the first reading.
