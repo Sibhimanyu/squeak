@@ -190,3 +190,67 @@ describe("the Shelf document", () => {
     expect(readRoomTaskDoc(wire(doc))).toBeNull();
   });
 });
+
+describe("chip and thumbnail fields", () => {
+  const big = (n: number): string => "data:image/png;base64," + "A".repeat(n);
+  it("round-trips file counts (both or neither), the result diffstat and artifact thumbs", () => {
+    const c = card({
+      files: [
+        { path: "a.ts", edited: true, added: 4, removed: 1 },
+        { path: "half.ts", edited: true, added: 3 },
+        { path: "b.ts", edited: false },
+      ],
+      moment: {
+        kind: "result",
+        diffstat: { files: 2, added: 9, removed: 3 },
+        artifacts: [
+          { id: "a", kind: "canvas", title: "A", thumb: "data:image/png;base64,AAAA", openPath: "/Users/x/a" },
+          { id: "b", kind: "design", title: "B", thumb: "/Users/x/b.png" },
+        ],
+      },
+    });
+    const read = readWorkCardDoc(wire(memberCardOf(c)))!;
+    expect(read.files).toEqual([
+      { path: "a.ts", edited: true, added: 4, removed: 1 },
+      { path: "half.ts", edited: true },
+      { path: "b.ts", edited: false },
+    ]);
+    expect(read.moment).toMatchObject({ kind: "result", diffstat: { files: 2, added: 9, removed: 3 } });
+    const arts = (read.moment as { artifacts: { thumb?: string; openPath?: string }[] }).artifacts;
+    expect(arts[0]).toEqual({ id: "a", kind: "canvas", title: "A", thumb: "data:image/png;base64,AAAA" });
+    expect(arts[1]).not.toHaveProperty("thumb");
+    expect(readWorkCardDoc(wire(read))).toEqual(read);
+  });
+
+  it("keeps the thumbs of one card under the document cap, dropping the later ones", () => {
+    const arts = Array.from({ length: 6 }, (_, i) => ({
+      id: `a${i}`,
+      kind: "canvas" as const,
+      title: `A${i}`,
+      thumb: big(50_000),
+    }));
+    const read = readWorkCardDoc(wire(card({ moment: { kind: "result", artifacts: arts } })))!;
+    const out = (read.moment as { artifacts: { thumb?: string }[] }).artifacts;
+    expect(out).toHaveLength(6);
+    const total = out.reduce((n, a) => n + (a.thumb?.length ?? 0), 0);
+    expect(total).toBeLessThanOrEqual(200_000);
+    expect(out[0]!.thumb).toBeDefined();
+    expect(out[5]!.thumb).toBeUndefined();
+    expect(readWorkCardDoc(wire(read))).toEqual(read);
+  });
+
+  it("caps the Shelf's thumbs too", () => {
+    const items = Array.from({ length: 10 }, (_, i) => ({
+      id: `s${i}`,
+      kind: "canvas" as const,
+      title: `S${i}`,
+      thumb: big(50_000),
+      cardId: "c",
+      at: i + 1,
+    }));
+    const doc = shelfDocOf(items);
+    expect(doc.items).toHaveLength(10);
+    expect(doc.items.reduce((n, a) => n + (a.thumb?.length ?? 0), 0)).toBeLessThanOrEqual(200_000);
+    expect(JSON.stringify(doc).length).toBeLessThan(900_000);
+  });
+});

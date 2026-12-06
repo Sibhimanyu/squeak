@@ -54,7 +54,7 @@ class FakeHost extends EventEmitter implements HostPort {
   }
 }
 
-const session = (id: string): SessionRow => ({
+const session = (id: string, createdAt = new Date().toISOString()): SessionRow => ({
   id,
   workspaceId: null,
   cwd: "/w",
@@ -65,7 +65,7 @@ const session = (id: string): SessionRow => ({
   effort: null,
   permissionMode: "default",
   status: "idle",
-  createdAt: "",
+  createdAt,
   updatedAt: "",
   lastTurnEndedAt: null,
   prunedThrough: 0,
@@ -209,6 +209,38 @@ describe("a Member reads and steers an Owner's Duck", () => {
     await A.service.setPolicy(pondId, { overrides: { [B.service.me.id]: null } });
     await B.service.refresh(pondId);
     expect((await memberZoom(B.service, pondId, "duck-1", 0)).composer.mode).toBe("room-mention");
+  });
+
+  it("the backfill shares only chats that started after the Pond's first invite, and never a Private one", async () => {
+    const pondRecord = (A.service as unknown as { pond(id: string): { invitedAt?: number } }).pond(pondId);
+    const invitedAt = pondRecord.invitedAt!;
+    expect(invitedAt).toBeGreaterThan(0);
+    host.sessions.set("before", session("before", new Date(invitedAt - 60_000).toISOString()));
+    host.ducks.set("before", { id: "duck-before", name: "Elder" });
+    host.say("before", "assistant", { message: { content: [{ type: "text", text: "from before the invite" }] } });
+    host.sessions.set("after-private", session("after-private"));
+    host.ducks.set("after-private", { id: "duck-after-private", name: "Shy" });
+    host.say("after-private", "assistant", { message: { content: [{ type: "text", text: "private after" }] } });
+    await bridge.share(pondId, "after-private", { private: true });
+    host.sessions.set("after", session("after"));
+    host.ducks.set("after", { id: "duck-after", name: "Fresh" });
+    host.say("after", "assistant", { message: { content: [{ type: "text", text: "fresh and visible" }] } });
+
+    expect((await bridge.backfillPeoplePonds()).shared).toBe(1);
+    const written = JSON.stringify(await new RtdbRest(url).list(`channels/${pondId}/tevents`));
+    expect(written).not.toContain("from before the invite");
+    expect(written).not.toContain("private after");
+    await B.service.refresh(pondId);
+    await expect(memberZoom(B.service, pondId, "duck-before", 0)).rejects.toMatchObject({ status: 404 });
+    await expect(memberZoom(B.service, pondId, "duck-after-private", 0)).rejects.toMatchObject({ status: 404 });
+    expect((await memberZoom(B.service, pondId, "duck-after", 0)).events.length).toBeGreaterThan(0);
+
+    // A Pond whose first invite was never recorded shares nothing: no chat can be shown to be newer than it.
+    delete pondRecord.invitedAt;
+    host.sessions.set("legacy", session("legacy"));
+    expect((await bridge.backfillPeoplePonds()).shared).toBe(0);
+    pondRecord.invitedAt = invitedAt;
+    host.sessions.delete("legacy");
   });
 
   it("a Private Duck is never written, and a Member finds nothing for it", async () => {

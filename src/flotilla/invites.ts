@@ -78,6 +78,7 @@ export class Invites {
       }
     }
     pond.invited = true;
+    pond.invitedAt = this.host.now();
     this.host.save();
   }
 

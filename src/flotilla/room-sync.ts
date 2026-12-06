@@ -56,6 +56,29 @@ export type { RoomCanvasDoc, RoomDoc, RoomInboxDoc, RoomTaskDoc };
  * A queued ask that the cloud did not number (a store with no change feed) waits this long for the Owner's Mac; after that it
  * is dropped unread. One the cloud numbered waits as long as it takes: the order is the cloud's, and it is applied once.
  */
+/** A working Task's card changes about once a second (step, counts); its cloud document is rewritten at most this often for that alone. */
+export const AMBIENT_TASK_WRITE_MS = 15_000;
+
+/** A Task document without what changes every second of work: the card's step, step count, version and file line counts. */
+function withoutAmbient(doc: unknown): string {
+  const d = JSON.parse(JSON.stringify(doc)) as Record<string, unknown>;
+  delete d.updatedAt;
+  const card = d.card as Record<string, unknown> | undefined;
+  if (card && typeof card === "object") {
+    delete card.currentStep;
+    delete card.stepCount;
+    delete card.version;
+    if (Array.isArray(card.files))
+      card.files = card.files.map((f: Record<string, unknown>) => {
+        const rest = { ...f };
+        delete rest.added;
+        delete rest.removed;
+        return rest;
+      });
+  }
+  return JSON.stringify(d);
+}
+
 export const ROOM_INBOX_LIFE_MS = 7 * 24 * 3_600_000;
 /** What one Member may add to the Room per hour (applied by the Owner's Mac). */
 export const ROOM_MEMBER_POSTS_PER_HOUR = 60;
@@ -201,6 +224,10 @@ export class RoomSync extends EventEmitter {
   private readonly orderTimers = new Map<string, NodeJS.Timeout>();
   private readonly memoryTimers = new Map<string, NodeJS.Timeout>();
   private readonly chains = new Map<string, Promise<void>>();
+  /** When each Task's cloud document was last written by this Mac (`pond/id`), for the ambient write throttle. */
+  private readonly taskWrites = new Map<string, number>();
+  /** Per pond, the publish owed to a Task whose ambient change was held back. */
+  private readonly trailing = new Map<string, NodeJS.Timeout>();
   private readonly slots = new Quota(ROOM_MEMBER_POSTS_PER_HOUR, 3_600_000);
   private detach: Array<() => void> = [];
   /** Per Task, its cloud document as last seen on a `task` event (unchanged means no publish). */
@@ -317,6 +344,19 @@ export class RoomSync extends EventEmitter {
     this.orderTimers.clear();
     for (const t of this.memoryTimers.values()) clearTimeout(t);
     this.memoryTimers.clear();
+    for (const t of this.trailing.values()) clearTimeout(t);
+    this.trailing.clear();
+  }
+
+  /** Publishes again once the ambient write throttle of a held-back Task has run out. */
+  private publishLater(pondId: string, ms: number): void {
+    if (this.trailing.has(pondId)) clearTimeout(this.trailing.get(pondId));
+    const timer = setTimeout(() => {
+      this.trailing.delete(pondId);
+      void this.enqueue(pondId, () => this.publish(pondId)).catch(() => undefined);
+    }, ms + 5);
+    timer.unref?.();
+    this.trailing.set(pondId, timer);
   }
 
   /** Resolves when everything queued so far has been applied and published (tests). */
@@ -765,10 +805,24 @@ export class RoomSync extends EventEmitter {
       if (read) current.set(d.id, JSON.stringify(read));
       else current.set(d.id, "");
     }
+    let heldFor = Infinity;
     for (const [id, doc] of tasks) {
-      if (current.get(id) === JSON.stringify(doc)) continue;
+      const have = current.get(id);
+      if (have === JSON.stringify(doc)) continue;
+      // Only the card's ambient progress differs: a Member needs it every so often, not every second (the relay limits writes).
+      const key = `${pondId}/${id}`;
+      const last = this.taskWrites.get(key);
+      if (have && last !== undefined && withoutAmbient(JSON.parse(have)) === withoutAmbient(doc)) {
+        const wait = last + AMBIENT_TASK_WRITE_MS - this.now();
+        if (wait > 0) {
+          heldFor = Math.min(heldFor, wait);
+          continue;
+        }
+      }
       await port.put("rtasks", id, doc);
+      this.taskWrites.set(key, this.now());
     }
+    if (heldFor !== Infinity) this.publishLater(pondId, heldFor);
     if (current.has(SHELF_DOC_ID) ? current.get(SHELF_DOC_ID) !== JSON.stringify(shelf) : shelf.items.length > 0) {
       await port.put("rtasks", SHELF_DOC_ID, shelf);
     }

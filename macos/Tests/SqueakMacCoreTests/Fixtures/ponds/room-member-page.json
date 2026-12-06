@@ -3,60 +3,21 @@
     {
       "v": 1,
       "seq": 1,
-      "id": "ln-0mxbaaz18-vS0J",
-      "author": {
-        "kind": "agent",
-        "name": "Squeak"
-      },
-      "kind": "message",
-      "level": "room",
-      "text": "Squeak member made the pond",
-      "at": 1796527863260
-    },
-    {
-      "v": 1,
-      "seq": 2,
-      "id": "ln-0mxbaaz18-z6bU",
-      "author": {
-        "kind": "agent",
-        "name": "Squeak"
-      },
-      "kind": "message",
-      "level": "room",
-      "text": "Squeak member changed what members may do",
-      "at": 1796527863260
-    },
-    {
-      "v": 1,
-      "seq": 3,
-      "id": "ln-0mxbaaz18-Ra__",
-      "author": {
-        "kind": "agent",
-        "name": "Squeak"
-      },
-      "kind": "message",
-      "level": "room",
-      "text": "Squeak member joined",
-      "at": 1796527863260
-    },
-    {
-      "v": 1,
-      "seq": 4,
-      "id": "f9ded0f5-680d-43a9-8fb2-7e2fd31a862e",
+      "id": "8b4dc9fd-3b17-47e7-87a6-0721fa733c47",
       "author": {
         "kind": "person",
-        "id": "q7AusAHeFJcOJ9vX",
+        "id": "kYo0ZdP2cLDmW5TR",
         "name": "Sibhi"
       },
       "kind": "message",
       "level": "room",
       "text": "Shall we start with the irrigation timer?",
-      "at": 1796527863260
+      "at": 1796535623488
     },
     {
       "v": 1,
-      "seq": 5,
-      "id": "a0b58d49-0be9-446c-b600-9ae65380ba41",
+      "seq": 2,
+      "id": "a09b94af-5aed-4d9b-9fb2-dffdb6289456",
       "author": {
         "kind": "agent",
         "name": "Maple"
@@ -69,36 +30,36 @@
         "status": "Done",
         "points": []
       },
-      "at": 1796527863260
+      "at": 1796535623488
     },
     {
       "v": 1,
-      "seq": 6,
-      "id": "84af0698-8334-4701-b58b-032135dd6e18",
+      "seq": 3,
+      "id": "9d38df17-dcef-4fee-b6c3-e142d7797106",
       "author": {
         "kind": "person",
-        "id": "q7AusAHeFJcOJ9vX",
+        "id": "kYo0ZdP2cLDmW5TR",
         "name": "Sibhi"
       },
       "kind": "message",
       "level": "room",
       "text": "Please make the timer respect the weather",
-      "at": 1796527863260
+      "at": 1796535623488
     }
   ],
-  "latestSeq": 6,
+  "latestSeq": 3,
   "threads": [],
   "turns": [],
   "tasks": [
     {
       "v": 1,
-      "id": "task:26509397-e3bd-4db3-a3df-e480074b1900",
-      "messageId": "84af0698-8334-4701-b58b-032135dd6e18",
+      "id": "task:8b9887e9-64c4-4d1f-b498-e9d478d28f0a",
+      "messageId": "9d38df17-dcef-4fee-b6c3-e142d7797106",
       "title": "Please make the timer respect the weather",
       "text": "Please make the timer respect the weather",
       "state": "waiting",
-      "createdAt": 1796527863260,
-      "updatedAt": 1796527863260
+      "createdAt": 1796535623488,
+      "updatedAt": 1796535623488
     }
   ],
   "canPost": true,

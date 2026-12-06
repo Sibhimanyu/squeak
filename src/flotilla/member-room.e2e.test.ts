@@ -262,9 +262,12 @@ describe("Member Room parity", () => {
     await A.service.pass(pondId);
     while (!(await inCloud())) await new Promise((r) => setTimeout(r, 5));
     const landed = Date.now();
-    // The cloud's notice reaches the Member. Notices that are the echo of the Member's own recent writes are dropped
-    // (up to 20 are remembered), so send enough for one that is not.
-    for (let i = 0; i < 25; i++) B.service.onNotice(pondId, "stream");
+    // The cloud's notices reach the Member: first the echoes of the Member's own thread-event writes still pending (the
+    // service remembers one per write and swallows that many notices, whatever their content), then the Owner's rtasks
+    // write. Delivered exactly in that order and count, so which notice is the Owner's is not left to chance.
+    const pending = (B.service as unknown as { echoes: Map<string, number[]> }).echoes.get(pondId)?.length ?? 0;
+    for (let i = 0; i < pending; i++) B.service.onNotice(pondId, "stream");
+    B.service.onNotice(pondId, "stream");
     while (!written.join("").includes('"state":"refused"') && Date.now() - landed < 5000) {
       await new Promise((r) => setTimeout(r, 10));
     }

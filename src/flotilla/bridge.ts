@@ -392,7 +392,8 @@ export class FlotillaBridge {
   /**
    * Once, when the bridge starts: the open Ducks of every shared Pond this Mac owns that have no thread yet are shared, so a
    * Member can read what the Owner's Ducks already said (the 30-day window). Idempotent: a chat with a thread, private or
-   * not, is left alone; a chat that is Private in its project is never written.
+   * not, is left alone; a chat that is Private in its project is never written; a chat that started before the Pond's first
+   * invite (or in a Pond whose first invite time was never recorded) is never shared.
    */
   backfillPeoplePonds(): Promise<{ shared: number; failed: number }> {
     return this.inDevicesQueue(async () => {
@@ -410,9 +411,15 @@ export class FlotillaBridge {
             .updateThread(pondId, threadId, { state: local.state ?? "idle", ...fields })
             .catch(() => undefined);
         }
+        // The Pond's rule (docs/ponds.md): Ducks from before its first invite stay Private. A chat is shared here only when it
+        // started after that invite; with no recorded invite time nothing can be proven new, so nothing is shared.
+        const invitedAt = this.service.firstInviteAt(pondId);
+        if (invitedAt === null) continue;
         for (const sessionId of this.host.openChats?.(projectId) ?? []) {
           if (this.service.threadOfSession(pondId, sessionId) || this.service.isPrivateDuck(projectId, sessionId))
             continue;
+          const started = Date.parse(this.host.getSession(sessionId)?.createdAt ?? "");
+          if (!(started > invitedAt)) continue;
           try {
             await this.share(pondId, sessionId);
             out.shared++;

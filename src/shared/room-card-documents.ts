@@ -127,6 +127,21 @@ const CARD_OPTIONS_MAX = 12;
 const THUMB_MAX = 60_000;
 const safeThumb = (v: unknown): string | null =>
   typeof v === "string" && v.length <= THUMB_MAX && (v.startsWith("data:") || v.startsWith("https:")) ? v : null;
+/** All the thumbnails of one document together stay under this (the relay box is 900 KB a document): later ones are dropped. */
+export const THUMBS_DOC_MAX = 200_000;
+function capThumbs<T extends { thumb?: string }>(items: T[]): T[] {
+  let used = 0;
+  return items.map((i) => {
+    if (!i.thumb) return i;
+    if (used + i.thumb.length > THUMBS_DOC_MAX) {
+      const rest = { ...i };
+      delete rest.thumb;
+      return rest;
+    }
+    used += i.thumb.length;
+    return i;
+  });
+}
 const httpsOnly = (v: unknown): string | null =>
   typeof v === "string" && v.startsWith("https:") ? v.slice(0, 2000) : null;
 
@@ -213,7 +228,7 @@ function readMoment(v: unknown): WorkMomentDoc | null {
   const release = rec(v.release) ? v.release : null;
   const summary = text(v.summary, 4000);
   const shipped = readWorkDecision(v.shipped);
-  const artifacts = readArtifacts(v.artifacts);
+  const artifacts = capThumbs(readArtifacts(v.artifacts));
   return {
     kind: "result",
     ...t,
@@ -290,8 +305,7 @@ export function readWorkCardDoc(v: unknown): WorkCardDoc | null {
     files.push({
       path: f.path.slice(0, 300),
       edited: f.edited,
-      ...(int(f.added) ? { added: f.added } : {}),
-      ...(int(f.removed) ? { removed: f.removed } : {}),
+      ...(int(f.added) && int(f.removed) ? { added: f.added, removed: f.removed } : {}),
     });
     if (files.length >= CARD_FILES_DOC_MAX) break;
   }
@@ -405,5 +419,5 @@ export function readShelfDoc(v: unknown): ShelfItemDoc[] | null {
     });
     if (out.length >= SHELF_DOC_MAX) break;
   }
-  return out;
+  return capThumbs(out);
 }

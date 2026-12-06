@@ -194,6 +194,8 @@ export interface LocalPond {
   answered?: string[];
   /** The owner's first invite has been made: Ducks shared before it were set Private then; later ones are visible. */
   invited?: true;
+  /** When that first invite was made (ms). Absent on a Pond invited before this was recorded: its first-invite time is unknown. */
+  invitedAt?: number;
   /** An end (delete, leave, remove) that has not finished: the step that runs next, and why the last try failed (PondEnding). */
   ending?: EndingRecord;
   /** A share was started and has not finished (PondEnding.share): the Pond reads `sharing`. */
@@ -2212,6 +2214,11 @@ export class FlotillaService extends EventEmitter {
     return known && this.audienceOfPond(pond, known.counts.members) === "people" ? pond.id : null;
   }
 
+  /** When the Pond's first invite was made, or null when it was not recorded (a Pond invited before it was). */
+  firstInviteAt(pondId: string): number | null {
+    return this.pond(pondId).invitedAt ?? null;
+  }
+
   /** The Ponds `peoplePondOf` would answer for, by Pond id (the one-time backfill walks them). */
   peoplePondIds(): string[] {
     return this.registry
@@ -2414,6 +2421,7 @@ export class FlotillaService extends EventEmitter {
     for (const key of [
       "sharingStarted",
       "invited",
+      "invitedAt",
       "devices",
       "issued",
       "rotationPending",

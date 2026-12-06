@@ -19,6 +19,7 @@ import { FlotillaService } from "../src/flotilla/service.js";
 import { PRESENCE_MS } from "../src/flotilla/types.js";
 import { Room } from "../src/native/room.js";
 import { RoomTasks } from "../src/native/room-tasks.js";
+import { named } from "../src/flotilla/named-account.test-fixture.js";
 import { composeForTest } from "../src/test-support/compose.js";
 import { NativeStore } from "../src/native/store.js";
 import type { Runner, RunnerHooks, SessionRow } from "../src/native/types.js";
@@ -33,11 +34,14 @@ const clock = { now: Date.now() };
 const rtdb = new FakeRtdb();
 const dbUrl = await rtdb.start();
 
-const service = (name: string, nest: string) =>
+// The live-connection word on whether the owner's Mac is running (a Member's page says "offline" only when it is told).
+const ownerLive = { id: "", up: true };
+const service = (name: string, nest: string, presenceOf = false) =>
   new FlotillaService({
+    ...(presenceOf ? { presenceOf: async () => [{ memberId: ownerLive.id, online: ownerLive.up }] } : {}),
     store: new RtdbRest(dbUrl),
     supportDir: fs.mkdtempSync(path.join(tmp, `${name}-`)),
-    displayName: name,
+    account: named(name),
     nest,
     now: () => clock.now,
   });
@@ -57,9 +61,9 @@ const jobs = new RoomTasks({
   now: () => clock.now,
 });
 const A = service("Sibhi", "Sibhi's Mac");
-const B = service("Aarav", "Aarav's Mac");
+const B = service("Aarav", "Aarav's Mac", true);
+ownerLive.id = A.me.id;
 const ownerSync = new RoomSync({ service: A, room, tasks: jobs, store, now: () => clock.now, debounceMs: 1 });
-ownerSync.start();
 
 // The member's Mac: a real server with the pond routes and its own (unused) Room.
 const mStore = new NativeStore(":memory:");
@@ -127,6 +131,8 @@ const save = (name: string, r: { status: number; json: unknown }, expect: number
 
 const pondId = (await A.createPond({ name: "Orchard", projectId: project.id })).id;
 await admitMember(A, B, pondId, "member");
+// The Pond's own lines ("made the pond", "joined") are the Room's, not what these fixtures are about: the sync starts after them.
+ownerSync.start();
 
 // The Room: a person's message, a Duck's, a Task.
 room.personPost(project.id, "Shall we start with the irrigation timer?");
@@ -150,7 +156,8 @@ await ownerSync.idle();
 
 // The owner's Mac goes away: the page says so, and a post waits.
 clock.now += PRESENCE_MS + 60_000;
-save("room-member-post-offline", await call("POST", `/native/ponds/${pondId}/room`, { text: "Anyone there?" }), 202);
+ownerLive.up = false;
+// The page is read before the waiting post is sent: a Member's own post is numbered by the cloud as soon as it is written.
 save("room-member-page-offline", await call("GET", `/native/ponds/${pondId}/room?limit=3`), 200);
 
 // The stream: hello, the owner's state, then what is new (the owner returns and applies the waiting post).
@@ -174,6 +181,10 @@ const pump = (async () => {
   }
 })();
 await new Promise((r) => setTimeout(r, 300));
+// A Member's post sent while the owner is away: the stream, already open, brings it as the next post.
+save("room-member-post-offline", await call("POST", `/native/ponds/${pondId}/room`, { text: "Anyone there?" }), 202);
+await new Promise((r) => setTimeout(r, 600));
+ownerLive.up = true;
 await A.setPresence(pondId, {});
 await A.pass(pondId);
 await ownerSync.idle();
@@ -190,7 +201,9 @@ await ownerSync.idle();
 save("room-member-task-queued", await call("POST", `/native/ponds/${pondId}/room/tasks`, { messageId: ask.id }), 202);
 await A.pass(pondId);
 await ownerSync.idle();
-save("room-member-page-approval", await call("GET", `/native/ponds/${pondId}/room?limit=2`), 200);
+// `room-member-page-approval.json` is kept by hand: an Owner's Mac no longer holds a Member's Task for approval, but an older
+// Owner's Mac still does, and the Member's page then says `needsApproval`. The Mac reads that shape, so it keeps its fixture.
+await call("GET", `/native/ponds/${pondId}/room?limit=2`);
 
 // A Duck's spec+plan card (with its detail) and a done line with a canvas card reach the Member; the Member comments on the
 // card through the same inbox, with `replyTo`, and the Owner's Mac applies it as a reply.
