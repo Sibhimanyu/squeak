@@ -69,6 +69,50 @@ final class PondRoomModel {
     private(set) var threadSending = false
     private(set) var threadError: String?
 
+    // Duck thread panel (DESIGN.md 8.12, `DuckThreadPanelPlan`): the Duck whose thread sits on the Room's right, what the daemon last
+    // said it holds, the words being typed per Duck, and the quote a Reply brought.
+    private(set) var duckThread = DuckThreadState()
+    private(set) var duckThreadData: DuckThread?
+    var duckThreadDrafts: [String: String] = [:]
+    private(set) var duckThreadSending = false
+    private(set) var duckThreadError: String?
+    /// The words of the message a Reply quoted, until the thread itself shows that message.
+    private(set) var duckThreadQuoteText: String?
+
+    func openDuckThread(_ target: RoomThreadTarget, quoteText: String? = nil) {
+        if duckThread.target?.sessionId != target.sessionId { duckThreadData = nil; duckThreadError = nil }
+        if target.quotePostId != nil { duckThreadQuoteText = quoteText } else if duckThread.target?.sessionId != target.sessionId { duckThreadQuoteText = nil }
+        duckThread.open(target)
+        closeThread()
+    }
+
+    func closeDuckThread() { duckThread.close(); duckThreadError = nil }
+    func removeDuckThreadQuote() { duckThread.removeQuote(); duckThreadQuoteText = nil }
+
+    /// Reads the open Duck's thread; what is held shows meanwhile. A reply for a Duck that is no longer the open one is dropped.
+    func loadDuckThread(host: NativeHostClient) async {
+        guard !member, let sid = duckThread.target?.sessionId else { return }
+        guard let thread = try? await client(host).duckThread(projectId: projectId, sessionId: sid), duckThread.target?.sessionId == sid else { return }
+        if thread != duckThreadData { duckThreadData = thread }
+    }
+
+    /// Sends the words to the open Duck's chat (with the quote when one is set); the draft goes when the host took them.
+    func sendDuckThread(host: NativeHostClient) async {
+        guard !member, let target = duckThread.target, !duckThreadSending else { return }
+        let text = RoomPostRules.clean(duckThreadDrafts[target.sessionId] ?? "")
+        guard !text.isEmpty else { return }
+        duckThreadSending = true; duckThreadError = nil
+        defer { duckThreadSending = false }
+        let quote = DuckThreadPanelPlan.quote(postId: target.quotePostId, items: duckThreadData?.items ?? [], fallback: duckThreadQuoteText)
+        do {
+            let updated = try await client(host).sendToDuckThread(projectId: projectId, sessionId: target.sessionId, text: text, quotePostId: quote?.postId)
+            duckThreadDrafts[target.sessionId] = nil
+            if quote != nil, duckThread.target?.sessionId == target.sessionId { removeDuckThreadQuote() }
+            if let updated, duckThread.target?.sessionId == target.sessionId { duckThreadData = updated }
+            else { await loadDuckThread(host: host) }
+        } catch { duckThreadError = RoomTasks.refusal(error) }
+    }
+
     /// What the person is attaching to the next message; survives leaving the room and coming back.
     @ObservationIgnored let tray = RoomAttachmentTray()
     /// The attachments of a message still on its way, kept so Retry sends them again.
@@ -230,6 +274,7 @@ final class PondRoomModel {
 
     /// Opens a thread in the panel (replacing the one open) and reads it from the host; what is held shows meanwhile.
     func openThread(_ id: String, host: NativeHostClient) async {
+        duckThread.close()
         openThreadId = RoomThreads.opening(id, current: openThreadId)
         threadError = nil
         guard !member, let posts = try? await client(host).thread(project: projectId, id: id), openThreadId == id else { return }
@@ -573,6 +618,48 @@ struct PondRoomView: View {
     /// 19.5: the Room, and beside it (or over its right edge in a narrow window) the open thread. The panel is the page's own, so the
     /// roster column outside it is never touched; `RoomThreads.placement` decides how the two share the width.
     @ViewBuilder private func threaded<Main: View>(_ room: PondRoomModel, main: Main) -> some View {
+        if !member {
+            duckThreaded(room, main: main)
+        } else {
+            postThreaded(room, main: main)
+        }
+    }
+
+    /// The Duck thread panel (DESIGN.md 8.12): 380 wide on the Room's right, beside the feed while it keeps 420, over its right edge
+    /// in a narrower pane. The feed's own view never changes identity: only its trailing space does, without animation, while the panel
+    /// slides in (`motion-standard`) over the space it frees.
+    @ViewBuilder private func duckThreaded<Main: View>(_ room: PondRoomModel, main: Main) -> some View {
+        if room.duckThread.isOpen || room.openThreadId != nil {
+            GeometryReader { geo in
+                let place = DuckThreadPanelPlan.placement(roomWidth: Double(geo.size.width))
+                let beside: CGFloat = {
+                    guard room.duckThread.isOpen, case .beside(let w) = place else { return 0 }
+                    return CGFloat(w) + 1
+                }()
+                ZStack(alignment: .trailing) {
+                    if room.duckThread.isOpen {
+                        main.padding(.trailing, beside).animation(nil, value: beside)
+                    } else {
+                        postThreaded(room, main: main)
+                    }
+                    if let target = room.duckThread.target {
+                        HStack(spacing: 0) {
+                            Rectangle().fill(Theme.line).frame(width: 1)
+                            DuckThreadPanel(room: room, target: target).id(target.sessionId).frame(width: CGFloat(place.width))
+                        }
+                        .background(Theme.bg)
+                        .shadow(color: .black.opacity(beside == 0 ? 0.18 : 0), radius: 6)
+                        .transition(Motion.slide(.trailing))
+                    }
+                }
+                .animation(reduceMotion ? nil : Motion.standard, value: room.duckThread.target?.sessionId)
+            }
+        } else {
+            main
+        }
+    }
+
+    @ViewBuilder private func postThreaded<Main: View>(_ room: PondRoomModel, main: Main) -> some View {
         if room.feed.threadsOn, let root = room.openThreadId {
             GeometryReader { geo in
                 let place = RoomThreads.placement(roomWidth: Double(geo.size.width))
@@ -698,6 +785,7 @@ struct PondRoomView: View {
                 .environment(\.roomThreadContext, threadContext(room))
                 .environment(\.roomProfileActions, RoomProfileActions(message: { room.focusComposer() }, mention: { room.mention($0) }))
                 .environment(\.roomDuckClick, { target in duckClick(target, room) })
+                .environment(\.roomDuckReply, duckReply(room))
                 .environment(\.roomSend, RoomSendContext(member: member, ownerReachable: room.ownerOffline == nil, ownerName: ownerName))
                 .environment(\.roomPondId, key.flatMap { pondsModel.pond(key: $0)?.id })
                 .environment(\.roomOpenCanvas, { card in
@@ -809,18 +897,29 @@ struct PondRoomView: View {
     /// Zooms the duck's chat in the Room; a closed duck is opened by the zoom. In a Member's Pond the chat lives on the Owner's Mac.
     private func openThread(_ sessionId: String) { openTarget(.duck(sessionId)) }
 
-    /// A duck's chat zoomed, or with its ducklings' pills (`PondClick` decides which). When the chat cannot open a short line over
-    /// the page says why, and the click is logged (`AppModel.openDuck`).
+    /// A Duck clicked anywhere in the Room: its thread opens on the Room's right (`DuckThreadPanelPlan.route`); ⌘-click pins its chat as
+    /// a tab instead. When the chat cannot open a short line over the page says why, and the click is logged.
     private func openTarget(_ target: PondOpenTarget) {
         let name = room.feed.threads.first { $0.sessionId == target.duck }?.title
         if member {
             openMemberDuck(target.duck, name: name)
             return
         }
-        guard model.openFromPond(target, pond: key, page: .room, from: "room") else {
+        openDuckInThread(target.duck, name: name)
+    }
+
+    private func openDuckInThread(_ duck: String, quotePostId: String? = nil, quoteText: String? = nil, name: String?) {
+        guard let key, let s = model.pondDuckSession(duck) else {
             AppLog.error("duck open refused from=room why=noChat")
             model.showDuckOpenNote(PondOpenResolver.failureNote(name: name))
             return
+        }
+        let sessionId = NativeAdapter.nativeId(s) ?? s.key.hostSessionId
+        switch DuckThreadPanelPlan.route(command: PinModifiers.commandHeld) {
+        case .pinTab:
+            if !model.openDuckTab(sessionId: sessionId, pond: key) { model.showDuckOpenNote(PondOpenResolver.failureNote(name: name)) }
+        case .thread:
+            model.openDuckThread(sessionId: sessionId, pond: key, quotePostId: quotePostId, quoteText: quoteText)
         }
     }
 
@@ -837,22 +936,22 @@ struct PondRoomView: View {
         }
     }
 
-    /// A Duck's avatar or name: `RoomProfile.duckClickTarget` decides card or chat. A card that is drawn (the Task has a work card)
-    /// is scrolled to and flashed; a Task with none, or no open work at all, opens the chat.
-    private func duckClick(_ target: PondOpenTarget, _ room: PondRoomModel) {
-        switch RoomProfile.duckClickTarget(sessionId: target.duck, tasks: room.feed.jobs) {
-        case .card(let id) where room.feed.jobs.first(where: { $0.id == id })?.card != nil: room.requestJump(to: id)
-        case .card, .chat: openTarget(target)
+    /// Reply on a Duck's message: its thread opens quoting the message (nil in a Member's view).
+    private func duckReply(_ room: PondRoomModel) -> ((PondOpenTarget, String?, String) -> Void)? {
+        if member { return nil }
+        return { target, postId, text in
+            let name = room.feed.threads.first { $0.sessionId == target.duck }?.title
+            openDuckInThread(target.duck, quotePostId: postId, quoteText: text.trimmingCharacters(in: .whitespacesAndNewlines), name: name)
         }
     }
 
-    /// A press or pinch on a card: it zooms into its Duck's real chat, onto this card. When it cannot (no chat on this Mac, or a zoom is
-    /// mid-way) the Duck is opened the one way every Duck click goes (`openDuck`), which zooms it or says why it cannot.
+    /// A Duck's avatar or name: the Duck's thread (never a zoom, never a tab).
+    private func duckClick(_ target: PondOpenTarget, _ room: PondRoomModel) { openTarget(target) }
+
+    /// A press on a card: the card's Duck thread opens (⌘-click pins the chat as a tab).
     private func zoomCard(_ card: WorkCard, _ room: PondRoomModel) {
         if member { openMemberDuck(card.duck.duckId, name: card.duck.name); return }
-        // ⌘-click pins the Duck's chat as a tab instead of zooming (ADR 0014).
-        if PinModifiers.commandHeld, let key = model.stageDuckKey(forCardSession: card.duck.sessionId), model.pinDuck(key) { return }
-        if room.zoomIn(card: card, app: model) != .zoomed { openThread(card.duck.sessionId) }
+        openDuckInThread(card.duck.sessionId, name: card.duck.name)
     }
 
     /// A chip on a card: its work opens in the Stage, growing out of the chip, with the card's Duck on the bar; ⌘-click or "Open as

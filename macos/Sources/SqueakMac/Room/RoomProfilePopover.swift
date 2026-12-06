@@ -14,6 +14,8 @@ extension EnvironmentValues {
     @Entry var roomProfileActions = RoomProfileActions()
     /// Where a click on a Duck's avatar or name leads (`RoomProfile.duckClickTarget`); nil falls back to opening its chat.
     @Entry var roomDuckClick: ((PondOpenTarget) -> Void)?
+    /// Reply on a Duck's message: opens that Duck's thread quoting the message (target, the post's id when it is one, its words).
+    @Entry var roomDuckReply: ((PondOpenTarget, String?, String) -> Void)?
 }
 
 /// Wraps an avatar or a name: one press opens the person's profile in a popover beside it.

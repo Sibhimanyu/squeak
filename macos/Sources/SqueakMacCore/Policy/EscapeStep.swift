@@ -12,6 +12,8 @@ public enum EscapeStep: Equatable, Sendable {
     case toRoom
     /// The Room: go to the Pond's Dashboard.
     case toDashboard
+    /// The Room with a Duck thread panel open: close the panel (the Room stays).
+    case closeThread
     /// The Room zoomed into a card's chat: close the zoom, back to the card (`RoomZoom.escape` says how).
     case unzoom
     /// The Stage's chat drawer is open: close the drawer, the Stage stays.
@@ -24,6 +26,8 @@ public enum EscapeRule {
     /// Where the person is.
     public enum Page: Equatable, Sendable {
         case duckChat, room, dashboard
+        /// The Room with a Duck thread panel open: Esc closes the panel before anything else in the Room.
+        case roomThread
         /// The Room with a card zoomed into its Duck's chat: Esc closes the zoom before it leaves the Room.
         case roomZoomed
         /// Settings, Usage, composing, Archived, an artifact page: Esc does nothing here.
@@ -53,6 +57,7 @@ public enum EscapeRule {
         switch page {
         case .duckChat: return .toRoom
         case .room: return .toDashboard
+        case .roomThread: return .closeThread
         case .roomZoomed: return .unzoom
         case .dashboard, .other: return .nothing
         }

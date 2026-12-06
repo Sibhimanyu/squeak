@@ -133,6 +133,12 @@ public enum RoomRowPlan {
     public static let gutterTimeSize: Double = 11
     public static let gutterTimeTop: Double = 8
     /// The time shows on hover for a continuation row; the first row of a group shows it beside the name always.
+    /// Hover and focus light a soft rounded shape on just the message's own row (Slack style), never a full-width box.
+    public static let hoverRadius: Double = 8
+    public static let hoverStrength: Double = 0.7
+    /// How far the shape sits in from the pane edge: the content's side inset less a little bleed past the text, never negative.
+    public static func hoverInset(sideInset: Double) -> Double { max(sideInset - 8, 0) }
+
     public static func timeOpacity(first: Bool, hover: Bool) -> Double { first ? 0 : (hover ? 1 : 0) }
 
     // MARK: Grouping
@@ -178,11 +184,11 @@ public enum RoomRowPlan {
         switch author.kind { case .duck: .duck; case .person: .person; case .me: .you }
     }
 
-    /// The one table: only a Duck's name and avatar open its chat (when there is a chat to open). A person's avatar, your own
-    /// name, a system line and every row body do nothing; "Open chat" in the pill's ⋯ menu is the explicit way for the rest.
+    /// The one table: a click on a Duck's name, avatar or message opens its thread (when there is a chat to open). A person's avatar,
+    /// your own name and a system line do nothing; "Open Duck" in the pill's ⋯ menu is the explicit way for the rest.
     public static func click(_ part: ClickPart, sender: Sender, canOpen: Bool) -> ClickResult {
         guard sender == .duck, canOpen else { return .nothing }
-        switch part { case .name, .avatar: return .openChat; case .body: return .nothing }
+        switch part { case .name, .avatar, .body: return .openChat }
     }
 
     // MARK: Keyboard and VoiceOver (18.5)
