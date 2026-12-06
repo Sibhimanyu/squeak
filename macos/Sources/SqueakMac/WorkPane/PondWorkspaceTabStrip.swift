@@ -59,7 +59,7 @@ struct PondWorkspaceTabStrip: View {
                 }
                 .buttonStyle(.squeakPlain)
                 .help("Show all tabs").accessibilityLabel("Show all tabs")
-                .popover(isPresented: $showingList, arrowEdge: .bottom) { tabList }
+                .squeakPopover(isPresented: $showingList, arrowEdge: .bottom) { tabList }
             }
         }
         .accessibilityElement(children: .contain).accessibilityLabel("Pond tabs")

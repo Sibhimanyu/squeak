@@ -16,7 +16,7 @@ import Testing
     }
 
     @Test func peopleIsAPopoutWithNoPreviewAndNoTab() {
-        #expect(RailTool.people.opens == .popout && !RailTool.people.canExpand && !RailTool.people.hasPreview)
+        #expect(RailTool.people.opens == .popout && RailTool.people.canExpand && !RailTool.people.hasPreview)
         #expect(RailTool.people.title == "People")
         var state = ToolPopoutState()
         state.toggle(.people)

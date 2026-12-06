@@ -583,7 +583,7 @@ private struct WorkbenchTabs: View {
                 Lucide(.history, size: 16, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
             }
             .buttonStyle(.squeakPlain).padding(.trailing, Space.m)
-            .popover(isPresented: $showHistory, arrowEdge: .bottom) {
+            .squeakPopover(isPresented: $showHistory, arrowEdge: .bottom) {
                 ChatHistoryPopover(workspace: workspace) { showHistory = false }
             }
             .accessibilityLabel("Chat history").help("Chat history")

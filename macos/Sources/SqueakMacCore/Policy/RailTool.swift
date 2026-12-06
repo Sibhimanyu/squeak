@@ -28,8 +28,8 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// The popout shows Expand: every tool that opens as a popout can become a Pond tab (the Terminal included).
-    /// People is a list to look at and invite from, not a tool with a tab of its own.
-    public var canExpand: Bool { opens == .popout && self != .people }
+    /// People expands too (its full page is the list with Invite at page size).
+    public var canExpand: Bool { opens == .popout }
 
     public var title: String {
         switch self {

@@ -46,13 +46,13 @@ struct ToolHost: View {
     /// The Pond's People and Invite: the one existing view, in the popout's list width.
     @ViewBuilder private var people: some View {
         if case .pond(let p) = scope {
-            RoomPeopleView(key: pondsModel.key(forProject: p.projectId)).frame(width: CGFloat(ToolPopoutMetrics.listWidth)).frame(maxWidth: .infinity, alignment: .leading)
+            RoomPeopleView(key: pondsModel.key(forProject: p.projectId)).frame(maxWidth: container == .popout ? .infinity : CGFloat(ToolPopoutMetrics.listWidth), alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     private var listAndPreview: some View {
         HStack(spacing: 0) {
-            list
+            list.environment(\.railListFillsWidth, container == .popout && selection == nil)
             if tool.hasPreview {
                 Rectangle().fill(Theme.line).frame(width: 1).opacity(selection == nil && container == .popout ? 0 : 1)
                 preview

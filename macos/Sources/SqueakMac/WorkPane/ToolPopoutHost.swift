@@ -1,10 +1,12 @@
+import SqueakIcons
 import SqueakMacCore
 import SwiftUI
 
-// Spec 09 / DESIGN.md 8.12: the one popout every rail tool opens as, anchored to its rail icon. A header (the tool's icon and
-// name, and Expand on the right), then `ToolHost` with the tool's list; picking an item previews it beside the list and the
-// popout grows. Expand turns the tool, with its selected item, into a Pond tab. A click outside closes it. This file is the
-// only place a rail tool gets a popover (a source scan in WorkPaneTests keeps it so).
+// Spec 09 / DESIGN.md "Toolbar popouts": every rail tool opens as one popout anchored to its toolbar icon, in the one popover
+// style (`PopoverChrome`, presented by `squeakPopout`). Header: the tool's name, a short count or status, Expand and a ⋯ menu
+// ("Open as tab"). Then `ToolHost` with the tool's content, and a footer only when the tool has actions. Where it goes and how
+// big it is comes from Core (`PopoutPlacement`, `PopoutSize`). This file is the only place a rail tool gets a popout (a source
+// scan in WorkPaneTests keeps it so).
 
 extension View {
     /// Anchors the tool's popout to this rail icon.
@@ -16,11 +18,16 @@ extension View {
 private struct ToolPopoutAnchor: ViewModifier {
     let tool: RailTool
     let scope: WorkPaneScope
+    @Environment(AppModel.self) private var model
 
     func body(content: Content) -> some View {
         let popouts = RailPopoverState.shared
-        content.popover(isPresented: Binding(get: { popouts.isOpen(tool) }, set: { popouts.set(tool, open: $0) }), arrowEdge: .leading) {
-            ToolPopoutContent(tool: tool, scope: scope)
+        let size = PopoutSize.desired(tool, grown: popouts.isOpen(tool) && popouts.state.isGrown)
+        // Captured here: the panel's own hosting view does not inherit this view's environment objects by itself.
+        let appModel = model
+        content.squeakPopout(isPresented: Binding(get: { popouts.isOpen(tool) }, set: { popouts.set(tool, open: $0) }), size: size, edge: .leading,
+                             escapeCloses: tool != .terminal) {
+            ToolPopoutContent(tool: tool, scope: scope).environment(appModel)
         }
     }
 }
@@ -32,51 +39,61 @@ private struct ToolPopoutContent: View {
 
     var body: some View {
         let popouts = RailPopoverState.shared
-        let grown = popouts.state.isGrown
-        VStack(spacing: 0) {
-            header
-            Rectangle().fill(Theme.line).frame(height: 1)
+        PopoverChrome(header: { header }, content: {
             ToolHost(tool: tool, scope: scope, container: .popout)
-        }
-        .frame(
-            width: CGFloat(tool == .terminal ? ToolPopoutMetrics.terminalWidth : ToolPopoutMetrics.width(grown: grown)),
-            height: CGFloat(tool == .terminal ? ToolPopoutMetrics.terminalHeight : ToolPopoutMetrics.height), alignment: .topLeading)
-        .background(Theme.bg)
-        .animation(Motion.standard, value: grown)
+        })
+        .animation(Motion.standard, value: popouts.state.isGrown)
     }
 
     private var header: some View {
         HStack(spacing: Space.s) {
             Image(systemName: tool.symbol).font(.system(size: 14)).foregroundStyle(Theme.muted).accessibilityHidden(true)
-            Text(verbatim: tool.title).font(Typo.label).foregroundStyle(Theme.ink)
+            Text(verbatim: tool.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink)
+            if let status {
+                Text(verbatim: status).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+            }
             Spacer(minLength: Space.m)
             if tool.canExpand { ExpandButton { RailPopoverState.shared.expand(model: model) } }
+            moreMenu
         }
-        .padding(.horizontal, Space.m).frame(height: 40)
+        .padding(.horizontal, Space.m).frame(height: 44)
+    }
+
+    private var status: String? {
+        PopoutStatus.line(tool, count: tool == .changes ? RailChanges.total(RailChangesSource.sections(scope: scope, model: model)) : nil)
+    }
+
+    /// ⋯: "Open as tab" pins the tool as a tab (the explicit way to make a tab; a plain click never does).
+    private var moreMenu: some View {
+        SqueakMenu {
+            Button {
+                RailPopoverState.shared.close()
+                model.pinPondItem(.tool(tool))
+            } label: { Text("Open as tab") }
+        } label: {
+            Lucide(.ellipsis, size: 14, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
+        }
+        .accessibilityLabel("More")
     }
 }
 
-/// "Expand" in the popout's header: the same tool as a Pond tab, with its selected item.
+/// Expand in the popout's header: the tool full size (the Stage for Changes, Files and Canvas; a full page for the rest).
 private struct ExpandButton: View {
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 11))
-                Text("Expand").font(.system(size: 12))
-            }
-            .foregroundStyle(Theme.ink)
-            .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(hovering ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.chip))
-            .overlay(RoundedRectangle(cornerRadius: Radius.chip).stroke(Theme.lineStrong, lineWidth: 1))
-            .contentShape(Rectangle())
+            Image(systemName: "arrow.up.right").font(.system(size: 12, weight: .medium))
+                .foregroundStyle(hovering ? Theme.ink : Theme.muted)
+                .frame(width: 28, height: 28)
+                .background(hovering ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.squeakPlain)
         .onHover { hovering = $0 }
         .animation(Motion.quick, value: hovering)
-        .help("Expand into a tab")
-        .accessibilityLabel("Expand into a tab")
+        .help("Expand")
+        .accessibilityLabel("Expand")
     }
 }

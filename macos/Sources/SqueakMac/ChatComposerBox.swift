@@ -342,7 +342,7 @@ struct ContextRing: View {
                 .help(words ?? "")
                 .accessibilityLabel(words ?? "Context used \(Int(used.rounded())) percent")
                 .accessibilityHint("Shows the context window")
-                .popover(isPresented: $open, arrowEdge: .top) {
+                .squeakPopover(isPresented: $open, arrowEdge: .top) {
                     ContextPopoverView(content: popover) { open = false; onCompact?() }
                 }
         } else {

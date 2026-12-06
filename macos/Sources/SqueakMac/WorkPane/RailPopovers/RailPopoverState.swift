@@ -41,7 +41,13 @@ final class RailPopoverState {
     /// A row was picked: previews in the popout (or in the expanded tab of `tool`).
     func pick(_ item: TabItem, in container: ToolContainer, tool: RailTool) {
         switch container {
-        case .popout: state.pick(item)
+        case .popout:
+            // A tool the Stage has a view for opens the item there (a click on a changed file shows its diff in the Stage); the
+            // rest (Tasks) preview inside the popout.
+            if StageWork.tool(tool).tabItem != nil, state.isOpen(tool) {
+                state.close(); changesFilter = nil
+                AppModel.shared.expandToStage(tool: tool, picked: item)
+            } else { state.pick(item) }
         case .tab: state.pickInTab(tool, item)
         }
     }

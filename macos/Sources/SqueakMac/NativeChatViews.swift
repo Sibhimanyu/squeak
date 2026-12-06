@@ -384,7 +384,7 @@ struct NativeModelMenu: View {
                 .padding(.horizontal, 6).frame(height: 28).contentShape(Rectangle())
             }
             .buttonStyle(.squeakPlain)
-            .popover(isPresented: $open, arrowEdge: .top) { pickerList(info: info, choices: choices, current: current) }
+            .squeakPopover(isPresented: $open, arrowEdge: .top) { pickerList(info: info, choices: choices, current: current) }
             .shortcutHint("Model and thinking level", .modelPicker)
             .accessibilityLabel("Model: \(label)")
             // ⌘/ opens the picker; ⇧⌘E steps to the model's next thinking level.

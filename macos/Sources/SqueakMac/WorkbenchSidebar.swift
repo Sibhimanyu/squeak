@@ -251,7 +251,7 @@ struct WorkbenchSidebar: View {
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
         .onHover { macHovering = $0 }
         .padding(.horizontal, Space.s)
-        .popover(isPresented: $showConnection, arrowEdge: .trailing) { ConnectionPopover(dismiss: { showConnection = false }) }
+        .squeakPopover(isPresented: $showConnection, arrowEdge: .trailing) { ConnectionPopover(dismiss: { showConnection = false }) }
         .onChange(of: daemonHealthy) { _, healthy in if healthy { showConnection = false } }
         .task { await model.account.refresh() }
         .accessibilityLabel("\(macName): account, usage and settings")
@@ -433,7 +433,7 @@ struct WorkbenchSidebar: View {
                     dropPond(moving, before: PondDragTarget.before(slot: slot, shown: names), shown: names)
                     return true
                 }))
-            .popover(isPresented: Binding(get: { labelsFor == key }, set: { if !$0 { labelsFor = nil } }), arrowEdge: .trailing) {
+            .squeakPopover(isPresented: Binding(get: { labelsFor == key }, set: { if !$0 { labelsFor = nil } }), arrowEdge: .trailing) {
                 PondLabelsPopover(name: name, current: entry?.labels ?? [], known: PondFilter.counts(pondEntries).map(\.label)) { savePrefs(key, labels: $0) }
             }
             .squeakContextMenu {

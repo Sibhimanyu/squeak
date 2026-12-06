@@ -316,7 +316,7 @@ struct PondHomeView: View {
                     .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.lineStrong))
             }
             .buttonStyle(.squeakPlain).help(reason).accessibilityLabel("\(PondDashboardHeader.startLabel), closed. \(reason)")
-            .popover(isPresented: $askReasonOpen, arrowEdge: .bottom) {
+            .squeakPopover(isPresented: $askReasonOpen, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(verbatim: reason).font(Typo.body).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
@@ -638,7 +638,7 @@ struct PondHomeView: View {
             Button { streamOpen = row.id } label: { content }
                 .buttonStyle(.squeakPlain)
                 .help("Ducks on \(row.title)").accessibilityLabel("\(row.title), Ducks on this Stream")
-                .popover(isPresented: Binding(get: { streamOpen == row.id }, set: { if !$0, streamOpen == row.id { streamOpen = nil } }), arrowEdge: .leading) {
+                .squeakPopover(isPresented: Binding(get: { streamOpen == row.id }, set: { if !$0, streamOpen == row.id { streamOpen = nil } }), arrowEdge: .leading) {
                     StreamDucksPopover(
                         ducks: StreamDucks.rows(stream: wire, sessions: model.sessions, roster: roster?.list ?? [], steps: currentSteps()),
                         title: row.title, onOpen: { duck in streamOpen = nil; if let k = duck.key { model.openDuck(k, from: "dashboardStreamDucks") } },

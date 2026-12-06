@@ -725,7 +725,7 @@ struct NewThreadComposer: View {
         Button { optionsOpen.toggle() } label: { chip("Options") {} }
             .buttonStyle(.squeakPlain)
             .accessibilityLabel("Options")
-            .popover(isPresented: $optionsOpen, arrowEdge: .top) { options.padding(14).frame(width: 300) }
+            .squeakPopover(isPresented: $optionsOpen, arrowEdge: .top) { options.padding(14).frame(width: 300) }
     }
 
     /// Thinking, plan first and (Claude only) Split the work. The Preset is the chip on the row, not repeated here.
