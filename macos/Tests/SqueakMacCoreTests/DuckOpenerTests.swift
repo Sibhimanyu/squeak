@@ -3,16 +3,10 @@ import Testing
 
 @testable import SqueakMacCore
 
-// A Duck opens one way, through `DuckOpener`: these tests drive its one verb (`open`) with a fake host that records every effect in
-// order, and a manual clock the test fires by hand (no test sleeps).
+// A Duck opens one way, through `DuckOpener`: a click inside the Room, or Reply, opens a thread; every other click opens the Duck's
+// tab. These tests drive its one verb with a fake host that records every effect in order.
 
 private func key(_ id: String) -> SessionKey { SessionKey(provider: "squeak", hostSessionId: id) }
-
-private func card(_ id: String, session: String) -> WorkCard {
-    WorkCard(
-        id: id, postId: "p-\(id)", title: "Fix the footer", askedBy: WorkPerson(kind: .person, id: "owner", name: "Sibhi"),
-        duck: WorkDuck(duckId: "d-\(session)", name: "Pip", sessionId: session), status: .working, startedAt: 1_000, endedAt: nil, outcome: nil)
-}
 
 /// Time the test moves: a sleeper waits until `fire()` (the timeout) or until its task is cancelled.
 private final class TimeoutClock: BrokerClock, @unchecked Sendable {
@@ -43,30 +37,21 @@ private final class TimeoutClock: BrokerClock, @unchecked Sendable {
     }
 }
 
+
 @MainActor
 private final class FakeDuckOpenHost: DuckOpenHost {
     /// Every effect, in order. Facts (reads) are not recorded.
     var calls: [String] = []
     var notes: [String] = []
+    var threads: [RoomThreadTarget] = []
     var facts: [SessionKey: DuckOpenInputs] = [:]
-    var zoom: [String: DuckZoomState] = [:]
-    var zoomOutcome: RoomZoom.Outcome = .zoomed
 
     func duckOpenInputs(for key: SessionKey) -> DuckOpenInputs? { facts[key] }
     func showPlainChat(_ key: SessionKey) { calls.append("plainChat:\(key.hostSessionId)") }
     func rememberWorkspace(_ key: SessionKey) { calls.append("remember") }
     func markDuckOpen(_ key: SessionKey) { calls.append("markOpen") }
-    func showRoom(of pond: String) { calls.append("showRoom:\(pond)") }
-    func zoomState(pond: String) -> DuckZoomState? { zoom[pond] ?? DuckZoomState(isActive: false, sessionKey: nil, phase: .idle) }
-    func dismissZoom(pond: String) { calls.append("dismissZoom:\(pond)"); zoom[pond] = nil }
-    func zoomIn(pond: String, target: RoomZoom.Target, key: SessionKey, sessionId: String) -> RoomZoom.Outcome {
-        switch target {
-        case .card(let id): calls.append("zoomIn:\(pond):card:\(id)")
-        case .session: calls.append("zoomIn:\(pond):session")
-        }
-        if zoomOutcome == .zoomed { zoom[pond] = DuckZoomState(isActive: true, sessionKey: key, phase: .zoomingIn) }
-        return zoomOutcome
-    }
+    func openTab(_ key: SessionKey, pond: String) { calls.append("tab:\(pond):\(key.hostSessionId)") }
+    func openThread(_ target: RoomThreadTarget) { calls.append("thread:\(target.pondKey):\(target.sessionId)"); threads.append(target) }
     func note(_ words: String) { calls.append("note"); notes.append(words) }
     func log(_ line: String, error: Bool) {}
 }
@@ -74,144 +59,116 @@ private final class FakeDuckOpenHost: DuckOpenHost {
 @MainActor
 private struct Rig {
     let host = FakeDuckOpenHost()
-    let clock = TimeoutClock()
-    let latch: MountLatch
     let opener: DuckOpener
 
-    init() {
-        latch = MountLatch(clock: clock)
-        opener = DuckOpener(host: host, mounts: latch)
-    }
+    init() { opener = DuckOpener(host: host) }
 
-    /// Pip: a Duck of Pond `b` (Closed or not), the window on `shown` (its Room or not).
-    func pip(pond: String = "b", closed: Bool = false, cards: [WorkCard] = [], shown: String? = "a", roomShown: Bool = false) -> SessionKey {
+    /// Pip: a Duck of Pond `b` (Closed or not).
+    func pip(pond: String = "b", closed: Bool = false) -> SessionKey {
         let k = key("s-pip")
-        host.facts[k] = DuckOpenInputs(
-            sessionId: "s-pip", duckName: "Pip", duckPond: pond, pondIsNative: true, chatOnThisMac: true, isClosed: closed, cards: cards,
-            shownPond: shown, roomShown: roomShown)
+        host.facts[k] = DuckOpenInputs(sessionId: "s-pip", duckName: "Pip", duckPond: pond, pondIsNative: true, chatOnThisMac: true, isClosed: closed)
         return k
     }
+}
 
-    /// Lets the opener's task reach its wait for the page.
-    func untilWaiting(_ count: Int = 1) async {
-        for _ in 0..<1_000 where clock.sleeperCount < count { await Task.yield() }
-        #expect(clock.sleeperCount >= count)
+@Suite("Open a Duck: the routing decision")
+struct DuckOpenTargetTests {
+    @Test func theRoomAndReplyOpenAThreadEverywhereElseOpensTheTab() {
+        let table: [(DuckOpenOrigin, DuckOpenTarget)] = [
+            (.room, .thread(quotePostId: nil)),
+            (.reply(quotePostId: "post-1"), .thread(quotePostId: "post-1")),
+            (.reply(quotePostId: nil), .thread(quotePostId: nil)),
+            (.dashboard, .tab), (.sidebar, .tab), (.search, .tab), (.notification, .tab), (.deepLink, .tab), (.other, .tab),
+        ]
+        for (origin, target) in table { #expect(DuckOpenTarget.decide(origin: origin) == target, "\(origin)") }
+    }
+
+    @Test func everyEntryTheWindowNamesLandsWhereItsSurfaceBelongs() {
+        let tabs: [DuckOpenEntry] = [
+            "homeCard", "homeContinue", "dashboardStreamDucks", "sidebarRow", "sidebarWorkspace", "streamDucks", "commandPalette",
+            "deskNeedsYou", "deskGlance", "needsYouPill", "needsYouNext", "menuBarPopup", "restore", "backForward", "pin", "stage", "unknown",
+        ]
+        for e in tabs { #expect(DuckOpenTarget.decide(origin: DuckOpenOrigin.of(e)) == .tab, "\(e.word)") }
+        let room: [DuckOpenEntry] = ["room", "roomCard", "roomAvatar", "roomMessage"]
+        for e in room { #expect(DuckOpenTarget.decide(origin: DuckOpenOrigin.of(e)) == .thread(quotePostId: nil), "\(e.word)") }
+        #expect(DuckOpenOrigin.of("roomReply") == .reply(quotePostId: nil))
+    }
+}
+
+@Suite("Open a Duck: a thread from outside the Room")
+struct DuckThreadEntryTests {
+    @Test func theRoomItselfOnlySetsTheThread() {
+        #expect(DuckThreadEntry.steps(roomShownForPond: true, stageOpen: false) == [.setThread])
+    }
+
+    @Test func fromElsewhereTheRoomComesForwardFirst() {
+        #expect(DuckThreadEntry.steps(roomShownForPond: false, stageOpen: false) == [.showRoom, .setThread])
+    }
+
+    @Test func anOpenStageIsClosedBeforeTheRoomAndTheThread() {
+        #expect(DuckThreadEntry.steps(roomShownForPond: false, stageOpen: true) == [.closeStage, .showRoom, .setThread])
+        #expect(DuckThreadEntry.steps(roomShownForPond: true, stageOpen: true) == [.closeStage, .setThread])
     }
 }
 
 @MainActor
 @Suite("Open a Duck: DuckOpener")
 struct DuckOpenerTests {
-    @Test func aClosedDuckInAnotherPondOpensFromTheDashboardSwitchesPondWaitsForTheMountThenZooms() async {
-        let rig = Rig()
-        let k = rig.pip(closed: true, cards: [card("t1", session: "s-pip")], shown: "a", roomShown: false)
-        let task = rig.opener.open(k, from: "dashboardRow")
-        await rig.untilWaiting()
-        // Switched Pond and still waiting: nothing zoomed yet.
-        #expect(rig.host.calls == ["remember", "markOpen", "dismissZoom:a", "showRoom:b"])
-        rig.latch.markMounted("b")
-        #expect(await task.value == .zoomed(pond: "b"))
-        #expect(rig.host.calls == ["remember", "markOpen", "dismissZoom:a", "showRoom:b", "zoomIn:b:card:t1"])
-        #expect(rig.host.notes.isEmpty)
+    @Test func dashboardSidebarSearchNotificationsAndDeepLinksOpenTheDucksTab() {
+        let entries: [DuckOpenEntry] = ["homeCard", "sidebarRow", "commandPalette", "deskNeedsYou", "restore"]
+        for entry in entries {
+            let rig = Rig()
+            let k = rig.pip()
+            #expect(rig.opener.open(k, from: entry) == .openedTab(pond: "b"), "\(entry.word)")
+            #expect(rig.host.calls == ["remember", "tab:b:s-pip"], "\(entry.word)")
+            #expect(rig.host.threads.isEmpty)
+        }
     }
 
-    @Test func aPageThatNeverMountsSaysSoAndZoomsNothing() async {
+    @Test func aRoomClickOpensAThreadWithThatDuck() {
         let rig = Rig()
-        let k = rig.pip(cards: [card("t1", session: "s-pip")])
-        let task = rig.opener.open(k, from: "dashboardRow")
-        await rig.untilWaiting()
-        rig.clock.fire()
-        #expect(await task.value == .pageNeverMounted)
-        #expect(rig.host.notes == ["Pip couldn\u{2019}t be opened."])
-        #expect(!rig.host.calls.contains { $0.hasPrefix("zoomIn") })
-        #expect(rig.host.calls.last == "note")
+        let k = rig.pip()
+        #expect(rig.opener.open(k, from: "roomAvatar") == .openedThread(pond: "b", quotePostId: nil))
+        #expect(rig.host.calls == ["remember", "thread:b:s-pip"])
+        #expect(rig.host.threads == [RoomThreadTarget(pondKey: "b", sessionId: "s-pip", quotePostId: nil)])
     }
 
-    @Test func aPageAlreadyUpIsNotWaitedFor() async {
+    @Test func replyOpensAThreadThatQuotesTheMessage() {
         let rig = Rig()
-        rig.latch.markMounted("b")
-        let k = rig.pip(cards: [card("t1", session: "s-pip")])
-        #expect(await rig.opener.open(k, from: "x").value == .zoomed(pond: "b"))
-        #expect(rig.clock.sleeperCount == 0)
+        let k = rig.pip()
+        #expect(rig.opener.open(k, from: "roomReply", quotePostId: "post-9") == .openedThread(pond: "b", quotePostId: "post-9"))
+        #expect(rig.host.threads == [RoomThreadTarget(pondKey: "b", sessionId: "s-pip", quotePostId: "post-9")])
     }
 
-    @Test func anotherDucksZoomLeavesBeforeTheNewZoom() async {
+    @Test func aClosedDuckIsBroughtBackBeforeItOpens() {
         let rig = Rig()
-        let k = rig.pip(cards: [card("t1", session: "s-pip")], shown: "b", roomShown: true)
-        rig.host.zoom["b"] = DuckZoomState(isActive: true, sessionKey: key("s-other"), phase: .zoomed)
-        #expect(await rig.opener.open(k, from: "sidebarRow").value == .zoomed(pond: "b"))
-        #expect(rig.host.calls == ["remember", "dismissZoom:b", "zoomIn:b:card:t1"])
+        let k = rig.pip(closed: true)
+        #expect(rig.opener.open(k, from: "sidebarRow") == .openedTab(pond: "b"))
+        #expect(rig.host.calls == ["remember", "markOpen", "tab:b:s-pip"])
     }
 
-    @Test func theSameDuckAlreadyZoomedAndStayingIsANoOp() async {
-        let rig = Rig()
-        let k = rig.pip(cards: [card("t1", session: "s-pip")], shown: "b", roomShown: true)
-        rig.host.zoom["b"] = DuckZoomState(isActive: true, sessionKey: k, phase: .zoomed)
-        #expect(await rig.opener.open(k, from: "sidebarRow").value == .zoomed(pond: "b"))
-        #expect(rig.host.calls == ["remember"])
-    }
-
-    @Test func theSameDuckClosingLeavesAndZoomsAgain() async {
-        let rig = Rig()
-        let k = rig.pip(cards: [card("t1", session: "s-pip")], shown: "b", roomShown: true)
-        rig.host.zoom["b"] = DuckZoomState(isActive: true, sessionKey: k, phase: .zoomingOut)
-        #expect(await rig.opener.open(k, from: "sidebarRow").value == .zoomed(pond: "b"))
-        #expect(rig.host.calls == ["remember", "dismissZoom:b", "zoomIn:b:card:t1"])
-    }
-
-    @Test func anIdleDuckWithNoCardZoomsAsABareSession() async {
-        let rig = Rig()
-        let k = rig.pip(cards: [], shown: "b", roomShown: true)
-        #expect(await rig.opener.open(k, from: "sidebarRow").value == .zoomed(pond: "b"))
-        #expect(rig.host.calls == ["remember", "zoomIn:b:session"])
-        #expect(rig.host.notes.isEmpty)
-    }
-
-    @Test func aSecondClickSupersedesTheFirstWhileItWaits() async {
-        let rig = Rig()
-        let k = rig.pip(cards: [card("t1", session: "s-pip")])
-        let first = rig.opener.open(k, from: "homeCard")
-        await rig.untilWaiting()
-        let second = rig.opener.open(k, from: "sidebarRow")
-        await rig.untilWaiting(2)
-        rig.latch.markMounted("b")
-        #expect(await first.value == .superseded)
-        #expect(await second.value == .zoomed(pond: "b"))
-        #expect(rig.host.calls.filter { $0.hasPrefix("zoomIn") } == ["zoomIn:b:card:t1"])
-    }
-
-    @Test func cardsThatArriveWhileThePageMountsAreUsed() async {
-        let rig = Rig()
-        let k = rig.pip(cards: [])
-        let task = rig.opener.open(k, from: "x")
-        await rig.untilWaiting()
-        _ = rig.pip(cards: [card("t9", session: "s-pip")])
-        rig.latch.markMounted("b")
-        #expect(await task.value == .zoomed(pond: "b"))
-        #expect(rig.host.calls.last == "zoomIn:b:card:t9")
-    }
-
-    @Test func aDuckThatCannotZoomIsRefusedWithWordsAndNothingMoves() async {
+    @Test func aDuckThatCannotOpenIsRefusedWithWordsAndNothingMoves() {
         let rig = Rig()
         let k = key("s-pip")
         rig.host.facts[k] = DuckOpenInputs(sessionId: "s-pip", duckName: "Pip", duckPond: "b", pondIsNative: false, chatOnThisMac: true)
-        #expect(await rig.opener.open(k, from: "x").value == .refused(.ownerMacOnly(name: "Pip")))
-        #expect(rig.host.calls == ["note"])
-        #expect(rig.host.notes == [DuckOpenRefusal.ownerMacOnly(name: "Pip").words])
+        let entries: [DuckOpenEntry] = ["sidebarRow", "roomAvatar"]
+        for entry in entries { #expect(rig.opener.open(k, from: entry) == .refused(.ownerMacOnly(name: "Pip"))) }
+        #expect(rig.host.calls == ["note", "note"])
+        #expect(rig.host.notes.first == DuckOpenRefusal.ownerMacOnly(name: "Pip").words)
     }
 
-    @Test func aChatThatIsNotADuckOpensItsChatPage() async {
+    @Test func aMembersSharedDuckIsReadThroughItsTabNotOpenedHere() {
         let rig = Rig()
-        #expect(await rig.opener.open(key("s-other"), from: "x").value == .openedAsChatPage)
+        let k = key("")
+        rig.host.facts[k] = DuckOpenInputs(sessionId: "", duckName: "Pip", duckPond: "b", pondIsNative: false, chatOnThisMac: false, memberDuckId: "duck-1")
+        #expect(rig.opener.open(k, from: "sidebarRow") == .memberReadOnly(pond: "b", duckId: "duck-1"))
+        #expect(rig.host.calls.isEmpty)
+    }
+
+    @Test func aChatThatIsNotADuckOpensItsChatPage() {
+        let rig = Rig()
+        #expect(rig.opener.open(key("s-other"), from: "x") == .openedAsChatPage)
         #expect(rig.host.calls == ["plainChat:s-other"])
-    }
-
-    @Test func aZoomThatFindsNoChatSaysSo() async {
-        let rig = Rig()
-        let k = rig.pip(cards: [], shown: "b", roomShown: true)
-        rig.host.zoomOutcome = .openChat
-        #expect(await rig.opener.open(k, from: "x").value == .refused(.notOnThisMac(name: "Pip")))
-        #expect(rig.host.notes == [DuckOpenRefusal.notOnThisMac(name: "Pip").words])
     }
 }
 

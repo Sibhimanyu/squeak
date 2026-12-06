@@ -4,6 +4,7 @@
 import { flag } from "../squeak/flags.js";
 import { logger } from "../utils/logger.js";
 import { mentions } from "./room.js";
+import { postContextLine, readPostContext } from "./post-context.js";
 import { RULE } from "./room-voice.js";
 import {
   DISCUSSION_MAX_MESSAGES,
@@ -78,6 +79,9 @@ export function promptOf(task: RoomTask): string {
  */
 export function briefingOf(deps: BriefingDeps, projectId: string, task: RoomTask, duck: DuckRow): string {
   const parts = [promptOf(task)];
+  // What the person had open in the Stage when they wrote the message (the artifact the words are about).
+  const open = postContextLine(readPostContext(deps.store.roomPostById(task.messageId)?.context ?? null));
+  if (open) parts.push(open);
   const note = handoffNoteFor(deps, projectId, duck);
   if (note) {
     parts.push(`Hand-off note from ${note.from}, who worked on this before you:\n${note.text}`);

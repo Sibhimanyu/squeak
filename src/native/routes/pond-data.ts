@@ -64,16 +64,20 @@ export function registerPondDataRoutes(routes: NativeRoutes, d: PondDataRouteDep
     if (!store.getProject(id)) throw new HttpError(404, "no such project");
     return id;
   };
-  routes.route("GET", "/native/projects/:id/memory", (c) => json(notebook.memory(pondOf(c.params.id!))));
+  routes.route("GET", "/native/projects/:id/memory", (c) =>
+    json(notebook.memory(pondOf(c.params.id!), d.memorySeen?.seenAt(c.params.id!))),
+  );
   routes.route("POST", "/native/projects/:id/memory", async (c) => {
     const id = pondOf(c.params.id!);
     const body = await c.body();
-    return json({ entry: memoryRoute(() => notebook.addEntry(id, body.text, asOwner)) }, 201);
+    return json({ entry: memoryRoute(() => notebook.addEntry(id, body.text, asOwner, body.topic)) }, 201);
   });
   routes.route("PATCH", "/native/projects/:id/memory/:entryId", async (c) => {
     const id = pondOf(c.params.id!);
     const body = await c.body();
-    return json({ entry: memoryRoute(() => notebook.editEntry(id, c.params.entryId!, body.text, asOwner)) });
+    return json({
+      entry: memoryRoute(() => notebook.editEntry(id, c.params.entryId!, body.text, asOwner, body.topic)),
+    });
   });
   routes.route("DELETE", "/native/projects/:id/memory/:entryId", (c) => {
     const id = pondOf(c.params.id!);

@@ -153,6 +153,8 @@ export interface RoomPostRow {
   deletedAt: number | null;
   /** A Room-level done post: the Stream it was written from, JSON `{streamId, branch, pr?}`; null on any other post. */
   streamRef: string | null;
+  /** What the person had open when they wrote the post, JSON `{kind, path, title?}` (`post-context.ts`); null otherwise. */
+  context: string | null;
   at: number;
 }
 
@@ -431,6 +433,30 @@ export class NativeStore {
       .prepare("SELECT u.id, u.n FROM pond_notebook_uses u JOIN pond_notebook e ON e.id = u.id WHERE e.project_id=?")
       .all(projectId) as Row[];
     return new Map(rows.map((r) => [r.id as string, r.n as number]));
+  }
+
+  /** The topic filed for each entry of a pond's Memory (absent: not filed yet; the notebook classifies it at read). */
+  notebookTopics(projectId: string): Map<string, string> {
+    this.notebookTopicsTable();
+    const rows = this.db
+      .prepare(
+        "SELECT t.id, t.topic FROM pond_notebook_topics t JOIN pond_notebook e ON e.id = t.id WHERE e.project_id=?",
+      )
+      .all(projectId) as Row[];
+    return new Map(rows.map((r) => [r.id as string, r.topic as string]));
+  }
+
+  setNotebookTopic(id: string, topic: string): void {
+    this.notebookTopicsTable();
+    this.db
+      .prepare(
+        "INSERT INTO pond_notebook_topics (id, topic) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET topic=excluded.topic",
+      )
+      .run(id, topic);
+  }
+
+  private notebookTopicsTable(): void {
+    this.db.exec("CREATE TABLE IF NOT EXISTS pond_notebook_topics (id TEXT PRIMARY KEY, topic TEXT NOT NULL)");
   }
 
   // Made on first use (like room_jobs), so the schema snapshot and other lanes' migrations stay untouched.
@@ -1510,6 +1536,13 @@ export class NativeStore {
     ) as Row[];
     return rows.map(request);
   }
+  /** A chat's newest `limit` requests, open and answered, oldest first (the Room's thread panel). */
+  recentRequests(sessionId: string, limit = 60): RequestRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM requests WHERE session_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?")
+      .all(sessionId, limit) as Row[];
+    return rows.map(request).reverse();
+  }
   /** False when it was already resolved. */
   resolveRequest(id: string, resolution: Resolution): boolean {
     const info = this.db
@@ -1628,6 +1661,7 @@ export class NativeStore {
       | "editedAt"
       | "deletedAt"
       | "streamRef"
+      | "context"
     > & {
       threadOf?: string | null;
       id?: string;
@@ -1638,6 +1672,7 @@ export class NativeStore {
       fullBody?: string | null;
       card?: string | null;
       streamRef?: string | null;
+      context?: string | null;
     },
   ): RoomPostRow {
     const id = input.id ?? randomUUID();
@@ -1646,8 +1681,8 @@ export class NativeStore {
       input.threadOf ?? (flag("roomPostThreads") && input.replyTo ? this.threadRootOf(input.replyTo) : null);
     const info = this.db
       .prepare(
-        `INSERT INTO room_posts (id, project_id, author_kind, author_id, author_name, session_id, kind, level, text, to_session_id, detail, reply_to, canvases, summary, full_body, card, thread_of, stream_ref, at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO room_posts (id, project_id, author_kind, author_id, author_name, session_id, kind, level, text, to_session_id, detail, reply_to, canvases, summary, full_body, card, thread_of, stream_ref, context, at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         id,
@@ -1668,6 +1703,7 @@ export class NativeStore {
         input.card ?? null,
         threadOf,
         input.streamRef ?? null,
+        input.context ?? null,
         input.at,
       );
     const seq = Number(info.lastInsertRowid);
@@ -1692,6 +1728,7 @@ export class NativeStore {
       fullBody: input.fullBody ?? null,
       card: input.card ?? null,
       streamRef: input.streamRef ?? null,
+      context: input.context ?? null,
     };
   }
 
@@ -1717,6 +1754,17 @@ export class NativeStore {
         .prepare("SELECT * FROM room_posts WHERE project_id=? AND (id=? OR thread_of=?) ORDER BY seq ASC LIMIT 500")
         .all(projectId, threadId, threadId) as Row[]
     ).map(roomPostRow);
+  }
+
+  /** The Room messages addressed to a chat (`to_session_id`), newest `limit`, oldest first. */
+  roomPostsTo(sessionId: string, limit = 100): RoomPostRow[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM room_posts WHERE to_session_id=? AND kind='message' ORDER BY seq DESC LIMIT ?")
+        .all(sessionId, limit) as Row[]
+    )
+      .map(roomPostRow)
+      .reverse();
   }
 
   deleteRoomPost(id: string): void {
@@ -2806,6 +2854,7 @@ function roomPostRow(r: Row): RoomPostRow {
     editedAt: (r.edited_at as number | null) ?? null,
     deletedAt: (r.deleted_at as number | null) ?? null,
     streamRef: (r.stream_ref as string | null) ?? null,
+    context: (r.context as string | null) ?? null,
     at: r.at as number,
   };
 }

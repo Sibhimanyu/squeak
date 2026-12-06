@@ -32,7 +32,7 @@ extension AppModel {
             await broker.adopt(stand, adapterId: nativeAdapter.id)
         }
         await broker.refresh()
-        let wasOpen = location == .chat(old) || roomZoomChat == old
+        let wasOpen = location == .chat(old) || heldChat == old
         if wasOpen { openDuck(key, from: "duckMove") }
     }
 
@@ -51,7 +51,7 @@ extension AppModel {
                     await broker.adopt(stand, adapterId: nativeAdapter.id)
                 }
                 await broker.refresh()
-                let wasOpen = location == .chat(old) || roomZoomChat == old
+                let wasOpen = location == .chat(old) || heldChat == old
                 if wasOpen { openDuck(key, from: "duckMove") }
                 AppLog.info("duck moved")
             } catch let e as NativeHostError {

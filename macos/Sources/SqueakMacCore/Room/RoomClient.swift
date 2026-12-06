@@ -55,11 +55,12 @@ public struct RoomClient: Sendable {
         } catch where PondsClient.isAbsent(error) { return nil }
     }
 
-    public func send(project: String, text: String, level: RoomLevel = .room, attachments: [OutgoingAttachment] = []) async throws -> RoomPost {
+    public func send(project: String, text: String, level: RoomLevel = .room, attachments: [OutgoingAttachment] = [], context: RoomPostContext? = nil) async throws -> RoomPost {
         struct R: Decodable { var post: RoomPost }
         var fields: [String: NativeJSON] = ["text": .string(text), "level": .string(level.rawValue)]
         if !attachments.isEmpty { fields["attachments"] = RoomAttachmentDraft.wire(attachments) }
-        let scope = "room-send|\(path(project))|\(level.rawValue)|\(text)|\(attachments.isEmpty ? "" : ActionKeyStore.fingerprint(fields["attachments"]!))"
+        if let context { fields["context"] = context.wire }
+        let scope = "room-send|\(path(project))|\(level.rawValue)|\(text)|\(context.map { $0.kind.rawValue + $0.path } ?? "")|\(attachments.isEmpty ? "" : ActionKeyStore.fingerprint(fields["attachments"]!))"
         let data = try await host.keyed(scope) { key in
             var body = fields
             body["key"] = .string(key)
@@ -322,6 +323,33 @@ public extension RoomClient {
     /// Records that a mention up to `seq` has notified.
     func markNotified(project: String, upTo seq: Int) async throws {
         _ = try await host.call("PUT", "/native/projects/\(NativeHostClient.id(project))/room/notified", body: .object(["notifiedUpTo": .number(Double(seq))]), timeout: 10)
+    }
+}
+
+public extension RoomClient {
+    private func duckThreadPath(_ project: String, _ session: String) -> String {
+        "/native/projects/\(NativeHostClient.id(project))/room/ducks/\(NativeHostClient.id(session))/thread"
+    }
+
+    /// A Duck's thread for the Room's panel: the daemon decides what is in it. nil from a Member's view (a Member reads a Duck through
+    /// the pond's published chat) or a host without the route.
+    func duckThread(projectId: String, sessionId: String) async throws -> DuckThread? {
+        guard !member else { return nil }
+        do {
+            let data = try await host.call("GET", duckThreadPath(projectId, sessionId), timeout: 15)
+            do { return try JSONDecoder().decode(DuckThread.self, from: data) } catch { throw NativeHostError.badResponse }
+        } catch where PondsClient.isAbsent(error) { return nil }
+    }
+
+    /// Writes straight to that Duck's chat (a working Duck is steered, like the normal composer). With `quotePostId` the daemon
+    /// quotes that Room post for the Duck; the Mac sends only the id. A Pond that refuses it answers its sentence as the error.
+    @discardableResult
+    func sendToDuckThread(projectId: String, sessionId: String, text: String, quotePostId: String? = nil, clientNonce: String? = nil) async throws -> DuckThreadSendResult {
+        var fields: [String: NativeJSON] = ["text": .string(text)]
+        if let quotePostId { fields["quotePostId"] = .string(quotePostId) }
+        if let clientNonce { fields["clientNonce"] = .string(clientNonce) }
+        let data = try await host.call("POST", duckThreadPath(projectId, sessionId), body: .object(fields), timeout: 20, maybeSent: true)
+        do { return try JSONDecoder().decode(DuckThreadSendResult.self, from: data) } catch { throw NativeHostError.badResponse }
     }
 }
 

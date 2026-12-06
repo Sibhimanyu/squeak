@@ -4,7 +4,7 @@ import SwiftUI
 
 // DESIGN.md 8.12 / spec 09: the rail tools' list content. These views draw lists only; `ToolHost` puts them in a container
 // (the popout or an expanded tab) and previews the picked item beside them. Picking a row reports the item through `pick`
-// (the host decides what that means); a Task previews too (`RailTaskPreview`). Labels are never cut: a long name widens
+// (the host decides what that means). Tasks are in TasksViews.swift. Labels are never cut: a long name widens
 // the row and the list scrolls sideways, like the strip's "all tabs" list.
 
 extension EnvironmentValues {
@@ -308,110 +308,6 @@ struct RailArtifactsPopover: View {
     private func openAsTab(_ item: ArtifactItem, projectId: String) {
         RailPopoverState.shared.close()
         model.openAsTab(.artifact(pond: pondsModel.key(forProject: projectId), path: item.path))
-    }
-}
-
-// MARK: Tasks
-
-/// Flow: the person opens Tasks to see what is blocked, working or waiting in the Pond and picks one to read it beside the
-/// list (`RailTaskPreview`, whose Open Duck opens the Duck that has it). Same list on the Dashboard, the Room and in a Duck.
-struct RailTasksPopover: View {
-    let pick: (TabItem) -> Void
-    @Environment(AppModel.self) private var model
-    @Environment(PondRoomStore.self) private var roomStore
-
-    var body: some View {
-        RailListFrame {
-            let rows = rows()
-            if rows.isEmpty {
-                RailEmptyLine(text: RailTasks.emptyLine)
-                Spacer(minLength: 0)
-            } else {
-                RailListScroll {
-                    ForEach(rows) { row in
-                        RailPickRow(title: row.title, detail: row.detail, action: { pick(.task(row.id)) }, leading: {
-                            // Blocked is the one state that needs the person: the amber triangle, nothing else coloured.
-                            if row.state == .blocked { Lucide(.triangleAlert, size: 14, color: Theme.warning) }
-                        }, trailing: { EmptyView() })
-                    }
-                }
-            }
-        }
-    }
-
-    private func rows() -> [RailTaskRow] { RailTaskRows.current(model: model, rooms: roomStore) }
-}
-
-@MainActor enum RailTaskRows {
-    static func current(model: AppModel, rooms: PondRoomStore) -> [RailTaskRow] {
-        guard let workspace = model.pondWorkspace else { return [] }
-        let feed = rooms.model(for: workspace.project.id).feed
-        return RailTasks.rows(feed.jobs, threads: feed.threads)
-    }
-}
-
-/// Flow: a Task picked in the Tasks list. Reads the Task (what was asked, its state, the Duck holding it, how it ended)
-/// and offers Open Duck, which opens that Duck (disabled while no Duck has the Task). Drawn by `PondItemPage`, so the popout
-/// and the expanded tab show the same thing.
-struct RailTaskPreview: View {
-    let taskId: String
-    let workspace: PondWorkspace
-    @Environment(AppModel.self) private var model
-    @Environment(PondRoomStore.self) private var roomStore
-
-    var body: some View {
-        let feed = roomStore.model(for: workspace.project.id).feed
-        let row = RailTaskRows.current(model: model, rooms: roomStore).first { $0.id == taskId }
-        let task = feed.jobs.first { $0.id == taskId }
-        ScrollView {
-            VStack(alignment: .leading, spacing: Space.m) {
-                if let row, let task {
-                    Text(verbatim: row.title).font(Typo.heading).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: Space.s) {
-                        if row.state == .blocked { Lucide(.triangleAlert, size: 13, color: Theme.warning) }
-                        Text(verbatim: row.detail).font(Typo.meta).foregroundStyle(Theme.muted)
-                    }
-                    if !task.text.isEmpty, task.text != row.title {
-                        Text(verbatim: task.text).font(Typo.body).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let result = task.result, !result.isEmpty {
-                        Text("Result").font(Typo.meta).fontWeight(.semibold).foregroundStyle(Theme.muted)
-                        Text(verbatim: result).font(Typo.body).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
-                    }
-                    OpenDuckButton(enabled: row.duckSessionId != nil) { openDuck(row) }
-                } else {
-                    Text("This Task is no longer listed.").font(Typo.body).foregroundStyle(Theme.muted)
-                }
-            }
-            .padding(Space.m).frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func openDuck(_ row: RailTaskRow) {
-        guard let sessionId = RailTasks.duckSessionId(forTask: row.id, in: RailTaskRows.current(model: model, rooms: roomStore)) else { return }
-        _ = model.openFromPond(.duck(sessionId), pond: workspace.pond, page: Navigator.shared.page(of: workspace.pond), from: "railTaskPopover")
-        RailPopoverState.shared.close()
-    }
-}
-
-private struct OpenDuckButton: View {
-    let enabled: Bool
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Text("Open Duck").font(Typo.label).foregroundStyle(enabled ? Theme.ink : Theme.subtle)
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(hovering && enabled ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.chip))
-                .overlay(RoundedRectangle(cornerRadius: Radius.chip).stroke(Theme.lineStrong, lineWidth: 1))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.squeakPlain)
-        .disabled(!enabled)
-        .onHover { hovering = $0 }
-        .animation(Motion.quick, value: hovering)
-        .help(enabled ? "Open the Duck that has this Task" : "No Duck has this Task yet")
     }
 }
 

@@ -34,7 +34,7 @@ public enum StageGeometry {
     }
 
     /// The layer is the geometry source while it opens and stays up; while it shrinks back the chip is, and the layer follows it
-    /// home (the zoom's rule, `RoomZoom.layerIsSource`). With no chip on screen the layer is always its own source.
+    /// home. With no chip on screen the layer is always its own source.
     public static func layerIsSource(phase: StageState.Phase, chip: String?, mounted: Set<String>) -> Bool {
         guard growsFromChip(chip: chip, mounted: mounted) else { return true }
         return phase != .closing

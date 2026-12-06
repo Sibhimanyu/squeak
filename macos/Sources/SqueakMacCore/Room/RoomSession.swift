@@ -11,6 +11,11 @@ public protocol RoomPort: Sendable {
     func away(project: String, since: Int64?) async throws -> AwayDigest?
     /// nil from a host without the routes, a flag off, or a Member's view.
     func readState(project: String) async throws -> RoomReadState?
+    /// A Duck's thread for the Room's panel. nil from a host without the route or a Member's view.
+    func duckThread(projectId: String, sessionId: String) async throws -> DuckThread?
+    /// Writes straight to that Duck's chat; the daemon formats a quote of `quotePostId`.
+    @discardableResult
+    func sendToDuckThread(projectId: String, sessionId: String, text: String, quotePostId: String?, clientNonce: String?) async throws -> DuckThreadSendResult
 }
 
 extension RoomClient: RoomPort {

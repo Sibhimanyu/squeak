@@ -54,7 +54,7 @@ final class Navigator {
         guard let workspace = model.pondWorkspace else { return false }
         switch PinRoute.forClick(command: command, item: item) {
         case .stage: return model.openStage(.navigatorItem(item), pond: workspace.pond)
-        case .zoomDuck:
+        case .duckTab:
             guard let key = item.duckSession.flatMap({ SessionKey(stringValue: $0) }) else { return false }
             model.openDuck(key, from: "pin")
             return true
@@ -74,8 +74,7 @@ final class Navigator {
     func pinItem(_ item: TabItem, pond: String) -> Bool {
         let model = AppModel.shared
         guard let workspace = PondWorkspace(pond: pond) else { return false }
-        // The zoom and the Stage cover a pin: a pin made from them takes their place.
-        model.dismissZoom(pond: pond)
+        // The Stage covers a pin: a pin made from it takes its place.
         model.stages.model(for: pond).dismiss(app: model)
         model.updatePondItems(in: workspace.project.id) { $0.openPondItem(item, in: workspace.project.id) }
         RailRecentStore.shared.note(item, in: workspace.project.id)

@@ -32,7 +32,7 @@ final class AppModel {
     var permissionSheet: PermissionKind?
     let broker: Broker
     /// Squeak's own chats: the session host's client and controls (AppModel+Native.swift).
-    @ObservationIgnored lazy var duckOpener = DuckOpener(host: self, mounts: PondPanStore.mounts)
+    @ObservationIgnored lazy var duckOpener = DuckOpener(host: self)
     @ObservationIgnored lazy var nativeHost = NativeHostClient.beside(client)
     @ObservationIgnored lazy var nativeAdapter = NativeAdapter(host: nativeHost, daemon: client)
     let native = NativeChatModel()
@@ -801,7 +801,7 @@ final class AppModel {
             itemOpen = Navigator.shared.item(of: pond) != nil
         }
         return ChatLook.make(
-            locationChat: (location.chatKey ?? roomZoomChat)?.stringValue, loadedChat: lastChat?.stringValue, centreItemOpen: itemOpen,
+            locationChat: (location.chatKey ?? heldChat)?.stringValue, loadedChat: lastChat?.stringValue, centreItemOpen: itemOpen,
             windowOnScreen: conversationOnScreen, windowKey: conversationWindow?.isKeyWindow ?? false, nearBottom: viewingBottom)
     }
 
@@ -1423,7 +1423,7 @@ final class AppModel {
         selectChatPage(key)
     }
 
-    /// The chat page for `key`, never the Room zoom: for the artifact and file flows that hold their item strip on a chat, and
+    /// The chat page for `key`: for the artifact and file flows that hold their item strip on a chat, and
     /// for `select` itself once it knows the chat is not a Duck.
     func selectChatPage(_ key: SessionKey?) {
         Signposts.interval(Signposts.Name.tabSwitch) { selectUnmeasured(key) }
@@ -1432,7 +1432,7 @@ final class AppModel {
     /// A Duck's chat: a Squeak chat the directory places in a Pond.
     func isDuckChat(_ s: HostSession) -> Bool { s.source == .squeak && (PondsModel.shared.key(of: s) != nil || PondsModel.shared.cwdPond(of: s) != nil) }
 
-    /// The short line a Duck click that cannot zoom shows over the centre; it clears itself.
+    /// The short line a Duck click that cannot open shows over the centre; it clears itself.
     private(set) var duckOpenNote: String?
     @ObservationIgnored private var duckOpenNoteTask: Task<Void, Never>?
 
@@ -1452,23 +1452,23 @@ final class AppModel {
         location = .chat(key)
     }
 
-    /// Room v3 zoom: the chat a layer above the Room is showing (`RoomZoomLayer`). The location stays the Room, so the page stays
-    /// the visible page; the chat's state (transcript, draft, composer) is loaded as if it were open, and read as looked at.
-    private(set) var roomZoomChat: SessionKey?
+    /// The chat a surface that is not a chat page holds: a Duck's tab, the Stage's drawer. The location stays the page; the chat's
+    /// state (transcript, draft, composer) is loaded as if it were open, and read as looked at.
+    private(set) var heldChat: SessionKey?
 
-    /// The chat on screen: a chat page, or the Duck zoomed over the Room. Nil on a Pond page with no zoom.
-    var shownChatKey: SessionKey? { location.chatKey ?? roomZoomChat }
+    /// The chat on screen: a chat page, or the one a tab or the Stage holds. Nil on a Pond page with none.
+    var shownChatKey: SessionKey? { location.chatKey ?? heldChat }
 
-    /// Loads `key` for the zoom layer. No tab is opened and nothing navigates.
-    func beginRoomZoomChat(_ key: SessionKey) {
-        roomZoomChat = key
+    /// Loads `key` for a surface that holds it. No tab is opened and nothing navigates.
+    func holdChat(_ key: SessionKey) {
+        heldChat = key
         loadChat(key)
     }
 
-    /// The zoom is over. `restore` (the chat that was loaded under the Room before) is loaded again unless something else already
+    /// The surface let go. `restore` (the chat that was loaded under it before) is loaded again unless something else already
     /// took the page (a tab opened, another chat chosen): then `reload` is false and the new location's chat stays.
-    func endRoomZoomChat(restore: SessionKey?, reload: Bool) {
-        roomZoomChat = nil
+    func releaseHeldChat(restore: SessionKey?, reload: Bool) {
+        heldChat = nil
         if reload { loadChat(restore) }
     }
 

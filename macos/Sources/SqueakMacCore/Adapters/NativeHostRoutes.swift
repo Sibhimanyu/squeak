@@ -140,8 +140,8 @@ enum NativeRoutes {
     // MARK: Memory
 
     static let memoryList = NativeRoute(.memory, "GET", "/native/projects/{id}/memory", clients: ["memory"])
-    static let memoryAdd = NativeRoute(.memory, "POST", "/native/projects/{id}/memory", clients: ["addMemory"])
-    static let memoryEdit = NativeRoute(.memory, "PATCH", "/native/projects/{id}/memory/{entry}", clients: ["editMemory"])
+    static let memoryAdd = NativeRoute(.memory, "POST", "/native/projects/{id}/memory", clients: ["addMemory", "addMemoryToTopic"])
+    static let memoryEdit = NativeRoute(.memory, "PATCH", "/native/projects/{id}/memory/{entry}", clients: ["editMemory", "moveMemory"])
     static let memoryDelete = NativeRoute(.memory, "DELETE", "/native/projects/{id}/memory/{entry}", clients: ["deleteMemory"])
     static let memorySeen = NativeRoute(.memory, "POST", "/native/projects/{id}/memory/seen", clients: ["markMemorySeen"])
 
@@ -208,6 +208,7 @@ enum NativeRoutes {
     static let artifactList = NativeRoute(.ponds, "GET", "/native/projects/{id}/artifacts", clients: ["artifacts"])
     static let artifactStream = NativeRoute(.ponds, "GET", "/native/projects/{id}/artifacts/stream", clients: ["artifactEvents"])
     static let pondChanges = NativeRoute(.ponds, "GET", "/native/projects/{id}/changes", clients: ["pondChanges"])
+    static let tasksView = NativeRoute(.ponds, "GET", "/native/projects/{id}/tasks", clients: ["tasksView"])
     static let showStream = NativeRoute(.ponds, "GET", "/native/show-requests/stream", clients: ["showRequests"])
     static let repoStream = NativeRoute(.ponds, "GET", "/native/repo-events/stream", clients: ["repoEvents"])
     static let showAck = NativeRoute(.ponds, "POST", "/native/show-requests/{id}/ack", clients: ["ackShow"])
@@ -232,6 +233,6 @@ enum NativeRoutes {
         notebookGet, notebookSave,
         sessionTurns, sessionRevert, sessionFork, sessionEdit,
         chatSearch,
-        canvasList, canvasCreate, canvasDetail, canvasStream, canvasManage, artifactList, artifactStream, pondChanges, showStream, repoStream, showAck,
+        canvasList, canvasCreate, canvasDetail, canvasStream, canvasManage, artifactList, artifactStream, pondChanges, tasksView, showStream, repoStream, showAck,
     ]
 }

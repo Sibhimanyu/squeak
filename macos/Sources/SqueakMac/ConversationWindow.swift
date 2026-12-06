@@ -142,11 +142,11 @@ struct ConversationView: View {
         let newDuckView = chatOpen && roomCtx == nil && WorkPaneActions.isDuckView(model.selectedSession)
         let duckSession = newDuckView ? model.selectedSession : nil
         let pondScope = pondScopeNow
-        // Room v3: a card zoomed into its Duck's chat gives the rail to that Duck (`RailContext`); Esc gives it back to the Pond.
-        let zoomedDuck = pondScope != nil ? WorkPaneActions.zoomedDuck(model: model) : nil
-        let paneScope: WorkPaneScope? = zoomedDuck.map { .duck($0) } ?? duckSession.map { .duck($0) } ?? pondScope.map { .pond($0) }
+        // A Duck tab gives the rail to that Duck (`RailContext`); closing the tab gives it back to the Pond.
+        let tabDuck = WorkPaneActions.tabDuck(model: model)
+        let paneScope: WorkPaneScope? = tabDuck.map { .duck($0) } ?? duckSession.map { .duck($0) } ?? pondScope.map { .pond($0) }
         let showsInspectorWanted = roomCtx == nil && rightWanted && chatOpen && !newDuckView
-        // The Room has no right panel: People and the Shelf live in the icon rail (People, Artifacts), zoomed or not.
+        // The Room has no right panel: People and the Shelf live in the icon rail (People, Artifacts).
         // One solver decides every width, so the panes can never add up to more than the window.
         let solved = PaneLayoutSolver.solve(
             window: windowWidth,

@@ -66,6 +66,17 @@ final class FakeRoomClient: RoomPort, @unchecked Sendable {
 
     func away(project: String, since: Int64?) async throws -> AwayDigest? { digest }
     func readState(project: String) async throws -> RoomReadState? { nil }
+
+    /// Scripted thread answers and the sends a test made, for the panel's tests.
+    var threads: [String: DuckThread] = [:]
+    struct ThreadSend: Equatable { var projectId: String; var sessionId: String; var text: String; var quotePostId: String?; var clientNonce: String? }
+    private var threadSends: [ThreadSend] = []
+    var sentToThreads: [ThreadSend] { lock.withLock { threadSends } }
+    func duckThread(projectId: String, sessionId: String) async throws -> DuckThread? { threads[sessionId] }
+    func sendToDuckThread(projectId: String, sessionId: String, text: String, quotePostId: String?, clientNonce: String?) async throws -> DuckThreadSendResult {
+        lock.withLock { threadSends.append(ThreadSend(projectId: projectId, sessionId: sessionId, text: text, quotePostId: quotePostId, clientNonce: clientNonce)) }
+        return DuckThreadSendResult(queued: false)
+    }
 }
 
 @MainActor

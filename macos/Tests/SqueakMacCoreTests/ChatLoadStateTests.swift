@@ -33,10 +33,10 @@ struct DuckNoProjectRouteTests {
     }
 
     @Test func theFolderPondIsUsedWhenTheDirectoryPlacesNone() {
-        #expect(DuckOpenRoute.decide(inputs(duckPond: nil, cwdPond: "pond-a")) == .zoom(pond: "pond-a", target: .session, navigate: true, setsOpen: false))
+        #expect(DuckOpenRoute.decide(inputs(duckPond: nil, cwdPond: "pond-a")) == .open(pond: "pond-a", setsOpen: false))
         #expect(DuckOpenRoute.decide(inputs(duckPond: nil, cwdPond: nil)) == .cannot(.noPond(name: "Roti")))
         // The directory's own placement wins over the folder's.
-        #expect(DuckOpenRoute.decide(inputs(duckPond: "pond-b", cwdPond: "pond-a")) == .zoom(pond: "pond-b", target: .session, navigate: true, setsOpen: false))
+        #expect(DuckOpenRoute.decide(inputs(duckPond: "pond-b", cwdPond: "pond-a")) == .open(pond: "pond-b", setsOpen: false))
     }
 
     @Test func theFolderMatchIsByWholePathPartsAndTheDeepestWins() {

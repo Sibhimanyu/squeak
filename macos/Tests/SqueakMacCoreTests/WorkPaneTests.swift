@@ -118,26 +118,16 @@ import Testing
         #expect(ToolPopoutMetrics.height == 460)
     }
 
-    @Test func pickingATaskPreviewsItInThePopoutAndExpandKeepsTheSelection() {
+    @Test func theTasksPopoutHasNoPreviewSoItNeverGrowsAndExpandKeepsNoSelection() {
         var state = ToolPopoutState()
         state.toggle(.tasks)
+        #expect(!RailTool.tasks.hasPreview)
+        // A click on a Task opens its Duck's thread (not a preview), so a pick is ignored here.
         state.pick(.task("t1"))
-        #expect(state.isGrown && state.pick == .task("t1"))
+        #expect(!state.isGrown && state.pick == nil)
         let made = state.expand()
-        #expect(made == ToolPopoutState.Expansion(tab: .tool(.tasks), selection: .task("t1")))
-        #expect(state.open == nil && state.tabPick(.tasks) == .task("t1"))
-        // A picked Task is a selection, never a tab of its own.
-        #expect(!TabItem.task("t1").isPondItem)
-    }
-
-    @Test func openDuckStillResolvesTheDuckOfAPickedTask() {
-        let rows = [
-            RailTaskRow(id: "t1", title: "A", state: .working, duckName: "Pip", duckSessionId: "s1"),
-            RailTaskRow(id: "t2", title: "B", state: .waiting, duckName: nil, duckSessionId: nil),
-        ]
-        #expect(RailTasks.duckSessionId(forTask: "t1", in: rows) == "s1")
-        #expect(RailTasks.duckSessionId(forTask: "t2", in: rows) == nil)
-        #expect(RailTasks.duckSessionId(forTask: "gone", in: rows) == nil)
+        #expect(made == ToolPopoutState.Expansion(tab: .tool(.tasks), selection: nil))
+        #expect(state.open == nil && state.tabPick(.tasks) == nil)
     }
 
     @Test func theNotebookOpensAsAPopoutWithExpandButNoPreview() {

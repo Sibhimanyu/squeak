@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.50.0
+
+**Talk to a Duck in a thread; open its full chat in a tab.**
+
+- In the Room, clicking a Duck, its card or its message, or pressing Reply, opens a thread with that Duck on the right. What you write there goes straight to that Duck. The zoom is gone.
+- "Open Duck" in the thread, or a click from the Dashboard, sidebar, Search or a notification, opens the Duck's tab: the full chat with every tool and skill step.
+- Hovering a Room message gives it a soft rounded highlight with Reply.
+- The prompt box on a Canvas is the Room composer. The Room decides which Duck picks it up, and Memory, Terminal and Changes no longer have one.
+- Every Canvas opens in the canvas view.
+- Every expanded view has a visible "Open as tab" button, the Room's top gradient and a Pond-level breadcrumb ("heresay / Memory"). Esc goes back instead of leaving full screen.
+- Memory is grouped by topic, one line per note, with new notes marked.
+- Tasks shows what each Duck is doing right now, then three columns: Needs you (answer in place), Working and Done today.
+- The chat drawer shows ⌘↑ and ⌘↓ instead of swipe hints.
+
 ## 2.49.1
 
 **The Stage looks the way it was designed.**

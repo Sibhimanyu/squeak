@@ -10,11 +10,13 @@ import { ownerAway } from "../room-away.js";
 import { roomMoments } from "../room-moments.js";
 import type { RoomView } from "../room-view.js";
 import { pondUnread } from "../room-unread.js";
+import { buildTasksView } from "../tasks-view.js";
 import type { RoomTasks } from "../room-tasks.js";
 import type { NativeStore, RoomPostRow } from "../store.js";
+import { registerDuckThreadRoutes, type DuckThreadRouteDeps } from "./duck-thread.js";
 import type { NativeRoutes } from "./http-adapter.js";
 
-export interface RoomRouteDeps {
+export interface RoomRouteDeps extends Omit<DuckThreadRouteDeps, "room" | "store"> {
   store: NativeStore;
   room: Room;
   tasks: RoomTasks;
@@ -26,6 +28,7 @@ export interface RoomRouteDeps {
 
 export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void {
   const { store, room, tasks, view } = d;
+  registerDuckThreadRoutes(routes, { ...d, store, room });
 
   routes.route("GET", "/native/projects/:id/room/moments", (c) => {
     // The Room moments that need a person (Telegram and Cliq read these; room-moments.ts). Read-only: it does not
@@ -88,6 +91,22 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
     return json(ownerAway({ store, view }, id, raw === null ? undefined : Number(raw)));
   });
 
+  // The Tasks tool: three lanes, the Ducks' strip and a summary, all decided in tasks-view.ts. Read-only: it does not mark the Room viewed.
+  routes.route("GET", "/native/projects/:id/tasks", (c) => {
+    const id = c.params.id!;
+    if (!store.getProject(id)) throw new HttpError(404, "no such project");
+    const ducks = store
+      .listDucks(id)
+      .filter((d) => d.state === "open" && d.currentSessionId && (d.name ?? "").trim())
+      .flatMap((d) => {
+        const s = store.getSession(d.currentSessionId!);
+        if (!s || s.archivedAt) return [];
+        const at = Date.parse(s.lastTurnEndedAt ?? s.updatedAt);
+        return [{ sessionId: s.id, name: d.name!.trim(), status: s.status, activeAt: Number.isFinite(at) ? at : 0 }];
+      });
+    return json({ tasksView: buildTasksView({ items: view.read(id).tasks, ducks, now: Date.now() }) });
+  });
+
   routes.route("GET", "/native/projects/:id/room", (c) => {
     const id = c.params.id!;
     if (!store.getProject(id)) throw new HttpError(404, "no such project");
@@ -133,7 +152,14 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
     if (!store.getProject(id)) throw new HttpError(404, "no such project");
     const b = await c.body(ROOM_ATTACH_BODY_BYTES);
     const unknown = Object.keys(b).filter(
-      (k) => k !== "text" && k !== "level" && k !== "attachments" && k !== "replyTo" && k !== "threadOf" && k !== "key",
+      (k) =>
+        k !== "text" &&
+        k !== "level" &&
+        k !== "attachments" &&
+        k !== "replyTo" &&
+        k !== "threadOf" &&
+        k !== "context" &&
+        k !== "key",
     );
     if (b.replyTo !== undefined && typeof b.replyTo !== "string") throw new HttpError(400, "replyTo must be text");
     if (b.threadOf !== undefined && typeof b.threadOf !== "string") throw new HttpError(400, "threadOf must be text");
@@ -152,6 +178,7 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
         b.replyTo as string | undefined,
         key ? `c-${key}` : undefined,
         b.threadOf as string | undefined,
+        b.context,
       );
       return json({ post: room.toPosts(id, [post])[0] }, 201);
     } catch (error) {

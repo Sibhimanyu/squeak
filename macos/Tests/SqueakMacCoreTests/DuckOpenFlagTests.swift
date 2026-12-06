@@ -52,9 +52,8 @@ private actor Spy: DuckOpenSetting {
     /// Opening a Closed Duck is `openDuck`'s own rule (`DuckOpenRoute`, `setsOpen`), not a tab's.
     @Test func openingAClosedDuckSetsItOpenThroughTheRoute() {
         let route = DuckOpenRoute.decide(DuckOpenInputs(
-            sessionId: "s1", duckName: "Mithu", duckPond: "p", pondIsNative: true, chatOnThisMac: true, isClosed: true, cards: [],
-            shownPond: nil, roomShown: false))
-        guard case .zoom(_, _, _, let setsOpen) = route else { Issue.record("expected a zoom"); return }
+            sessionId: "s1", duckName: "Mithu", duckPond: "p", pondIsNative: true, chatOnThisMac: true, isClosed: true))
+        guard case .open(_, let setsOpen) = route else { Issue.record("expected an open"); return }
         #expect(setsOpen)
     }
 }

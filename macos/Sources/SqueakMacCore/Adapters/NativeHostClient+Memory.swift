@@ -10,7 +10,12 @@ public protocol MemoryHost: Sendable {
     func editMemory(projectId: String, entryId: String, text: String) async throws -> NativeMemory.Entry
     func deleteMemory(projectId: String, entryId: String) async throws
     func markMemorySeen(projectId: String) async throws
+    /// Add under a topic (the Owner's "Add here"). A host that cannot file adds it plain.
+    func addMemoryToTopic(projectId: String, text: String, topic: String) async throws -> NativeMemory.Entry
+    /// Move an entry to another topic (text and author unchanged).
+    func moveMemory(projectId: String, entryId: String, topic: String) async throws -> NativeMemory.Entry
 }
+
 
 extension NativeHostClient {
     private struct OneEntry: Decodable { var entry: NativeMemory.Entry }
@@ -21,6 +26,16 @@ extension NativeHostClient {
 
     public func addMemory(projectId: String, text: String) async throws -> NativeMemory.Entry {
         try await decode(OneEntry.self, try await call(NativeRoutes.memoryAdd, projectId, body: .object(["text": .string(text)]))).entry
+    }
+
+    public func addMemoryToTopic(projectId: String, text: String, topic: String) async throws -> NativeMemory.Entry {
+        try await decode(OneEntry.self, try await call(
+            NativeRoutes.memoryAdd, projectId, body: .object(["text": .string(text), "topic": .string(topic)]))).entry
+    }
+
+    public func moveMemory(projectId: String, entryId: String, topic: String) async throws -> NativeMemory.Entry {
+        try await decode(OneEntry.self, try await call(
+            NativeRoutes.memoryEdit, projectId, entryId, body: .object(["topic": .string(topic)]))).entry
     }
 
     public func editMemory(projectId: String, entryId: String, text: String) async throws -> NativeMemory.Entry {

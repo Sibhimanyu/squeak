@@ -1,7 +1,7 @@
 import Foundation
 
 /// One pin of a Pond's strip, by identity: a Duck's chat, a file, a canvas or artifact, a diff, Memory or an expanded rail tool. A pin
-/// is always the person's choice ("Open as tab", or a ⌘-click: `PinRoute`); a plain click zooms a Duck in its Room
+/// is always the person's choice ("Open as tab", or a ⌘-click: `PinRoute`); a plain click on a Duck opens its tab
 /// (`DuckOpenRoute`) or opens the Stage. A Duckling is never a pin.
 public struct TabItem: Codable, Hashable, Sendable {
     public enum Kind: String, Codable, Sendable { case file, artifact, diff, reviewAll, notebook, tool, task, duck }
@@ -34,7 +34,7 @@ public struct TabItem: Codable, Hashable, Sendable {
         TabItem(.diff, ScopedTabID.make(session, path), stream: stream)
     }
     public static func reviewAll(session: String, stream: TabStream? = nil) -> TabItem { TabItem(.reviewAll, session, stream: stream) }
-    /// A Duck's chat pinned: `id` is the chat's session key string. Drawn by the same `DuckChatCard` as the zoom, full height.
+    /// A Duck's chat pinned: `id` is the chat's session key string. Drawn by `DuckTabChat` (the full chat), or its read-only mirror for a Member.
     public static func duck(session: String) -> TabItem { TabItem(.duck, session) }
     /// The chat session key a Duck pin holds.
     public var duckSession: String? { kind == .duck ? id : nil }

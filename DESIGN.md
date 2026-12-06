@@ -1344,14 +1344,20 @@ Approved mock: Option A, plus Option B's icon rail.
     28pt avatar shrinks to 20, the item is semibold ink, the rest muted), and at the right the Duck's short status ("Bean ready", "Bean working", "Bean needs you",
     "Bean finished": `StageBarPlan.headerLine`) and the quiet hint "chat" after a `⌘↑` keycap (the same mono 11pt keycap as the `Esc` button,
     `StageKeycap`). A 1pt line under it.
-  - **Prompt bar.** Floating, centred, 720pt wide, 24pt above the bottom edge, the zoom's own card (surface raised, radius 12, 1pt
-    line, a soft float shadow) with a grab capsule. Top to bottom: the Duck's moment when it holds one (amber border), the Duck's avatar,
-    "Name · live line" (the pixel glyph only while it works; the line is `now: <step>` while working, "ready", "waiting for you", "waiting for your OK", "PR #214 is ready", or the card's outcome once settled) and the "Chat ⌘↑" button, its last reply in one line, then the zoom's
-    composer unchanged ("To Bean · steering" chip, from `ZoomComposerPlan`). Dragging the bar up past 12% of the Stage's height opens the
-    drawer; shorter springs back.
-  - **Drawer.** ⌘↑ or the drag lifts the Duck's REAL chat (`DuckChatCard`, full height, the same chat claim as the zoom) to 45% of the
-    Stage's height, replacing the bar; the work steps back to fit above it (a smaller frame, never a scaled picture). ⌘↓, a drag down
-    or the "Collapse ⌘↓" button closes it.
+  - **Prompt bar.** ONLY over an artifact (`StagePromptBarPlan.shows`, one table: Changes, Files, Memory, Terminal and every other tool
+    show none). Floating, centred, 720pt wide, 24pt above the bottom edge, the card surface (surface raised, radius 12, 1pt line, a soft
+    float shadow). The prompt box IS the Room's composer (`RoomComposer`, the same card: attach, @, "Room · everyone", dictate, Send)
+    with a quiet "About <artifact>" line above the field. What the person types POSTS TO THE ROOM with the open artifact attached as
+    context (`context: {kind: "artifact", path, title}` on `POST /native/projects/:id/room`, kept on the post, read by the Room's router
+    and handed to whichever Duck takes it: `StageArtifactComposer`). The Room's router decides which Duck picks it up; the Mac never
+    chooses one, so there is no "To <Duck> · steering" chip. Only when the open work has its own Duck does the card carry, above the
+    composer and under a grab capsule: that Duck's moment (amber edge), its avatar, "Name · live line" (the pixel glyph only while it
+    works; the line is `now: <step>` while working, "ready", "waiting for you", "waiting for your OK", "PR #214 is ready", or the card's
+    outcome once settled), the "Chat" button with its `⌘↑` keycap (`StageKeycap`), and its last reply in one line. Dragging that top area
+    with a pointer past 12% of the Stage's height opens the drawer; shorter springs back. No touch hints ("swipe up") anywhere on the Mac.
+  - **Drawer.** A click on "Chat ⌘↑" or ⌘↑ lifts the Duck's REAL chat (`DuckChatCard`, full height, the same chat claim as the zoom) to
+    45% of the Stage's height, replacing the bar; the work steps back to fit above it (a smaller frame, never a scaled picture). ⌘↓, a drag down
+    or the "Collapse ⌘↓" button closes it. Work with no prompt bar has no drawer (switching to it folds it away).
   - **Moments.** Question chips, Allow once / Deny and Ship it / Ask for changes / Open PR sit on the bar and are pressed through the
     Room card's own path (`WorkCardPress`), so the decider stamp is identical. Ask for changes opens the card's words field.
   - **Esc.** The drawer closes first; then the Stage closes and the origin comes back (`StageEscape`): the Room, the Dashboard, the
@@ -1390,11 +1396,16 @@ Approved mock: Option A, plus Option B's icon rail.
   (`PondPageChrome`). The header has the same height and the switch the same place on both pages; the Room keeps its scroll
   position and loaded feed across switches. The swipe follows the fingers and settles on the same curve.
 - **Esc steps back one level** (`EscapeRule`): anything that owns Esc first (popover, menu, @ or / list, sheet, inline
-  editor), then a Duck's chat goes to the Pond's Room, then the Room to the
-  Dashboard; on the Dashboard or anywhere else it does nothing. Esc never leaves full screen (the window's
-  `cancelOperation:` swallows it); Ctrl-Cmd-F and the green button still do. Esc is not bound to stopping a turn or
-  clearing the composer, and a draft is kept per Duck, so nothing is lost on the way. The classic layout keeps its behaviour
-  except that Esc does not leave full screen.
+  editor), then the Stage (its drawer, then the Stage, back to where it was opened from), then a pinned item or expanded
+  tool (back to the page underneath), then a Duck's chat goes to the Pond's Room, then the Room to the Dashboard. Only when
+  there is nothing left to close does Esc leave full screen (`EscapeStep.leaveFullScreen`); an Esc that closes something never
+  does. Ctrl-Cmd-F and the green button still toggle it. Esc is not bound to stopping a turn or clearing the composer, and a
+  draft is kept per Duck, so nothing is lost on the way.
+- **Expanded-view headers (Stage work, toolbar popouts).** One visible "Open as tab" icon sits next to the ellipsis menu
+  (`OpenAsTabButton`, rule `ExpandedHeaderPlan`), hidden when the view already is a tab; the menu keeps its entry. The
+  breadcrumb names the Duck only for a Duck's own work (its Changes, a file under its Stream): Memory, Terminal, Tasks, People,
+  Canvas and the Pond's files read "Pond / item" (`StageBreadcrumb`, `StageWork.scope`). Every expanded view wears the Room's
+  top gradient (`pondWashTop`, the same `DuckPondGradient`).
 - **For you (Dashboard card retired 2026-11-26).** The Dashboard no longer has a For-you card; what waits on the person is its
   Needs you block (below). The sidebar's yellow Pond badge is still `PondForYou`'s count, and Duck rows everywhere are labelled by
   the Duck's name, the chat title only as secondary text; the Room's header counts open Ducks only. The grey count beside a

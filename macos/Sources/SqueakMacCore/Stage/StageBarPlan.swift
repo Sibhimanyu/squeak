@@ -64,10 +64,10 @@ public struct StageBarPlan: Sendable, Equatable {
     public static let chatHint = "chat"
     /// The Duck's last reply, one line, clipped; nil when there is none.
     public var lastReply: String?
-    /// "To Pip · steering".
-    public var placeholder: String
-    /// "Chat ⌘↑" with the drawer closed, "Collapse ⌘↓" with it open.
+    /// "Chat ⌘↑" with the drawer closed, "Collapse ⌘↓" with it open (the accessibility label of the bar's chat button).
     public var chatAffordance: String
+    /// The word on the bar's chat button, before its `StageKeycap`: "Chat", or "Collapse" with the drawer open.
+    public var chatWord: String
     public var moment: StageMoment?
 
     /// - Parameters:
@@ -93,10 +93,10 @@ public struct StageBarPlan: Sendable, Equatable {
         }
         headerLine = self.duckName + " " + StageBarPlan.headerWord(working: working, moment: moment, card: card, settled: settled)
         self.lastReply = lastReply.flatMap(StageBarPlan.oneLine)
-        placeholder = "To \(self.duckName) \u{00B7} steering"
         let open = ShortcutRegistry.keycap(.stageChatOpen) ?? "\u{2318}\u{2191}"
         let close = ShortcutRegistry.keycap(.stageChatClose) ?? "\u{2318}\u{2193}"
         chatAffordance = drawer.isOpen ? "Collapse \(close)" : "Chat \(open)"
+        chatWord = drawer.isOpen ? "Collapse" : "Chat"
         chatKeycap = drawer.isOpen ? close : open
     }
 
@@ -138,16 +138,36 @@ public struct StageBarPlan: Sendable, Equatable {
     }
 }
 
-/// The path the bar's top line shows: the Pond, the Duck when there is one, then what the work is.
+/// Whose a work is: the whole Pond's, or one Duck's. The breadcrumb names the Duck only for the second.
+public enum StageWorkScope: Sendable, Equatable {
+    case pond, duck
+}
+
+extension StageWork {
+    /// A Duck's changes are the Duck's; a file under a Stream's folder (not the Pond's own) is the Duck's. Artifacts, Memory, Terminal,
+    /// Tasks, People, Files and Changes lists, and the Pond's own files belong to the Pond.
+    public func scope(pondRoot: String? = nil) -> StageWorkScope {
+        switch self {
+        case .changes: .duck
+        case .file(let root, _): pondRoot.map { $0 != root } == true ? .duck : .pond
+        case .artifact, .tool: .pond
+        }
+    }
+}
+
+/// The path the bar's top line shows: the Pond, the Duck only when the work is that Duck's, then what the work is.
 public struct StageBreadcrumb: Sendable, Equatable {
     public var pondName: String
     public var duckName: String?
     public var itemTitle: String
 
-    public init(pondName: String, duckName: String? = nil, work: StageWork) {
+    /// `duckName` is the Duck the Stage's bar is for; it appears only when the work is the Duck's (`StageWork.scope`), so Memory is
+    /// "Pond / Memory", never "Bean / Memory".
+    public init(pondName: String, duckName: String? = nil, work: StageWork, pondRoot: String? = nil) {
         self.pondName = pondName
         let duck = duckName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.duckName = (duck?.isEmpty ?? true) ? nil : duck
+        let named = (duck?.isEmpty ?? true) ? nil : duck
+        self.duckName = work.scope(pondRoot: pondRoot) == .duck ? named : nil
         itemTitle = StageBreadcrumb.title(of: work)
     }
 
@@ -160,14 +180,58 @@ public struct StageBreadcrumb: Sendable, Equatable {
     /// A file's name, "Changes" or "Changes \u{00B7} <file>", a tool's title.
     public static func title(of work: StageWork) -> String {
         switch work {
-        case .artifact(_, let path), .file(_, let path): name(path)
+        case .artifact(_, let path): name(path)
+        case .file(let root, let path): relative(path, to: root) ?? name(path)
         case .changes(_, let path, _): path.map { "Changes \u{00B7} " + name($0) } ?? "Changes"
         case .tool(let tool): tool.title
         }
     }
 
+    /// A file's path under the folder it was opened from; nil when it is outside it.
+    private static func relative(_ path: String, to root: String) -> String? {
+        guard path.hasPrefix("/") else { return path }
+        guard !root.isEmpty else { return nil }
+        let base = root.hasSuffix("/") ? root : root + "/"
+        return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : nil
+    }
+
     private static func name(_ path: String) -> String {
         let last = (path as NSString).lastPathComponent
         return last.isEmpty ? path : last
+    }
+}
+
+/// Where an expanded view is drawn, for its header.
+public enum ExpandedHost: Sendable, Equatable {
+    case stage, popout, tab
+}
+
+/// What the header of every expanded view (the Stage's work, a toolbar popout) offers. One rule for all of them: "Open as tab" is a
+/// visible icon next to the ellipsis menu (and stays in the menu), hidden only when the view already is a tab.
+public struct ExpandedHeaderPlan: Sendable, Equatable {
+    /// The tab "Open as tab" pins; nil when this view has none.
+    public var pinItem: TabItem?
+    public var showsOpenAsTab: Bool
+
+    public init(pinItem: TabItem?, host: ExpandedHost, alreadyTab: Bool = false) {
+        self.pinItem = pinItem
+        showsOpenAsTab = pinItem != nil && host != .tab && !alreadyTab
+    }
+
+    public init(work: StageWork, host: ExpandedHost, alreadyTab: Bool = false) {
+        self.init(pinItem: work.pinItem, host: host, alreadyTab: alreadyTab)
+    }
+
+    public init(tool: RailTool, host: ExpandedHost, alreadyTab: Bool = false) {
+        self.init(work: .tool(tool), host: host, alreadyTab: alreadyTab)
+    }
+}
+
+extension StageWork {
+    /// What "Open as tab" pins: the work's tab, or for Tasks and People (no Stage view) the tool's own tab.
+    public var pinItem: TabItem? {
+        if let tabItem { return tabItem }
+        if case .tool(let tool) = self { return .tool(tool) }
+        return nil
     }
 }

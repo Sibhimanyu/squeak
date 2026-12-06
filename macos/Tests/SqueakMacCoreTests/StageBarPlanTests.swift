@@ -126,14 +126,12 @@ import Testing
         #expect(plan(card: card(status: .asking, moment: q)).moment?.testsPill == nil)
     }
 
-    @Test func steeringPlaceholderNamesTheDuck() {
-        #expect(plan().placeholder == "To Pip \u{00B7} steering")
-        #expect(plan(name: "  ").placeholder == "To Duck \u{00B7} steering")
-    }
-
     @Test func chatAffordanceFollowsTheDrawer() {
         #expect(plan(drawer: .closed).chatAffordance == "Chat \u{2318}\u{2191}")
         #expect(plan(drawer: .open).chatAffordance == "Collapse \u{2318}\u{2193}")
+        // The button draws the word, then the shortcut as the Stage's keycap.
+        #expect(plan(drawer: .closed).chatWord == "Chat" && plan(drawer: .closed).chatKeycap == "\u{2318}\u{2191}")
+        #expect(plan(drawer: .open).chatWord == "Collapse" && plan(drawer: .open).chatKeycap == "\u{2318}\u{2193}")
     }
 
     @Test func lastReplyIsOneClippedLine() {
@@ -193,7 +191,9 @@ import Testing
 
     @Test func breadcrumbTitlesByWork() {
         func title(_ w: StageWork) -> String { StageBreadcrumb(pondName: "squeak", work: w).itemTitle }
-        #expect(title(.file(root: "/r", path: "src/auth.ts")) == "auth.ts")
+        #expect(title(.file(root: "/r", path: "src/auth.ts")) == "src/auth.ts")
+        #expect(title(.file(root: "/r", path: "/r/src/auth.ts")) == "src/auth.ts")
+        #expect(title(.file(root: "/r", path: "/elsewhere/auth.ts")) == "auth.ts")
         #expect(title(.artifact(pond: "p", path: "/a/b/mock.png")) == "mock.png")
         #expect(title(.changes(session: "s", path: nil, stream: nil)) == "Changes")
         #expect(title(.changes(session: "s", path: "src/auth.ts", stream: nil)) == "Changes \u{00B7} auth.ts")
@@ -201,11 +201,52 @@ import Testing
         #expect(title(.tool(.notebook)) == "Memory")
     }
 
-    @Test func breadcrumbSegmentsIncludeTheDuckOnlyWhenThereIsOne() {
-        let w = StageWork.tool(.files)
-        #expect(StageBreadcrumb(pondName: "squeak", duckName: "Pip", work: w).segments == ["squeak", "Pip", "Files"])
-        #expect(StageBreadcrumb(pondName: "squeak", duckName: nil, work: w).segments == ["squeak", "Files"])
-        #expect(StageBreadcrumb(pondName: "squeak", duckName: " ", work: w).segments == ["squeak", "Files"])
-        #expect(StageBreadcrumb(pondName: "squeak", duckName: "Pip", work: w).text == "squeak \u{203A} Pip \u{203A} Files")
+    /// Item 8: the Duck is on the path only when the work is that Duck's. Pond-level work reads "Pond / item".
+    @Test func breadcrumbNamesTheDuckOnlyForDuckScopedWork() {
+        func segments(_ w: StageWork, duck: String? = "Bean", root: String? = "/pond") -> [String] {
+            StageBreadcrumb(pondName: "Pond", duckName: duck, work: w, pondRoot: root).segments
+        }
+        // Pond-level, even with a Duck on the bar.
+        #expect(segments(.tool(.notebook)) == ["Pond", "Memory"])
+        #expect(segments(.tool(.terminal)) == ["Pond", "Terminal"])
+        #expect(segments(.tool(.tasks)) == ["Pond", "Tasks"])
+        #expect(segments(.tool(.people)) == ["Pond", "People"])
+        #expect(segments(.tool(.changes)) == ["Pond", "Changes"])
+        #expect(segments(.tool(.files)) == ["Pond", "Files"])
+        #expect(segments(.tool(.artifacts)) == ["Pond", "Canvas"])
+        #expect(segments(.artifact(pond: "p", path: "/pond/mock.png")) == ["Pond", "mock.png"])
+        #expect(segments(.file(root: "/pond", path: "/pond/src/a.ts")) == ["Pond", "src/a.ts"])
+        // A Duck's own.
+        #expect(segments(.changes(session: "s", path: nil, stream: nil)) == ["Pond", "Bean", "Changes"])
+        #expect(segments(.changes(session: "s", path: "x/a.ts", stream: nil)) == ["Pond", "Bean", "Changes \u{00B7} a.ts"])
+        #expect(segments(.file(root: "/stream", path: "/stream/a.ts")) == ["Pond", "Bean", "a.ts"])
+        // No Duck known: never an empty segment.
+        #expect(segments(.changes(session: "s", path: nil, stream: nil), duck: nil) == ["Pond", "Changes"])
+        #expect(segments(.changes(session: "s", path: nil, stream: nil), duck: " ") == ["Pond", "Changes"])
+        #expect(StageBreadcrumb(pondName: "Pond", duckName: "Bean", work: .tool(.notebook)).text == "Pond \u{203A} Memory")
+    }
+
+    // MARK: Open as tab
+
+    private var everyWork: [StageWork] {
+        RailTool.allCases.map { .tool($0) } + [
+            .artifact(pond: "p", path: "/a/mock.png"), .file(root: "/r", path: "a.ts"),
+            .changes(session: "s", path: nil, stream: nil), .changes(session: "s", path: "a.ts", stream: nil),
+        ]
+    }
+
+    @Test func everyExpandedViewOffersOpenAsTabUnlessItIsAlreadyATab() {
+        for work in everyWork {
+            for host in [ExpandedHost.stage, .popout] {
+                let plan = ExpandedHeaderPlan(work: work, host: host)
+                #expect(plan.showsOpenAsTab, "\(work.id) in \(host)")
+                #expect(plan.pinItem != nil)
+                #expect(!ExpandedHeaderPlan(work: work, host: host, alreadyTab: true).showsOpenAsTab)
+            }
+            #expect(!ExpandedHeaderPlan(work: work, host: .tab).showsOpenAsTab, "\(work.id) as a tab")
+        }
+        for tool in RailTool.allCases {
+            #expect(ExpandedHeaderPlan(tool: tool, host: .popout).pinItem == (StageWork.tool(tool).tabItem ?? .tool(tool)))
+        }
     }
 }

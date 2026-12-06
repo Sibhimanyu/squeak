@@ -103,7 +103,7 @@ public enum MemberZoomOpen: Equatable, Sendable {
         let mine = target.isEmpty ? nil : cards.first { $0.duck.duckId == target || (!$0.duck.sessionId.isEmpty && $0.duck.sessionId == target) }
         let inputs = DuckOpenInputs(
             sessionId: mine?.duck.sessionId ?? "", duckName: name ?? mine?.duck.name ?? "That duck", duckPond: pond, pondIsNative: false,
-            chatOnThisMac: false, cards: cards, memberDuckId: mine?.duck.duckId)
+            chatOnThisMac: false, memberDuckId: mine?.duck.duckId)
         switch DuckOpenRoute.decide(inputs) {
         case .memberReadOnly(let id):
             let theirs = cards.filter { $0.duck.duckId == id }
@@ -114,7 +114,7 @@ public enum MemberZoomOpen: Equatable, Sendable {
         // A Member's Duck never lives on this Mac: "not on this Mac" is the Owner's Mac.
         case .cannot(.notOnThisMac(let n)): return .refused(.ownerMacOnly(name: n))
         case .cannot(let why): return .refused(why)
-        case .zoom: return .refused(.ownerMacOnly(name: inputs.duckName))
+        case .open: return .refused(.ownerMacOnly(name: inputs.duckName))
         }
     }
 }
