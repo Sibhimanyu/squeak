@@ -60,7 +60,7 @@ struct PondRouteView: View {
                         }
                         .id(project)
                         .workbenchLayer(hidden: strip.currentItem != nil || model.stages.model(for: project).state.isOpen)
-                        if let item = strip.currentItem { PondItemPage(item: item, workspace: workspace) }
+                        if let item = strip.currentItem { PondItemPage(item: item, workspace: workspace, wash: true) }
                         // The Stage covers the page (and a pinned item) while it is up; Esc brings the origin back.
                         StageHost(workspace: workspace)
                     }

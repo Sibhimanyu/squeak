@@ -21,6 +21,9 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
     /// The ⋯ menu's "Open <Duck>" entry (nil: no ⋯); it runs `open`. Clicking the row itself opens nothing (18.5).
     var openLabel: String?
     var open: (() -> Void)?
+    /// A click on the row's body opens the Duck's thread too (a Duck's message; `RoomRowPlan.click(.body, ...)`). Text selection by
+    /// dragging is untouched: only a click that does not move is a tap.
+    var bodyOpens = false
     /// 19.5: the picker's choice for the pill's React (nil: the row has no React). The picker is a popover on the pill.
     var react: ((String) -> Void)?
     /// The row's id and the feed's keyboard focus: a focused row shows the pill like hover does.
@@ -49,6 +52,10 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
     private var showsPill: Bool { RoomRowPlan.pillVisible(hover: rowHover || barHover || picking, rowFocused: rowFocused, barFocused: barFocus != nil) }
     private var hasPill: Bool { !actions.isEmpty || openLabel != nil }
 
+    private var highlightShape: RoundedRectangle { RoundedRectangle(cornerRadius: CGFloat(RoomRowPlan.hoverRadius), style: .continuous) }
+    private var highlightBleed: CGFloat { CGFloat(RoomRowPlan.hoverInset(sideInset: Double(sideInset))) }
+    private func highlight(fill: Color) -> some View { highlightShape.fill(fill).padding(.horizontal, highlightBleed) }
+
     var body: some View {
         HStack(alignment: .top, spacing: CGFloat(RoomRowPlan.gutterGap)) {
             ZStack(alignment: .top) {
@@ -64,10 +71,12 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
         }
         .padding(.horizontal, sideInset)
         .padding(.top, CGFloat(RoomRowPlan.padTop(first: first))).padding(.bottom, CGFloat(RoomRowPlan.padBottom(first: first)))
-        // The highlight spans the channel edge to edge (no radius), as the mock.
-        .background(Rectangle().fill(hover || rowFocused ? Theme.selected : (mentionsYou ? Theme.mentionRow : Color.clear)))
-        .overlay(Rectangle().strokeBorder(Theme.lineStrong, lineWidth: 1.5).opacity(rowFocused ? 1 : 0).allowsHitTesting(false))
+        // The highlight is a soft rounded shape hugging this message's own row (inset, radius 8; never a full-width box). It is a
+        // background, so nothing moves when it shows.
+        .background { highlight(fill: hover || rowFocused ? Theme.selected.opacity(RoomRowPlan.hoverStrength) : (mentionsYou ? Theme.mentionRow : Color.clear)) }
+        .overlay { highlightShape.strokeBorder(Theme.lineStrong, lineWidth: 1.5).padding(.horizontal, highlightBleed).opacity(rowFocused ? 1 : 0).allowsHitTesting(false) }
         .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded { if bodyOpens { open?() } })
         // Rows take keyboard focus (Tab, or the arrows within a run); Space and Return do nothing on one.
         .focusable().focused($rowFocus).focusEffectDisabled()
         .onChange(of: focusRequest.wrappedValue) { _, want in if want == id { focusedByPointer = false; rowFocus = true; focusRequest.wrappedValue = nil } }
@@ -310,6 +319,7 @@ struct RoomGroupView: View {
     @State private var focusRequest: String?
     @Environment(\.roomThreads) private var threads
     @Environment(\.roomThreadContext) private var thread
+    @Environment(\.roomDuckReply) private var duckReply
 
     private var own: Bool { RoomRowPlan.isOwn(group.author) }
     private var members: [FlockMember] { pondsModel.homeProject.flatMap { pondsModel.detail(key: $0) }?.members ?? [] }
@@ -359,6 +369,7 @@ struct RoomGroupView: View {
             perform: { a in perform(a, message: m, text: text) },
             openLabel: openLabel,
             open: opener(PondClick.target(message: m)),
+            bodyOpens: RoomRowPlan.click(.body, sender: RoomRowPlan.sender(of: m.author), canOpen: PondClick.target(message: m) != nil) == .openChat,
             react: m.postRef.map { id in { e in thread.react(id, e) } },
             id: m.id, mentionsYou: m.mentionsYou, focusRequest: $focusRequest, step: { step(from: index, $0) },
             header: { header(m) },
@@ -393,6 +404,10 @@ struct RoomGroupView: View {
     private func perform(_ a: RoomRowPlan.Action, message m: RoomMessage, text: String) {
         switch a {
         case .reply:
+            // A Duck's message: Reply opens the Duck's thread panel quoting it.
+            if RoomRowPlan.sender(of: m.author) == .duck, let target = PondClick.target(message: m), let duckReply {
+                duckReply(target, m.postRef ?? m.postId, text); return
+            }
             // With threads on, Reply opens the message's thread; the quote into the composer is what it was before.
             if thread.enabled, !thread.inPanel, let id = m.postRef { thread.open(id) }
             else if let r = RoomRowPlan.reply(to: m.author, quoting: text) { reply?(r) }

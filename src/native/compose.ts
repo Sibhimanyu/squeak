@@ -113,6 +113,8 @@ export interface NativeOverrides {
   heartbeatMs?: number;
   /** false: no routine runs on its own (tests). */
   routines?: boolean;
+  /** The Pond policy's verdict on writing straight to a Duck (`FlotillaService.duckMayMessage`); a test stands one in. */
+  mayMessageDuck?: (projectId: string) => true | string;
   /** A stand-in for Flotilla's routes (the relay client side), when a test does not build the real service. */
   flotillaMount?: NativeServerOptions["flotilla"];
 }
@@ -180,6 +182,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     accessRequests: (projectId: string) => late.flotilla?.service?.ownerRequests(projectId) ?? [],
     isPrivate: (projectId: string, sessionId: string): boolean =>
       late.flotilla?.service?.isPrivateDuck(projectId, sessionId) ?? false,
+    mayMessage: (projectId: string): true | string => late.flotilla?.service?.duckMayMessage(projectId) ?? true,
     mayStart: (projectId: string, sessionId: string) =>
       late.flotilla?.service?.duckMayStart(projectId, sessionId) ?? { ok: true as const },
   };
@@ -526,6 +529,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     returnToPond,
     restoreWoken,
     flotilla: overrides.flotillaMount ?? flotilla,
+    mayMessageDuck: overrides.mayMessageDuck ?? ponds.mayMessage,
     ...(overrides.github ? { github: overrides.github } : {}),
     ...(overrides.history ? { history: overrides.history } : {}),
     ...(overrides.cleanup ? { cleanup: overrides.cleanup } : {}),

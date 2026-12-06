@@ -24,20 +24,16 @@ extension AppModel {
 
     @discardableResult
     func openDuckTab(_ key: SessionKey, pond: String) -> Bool {
-        roomThread = nil
         if screen.workspacePond != pond { openPondHome(pond) }
         return Navigator.shared.pinItem(.duck(session: key.stringValue), pond: pond)
     }
 
-    /// Opens a thread with the Duck beside `pond`'s Room: shows the Room and sets `roomThread` (the Room draws the panel from it).
-    /// `quotePostId` is the message a Reply quotes. Pairs with `openDuckTab`: this is the Duck click inside the Room.
-    func openDuckThread(sessionId: String, pond: String, quotePostId: String? = nil) {
-        showRoom(of: pond)
-        roomThread = RoomThreadTarget(pondKey: pond, sessionId: sessionId, quotePostId: quotePostId)
+    /// The Duck's name from a Member Pond's Room cards ("Duck" when none names it).
+    func memberDuckName(pond: String, duckId: String) -> String {
+        guard let projectId = PondsModel.shared.entry(pond)?.projectId else { return "Duck" }
+        let cards = PondRoomStore.shared.model(for: projectId, member: true).feed.jobs.compactMap(\.card)
+        return cards.first { $0.duck.duckId == duckId }?.duck.name ?? "Duck"
     }
-
-    /// Closes the thread panel (Esc or its close button).
-    func closeRoomThread() { roomThread = nil }
 
     /// A Member's read-only Duck, as a tab in the Member's Pond (`MemberDuckTab` draws it): the pin's session is a stand-in key that
     /// carries the Duck's id.

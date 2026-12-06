@@ -53,16 +53,9 @@ struct MemberDuckTab: View {
         }
         .task(id: duckId) {
             let host = model.nativeHost
-            let name = memberDuckName()
+            let name = model.memberDuckName(pond: pond, duckId: duckId)
             timeline = MemberDuckTimeline(
                 pond: pond, duckId: duckId, duckName: name, loader: PondsClient(host: host), sender: ZoomComposerSend(host: host))
         }
-    }
-
-    /// The Duck's name from the Pond's Room cards (a Member's Room carries each Duck's card).
-    private func memberDuckName() -> String {
-        guard let projectId = pondsModel.entry(pond)?.projectId else { return "Duck" }
-        let cards = PondRoomStore.shared.model(for: projectId, member: true).feed.jobs.compactMap(\.card)
-        return cards.first { $0.duck.duckId == duckId }?.duck.name ?? "Duck"
     }
 }

@@ -1456,10 +1456,6 @@ final class AppModel {
     /// state (transcript, draft, composer) is loaded as if it were open, and read as looked at.
     private(set) var heldChat: SessionKey?
 
-    /// The thread panel beside a Pond's Room: the Duck it is with and the message a Reply quotes. Set by `openDuckThread`, cleared by
-    /// `closeRoomThread` (Esc or the panel's close button) and when a Duck's tab opens. The Room draws the panel from this.
-    var roomThread: RoomThreadTarget?
-
     /// The chat on screen: a chat page, or the one a tab or the Stage holds. Nil on a Pond page with none.
     var shownChatKey: SessionKey? { location.chatKey ?? heldChat }
 

@@ -120,8 +120,10 @@ struct StageView: View {
                         // The work steps back to fit above the card, in step with it: a smaller frame, never a scaled picture.
                         .padding(.bottom, CGFloat(StageMorph.workInset(fraction: fraction, window: window, gap: Double(Self.barBottom))))
                 }
-                if let session {
-                    StagePromptBar(stage: stage, session: session, projectId: workspace.project.id, window: geo.size.height)
+                if StagePromptBarPlan.shows(work) {
+                    StagePromptBar(
+                        stage: stage, session: session, work: work, projectId: workspace.project.id,
+                        pondName: pondsModel.name(key: workspace.pond), window: geo.size.height)
                         .frame(maxWidth: Self.barWidth)
                         .padding(.bottom, Self.barBottom).padding(.horizontal, Space.l)
                 }
@@ -129,6 +131,7 @@ struct StageView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Theme.bg)
+        .pondWashTop()
         // ⌘↑ lifts the Duck's chat under the work, ⌘↓ folds it away (the registry's chords).
         .background {
             ZStack {
@@ -215,7 +218,7 @@ private struct StageHeader: View {
     private var duckName: String? { session.map { model.composerDuckName($0) } }
 
     var body: some View {
-        let crumb = StageBreadcrumb(pondName: pondsModel.name(key: workspace.pond), duckName: duckName, work: work)
+        let crumb = StageBreadcrumb(pondName: pondsModel.name(key: workspace.pond), duckName: duckName, work: work, pondRoot: workspace.project.rootPath)
         HStack(spacing: 12) {
             Button { stage.close(app: model) } label: {
                 HStack(spacing: 6) {
@@ -231,7 +234,12 @@ private struct StageHeader: View {
             breadcrumb(crumb)
             Spacer(minLength: 8)
             if let session { trailing(session) }
-            if let item = work.tabItem { moreMenu(item) }
+            if let item = work.pinItem {
+                if ExpandedHeaderPlan(pinItem: item, host: .stage, alreadyTab: model.isPinned(item)).showsOpenAsTab {
+                    OpenAsTabButton { model.openAsTab(item) }
+                }
+                moreMenu(item)
+            }
         }
         .padding(.horizontal, Space.l).frame(height: Metrics.header)
         .background(WindowDragArea())

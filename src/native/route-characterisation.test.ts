@@ -106,6 +106,7 @@ const PROBES: Probe[] = [
   ["POST", "/native/projects/{id}/room/tasks", true, 404],
   ["POST", "/native/projects/{id}/room/tasks/t1", true, 404],
   ["GET", "/native/projects/{id}/room/moments", false, 404],
+  ["GET", "/native/projects/{id}/tasks", false, 404],
   ["GET", "/native/projects/{id}/room", false, 404],
   ["POST", "/native/projects/{id}/room", true, 404],
   ["GET", "/native/projects/{id}/room/stream", false, 404],

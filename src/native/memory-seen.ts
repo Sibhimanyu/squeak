@@ -30,6 +30,12 @@ export class MemorySeen {
     }
   }
 
+  /** When this person last opened this Pond's Memory (ms); -Infinity if never, so every Duck entry is new to them. */
+  seenAt(pondId: string, person: string = LOCAL_PERSON): number {
+    const since = this.read()[pondId]?.[person];
+    return typeof since === "number" ? since : Number.NEGATIVE_INFINITY;
+  }
+
   /** Duck-added entries written since this person last opened Memory (all of them if they never have). */
   unseen(pondId: string, person: string = LOCAL_PERSON): number {
     const since = this.read()[pondId]?.[person];

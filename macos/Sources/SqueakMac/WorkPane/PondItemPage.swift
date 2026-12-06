@@ -9,6 +9,8 @@ struct PondItemPage: View {
     var composer = true
     /// What "Close tab" does where the page is not a tab (the Stage closes itself); nil closes the tab.
     var onClose: (() -> Void)?
+    /// Draws the Room's top gradient over the page (a tab in the centre); off inside the Stage (it has its own) and in previews.
+    var wash = false
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -32,6 +34,7 @@ struct PondItemPage: View {
         .id(item)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg)
+        .modifier(OptionalWashTop(on: wash))
         .heresayPrivate()
         .onAppear { PondLiveTabsModel.shared.visit(item, pond: workspace.project.id) }
     }
@@ -76,7 +79,8 @@ struct PondItemPage: View {
                     unavailable("This tool is unavailable here.")
                 }
             case .task:
-                RailTaskPreview(taskId: item.id, workspace: workspace)
+                // A Task has no page of its own any more: its row in Tasks opens its Duck's thread. Only an old saved tab lands here.
+                unavailable("This Task is shown in Tasks now.")
             case .duck:
                 // The Duck's tab: the full chat (`DuckTabChat`), or a Member's read-only mirror of an Owner's Duck.
                 if let key = item.duckSession.flatMap({ SessionKey(stringValue: $0) }) {
@@ -196,4 +200,9 @@ private struct PondItemComposer: View {
     private func send(_ message: ItemComposerSend) -> String? { ItemComposerDelivery.send(message, model: model, rooms: rooms) }
 
     private func openChat(_ duck: ItemComposerDuck) { ItemComposerDelivery.openChat(duck, model: model) }
+}
+
+private struct OptionalWashTop: ViewModifier {
+    let on: Bool
+    @ViewBuilder func body(content: Content) -> some View { if on { content.pondWashTop() } else { content } }
 }

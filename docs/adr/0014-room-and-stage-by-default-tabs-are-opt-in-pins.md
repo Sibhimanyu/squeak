@@ -21,3 +21,7 @@ sets the flag, and also closes the pin when the pin was the surface.
 
 The owner decided this on 2026-12-06: the Room and the Stage are where work happens, and tabs were doing a second job for
 the same things. Keeping them as an opt-in makes the default calm while leaving a way to keep a few things at hand.
+
+Amendment 2026-12-06 ([ADR 0015](0015-room-threads-and-duck-tabs-replace-the-zoom.md)): there is no zoom. A Duck click in the
+Room opens a thread panel; a Duck click anywhere else opens the Duck's tab directly, so a Duck tab is no longer only a pin. The
+Duck tab draws the full Duck chat, not `DuckChatCard` (deleted). Every expanded view carries a visible "Open as tab" button.

@@ -1,6 +1,7 @@
 import { OWNER_ONLY } from "../shared/pond-policy.js";
 import type { PondRole } from "../shared/shapes.js";
 import { parseLegacyMemory } from "./memory-legacy.js";
+import { MEMORY_TOPICS, classifyMemory, isMemoryTopic, type MemoryTopic } from "./memory-topics.js";
 import type { MemoryAuthor, NativeStore, NotebookRow } from "./store.js";
 
 /**
@@ -67,9 +68,15 @@ export interface MemoryView {
     branch?: string;
     /** Times a briefing gave it to a Duck; 0 when never. */
     useCount: number;
+    /** Where it sits in the list (the daemon files it when written; the Owner can move it). Additive. */
+    topic: MemoryTopic;
+    /** A Duck's entry written since this person last opened Memory; only present when the host tracks seen. */
+    isNew?: boolean;
   }>;
   maxEntries: number;
   maxChars: number;
+  /** The topics in display order with their words, so a surface never words or orders them. Additive. */
+  topics: Array<{ id: MemoryTopic; label: string }>;
 }
 
 /** Who is acting on the Memory: the Owner may write, a Member or Viewer only reads. */
@@ -125,9 +132,10 @@ export class PondNotebook {
    * The per-entry Memory (`GET .../memory`), oldest first. A carried-over log line ("<date> <prompt> -> <reply> [branch]")
    * is served as its reply with the branch and the day it was written; a Duck author is matched to the Pond's Duck by name.
    */
-  memory(projectId: string): MemoryView {
+  memory(projectId: string, seenAt?: number): MemoryView {
     const ducks = this.store.listDucks(projectId);
     const uses = this.store.notebookUseCounts(projectId);
+    const filed = this.store.notebookTopics(projectId);
     return {
       entries: this.store.notebookEntries(projectId).map((e) => {
         const legacy = e.by.kind === "duck" ? parseLegacyMemory(e.text) : null;
@@ -144,11 +152,18 @@ export class PondNotebook {
           lastUsedAt: e.lastUsedAt,
           ...(legacy?.branch ? { branch: legacy.branch } : {}),
           useCount: uses.get(e.id) ?? 0,
+          topic: this.topicOf(filed.get(e.id), legacy?.text ?? e.text),
+          ...(seenAt === undefined ? {} : { isNew: e.by.kind === "duck" && e.createdAt > seenAt }),
         };
       }),
       maxEntries: NOTEBOOK_MAX_ENTRIES,
       maxChars: NOTEBOOK_MAX_CHARS,
+      topics: MEMORY_TOPICS.map((t) => ({ id: t.id, label: t.label })),
     };
+  }
+
+  private topicOf(filed: string | undefined, text: string): MemoryTopic {
+    return isMemoryTopic(filed) ? filed : classifyMemory(text);
   }
 
   /** A Duck's lesson (a repeat only counts as used). Trims past the caps, Duck entries only. */
@@ -161,12 +176,13 @@ export class PondNotebook {
       return { added: false, trimmed: 0 };
     }
     const title = taskTitle ? oneLine(taskTitle, 100) : "";
-    this.store.addNotebookEntry(
+    const row = this.store.addNotebookEntry(
       projectId,
       text,
       { kind: "duck", name: by ?? "", ...(title ? { taskTitle: title } : {}) },
       this.now(),
     );
+    this.store.setNotebookTopic(row.id, classifyMemory(text));
     const drop = overCap(this.store.notebookEntries(projectId));
     this.store.removeNotebookEntries(drop);
     this.changed(projectId);
@@ -174,7 +190,7 @@ export class PondNotebook {
   }
 
   /** The Owner adds an entry: pinned, never dropped. Refused when the people's entries alone would pass the caps. */
-  addEntry(projectId: string, text: unknown, actor: MemoryActor): MemoryView["entries"][number] {
+  addEntry(projectId: string, text: unknown, actor: MemoryActor, topic?: unknown): MemoryView["entries"][number] {
     this.ownerOnly(actor);
     const t = this.text(text);
     if (this.store.notebookEntries(projectId).some((e) => e.text === t)) {
@@ -182,6 +198,7 @@ export class PondNotebook {
     }
     const row = this.store.transaction(() => {
       const added = this.store.addNotebookEntry(projectId, t, { kind: "person", name: "" }, this.now());
+      this.store.setNotebookTopic(added.id, (isMemoryTopic(topic) ? topic : undefined) ?? classifyMemory(t));
       this.settle(projectId);
       return added;
     });
@@ -189,19 +206,35 @@ export class PondNotebook {
     return this.memory(projectId).entries.find((e) => e.id === row.id)!;
   }
 
-  /** The Owner edits an entry in place: it becomes theirs (pinned); when and last used are kept. */
-  editEntry(projectId: string, id: string, text: unknown, actor: MemoryActor): MemoryView["entries"][number] {
+  /**
+   * The Owner edits an entry in place: new text makes it theirs (pinned); when and last used are kept. A `topic` moves it
+   * under another topic without changing its text or author. Either may be given alone.
+   */
+  editEntry(
+    projectId: string,
+    id: string,
+    text: unknown,
+    actor: MemoryActor,
+    topic?: unknown,
+  ): MemoryView["entries"][number] {
     this.ownerOnly(actor);
-    const t = this.text(text);
+    if (topic !== undefined && !isMemoryTopic(topic)) throw new NotebookError("topic must be one of the Memory topics");
     const have = this.store.notebookEntries(projectId);
     const cur = have.find((e) => e.id === id);
     if (!cur) throw new NotebookError("no such entry", 404);
-    if (cur.text !== t) {
-      if (have.some((e) => e.id !== id && e.text === t)) throw new NotebookError("That is already in Memory.", 409);
-      this.store.transaction(() => {
-        this.store.rewriteNotebookEntry(id, t, { kind: "person", name: "" });
-        this.settle(projectId);
-      });
+    if (text !== undefined || topic === undefined) {
+      const t = this.text(text);
+      if (cur.text !== t) {
+        if (have.some((e) => e.id !== id && e.text === t)) throw new NotebookError("That is already in Memory.", 409);
+        this.store.transaction(() => {
+          this.store.rewriteNotebookEntry(id, t, { kind: "person", name: "" });
+          this.settle(projectId);
+        });
+        this.changed(projectId);
+      }
+    }
+    if (topic !== undefined) {
+      this.store.setNotebookTopic(id, topic as MemoryTopic);
       this.changed(projectId);
     }
     return this.memory(projectId).entries.find((e) => e.id === id)!;

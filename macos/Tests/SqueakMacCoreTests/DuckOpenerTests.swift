@@ -95,6 +95,22 @@ struct DuckOpenTargetTests {
     }
 }
 
+@Suite("Open a Duck: a thread from outside the Room")
+struct DuckThreadEntryTests {
+    @Test func theRoomItselfOnlySetsTheThread() {
+        #expect(DuckThreadEntry.steps(roomShownForPond: true, stageOpen: false) == [.setThread])
+    }
+
+    @Test func fromElsewhereTheRoomComesForwardFirst() {
+        #expect(DuckThreadEntry.steps(roomShownForPond: false, stageOpen: false) == [.showRoom, .setThread])
+    }
+
+    @Test func anOpenStageIsClosedBeforeTheRoomAndTheThread() {
+        #expect(DuckThreadEntry.steps(roomShownForPond: false, stageOpen: true) == [.closeStage, .showRoom, .setThread])
+        #expect(DuckThreadEntry.steps(roomShownForPond: true, stageOpen: true) == [.closeStage, .setThread])
+    }
+}
+
 @MainActor
 @Suite("Open a Duck: DuckOpener")
 struct DuckOpenerTests {

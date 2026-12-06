@@ -44,13 +44,14 @@ public enum DuckOpenTarget: Sendable, Equatable {
     }
 }
 
-/// The thread panel the Room shows: the Duck it is with and the message a Reply quotes. Lives on `AppModel.roomThread`.
-public struct RoomThreadTarget: Sendable, Equatable {
-    public var pondKey: String
-    public var sessionId: String
-    public var quotePostId: String?
-    public init(pondKey: String, sessionId: String, quotePostId: String? = nil) {
-        self.pondKey = pondKey; self.sessionId = sessionId; self.quotePostId = quotePostId
+/// What opening a thread does first. Called from inside the Pond's Room it only sets the thread; from anywhere else (the Tasks popout or
+/// page, a notification) an open Stage is closed and the Room comes forward before the thread target is set.
+public enum DuckThreadEntry {
+    public enum Step: Sendable, Equatable { case closeStage, showRoom, setThread }
+
+    public static func steps(roomShownForPond: Bool, stageOpen: Bool) -> [Step] {
+        if roomShownForPond && !stageOpen { return [.setThread] }
+        return (stageOpen ? [.closeStage] : []) + (roomShownForPond ? [] : [.showRoom]) + [.setThread]
     }
 }
 
