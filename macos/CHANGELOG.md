@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.48.0
+
+**Opening a Duck is the card growing into its chat, and chats scroll smoothly.**
+
+- Click a card or a Duck and the card grows in place into the Duck's chat, with the Room dimmed behind. Esc folds it back.
+- The header shows the task, who asked, the steps so far, and whether the Duck is working, with everything else tucked under ⋯.
+- The Duck's replies carry its name and avatar. Edits show their diff, and test runs show what passed.
+- The composer reads "Steer Bean, or ask a question", with a "To Bean" chip. The model picker and approvals moved to ⋯.
+- Long chats scroll smoothly: replies are prepared once instead of on every frame.
+- Fixed a spinner that kept turning on idle chats.
+- A chat that's slow to load shows its title and "Still loading…" with Retry, instead of a blank new chat.
+- Members of a shared Pond can open a Duck's chat read-only and reply in the Room.
+
 ## 2.47.0
 
 **People you invite to a Pond now get the same Room you do.**
