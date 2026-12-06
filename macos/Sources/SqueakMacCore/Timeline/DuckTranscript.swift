@@ -177,6 +177,23 @@ public enum DuckTranscript {
         return norm(prompt) == norm(title)
     }
 
+    /// The word a step line shows: the daemon says "Edit", "Run"; a step that is over reads as done ("Edited", "Ran", like the mock),
+    /// one that is still running keeps the present tense. "Read" is both.
+    public static func shownVerb(_ preview: ToolCallPreview, running: Bool) -> String {
+        let verb = preview.shownVerb
+        if running { return verb }
+        switch verb {
+        case "Edit": return "Edited"
+        case "Write": return "Wrote"
+        case "Run": return "Ran"
+        case "Search": return "Searched"
+        case "Find": return "Found"
+        case "Fetch": return "Fetched"
+        case "Load": return "Loaded"
+        default: return verb
+        }
+    }
+
     /// "Sibhi · 9:34 · steer"; your own steer has no name to give, so it reads "You".
     public static func steerCaption(name: String?, time: String) -> String {
         [name ?? "You", time, "steer"].filter { !$0.isEmpty }.joined(separator: " · ")

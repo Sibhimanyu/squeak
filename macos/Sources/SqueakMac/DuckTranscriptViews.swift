@@ -159,7 +159,7 @@ private struct DuckStepLine: View {
     @ViewBuilder private var head: some View {
         let row = HStack(spacing: 8) {
             Lucide(Self.icon(line.preview.kind), size: 14, color: Theme.muted).frame(width: 18)
-            Text(verbatim: line.preview.shownVerb).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1).fixedSize()
+            Text(verbatim: DuckTranscript.shownVerb(line.preview, running: line.running)).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1).fixedSize()
             Text(verbatim: line.preview.target).font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Theme.muted).lineLimit(1)
                 .truncationMode(line.preview.kind == .run ? .middle : (line.preview.targetIsPath ? .head : .tail))
             if line.running { TideGlyph(color: Theme.muted, grid: .mini) }
@@ -173,7 +173,7 @@ private struct DuckStepLine: View {
         if line.opensOutput {
             Button { withAnimation(Motion.standard) { showOutput.toggle() } } label: { row }
                 .buttonStyle(.squeakPlain).pointerHand(true)
-                .accessibilityLabel("\(line.preview.shownVerb) \(line.preview.target)").accessibilityHint(showOutput ? "Hides the output" : "Shows the output")
+                .accessibilityLabel("\(DuckTranscript.shownVerb(line.preview, running: line.running)) \(line.preview.target)").accessibilityHint(showOutput ? "Hides the output" : "Shows the output")
         } else {
             row.accessibilityElement(children: .combine)
         }

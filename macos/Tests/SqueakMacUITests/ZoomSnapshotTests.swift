@@ -35,18 +35,18 @@ final class ZoomSnapshotTests: XCTestCase {
             add(.step(TimelineStepEvent(turnId: "t1", stepId: id, kind: .tool, label: label, detail: ["name": .string(name)], status: status)))
         }
         add(.turnStarted(
-            turnId: "t1", promptMessageId: "p1", clientNonce: nil, text: "Fix the footer cutoff in the report sheet", author: Self.sibhi,
+            turnId: "t1", promptMessageId: "native-1", clientNonce: nil, text: "Fix the footer cutoff in the report sheet", author: Self.sibhi,
             queuedId: nil, auto: false))
         add(.replyDone(
             turnId: "t1", messageId: "m1", blockKey: "b1",
             text: "Found it. The footer is pinned at a fixed 44pt and ignores the bottom safe area, so a second line of text is clipped. I will let it size to its content."))
         tool("e1", "Edit", "Edit ReportSheetFooter.swift")
         tool("e2", "Edit", "Edit ReportSheetView.swift")
-        tool("b1", "Bash", "Ran swift test --filter ReportSheetTests")
+        tool("b1", "Bash", "Run swift test --filter ReportSheetTests")
         tool("r1", "Read", "Read ReportSheetTests.swift")
         add(.replyDone(
             turnId: "t1", messageId: "m2", blockKey: "b2", text: "Those pass, but none of them wraps the footer to two lines. Checking that case is covered."))
-        tool("b2", "Bash", "Ran macos/scripts/test.sh", steering ? .running : .done)
+        tool("b2", "Bash", "Run macos/scripts/test.sh", steering ? .running : .done)
         if steering {
             add(.step(TimelineStepEvent(
                 turnId: "t1", stepId: "s1", kind: .steer, label: "also check the two-line footer case",

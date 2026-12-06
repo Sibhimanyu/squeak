@@ -130,6 +130,15 @@ final class DuckTranscriptTests: XCTestCase {
         XCTAssertEqual(DuckTranscript.clock(nil), "")
     }
 
+    func testAFinishedStepReadsInThePastTenseAndARunningOneDoesNot() {
+        let edit = ToolCallLabel.preview("Edit File.swift"), run = ToolCallLabel.preview("Run swift test"), read = ToolCallLabel.preview("Read A.swift")
+        XCTAssertEqual(DuckTranscript.shownVerb(edit, running: false), "Edited")
+        XCTAssertEqual(DuckTranscript.shownVerb(run, running: false), "Ran")
+        XCTAssertEqual(DuckTranscript.shownVerb(read, running: false), "Read")
+        XCTAssertEqual(DuckTranscript.shownVerb(edit, running: true), "Edit")
+        XCTAssertEqual(DuckTranscript.shownVerb(run, running: true), "Run")
+    }
+
     func testTheOpeningPromptThatIsTheCardTitleIsHidden() {
         XCTAssertTrue(DuckTranscript.hidesPrompt("Fix the footer cutoff in the report sheet", title: "Fix the footer cutoff in the report sheet"))
         XCTAssertTrue(DuckTranscript.hidesPrompt("  fix the footer\ncutoff in the report sheet ", title: "Fix the footer cutoff in the report sheet"))

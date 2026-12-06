@@ -54,9 +54,29 @@ extension PondRoomModel {
         return .zoomed
     }
 
+    /// A Member pressed a card: the Owner's Duck zooms read-only (`MemberDuckTimeline`); there is no local chat to load, so the zoom's
+    /// session key is only a stand-in for the Duck's id. The timeline reads while the layer is up and stops when it leaves.
+    @discardableResult
+    func zoomInMember(card: WorkCard, pond: String, app: AppModel) -> RoomZoom.Outcome {
+        guard zoom.phase == .idle else { return .ignored }
+        let host = app.nativeHost
+        guard case .member(let timeline) = ZoomSources.zoomSource(
+            for: card, member: true, pond: pond, loader: PondsClient(host: host), sender: ZoomComposerSend(host: host))
+        else { return .openChat }
+        memberZoom = timeline
+        zoomResume = nil
+        let feed = feedPosition()
+        withAnimation(Motion.standard) {
+            _ = zoom.zoomIn(target: .card(card.id), sessionKey: SessionKey(provider: "member", hostSessionId: card.duck.duckId), feed: feed)
+        }
+        scheduleZoomSettle(app: app)
+        return .zoomed
+    }
+
     /// Esc, the collapse button or a pinch out: the layer shrinks back onto its card.
     func zoomOut(app: AppModel) {
         guard zoom.phase == .zoomingIn || zoom.phase == .zoomed else { return }
+        memberZoom?.stop()
         withAnimation(Motion.standard) { _ = zoom.zoomOut() }
         scheduleZoomSettle(app: app)
     }
@@ -75,11 +95,14 @@ extension PondRoomModel {
     func dismissZoom(app: AppModel, putBackChat: Bool = true) {
         guard zoom.isActive else { return }
         zoomSettleTask?.cancel()
+        endMemberZoom()
         let reload = putBackChat && app.location.isPondRoute && app.roomZoomChat == app.lastChat
         zoom.dismiss()
         app.endRoomZoomChat(restore: zoomResume, reload: reload)
         zoomResume = nil
     }
+
+    private func endMemberZoom() { memberZoom?.stop(); memberZoom = nil }
 
     private func scheduleZoomSettle(app: AppModel) {
         zoomSettleTask?.cancel()
@@ -96,6 +119,7 @@ extension PondRoomModel {
         if !closing { PerfSignpost.lap(.duckOpen, "zoomSettled") }
         zoom.settle()
         guard closing, !zoom.isActive else { return }
+        endMemberZoom()
         let reload = app.location.isPondRoute && app.roomZoomChat == app.lastChat
         app.endRoomZoomChat(restore: zoomResume, reload: reload)
         zoomResume = nil
@@ -116,6 +140,7 @@ struct RoomZoomLayer: View {
     var composerMode: ZoomComposerMode = .steer
     var send: ((String) -> Void)?
     @Environment(AppModel.self) private var model
+    @Environment(PondsModel.self) private var pondsModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The dim and the chat's own fade: in once the frame is growing, out as it shrinks. The frame itself is the namespace's.
     @State private var shown = false
@@ -125,44 +150,60 @@ struct RoomZoomLayer: View {
 
     var body: some View {
         let zoom = room.zoom
-        if let key = zoom.sessionKey, let layerId = zoom.layerId, let session = model.session(key) {
-            ZStack {
-                Button { room.zoomOut(app: model) } label: {
-                    Theme.bg.opacity(shown ? Self.dim : 0).contentShape(Rectangle())
-                }
-                .buttonStyle(.squeakPlain)
-                .accessibilityLabel("Collapse to the Room card").accessibilityHidden(true)
-                GeometryReader { geo in
-                    ZStack(alignment: .top) {
-                        DuckChatCard(
-                            session: session, source: shownCard.map { .card($0) } ?? .session, projectId: room.projectId,
-                            composerMode: composerMode, presentation: .zoomOverlay, chatReady: model.roomZoomChat == session.key,
-                            onCollapse: { room.zoomOut(app: model) }, onDismiss: { room.dismissZoom(app: model) }, send: send)
-                            // The final size, always: the growing frame reveals the chat, it never resizes it.
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .opacity(shown ? 1 : 0)
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-                    .matchedGeometryEffect(id: layerId, in: namespace, properties: .frame, isSource: zoom.layerIsSource)
-                }
-                // The Room's own column (780 plus the side inset on each side), centred; the card's top and bottom breathe.
-                .padding(.top, 12).padding(.bottom, 14)
-                .roomColumn(padded: true)
+        if let layerId = zoom.layerId, let timeline = room.memberZoom, zoom.sessionKey != nil {
+            // A Member's read-only zoom: the Owner's Duck read through the Pond, no local chat behind it.
+            shell(zoom, layerId) {
+                MemberDuckChatCard(
+                    timeline: timeline, card: shownCard, onCollapse: { room.zoomOut(app: model) },
+                    pondName: pondsModel.name(key: pondsModel.key(forProject: room.projectId)))
             }
-            .simultaneousGesture(MagnifyGesture().onEnded { value in
-                if RoomZoom.pinch(scale: Double(value.magnification), onCard: false) == .zoomOut { room.zoomOut(app: model) }
-            })
-            .onAppear { withAnimation(reduceMotion ? nil : Motion.standard) { shown = true } }
-            .onChange(of: zoom.phase) { _, phase in
-                if phase == .zoomingOut { withAnimation(reduceMotion ? nil : Motion.standard) { shown = false } }
+            .accessibilityLabel("\(timeline.duckName) chat, read-only, zoomed from the Room")
+        } else if let key = zoom.sessionKey, let layerId = zoom.layerId, let session = model.session(key) {
+            shell(zoom, layerId) {
+                DuckChatCard(
+                    session: session, source: shownCard.map { .card($0) } ?? .session, projectId: room.projectId,
+                    composerMode: composerMode, presentation: .zoomOverlay, chatReady: model.roomZoomChat == session.key,
+                    onCollapse: { room.zoomOut(app: model) }, onDismiss: { room.dismissZoom(app: model) }, send: send)
             }
-            .accessibilityElement(children: .contain)
             .onChange(of: cardIds) { _, _ in adoptArrivedCard(session: session) }
             .accessibilityLabel("\(shownCard?.duck.name ?? model.composerDuckName(session)) chat, zoomed from the Room")
         } else {
             // The chat is gone (the Duck was removed): the card comes back.
             Color.clear.frame(width: 0, height: 0).onAppear { room.zoomOut(app: model) }
         }
+    }
+
+    /// The layer's frame, dim, geometry and gestures around whichever card the zoom holds.
+    @ViewBuilder private func shell<Content: View>(_ zoom: RoomZoom, _ layerId: String, @ViewBuilder content: () -> Content) -> some View {
+        let inner = content()
+        ZStack {
+            Button { room.zoomOut(app: model) } label: {
+                Theme.bg.opacity(shown ? Self.dim : 0).contentShape(Rectangle())
+            }
+            .buttonStyle(.squeakPlain)
+            .accessibilityLabel("Collapse to the Room card").accessibilityHidden(true)
+            GeometryReader { geo in
+                ZStack(alignment: .top) {
+                    inner
+                        // The final size, always: the growing frame reveals the chat, it never resizes it.
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .opacity(shown ? 1 : 0)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+                .matchedGeometryEffect(id: layerId, in: namespace, properties: .frame, isSource: zoom.layerIsSource)
+            }
+            // The Room's own column (780 plus the side inset on each side), centred; the card's top and bottom breathe.
+            .padding(.top, 12).padding(.bottom, 14)
+            .roomColumn(padded: true)
+        }
+        .simultaneousGesture(MagnifyGesture().onEnded { value in
+            if RoomZoom.pinch(scale: Double(value.magnification), onCard: false) == .zoomOut { room.zoomOut(app: model) }
+        })
+        .onAppear { withAnimation(reduceMotion ? nil : Motion.standard) { shown = true } }
+        .onChange(of: zoom.phase) { _, phase in
+            if phase == .zoomingOut { withAnimation(reduceMotion ? nil : Motion.standard) { shown = false } }
+        }
+        .accessibilityElement(children: .contain)
     }
 
     /// The cards the Room holds now; a change is how a card arriving for the zoomed Duck is noticed.

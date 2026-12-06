@@ -185,23 +185,10 @@ struct ChatComposerBox<Setup: View>: View {
         }
     }
 
-    /// The zoom's target: "To Roti \u{00B7} steering" (a warm tint while answering, a plain chip for a Room post), a stale note, and
-    /// a quiet line only while approvals are skipped. ⇧⇥ still cycles the mode (the chip itself is in the ⋯ menu).
+    /// The zoom's target row, shared with the Member's zoom (`ZoomTargetRow`); ⇧⇥ still cycles the mode (the chip itself is in ⋯).
     @ViewBuilder private func zoomTarget(_ plan: ZoomComposerPlan) -> some View {
         HStack(spacing: 8) {
-            Text(verbatim: plan.chipText).font(.system(size: 12, weight: .medium))
-                .foregroundStyle(plan.chipKind == .answering ? Theme.warning : Theme.ink).lineLimit(1).fixedSize()
-                .padding(.horizontal, 8).frame(height: 28)
-                .background(Theme.selected, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-                .accessibilityLabel(plan.chipText)
-            if let stale = plan.staleNote {
-                Text(verbatim: stale).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1)
-            }
-            // The one quiet line: the open question's words, else approvals skipped (it matters then), else the audience.
-            if let line = plan.answersLine ?? plan.approvalsNote ?? plan.audienceNote {
-                Text(verbatim: line).font(.system(size: 12)).foregroundStyle(plan.answersLine == nil ? Theme.muted : Theme.ink)
-                    .lineLimit(1).truncationMode(.tail)
-            }
+            ZoomTargetRow(plan: plan)
             if let mode, let onMode {
                 Button("") { onMode(NativeModes.next(after: mode)) }
                     .keyboardShortcut(.tab, modifiers: .shift)
@@ -544,5 +531,30 @@ struct ZoomEscHint: View {
         }
         .fixedSize().padding(.trailing, 6)
         .accessibilityElement(children: .ignore).accessibilityLabel(text)
+    }
+}
+
+/// The zoom composer's hint row, one view for the owner's and the Member's zoom: the chip ("To Bean · steering", warm while answering),
+/// a stale note, and one quiet line (the open question's words, else approvals skipped, else who can steer and who sends, else the
+/// caller's own `note`, e.g. the Pond policy's sentence).
+struct ZoomTargetRow: View {
+    let plan: ZoomComposerPlan
+    var note: String?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(verbatim: plan.chipText).font(.system(size: 12, weight: .medium))
+                .foregroundStyle(plan.chipKind == .answering ? Theme.warning : Theme.ink).lineLimit(1).fixedSize()
+                .padding(.horizontal, 8).frame(height: 28)
+                .background(Theme.selected, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                .accessibilityLabel(plan.chipText)
+            if let stale = plan.staleNote {
+                Text(verbatim: stale).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1)
+            }
+            if let line = plan.answersLine ?? plan.approvalsNote ?? plan.audienceNote ?? note {
+                Text(verbatim: line).font(.system(size: 12)).foregroundStyle(plan.answersLine == nil ? Theme.muted : Theme.ink)
+                    .lineLimit(1).truncationMode(.tail)
+            }
+        }
     }
 }

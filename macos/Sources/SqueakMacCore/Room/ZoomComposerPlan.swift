@@ -9,10 +9,12 @@ public enum ZoomComposerMode: Equatable, Sendable {
     case steer
     /// The words go to the Room as an @mention of the Duck. `asOf` is when the mirrored chat was last current: set only when stale.
     case roomMention(duckName: String, asOf: Date?)
+    /// A Member the Pond policy lets message the Duck: the words go to the Duck's shared thread (read-only transcript, no approvals).
+    case direct(duckName: String, asOf: Date?)
 }
 
 public struct ZoomComposerPlan: Equatable, Sendable {
-    public enum ChipKind: Equatable, Sendable { case steering, answering, roomMention }
+    public enum ChipKind: Equatable, Sendable { case steering, answering, roomMention, direct }
 
     public struct Input: Equatable, Sendable {
         public var mode: ZoomComposerMode
@@ -92,6 +94,13 @@ public struct ZoomComposerPlan: Equatable, Sendable {
             answersLine = chipKind == .answering && !q.isEmpty ? "Answers \u{201C}\(q)\u{201D}" : nil
             approvalsNote = i.approvals == .skipApprovals ? "Approvals are skipped: \(duck) runs commands and edits without asking." : nil
             staleNote = nil
+        case .direct(let name, let asOf):
+            let duck = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (own.isEmpty ? "the Duck" : own) : name
+            chipKind = .direct
+            chipText = "To \(duck)"
+            placeholder = "Message \(duck)"
+            approvalsNote = nil; audienceNote = nil; answersLine = nil
+            staleNote = Self.stale(asOf, i.timeZone)
         case .roomMention(let name, let asOf):
             let mention = name.trimmingCharacters(in: .whitespacesAndNewlines)
             let who = mention.isEmpty ? own : mention
@@ -99,15 +108,16 @@ public struct ZoomComposerPlan: Equatable, Sendable {
             chipText = who.isEmpty ? "To Room" : "To Room \u{00B7} @\(who)"
             placeholder = who.isEmpty ? "Post to the Room" : "Post to the Room, mentioning @\(who)"
             approvalsNote = nil; audienceNote = nil; answersLine = nil
-            if let asOf {
-                let f = DateFormatter()
-                f.locale = Locale(identifier: "en_US_POSIX")
-                f.timeZone = i.timeZone
-                f.dateFormat = "H:mm"
-                staleNote = "As of \(f.string(from: asOf))"
-            } else {
-                staleNote = nil
-            }
+            staleNote = Self.stale(asOf, i.timeZone)
         }
+    }
+
+    private static func stale(_ asOf: Date?, _ zone: TimeZone) -> String? {
+        guard let asOf else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = zone
+        f.dateFormat = "H:mm"
+        return "As of \(f.string(from: asOf))"
     }
 }

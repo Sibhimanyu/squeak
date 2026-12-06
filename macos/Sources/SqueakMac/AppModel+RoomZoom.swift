@@ -21,11 +21,21 @@ extension AppModel: DuckOpenHost {
         let cards = project.map { PondRoomStore.shared.model(for: $0.id).feed.jobs.compactMap(\.card) } ?? []
         let isOpen = project.flatMap { p in RoomRosterStore.shared.model(for: p.id).ducks?.first { $0.id == session.duckId }?.isOpen }
         let name = composerDuckName(session)
+        // A Member's remote Pond: its Room cards carry the Duck's id, and that id is the way into the Owner's shared chat.
+        let memberDuckId = project == nil ? memberDuckId(pond: pond, sessionId: sessionId, duckId: session.duckId) : nil
         let screen = screen
         return DuckOpenInputs(
             sessionId: sessionId, duckName: name.isEmpty ? workbenchTitle(session) : name, duckPond: pond, pondIsNative: project != nil,
             chatOnThisMac: pondDuckSession(sessionId) != nil, isClosed: isOpen == false, cards: cards,
-            shownPond: screen.pagePond, roomShown: screen.shows == .pondPage(.room), cwdPond: cwdPond)
+            shownPond: screen.pagePond, roomShown: screen.shows == .pondPage(.room), cwdPond: cwdPond, memberDuckId: memberDuckId)
+    }
+
+    /// `card.duck.duckId` of the Member's Room card for this Duck; nil when the pond is not a Member's or no card names the Duck.
+    private func memberDuckId(pond: String?, sessionId: String, duckId: String?) -> String? {
+        guard let pond, let projectId = PondsModel.shared.entry(pond)?.projectId else { return nil }
+        let cards = PondRoomStore.shared.model(for: projectId, member: true).feed.jobs.compactMap(\.card)
+        let card = cards.first { !sessionId.isEmpty && $0.duck.sessionId == sessionId } ?? cards.first { duckId != nil && $0.duck.duckId == duckId }
+        return card.map(\.duck.duckId).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     func showPlainChat(_ key: SessionKey) { selectChatPage(key) }
