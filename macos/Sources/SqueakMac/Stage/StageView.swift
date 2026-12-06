@@ -129,6 +129,7 @@ struct StageView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Theme.bg)
+        .pondWashTop()
         // ⌘↑ lifts the Duck's chat under the work, ⌘↓ folds it away (the registry's chords).
         .background {
             ZStack {
@@ -215,7 +216,7 @@ private struct StageHeader: View {
     private var duckName: String? { session.map { model.composerDuckName($0) } }
 
     var body: some View {
-        let crumb = StageBreadcrumb(pondName: pondsModel.name(key: workspace.pond), duckName: duckName, work: work)
+        let crumb = StageBreadcrumb(pondName: pondsModel.name(key: workspace.pond), duckName: duckName, work: work, pondRoot: workspace.project.rootPath)
         HStack(spacing: 12) {
             Button { stage.close(app: model) } label: {
                 HStack(spacing: 6) {
@@ -231,7 +232,12 @@ private struct StageHeader: View {
             breadcrumb(crumb)
             Spacer(minLength: 8)
             if let session { trailing(session) }
-            if let item = work.tabItem { moreMenu(item) }
+            if let item = work.pinItem {
+                if ExpandedHeaderPlan(pinItem: item, host: .stage, alreadyTab: model.isPinned(item)).showsOpenAsTab {
+                    OpenAsTabButton { model.openAsTab(item) }
+                }
+                moreMenu(item)
+            }
         }
         .padding(.horizontal, Space.l).frame(height: Metrics.header)
         .background(WindowDragArea())

@@ -3,8 +3,8 @@ import ObjectiveC
 import SqueakMacCore
 
 // DESIGN.md 8.12, Esc. macOS exits full screen when an Esc reaches the window's `cancelOperation:`. Popovers, sheets, menus,
-// suggestion lists and inline editors take Esc before that. What arrives is ours: step back one level (`EscapeRule`) and
-// never leave full screen. Only `cancelOperation:` is replaced; no titlebar view is touched. Ctrl-Cmd-F and the green
+// suggestion lists and inline editors take Esc before that. What arrives is ours: step back one level (`EscapeRule`); only
+// when nothing is left to close does it leave full screen. Only `cancelOperation:` is replaced; no titlebar view is touched. Ctrl-Cmd-F and the green
 // button still toggle full screen.
 
 @MainActor
@@ -37,6 +37,7 @@ enum WindowEscape {
         var page = EscapeRule.Page.other
         switch screen.shows {
         case .pondPage(let p) where screen.pagePond != nil: page = p == .room ? .room : .dashboard
+        case .item where screen.workspacePond != nil: page = .item
         default: break
         }
         // A card zoomed into its Duck's chat closes before Esc leaves the Room (`RoomZoom.escape` says how).
@@ -46,25 +47,16 @@ enum WindowEscape {
         let stage = model.stageOnScreen
         let step = EscapeRule.step(
             overlayOpen: window.attachedSheet != nil,
-            page: page, turnRunning: false, stage: stage?.state.escapeState ?? .closed)
-        if let stage {
-            switch step {
-            case .closeStageDrawer, .closeStage: _ = stage.escape(app: model); return true
-            default: break
-            }
-        }
-        if window.attachedSheet == nil, case .item = screen.shows, let pond = screen.workspacePond {
-            model.escapeCentre(pond: pond)
-            return true
-        }
-        if let pond = screen.pond {
-            switch step {
-            case .nothing: break
-            case .toRoom, .toDashboard: Navigator.shared.send(.escape, pond: pond)
-            case .unzoom: _ = roomZoom?.handleEscape(app: model)
-            // Handled above, before the page steps.
-            case .closeStageDrawer, .closeStage: break
-            }
+            page: page, turnRunning: false, stage: stage?.state.escapeState ?? .closed,
+            fullScreen: window.styleMask.contains(.fullScreen))
+        switch step {
+        case .nothing: break
+        // Nothing was left to close: only now does Esc leave full screen.
+        case .leaveFullScreen: window.toggleFullScreen(nil)
+        case .closeStageDrawer, .closeStage: _ = stage?.escape(app: model)
+        case .leaveItem: if let pond = screen.workspacePond { model.escapeCentre(pond: pond) }
+        case .toRoom, .toDashboard: if let pond = screen.pond { Navigator.shared.send(.escape, pond: pond) }
+        case .unzoom: _ = roomZoom?.handleEscape(app: model)
         }
         return true
     }

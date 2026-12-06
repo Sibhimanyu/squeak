@@ -56,3 +56,21 @@ extension View {
     /// The column's opaque ground with the Pond wash (see `PondWashLayer`).
     func pondWashGround() -> some View { modifier(PondWashGround()) }
 }
+
+private struct PondWashTop: ViewModifier {
+    @Environment(\.pondWashKey) private var pond
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .top) {
+            if pond != nil {
+                DuckPondGradient(pond: pond).ignoresSafeArea(edges: .top).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+extension View {
+    /// The Room's top gradient (`DuckPondGradient`, the same values) over a view that draws its own opaque ground: every expanded
+    /// view (the Stage, a pinned tab) wears it, so the Pond's tint reads the same everywhere. Nothing without an open Pond.
+    func pondWashTop() -> some View { modifier(PondWashTop()) }
+}
