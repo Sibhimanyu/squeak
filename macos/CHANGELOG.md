@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.49.1
+
+**The Stage looks the way it was designed.**
+
+- Figcraft designs sit on a dotted canvas with a Fit control. Pinch or ⌘+ and ⌘− to zoom.
+- While a Duck edits a design, a "Bean is editing" pill shows it, and a label says the design is rendered by Figcraft and driven by that Duck.
+- The prompt bar says what the Duck is doing in plain words: ready, waiting for your OK, "PR #214 is ready", or what it finished.
+- Results show how many tests passed.
+- "Artifacts" is now called Canvas everywhere.
+
 ## 2.49.0
 
 **The Stage, finished: thumbnails grow into full view, and the chat rises out of the prompt bar.**
