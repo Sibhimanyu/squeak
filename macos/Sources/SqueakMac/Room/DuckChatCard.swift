@@ -30,6 +30,8 @@ extension EnvironmentValues {
     @Entry var zoomComposer: ZoomComposerContext?
     /// What the chat's bottom edge fades into and the dock sits on: the window's ground, or the zoom card's surface.
     @Entry var chatGround: Color = Theme.bg
+    /// The chat draws its transcript alone: a surface that holds the composer itself (the Stage's card) says so.
+    @Entry var chatHidesDock = false
 }
 
 /// What the chat is: a work card's Duck, or a bare session.

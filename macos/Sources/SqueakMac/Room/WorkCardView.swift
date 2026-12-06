@@ -19,8 +19,15 @@ struct RoomWorkContext {
     var pin: ((WorkCard) -> Void)?
     /// The zoomed card's presence in the feed (its row keeps its place and height either way).
     var zoomPresence: (String) -> RoomZoom.CardPresence = { _ in .shown }
-    /// A chip on a result card: opens the artifact in the existing artifact tab (never inside the card or the zoom).
-    var openArtifact: (WorkArtifact) -> Void = { _ in }
+    /// A chip on a card opens its work: the Stage on a plain click (the Stage grows out of the chip), a pin on ⌘-click or "Open as tab"
+    /// (ADR 0014). Never inside the card or the zoom.
+    var openChip: (RoomChip, WorkCard, StageChipClick) -> Void = { _, _, _ in }
+}
+
+/// A chip on a Room card that opens work.
+enum RoomChip {
+    case artifact(WorkArtifact)
+    case file(WorkFile)
 }
 
 extension EnvironmentValues {
@@ -267,7 +274,20 @@ struct WorkCardView: View {
         }
     }
 
-    private func fileChip(_ f: WorkFile) -> some View {
+    /// A file chip: an edited file opens that Duck's changes in the Stage (⌘-click or "Open as tab" pins them); a file only read is a label.
+    @ViewBuilder private func fileChip(_ f: WorkFile) -> some View {
+        if f.edited {
+            Button { work.openChip(.file(f), card, StageChipClick.forClick(command: PinModifiers.commandHeld)) } label: { fileChipBody(f) }
+                .buttonStyle(.squeakPlain).pointerHand()
+                .stageChipSource(StageChipID.file(cardId: card.id, path: f.path))
+                .contextMenu { if work.pin != nil { Button("Open as tab") { work.openChip(.file(f), card, .pin) } } }
+                .accessibilityLabel("\(f.path), changed").accessibilityHint("Opens the changes")
+        } else {
+            fileChipBody(f)
+        }
+    }
+
+    private func fileChipBody(_ f: WorkFile) -> some View {
         HStack(spacing: 5) {
             Lucide(.file, size: 11, color: f.edited ? Theme.ink : Theme.muted)
             Text(verbatim: f.path).font(.system(size: 12, design: .monospaced)).foregroundStyle(f.edited ? Theme.ink : Theme.muted).lineLimit(1)
@@ -373,12 +393,12 @@ struct WorkCardView: View {
         }
     }
 
-    /// A canvas, screenshot or design the Duck made: a small picture (or the kind's icon) and its name. A click opens the artifact tab in
-    /// the top strip; the artifact is never drawn here.
+    /// A canvas, screenshot or design the Duck made: a small picture (or the kind's icon) and its name. A click opens the Stage, growing
+    /// out of the picture; ⌘-click or "Open as tab" pins it. The artifact is never drawn here.
     private func artifactChip(_ a: WorkArtifact) -> some View {
-        Button { work.openArtifact(a) } label: {
+        Button { work.openChip(.artifact(a), card, StageChipClick.forClick(command: PinModifiers.commandHeld)) } label: {
             HStack(spacing: 8) {
-                ArtifactThumb(artifact: a)
+                ArtifactThumb(artifact: a, chipID: StageChipID.artifact(cardId: card.id, artifactId: a.id))
                 Text(verbatim: a.label).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1).frame(maxWidth: 220, alignment: .leading)
             }
             .padding(.leading, 3).padding(.trailing, 10).frame(height: 32)
@@ -387,7 +407,8 @@ struct WorkCardView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.squeakPlain).pointerHand()
-        .accessibilityLabel("\(a.kind.rawValue.capitalized), \(a.label)").accessibilityHint("Opens it in a tab")
+        .contextMenu { if work.pin != nil { Button("Open as tab") { work.openChip(.artifact(a), card, .pin) } } }
+        .accessibilityLabel("\(a.kind.rawValue.capitalized), \(a.label)").accessibilityHint("Opens it on the Stage")
     }
 
     private func prBox(_ r: WorkCardPresentation.Result) -> some View {
@@ -518,6 +539,8 @@ enum ArtifactThumbCache {
 /// An artifact chip's picture: the daemon's `data:` thumbnail (decoded once), or a web URL's, else the kind's icon on a quiet tile.
 struct ArtifactThumb: View {
     let artifact: WorkArtifact
+    /// The Stage grows out of this picture's frame when its chip is clicked (`StageChipID`); nil where it is not a chip.
+    var chipID: String?
 
     var body: some View {
         let icon = Lucide(LucideName(rawValue: artifact.iconName) ?? .image, size: 14, color: Theme.muted)
@@ -533,6 +556,14 @@ struct ArtifactThumb: View {
         }
         .frame(width: 26, height: 26)
         .clipShape(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
+        .modifier(OptionalChipSource(id: chipID))
         .accessibilityHidden(true)
+    }
+}
+
+private struct OptionalChipSource: ViewModifier {
+    let id: String?
+    @ViewBuilder func body(content: Content) -> some View {
+        if let id { content.stageChipSource(id) } else { content }
     }
 }

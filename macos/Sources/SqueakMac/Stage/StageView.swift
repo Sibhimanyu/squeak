@@ -8,6 +8,11 @@ import SwiftUI
 // `StageBreadcrumb`, `StageRouting`); this only places it. The work is drawn by today's viewers (`PondItemPage`, without its item
 // composer: here the prompt bar IS the composer).
 
+extension EnvironmentValues {
+    /// Offscreen shots only: draws a work whose viewer needs the daemon (a diff, a canvas) with fixture content. Nil in the app.
+    @Entry var stageWorkStandIn: ((StageWork) -> AnyView?)?
+}
+
 /// Mounted where an item page used to be (over a Pond's page): draws the Stage while the Pond's `StageModel` has a layer.
 struct StageHost: View {
     let workspace: PondWorkspace
@@ -16,8 +21,70 @@ struct StageHost: View {
     var body: some View {
         let stage = model.stages.model(for: workspace.pond)
         if stage.showsLayer, let work = stage.state.work {
-            StageView(stage: stage, work: work, workspace: workspace)
-                .transition(Motion.pop)
+            StageLayer(stage: stage, work: work, workspace: workspace)
+                .transition(stage.chip == nil ? Motion.pop : .opacity)
+        }
+    }
+}
+
+/// The Stage's layer. Opened from a Room card's chip, its frame IS the chip's frame growing into the work frame (one namespace,
+/// shared with the Room, `StageChipGeometry`), and Esc shrinks it back onto the chip while that is on screen, else it fades. The
+/// Stage inside keeps its final size and is only revealed by the growing frame (never resized while it animates); the chip's own
+/// picture fills the frame meanwhile and gives way to the work.
+private struct StageLayer: View {
+    let stage: StageModel
+    let work: StageWork
+    let workspace: PondWorkspace
+    @Environment(\.stageNamespace) private var namespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The work is in: the Stage's content fades in over the chip's picture; out again as the layer shrinks home.
+    @State private var shown = false
+
+    private static let chipRadius: CGFloat = 8
+
+    var body: some View {
+        let chip = stage.chip
+        let phase = stage.state.phase
+        let mounted = StageChipRegistry.shared.mounted
+        let grows = namespace != nil && StageGeometry.growsFromChip(chip: chip?.id, mounted: mounted)
+        let leaving = StageGeometry.leaving(chip: chip?.id, mounted: mounted)
+        GeometryReader { geo in
+            ZStack(alignment: .top) {
+                if grows {
+                    // The chip's picture (or the plain surface) fills the growing frame until the work is in.
+                    Theme.surfaceRaised
+                    if let image = chip?.thumbnail {
+                        Image(nsImage: image).resizable().scaledToFill().frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                    }
+                }
+                StageView(stage: stage, work: work, workspace: workspace)
+                    // The final size, always: the growing frame reveals the Stage, it never resizes it.
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .opacity(!grows || shown ? 1 : 0)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: grows && !(phase == .open && shown) ? Self.chipRadius : 0, style: .continuous))
+            .modifier(StageLayerGeometry(
+                id: chip?.id, namespace: grows ? namespace : nil,
+                isSource: StageGeometry.layerIsSource(phase: phase, chip: chip?.id, mounted: mounted)))
+            .opacity(phase == .closing && leaving == .fade ? 0 : 1)
+        }
+        .onAppear { withAnimation(reduceMotion ? nil : Motion.standard) { shown = true } }
+        .onChange(of: phase) { _, now in
+            if now == .closing, leaving == .shrink { withAnimation(reduceMotion ? nil : Motion.standard) { shown = false } }
+        }
+    }
+}
+
+private struct StageLayerGeometry: ViewModifier {
+    let id: String?
+    let namespace: Namespace.ID?
+    let isSource: Bool
+
+    func body(content: Content) -> some View {
+        if let id, let namespace {
+            content.matchedGeometryEffect(id: id, in: namespace, properties: .frame, isSource: isSource)
+        } else {
+            content
         }
     }
 }
@@ -29,6 +96,7 @@ struct StageView: View {
     @Environment(AppModel.self) private var model
     @Environment(PondsModel.self) private var pondsModel
     @Environment(PondRoomStore.self) private var rooms
+    @Environment(\.stageWorkStandIn) private var standIn
 
     /// The bar's width (the zoom's column is narrower than the window; the mock's bar is 720).
     private static let barWidth: CGFloat = 720
@@ -41,27 +109,21 @@ struct StageView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let drawerHeight = state.drawerIsOpen ? geo.size.height * CGFloat(StageDrawer.fraction) : 0
+            let window = Double(geo.size.height)
+            // The bar and the drawer are one card: how far it has grown (the finger's, while it is down) sets the work's room.
+            let fraction = StageMorph.fraction(drawer: state.drawer, dragTranslation: stage.dragTranslation, window: window)
             ZStack(alignment: .bottom) {
                 VStack(spacing: 0) {
                     StageHeader(stage: stage, work: work, session: session, workspace: workspace)
                     Rectangle().fill(Theme.line).frame(height: 1)
                     workArea
-                        // The work steps back to fit above the drawer: a smaller frame, never a scaled picture.
-                        .padding(.bottom, state.drawerIsOpen ? drawerHeight + Self.barBottom : 0)
+                        // The work steps back to fit above the card, in step with it: a smaller frame, never a scaled picture.
+                        .padding(.bottom, CGFloat(StageMorph.workInset(fraction: fraction, window: window, gap: Double(Self.barBottom))))
                 }
                 if let session {
-                    if state.drawerIsOpen {
-                        StageChatDrawer(stage: stage, session: session, projectId: workspace.project.id, height: drawerHeight, window: geo.size.height)
-                            .frame(maxWidth: Self.barWidth)
-                            .padding(.bottom, Self.barBottom).padding(.horizontal, Space.l)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    } else {
-                        StagePromptBar(stage: stage, session: session, projectId: workspace.project.id, window: geo.size.height)
-                            .frame(maxWidth: Self.barWidth)
-                            .padding(.bottom, Self.barBottom).padding(.horizontal, Space.l)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
+                    StagePromptBar(stage: stage, session: session, projectId: workspace.project.id, window: geo.size.height)
+                        .frame(maxWidth: Self.barWidth)
+                        .padding(.bottom, Self.barBottom).padding(.horizontal, Space.l)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -88,6 +150,8 @@ struct StageView: View {
         Group {
             if !state.loadsWork {
                 Theme.bg
+            } else if let standIn = standIn?(work) {
+                standIn
             } else if case .artifact(_, let path) = work, let figcraft = model.figcraft, let render = figcraft.render(forArtifact: path) {
                 StageFigcraftView(render: render, openApp: figcraft.openApp, title: StageBreadcrumb.title(of: work)) {
                     model.openInFigcraft(render, app: figcraft.openApp)
