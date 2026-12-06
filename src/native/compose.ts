@@ -53,6 +53,7 @@ import type { VersionHistory } from "./version-history.js";
 import { WorkspaceManager, type WorkspaceManagerOptions } from "./workspaces.js";
 import { WorkspaceSources, type WorkspaceSourcesOptions } from "./workspace-sources.js";
 import { startWorkUnits } from "./work-units.js";
+import { streamChangesPort } from "./work-card-changes.js";
 import type { NativeStore } from "./store.js";
 
 /**
@@ -394,6 +395,10 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
       const cwd = store.getSession(sessionId)?.cwd;
       return cwd ? git.cachedPullRequest(cwd) : null;
     },
+    // A card's file chips: the Duck's Stream against its target, read by the same reader as the inspector.
+    taskChanges: streamChangesPort(store),
+    countsPath: path.join(supportDir, "work-card-counts.json"),
+    thumbsDir: path.join(supportDir, "thumbs"),
     decisionPorts: () => ({
       respond: (requestId, input) => host.respond(requestId, input),
       merge: (sessionId) => git.merge(sessionId),

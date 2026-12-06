@@ -16,7 +16,7 @@ export interface StepFacts {
   /** Raw label of the newest still-running tool step, if any. */
   running?: string;
   /** Files its Edit / Write / Read steps named, first-touched order (a file edited at all is `edited`). */
-  files: { path: string; edited: boolean }[];
+  files: { path: string; edited: boolean; added?: number; removed?: number }[];
   /** The first `turn.started` at or after the Task's own turn (ms), when the log has one. */
   startedAt?: number;
   /** The label of the newest failed step, for "Retry from ...". */
