@@ -4,6 +4,7 @@ import { checkWorkSplit, splitBrief } from "../fleet/work-split.js";
 import { ASKABLE_ACTIONS } from "../shared/pond-documents.js";
 import { FlotillaBridge } from "./bridge.js";
 import { FlotillaError } from "./types.js";
+import { routeMemberZoom } from "./member-zoom.js";
 import { PlacementError } from "../native/placement.js";
 import type { FlotillaService, PondSummary, StartDecision } from "./service.js";
 import type { RoomSync } from "./room-sync.js";
@@ -546,6 +547,7 @@ export class FlotillaRoutes {
       ctx.json(200, { ok: true });
       return true;
     }
+    if (b === "ducks" && (await routeMemberZoom(ctx, service, pondId))) return true;
     if (b === "threads" && c && d === "events" && parts.length === 5 && method === "GET") {
       const after = Number(ctx.url.searchParams.get("after") ?? 0) || 0;
       ctx.json(200, await service.readEvents(pondId, c, after));

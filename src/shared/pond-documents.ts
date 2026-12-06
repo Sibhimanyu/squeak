@@ -38,6 +38,8 @@ export interface PondThread {
   permissionMode?: string;
   /** The Duck's own name (08.4b); absent on older threads, which the web draws by `title`. */
   duckName?: string;
+  /** The Duck's id on the Owner's Mac (a Member's work card carries the same `duckId`); absent on older threads. */
+  duckId?: string;
   /** False while the Duck is Closed (resting, history kept); absent on older threads, which read as Open. */
   open?: boolean;
   /** The starter's workspace (worktree) name for this chat; absent on older threads and chats with no workspace. */
@@ -249,6 +251,7 @@ export function readThread(v: unknown): PondThread | null {
     updatedAt: v.updatedAt,
     ...(typeof v.permissionMode === "string" ? { permissionMode: v.permissionMode } : {}),
     ...(s(v.duckName, 100) && v.duckName.length > 0 ? { duckName: v.duckName } : {}),
+    ...(s(v.duckId, 80) && v.duckId.length > 0 ? { duckId: v.duckId } : {}),
     ...(typeof v.open === "boolean" ? { open: v.open } : {}),
     ...(s(v.workspace, 200) ? { workspace: v.workspace } : {}),
     ...(s(v.branch, 250) ? { branch: v.branch } : {}),

@@ -582,6 +582,7 @@ export class ThreadHub {
       permissionMode?: string;
       state?: PondThread["state"];
       duckName?: string;
+      duckId?: string;
       open?: boolean;
       workspace?: string;
       branch?: string;
@@ -607,6 +608,7 @@ export class ThreadHub {
       agent: input.agent,
       model: input.model,
       ...(input.duckName ? { duckName: input.duckName } : {}),
+      ...(input.duckId ? { duckId: input.duckId } : {}),
       ...(input.open !== undefined ? { open: input.open } : {}),
       ...(input.workspace ? { workspace: input.workspace } : {}),
       ...(input.branch ? { branch: input.branch } : {}),
@@ -656,6 +658,7 @@ export class ThreadHub {
       mode: local.mode,
       updatedAt: this.host.now(),
       ...(local.duckName ? { duckName: local.duckName } : {}),
+      ...(local.duckId ? { duckId: local.duckId } : {}),
       ...(local.open !== undefined ? { open: local.open } : {}),
       ...(permissionMode ? { permissionMode } : {}),
       ...(state === "waiting" && local.waitingFor ? { waitingFor: local.waitingFor } : {}),
@@ -730,6 +733,7 @@ export class ThreadHub {
       needsYou?: ThreadNeedsYou | null;
       urgency?: AskUrgency | null;
       duckName?: string;
+      duckId?: string;
       open?: boolean;
     },
   ): Promise<void> {
@@ -738,6 +742,7 @@ export class ThreadHub {
     if (!local) throw new FlotillaError("no such thread", 404);
     if (patch.title) local.title = patch.title;
     if (patch.duckName) local.duckName = patch.duckName;
+    if (patch.duckId) local.duckId = patch.duckId;
     if (patch.open !== undefined) local.open = patch.open;
     local.state = patch.state;
     if (patch.waitingFor === null || patch.state !== "waiting") delete local.waitingFor;
