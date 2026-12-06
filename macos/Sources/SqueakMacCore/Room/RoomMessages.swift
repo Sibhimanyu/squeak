@@ -346,7 +346,9 @@ public enum RoomMessages {
         for job in shownJobs {
             guard let card = job.card else { continue }
             let at = cardAt(job, card)
-            let row = RoomWorkRow(card: card, at: at, local: feed.jobLocal[job.id] ?? card.momentTaskId.flatMap { feed.jobLocal[$0] }, folded: false)
+            let row = RoomWorkRow(
+                card: card, at: at, local: feed.jobLocal[job.id] ?? card.momentTaskId.flatMap { feed.jobLocal[$0] }, folded: false,
+                decision: memberView ? feed.decision(forTasks: [card.actTaskId, job.id]) : nil, memberView: memberView)
             entries.append(Entry(at: at, order: 1, content: .work(row)))
         }
         // "Make task" refused: no job exists yet, so the line hangs off the message.

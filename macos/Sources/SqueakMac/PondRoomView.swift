@@ -351,6 +351,7 @@ final class PondRoomModel {
                 // A Member's decision waits for the Owner's Mac: the button stays pressed until the card's next version arrives.
                 if queued.offline { ownerOffline = RoomOwnerLine.queued(queued.line) }
                 feed.sentToOwner(id, at: Date())
+                if let d = queued.decision { feed.upsert(decision: d) }
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(WorkCardPresentation.memberPressWait))
                     self?.feed.expireMemberPress(id, now: Date())
@@ -657,7 +658,8 @@ struct PondRoomView: View {
                     if room.awayState.shows(room.away), let digest = room.away {
                         RoomAwayHeader(
                             digest: digest, state: Binding(get: { room.awayState }, set: { room.awayState = $0 }),
-                            jump: { item in awayJump(item, items: items, room: room) }, openChat: openThread)
+                            jump: { item in awayJump(item, items: items, room: room) }, openChat: openThread,
+                            allow: member ? { taskId, requestId in Task { await room.act(jobId: taskId, .allowRequest(requestId: requestId), host: model.nativeHost) } } : nil)
                             .id("room-away")
                     }
                     ForEach(drawn) { item in
