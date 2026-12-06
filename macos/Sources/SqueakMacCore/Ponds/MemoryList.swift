@@ -292,7 +292,7 @@ public enum MemoryHover {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canEdit, !t.isEmpty else { return }
         await change { [self] in
-            let e = if let topic { try await host.addMemory(projectId: projectId, text: t, topic: topic) }
+            let e = if let topic { try await host.addMemoryToTopic(projectId: projectId, text: t, topic: topic) }
                     else { try await host.addMemory(projectId: projectId, text: t) }
             apply { $0.append(e) }
         }
@@ -356,4 +356,14 @@ public enum MemoryHover {
 public enum MemoryDot {
     public static func shows(unseen: Int?, open: Bool) -> Bool { !open && (unseen ?? 0) > 0 }
     public static func label(unseen: Int?) -> String { (unseen ?? 0) > 0 ? "Memory, new entries" : "Memory" }
+}
+
+// Defaults for a host that cannot file or move entries (kept out of the client's route-family file).
+extension MemoryHost {
+    public func addMemoryToTopic(projectId: String, text: String, topic: String) async throws -> NativeMemory.Entry {
+        try await addMemory(projectId: projectId, text: text)
+    }
+    public func moveMemory(projectId: String, entryId: String, topic: String) async throws -> NativeMemory.Entry {
+        throw NativeHostError.http(501, "This host cannot move Memory entries.")
+    }
 }

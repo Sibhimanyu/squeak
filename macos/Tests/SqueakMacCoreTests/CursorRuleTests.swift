@@ -31,6 +31,7 @@ struct CursorRuleTests {
         "CommandPaletteView.swift:dismiss-backdrop",
         "NewChatChrome.swift:focus-text-box",
         "Room/RoomFlatRows.swift:duck-message-body-opens-thread-no-hand-over-selectable-text",
+        "Ponds/PondMemoryView.swift:pin-hover-pill-while-its-menu-is-open",
     ]
 
     private static func sources() throws -> [(path: String, text: String)] {

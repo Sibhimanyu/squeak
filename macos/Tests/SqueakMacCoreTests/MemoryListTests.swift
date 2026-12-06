@@ -240,7 +240,7 @@ private func memory(_ rows: [String], topics: String? = nil) throws -> NativeMem
         #expect(move.requests.last?.method == "PATCH" && move.requests.last?.url.path == "/native/projects/p1/memory/e1")
         #expect(body(move.requests.last) == #"{"topic":"watch"}"# && moved.topic == "watch")
         let add = Tape(one)
-        _ = try await client(add).addMemory(projectId: "p1", text: "Use pnpm", topic: "run")
+        _ = try await client(add).addMemoryToTopic(projectId: "p1", text: "Use pnpm", topic: "run")
         #expect(add.requests.last?.method == "POST" && body(add.requests.last) == #"{"text":"Use pnpm","topic":"run"}"#)
     }
 
@@ -325,7 +325,7 @@ private final class FakeMemoryHost: MemoryHost, @unchecked Sendable {
         stored.entries[i].text = text
         return stored.entries[i]
     }
-    func addMemory(projectId: String, text: String, topic: String) async throws -> NativeMemory.Entry {
+    func addMemoryToTopic(projectId: String, text: String, topic: String) async throws -> NativeMemory.Entry {
         calls.append("add:\(text)@\(topic)")
         let e = NativeMemory.Entry(id: "n\(stored.entries.count)", text: text, by: .init(kind: .person, name: "Me"), createdAt: now, lastUsedAt: now, pinned: true, topic: topic)
         stored.entries.append(e)

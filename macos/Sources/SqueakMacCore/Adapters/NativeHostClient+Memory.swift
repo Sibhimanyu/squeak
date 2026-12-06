@@ -11,19 +11,11 @@ public protocol MemoryHost: Sendable {
     func deleteMemory(projectId: String, entryId: String) async throws
     func markMemorySeen(projectId: String) async throws
     /// Add under a topic (the Owner's "Add here"). A host that cannot file adds it plain.
-    func addMemory(projectId: String, text: String, topic: String) async throws -> NativeMemory.Entry
+    func addMemoryToTopic(projectId: String, text: String, topic: String) async throws -> NativeMemory.Entry
     /// Move an entry to another topic (text and author unchanged).
     func moveMemory(projectId: String, entryId: String, topic: String) async throws -> NativeMemory.Entry
 }
 
-extension MemoryHost {
-    public func addMemory(projectId: String, text: String, topic: String) async throws -> NativeMemory.Entry {
-        try await addMemory(projectId: projectId, text: text)
-    }
-    public func moveMemory(projectId: String, entryId: String, topic: String) async throws -> NativeMemory.Entry {
-        throw NativeHostError.http(501, "This host cannot move Memory entries.")
-    }
-}
 
 extension NativeHostClient {
     private struct OneEntry: Decodable { var entry: NativeMemory.Entry }
@@ -36,7 +28,7 @@ extension NativeHostClient {
         try await decode(OneEntry.self, try await call(NativeRoutes.memoryAdd, projectId, body: .object(["text": .string(text)]))).entry
     }
 
-    public func addMemory(projectId: String, text: String, topic: String) async throws -> NativeMemory.Entry {
+    public func addMemoryToTopic(projectId: String, text: String, topic: String) async throws -> NativeMemory.Entry {
         try await decode(OneEntry.self, try await call(
             NativeRoutes.memoryAdd, projectId, body: .object(["text": .string(text), "topic": .string(topic)]))).entry
     }
