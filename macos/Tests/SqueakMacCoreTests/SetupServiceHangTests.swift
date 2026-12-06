@@ -16,11 +16,30 @@ private func flag(_ url: URL) {
 
 @Suite struct ProcessCaptureTests {
     @Test func deadlineKillsAndAnswersOnce() async {
-        let start = Date()
-        // A shell that ignores the polite stop: only the kill ends it.
+        // A shell that ignores the polite stop, with a child that holds the pipe: only the kill of the group ends both.
         let r = await ProcessCapture.run("/bin/sh", ["-c", "trap '' TERM; sleep 30"], timeout: 0.3, grace: 0.3)
         #expect(r.timedOut)
-        #expect(Date().timeIntervalSince(start) < 20) // the kill comes at ~0.6 s; the bound only catches a hang, not a busy Mac
+        // The kill comes at ~0.6 s. The bound is far below the child's 30 s, so a wait on the child fails it, and far
+        // above 0.6 s, so a busy Mac does not. `elapsed` is taken where the answer is made: under a full test run the
+        // cooperative pool is held up and this task resumes seconds late.
+        #expect(r.elapsed < 5)
+    }
+    @Test func deadlineKillsAGrandchildHoldingThePipe() async throws {
+        let tmp = try tempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let pidFile = tmp.appending(path: "grandchild.pid").path
+        // The grandchild ignores the polite stop and keeps stdout open; the shell then waits on it.
+        let script = "echo started; (trap '' TERM; sh -c 'echo $$ > \(pidFile); exec sleep 30') & wait"
+        let r = await ProcessCapture.run("/bin/sh", ["-c", script], timeout: 2, grace: 0.3)
+        #expect(r.timedOut)
+        #expect(r.output.contains("started"))
+        #expect(r.elapsed < 15) // the kill comes at ~2.3 s; a wait on the 30 s grandchild fails this
+        let pid = try #require(Int32((try? String(contentsOfFile: pidFile, encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""))
+        // Gone (killed, and reaped by init): kill(pid, 0) fails with ESRCH. Waits for the condition, not a fixed sleep.
+        let deadline = Date().addingTimeInterval(5)
+        while kill(pid, 0) == 0 && Date() < deadline { try await Task.sleep(nanoseconds: 50_000_000) }
+        #expect(kill(pid, 0) == -1 && errno == ESRCH)
     }
     @Test func answersEvenIfTheProcessNeverEnds() async {
         // The process is gone from our view only by the deadline: the answer still comes, marked timed out.
