@@ -267,9 +267,56 @@ struct QuestionCardView: View {
     /// Nil: this chat cannot be answered from here (the rows show, disabled).
     var choose: ((Int) -> Void)?
     var other: (() -> Void)?
+    /// The zoom's form (DESIGN.md "Zoom composer"): the options are the Room card's pill buttons in a flow, then "Or reply in your
+    /// own words". `reply` sends those words; `progress` is the quiet "1 of 3" of a multi-question ask.
+    var pills = false
+    var reply: ((String) -> Void)?
+    var progress: String?
     @State private var hovered: Int?
+    @State private var words = ""
 
     var body: some View {
+        if pills { pillBody } else { rowBody }
+    }
+
+    private var pillBody: some View {
+        NeedsYouFrame(title: model.question, kind: nil, edge: Theme.subtle) {
+            if let progress { Text(verbatim: progress).font(Typo.meta).foregroundStyle(Theme.subtle) }
+            if !model.options.isEmpty {
+                FlowLayout(spacing: 8) {
+                    ForEach(Array(model.options.enumerated()), id: \.offset) { i, option in pill(i, option) }
+                }
+            }
+            if reply != nil { ownWords }
+        }
+    }
+
+    private func pill(_ i: Int, _ option: QuestionCardModel.Option) -> some View {
+        Button { choose?(i) } label: { Text(verbatim: option.title) }
+            .buttonStyle(WorkButtonStyle(role: option.recommended ? .primary : .secondary))
+            .modifier(OptionShortcut(number: i + 1))
+            .disabled(choose == nil)
+            .help(option.detail ?? "")
+            .accessibilityLabel("Answer \(i + 1): \(option.title)\(option.recommended ? ", recommended" : "")")
+    }
+
+    private var ownWords: some View {
+        let typed = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        let send = { if !typed.isEmpty, choose != nil { reply?(typed); words = "" } }
+        return HStack(spacing: 6) {
+            TextField("Or reply in your own words", text: $words).textFieldStyle(.plain).font(.system(size: 13)).onSubmit(send)
+            Button(action: send) {
+                Lucide(.arrowUp, size: 14, color: typed.isEmpty ? Theme.subtle : Theme.ink).frame(width: 24, height: 24).contentShape(Rectangle())
+            }
+            .buttonStyle(.squeakPlain).disabled(typed.isEmpty || choose == nil).accessibilityLabel("Send reply")
+        }
+        .padding(.leading, 12).padding(.trailing, 4).frame(height: 32)
+        .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
+        .opacity(choose == nil ? 0.6 : 1)
+    }
+
+    private var rowBody: some View {
         NeedsYouFrame(title: model.question, kind: nil, edge: Theme.subtle) {
             VStack(spacing: 6) {
                 ForEach(Array(model.options.enumerated()), id: \.offset) { i, option in row(i, option) }

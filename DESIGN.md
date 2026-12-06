@@ -1321,7 +1321,13 @@ Approved mock: Option A, plus Option B's icon rail.
   Roti, or ask a question"; under the field ONE hint row: the chip "To Roti · steering" (warm "To Roti · answering" with an
   `Answers “<question>”` line while a question or approval is open), the audience note "Anyone in <pond> can steer. Sending as
   <you>.", then at the right "Esc back to the Room" (absent when full height; there is no ⌘L hint) and the send arrow. The chip
-  always names the Duck (card's Duck, else the roster, else "the Duck"), never the chat or task title. No mic, attach, @ or /
+  always names the Duck (card's Duck, else the roster, else "the Duck"), never the chat or task title. While answering, the chip row moves ABOVE the field
+  (`ZoomComposerPlan.targetPosition == .above`, drawn as the card's top band with a hairline under it: chip, then the `Answers “…”`
+  line); steering and Room posts keep it under the field. (Still 05's "Send to Room instead" is not built: that action does not exist.)
+  The open question itself is the Room card's own form: the question text, its options as `WorkButtonStyle` pills in a flow (the
+  recommended one primary), "Or reply in your own words", and a quiet "1 of 3" while a multi-question ask steps. A pill answers through
+  the same path as before (`nativeAnswer`); 1-9 and 0 still answer from the keyboard. The numbered list and the dock's "Next request"
+  jump are not drawn in the zoom while a question is open. A Member's zoom has no question card (read-only), so no pills there. No mic, attach, @ or /
   buttons in the zoom: paste or drop attaches, typing @ or / opens the pickers, ⇧⌘D dictates. The model picker and the mode
   chip are not in the composer (they are in ⋯); a quiet line "Approvals are skipped: Roti runs commands and edits without
   asking" shows only while Skip approvals is on; ⇧⇥ still cycles the mode. The mode is injected by the caller

@@ -110,6 +110,10 @@ struct ChatComposerBox<Setup: View>: View {
     private var newBox: some View {
         ComposerCard(focused: focused && editable, pondId: pondId) {
             if let status { status }
+            if let zoomPlan, zoomPlan.targetPosition == .above {
+                // Answering: the chip row moves above the field (still 05), as the card's top band.
+                ComposerStatusBand { ZoomTargetRow(plan: zoomPlan) }
+            }
         } top: {
             if let tray { ImageStrip(tray: tray).padding(.leading, 4) }
         } field: {
@@ -188,7 +192,7 @@ struct ChatComposerBox<Setup: View>: View {
     /// The zoom's target row, shared with the Member's zoom (`ZoomTargetRow`); ⇧⇥ still cycles the mode (the chip itself is in ⋯).
     @ViewBuilder private func zoomTarget(_ plan: ZoomComposerPlan) -> some View {
         HStack(spacing: 8) {
-            ZoomTargetRow(plan: plan)
+            if plan.targetPosition == .below { ZoomTargetRow(plan: plan) }
             if let mode, let onMode {
                 Button("") { onMode(NativeModes.next(after: mode)) }
                     .keyboardShortcut(.tab, modifiers: .shift)
