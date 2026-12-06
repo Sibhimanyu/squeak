@@ -449,12 +449,13 @@ struct WorkCardView: View {
     }
 
     private func press(_ b: WorkCardPresentation.Button) {
-        guard b.isEnabled else { return }
-        switch b.kind {
-        case .act(let a): work.act(card.target(for: a), a)
-        case .openURL(let u): if let url = URL(string: u), ["https", "http"].contains(url.scheme) { NSWorkspace.shared.open(url) }
+        // The one path a button goes through (`WorkCardPress`): the Stage's prompt bar presses the same way.
+        switch WorkCardPress.resolve(b, on: card) {
+        case .act(let taskId, let action): work.act(taskId, action)
+        case .openURL(let url): NSWorkspace.shared.open(url)
         case .openChat(let id): work.openChat(id)
         case .askChanges: changesOpen.toggle()
+        case .ignored: break
         }
     }
 }

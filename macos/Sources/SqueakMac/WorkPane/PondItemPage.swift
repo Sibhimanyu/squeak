@@ -7,6 +7,8 @@ struct PondItemPage: View {
     let workspace: PondWorkspace
     /// The docked composer under the item (spec 25.12). Off where the page is only a preview inside another item (a tool's list).
     var composer = true
+    /// What "Close tab" does where the page is not a tab (the Stage closes itself); nil closes the tab.
+    var onClose: (() -> Void)?
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -22,7 +24,7 @@ struct PondItemPage: View {
         Group {
             if let gone = PondLiveTabsModel.shared.live(workspace.project.id).goneState(item) {
                 // The source is gone: say so, and leave closing to the person.
-                PondItemUnavailable(title: gone.title, message: gone.detail) { model.closePondItem(item) }
+                PondItemUnavailable(title: gone.title, message: gone.detail) { closeItem() }
             } else {
                 content
             }
@@ -39,7 +41,7 @@ struct PondItemPage: View {
             switch item.kind {
             case .file:
                 if let source = item.fileSource {
-                    PondFilePage(files: model.filesModel(root: source.root), path: source.path) { model.closePondItem(item) }
+                    PondFilePage(files: model.filesModel(root: source.root), path: source.path) { closeItem() }
                 } else {
                     unavailable("This file is unavailable.")
                 }
@@ -50,7 +52,7 @@ struct PondItemPage: View {
                     let filesRoot = model.streamRoot(source.stream) ?? root
                     if let path = source.path {
                         PondDiffTab(session: session, path: path, stream: source.stream, files: model.filesModel(root: filesRoot)) {
-                            model.closePondItem(item)
+                            closeItem()
                         }
                     } else {
                         PondReviewAllTab(session: session, stream: source.stream, files: model.filesModel(root: filesRoot))
@@ -79,8 +81,10 @@ struct PondItemPage: View {
         }
     }
 
+    private func closeItem() { if let onClose { onClose() } else { model.closePondItem(item) } }
+
     private func unavailable(_ message: String) -> some View {
-        PondItemUnavailable(message: message) { model.closePondItem(item) }
+        PondItemUnavailable(message: message) { closeItem() }
     }
 }
 

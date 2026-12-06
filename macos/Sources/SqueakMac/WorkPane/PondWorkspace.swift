@@ -62,9 +62,10 @@ extension AppModel {
     @discardableResult
     func closeCurrentPondItem() -> Bool { Navigator.shared.closeCurrentItem() }
 
+    /// A pin on the strip was chosen: it is already a tab, so it is selected as one (never the Stage).
     func selectPondTab(_ tab: TabItem?) {
         guard let tab else { return }
-        openPondItem(tab)
+        pinPondItem(tab)
     }
 
     @discardableResult
@@ -79,13 +80,13 @@ extension AppModel {
         guard let workspace = pondWorkspace else { return false }
         let currentRoot = shownChatKey.flatMap { session($0)?.cwd } ?? workspace.project.rootPath
         guard root == currentRoot else { return false }
-        return openPondItem(.pondFile(root: root, path: path))
+        return openStage(.pondFile(root: root, path: path), pond: workspace.pond)
     }
 
     @discardableResult
     func openPondDiff(session: HostSession, path: String?, stream: TabStream? = nil) -> Bool {
         guard let workspace = pondWorkspace, PondsModel.shared.key(of: session) == workspace.pond else { return false }
-        let key = session.key.stringValue
-        return openPondItem(path.map { .diff(session: key, path: $0, stream: stream) } ?? .reviewAll(session: key, stream: stream))
+        // The Duck whose changes these are is the one on the bar.
+        return openStage(.pondDiff(session: session.key.stringValue, path: path, stream: stream), pond: workspace.pond, duck: session.key)
     }
 }

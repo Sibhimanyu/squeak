@@ -833,11 +833,12 @@ struct PondRoomView: View {
         if room.zoomIn(card: card, app: model) != .zoomed { openThread(card.duck.sessionId) }
     }
 
-    /// A chip on a result card: the artifact opens in the existing artifact tab of the top strip, never inside the card or the zoom.
+    /// A chip on a result card: the artifact opens in the Stage (the zoom, if it is up, comes back on Esc), with the card's Duck on
+    /// the bar. Never a tab.
     private func openArtifact(_ artifact: WorkArtifact, _ room: PondRoomModel) {
         guard let key else { return }
-        room.dismissZoom(app: model)
-        model.openCanvas(pond: key, path: artifact.openPath)
+        let card = room.feed.jobs.compactMap(\.card).first { $0.artifacts.contains { $0.id == artifact.id } }
+        model.openStage(.roomArtifactChip(artifact, pond: key), pond: key, duck: card.flatMap { model.stageDuckKey(forCardSession: $0.duck.sessionId) })
     }
 
     /// Runs a scroll to a row id once that row is drawn: when the window hides it, the window widens first and the scroll waits one

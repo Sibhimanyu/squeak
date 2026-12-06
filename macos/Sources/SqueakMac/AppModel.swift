@@ -141,6 +141,8 @@ final class AppModel {
     let updates: UpdatesModel
     /// Settings › Phone calls: the page's own state and actions (VoiceModel.swift).
     @ObservationIgnored lazy var voice = VoiceModel(channels: channels)
+    /// The Stage: one `StageModel` per Pond (Stage/StageModel.swift); views read `model.stages.model(for: pond)`.
+    let stages = StageStore()
 
     // MARK: Selection and conversation
     /// The chat whose transcript, draft and polling are loaded. Not navigation: it follows `location` (a chat sets it, the
@@ -1167,6 +1169,7 @@ final class AppModel {
     // MARK: Location
 
     private func locationChanged(from old: WorkbenchLocation) {
+        stageLocationChanged()
         if old.composePage == .quickMessage, location.composePage != .quickMessage { NewChatController.shared.quickMessageClosed() }
         if !location.isArtifact { artifactBase = location }
         if let key = location.chatKey { rememberPlace(of: key) }
@@ -1209,8 +1212,13 @@ final class AppModel {
     /// (a double-click) keeps it as a normal tab.
     func openArtifact(pond: String, path: String, pin: Bool = false) {
         if let workspace = PondWorkspace(pond: pond) {
-            if pondWorkspace?.project.id != workspace.project.id { openPondHome(pond) }
-            openPondItem(.artifact(pond: pond, path: path))
+            // A click opens the Stage; only an explicit pin (a double-click, "Open as tab") makes a tab.
+            if pin {
+                if pondWorkspace?.project.id != workspace.project.id { openPondHome(pond) }
+                pinPondItem(.artifact(pond: pond, path: path))
+            } else {
+                openStage(.artifact(pond: pond, path: path), pond: pond)
+            }
             return
         }
         if let ctx = artifactContext(pond: pond), let place = stripPlace(of: ctx.key) {
@@ -1240,12 +1248,9 @@ final class AppModel {
     @discardableResult
     func openImage(path: String) -> Bool {
         guard let pond = pondWorkspace?.pond ?? selectedSession.flatMap({ PondsModel.shared.key(of: $0) }) else { return false }
-        if let workspace = PondWorkspace(pond: pond) {
-            let tab = ImageChipOpen.tab(for: path, existing: tabStore.pondItems(workspace.project.id), pond: pond)
-            if tabStore.pondItems(workspace.project.id).contains(tab) {
-                if pondWorkspace?.project.id != workspace.project.id { openPondHome(pond) }
-                return openPondItem(tab)
-            }
+        if PondWorkspace(pond: pond) != nil {
+            // A picture or document chip opens the Stage (nil for a file only the system opens: the caller hands it over).
+            return openStage(.imageChip(path: path, pond: pond), pond: pond)
         }
         openArtifact(pond: pond, path: path, pin: true)
         return true
@@ -1627,6 +1632,8 @@ final class AppModel {
     /// `/state.deskGlance` (spec 27): the daemon's mood word and needs-you list the floating duck draws; read in the same
     /// tick as the Streams. Kept across a failed read (`isConnected` tells the duck when the daemon is gone).
     private(set) var deskGlance: DeskGlanceState?
+    /// `/state.figcraft` (the Figcraft add-on): live renders of designs, which the Stage shows for an open artifact; nil when none.
+    private(set) var figcraft: FigcraftState?
     /// 27.12: the question a Needs-you row carried when it opened a Duck's chat, by the chat's daemon key; the chat pins it above
     /// the composer while the chat still waits. Cleared when the chat stops needing the person.
     var openedAsks: [String: String] = [:]
@@ -1637,6 +1644,7 @@ final class AppModel {
             if let state = try? await client.state() {
                 if state.pondStreams != pondStreams { pondStreams = state.pondStreams }
                 if state.deskGlance != deskGlance { deskGlance = state.deskGlance }
+                if state.figcraft != figcraft { figcraft = state.figcraft }
             }
             try? await Task.sleep(for: .seconds(3))
         }
