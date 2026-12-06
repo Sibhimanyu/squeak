@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.48.1
+
+**A readable Memory page and a proper Terminal.**
+
+- Memory shows each note as a clean sentence with who wrote it, its branch and when, plus search and filters. Edit and delete appear when you hover a note.
+- The Terminal opens your own shell without the "default shell is now zsh" notice, with a proper header and padding.
+- "Ask a Duck about this" now appears only on files, Canvases and diffs, not on the Terminal or Memory.
+
 ## 2.48.0
 
 **Opening a Duck is the card growing into its chat, and chats scroll smoothly.**
