@@ -25,6 +25,13 @@ public struct StageEntry: Sendable, Equatable {
         return StageEntry(.file(root: root, path: file.path), origin: origin)
     }
 
+    /// A file chip on a Room card names the file, not its path: an edited one opens that Duck's changes (all of them, the file among
+    /// them); nil for a file only read, or a card with no chat.
+    public static func cardFileChip(_ file: WorkFile, duckSessionKey: String, origin: StageOrigin) -> StageEntry? {
+        guard file.edited, !duckSessionKey.isEmpty else { return nil }
+        return StageEntry(.changes(session: duckSessionKey, path: nil, stream: nil), origin: origin)
+    }
+
     /// A rail tool's Expand: the item picked in its popout when there is one (its work), else the tool's own list.
     public static func railExpand(_ tool: RailTool, picked: TabItem? = nil, origin: StageOrigin) -> StageEntry {
         if let picked, let work = StageWork(picked) { return StageEntry(work, origin: origin) }

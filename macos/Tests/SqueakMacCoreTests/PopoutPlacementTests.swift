@@ -81,6 +81,9 @@ import Testing
         #expect(PopoutStatus.line(.changes, count: 1) == "1 file")
         #expect(PopoutStatus.line(.changes, count: 0) == "No changes")
         #expect(PopoutStatus.line(.files, count: 5) == nil)
+        #expect(PopoutStatus.line(.artifacts, count: 12) == "12 items")
+        #expect(PopoutStatus.line(.artifacts, count: 1) == "1 item")
+        #expect(PopoutStatus.line(.artifacts, count: 0) == nil)
         #expect(PopoutStatus.line(.changes, count: nil) == nil)
     }
 }

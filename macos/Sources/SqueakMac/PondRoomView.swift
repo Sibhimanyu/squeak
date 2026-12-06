@@ -693,7 +693,7 @@ struct PondRoomView: View {
                         if let key = model.stageDuckKey(forCardSession: card.duck.sessionId) { model.pinDuck(key) }
                     },
                     zoomPresence: { room.zoom.presence(of: $0) },
-                    openArtifact: { openArtifact($0, room) }))
+                    openChip: { chip, card, click in openChip(chip, card: card, click: click, room) }))
                 .environment(\.roomSearchMarks, RoomSearchMarks(found: Set(found.map(\.target)), active: search.activeId))
                 .environment(\.roomThreadContext, threadContext(room))
                 .environment(\.roomProfileActions, RoomProfileActions(message: { room.focusComposer() }, mention: { room.mention($0) }))
@@ -855,12 +855,24 @@ struct PondRoomView: View {
         if room.zoomIn(card: card, app: model) != .zoomed { openThread(card.duck.sessionId) }
     }
 
-    /// A chip on a result card: the artifact opens in the Stage (the zoom, if it is up, comes back on Esc), with the card's Duck on
-    /// the bar. Never a tab.
-    private func openArtifact(_ artifact: WorkArtifact, _ room: PondRoomModel) {
+    /// A chip on a card: its work opens in the Stage, growing out of the chip, with the card's Duck on the bar; ⌘-click or "Open as
+    /// tab" pins it instead (ADR 0014). Never a tab on a plain click.
+    private func openChip(_ chip: RoomChip, card: WorkCard, click: StageChipClick, _ room: PondRoomModel) {
         guard let key else { return }
-        let card = room.feed.jobs.compactMap(\.card).first { $0.artifacts.contains { $0.id == artifact.id } }
-        model.openStage(.roomArtifactChip(artifact, pond: key), pond: key, duck: card.flatMap { model.stageDuckKey(forCardSession: $0.duck.sessionId) })
+        let duck = model.stageDuckKey(forCardSession: card.duck.sessionId)
+        // A Member's view has no pins (the Owner's Ducks are not theirs to pin).
+        let click = member ? StageChipClick.stage : click
+        switch chip {
+        case .artifact(let artifact):
+            if click == .pin { model.openAsTab(.artifact(pond: key, path: artifact.openPath)); return }
+            let origin = StageChipOrigin(id: StageChipID.artifact(cardId: card.id, artifactId: artifact.id), thumbnail: ArtifactThumbCache.image(for: artifact))
+            model.openStage(.roomArtifactChip(artifact, pond: key), pond: key, duck: duck, chip: origin)
+        case .file(let file):
+            guard let duck else { return }
+            if click == .pin { model.openAsTab(.reviewAll(session: duck.stringValue, stream: nil)); return }
+            let origin = StageChipOrigin(id: StageChipID.file(cardId: card.id, path: file.path), thumbnail: nil)
+            model.openStage(.roomFileChip(file, duckSessionKey: duck.stringValue), pond: key, duck: duck, chip: origin)
+        }
     }
 
     /// Runs a scroll to a row id once that row is drawn: when the window hides it, the window widens first and the scroll waits one

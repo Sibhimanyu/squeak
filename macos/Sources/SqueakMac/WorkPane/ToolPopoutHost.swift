@@ -36,6 +36,7 @@ private struct ToolPopoutContent: View {
     let tool: RailTool
     let scope: WorkPaneScope
     @Environment(AppModel.self) private var model
+    @Environment(ArtifactsStore.self) private var artifacts
 
     var body: some View {
         let popouts = RailPopoverState.shared
@@ -51,8 +52,16 @@ private struct ToolPopoutContent: View {
                         openAsTab: { RailPopoverState.shared.close(); model.pinPondItem(.tool(tool)) })
     }
 
+    private var statusCount: Int? {
+        switch tool {
+        case .changes: RailChanges.total(RailChangesSource.sections(scope: scope, model: model))
+        case .artifacts: model.pondWorkspace.map { artifacts.model(for: $0.project.id).items.count }
+        default: nil
+        }
+    }
+
     private var status: String? {
-        PopoutStatus.line(tool, count: tool == .changes ? RailChanges.total(RailChangesSource.sections(scope: scope, model: model)) : nil)
+        PopoutStatus.line(tool, count: statusCount)
     }
 }
 

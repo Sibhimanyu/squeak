@@ -164,6 +164,7 @@ private final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate 
         self.host = host
         var options = TerminalOptions.default
         options.scrollback = 10_000
+        options.cursorStyle = TerminalStyle.cursorStyle
         view = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 200), font: TerminalStyle.font, options: options)
         super.init()
         view.processDelegate = self
@@ -223,6 +224,12 @@ private final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate 
 /// block cursor (no custom blink).
 @MainActor
 enum TerminalStyle {
+    /// The cursor's shape (`TerminalCursor.shape`), set on the options each shell starts with. A program may still change it
+    /// for itself (DECSCUSR), as in any terminal.
+    static let cursorStyle: CursorStyle = {
+        switch TerminalCursor.shape { case .blinkingBlock: .blinkBlock }
+    }()
+
     static func isDark(_ appearance: NSAppearance) -> Bool { appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
 
     private static var registered = false
@@ -265,7 +272,10 @@ enum TerminalStyle {
         view.installColors(p.ansi.map(term))
         view.nativeBackgroundColor = ns(p.background)
         view.nativeForegroundColor = ns(p.foreground)
-        view.caretColor = ns(p.cursor)
+        // DESIGN.md Terminal Look: a blinking block in `terminal-cursor`, the character under it in the ground (`TerminalCursor`).
+        let cursor = TerminalCursor.colours(dark: dark)
+        view.caretColor = ns(cursor.block)
+        view.caretTextColor = ns(cursor.glyph)
         view.selectedTextBackgroundColor = ns(p.selection)
     }
 }

@@ -18,7 +18,9 @@ final class StageModel {
     @ObservationIgnored private var resumeChat: SessionKey?
     @ObservationIgnored private var claimedKey: SessionKey?
     /// The bar is being dragged: how far (points, negative is up), so the card follows the finger.
-    var dragTranslation: Double = 0
+    var dragTranslation: Double?
+    /// The chip the layer grew from (a Room card's thumbnail or file chip), while the Stage is up; nil for every other way in.
+    private(set) var chip: StageChipOrigin?
 
     init(pond: String) { self.pond = pond }
 
@@ -30,7 +32,7 @@ final class StageModel {
     /// Opens `entry`. `duck` is the Duck the work came from (a session key); nil falls to the Pond's most recently active Open Duck.
     /// While the Stage is up the work is replaced and the first origin stays.
     @discardableResult
-    func open(_ entry: StageEntry, duck: SessionKey?, app: AppModel) -> StageState.Opened {
+    func open(_ entry: StageEntry, duck: SessionKey?, chip: StageChipOrigin? = nil, app: AppModel) -> StageState.Opened {
         PerfSignpost.begin(.stageOpen)
         settleTask?.cancel()
         let wasUp = state.isOpen
@@ -41,6 +43,8 @@ final class StageModel {
             opened = state.open(entry.work, origin: entry.origin, duck: duck?.stringValue)
         } else {
             leaveZoom(entry.origin, app: app)
+            // The layer grows out of the chip only while that chip is on screen now.
+            self.chip = chip.flatMap { StageGeometry.growsFromChip(chip: $0.id, mounted: StageChipRegistry.shared.mounted) ? $0 : nil }
             opened = withAnimation(Motion.standard) { state.open(entry.work, origin: entry.origin, duck: barDuck) }
         }
         if wasUp, state.duckSessionKey == nil, let barDuck { state.setDuck(barDuck) }
@@ -79,7 +83,7 @@ final class StageModel {
     func dragEnded(translation: Double, height: Double) {
         withAnimation(Motion.standard) {
             state.dragEnded(translation: translation, height: height)
-            dragTranslation = 0
+            dragTranslation = nil
         }
     }
 
@@ -116,6 +120,7 @@ final class StageModel {
 
     private func finishClosing(origin: StageOrigin, app: AppModel) {
         state.settle()
+        chip = nil
         let landing = StageRouting.landing(after: origin)
         // A re-zoom takes the chat over again by itself: letting go first would load the chat under the Room for one turn.
         releaseChat(app: app, reload: { if case .rezoom = landing { false } else { true } }())
@@ -131,7 +136,8 @@ final class StageModel {
         settleTask?.cancel()
         guard state.showsLayer else { return }
         state.dismiss()
-        dragTranslation = 0
+        chip = nil
+        dragTranslation = nil
         releaseChat(app: app, reload: true)
     }
 

@@ -19,7 +19,7 @@ extension AppModel {
     /// Stage choose (the zoomed Duck, the chat on screen, else the Pond's most recently active Open Duck). False when the Stage does
     /// not take this way or the Pond has no workspace here; the caller then keeps its old path.
     @discardableResult
-    func openStage(_ way: StageWay, pond: String, duck: SessionKey? = nil) -> Bool {
+    func openStage(_ way: StageWay, pond: String, duck: SessionKey? = nil, chip: StageChipOrigin? = nil) -> Bool {
         guard PondWorkspace(pond: pond) != nil else { return false }
         let context = stageContext
         guard let entry = StageRouting.entry(way, context: context) else { return false }
@@ -30,7 +30,7 @@ extension AppModel {
             ?? context.chatSessionKey.flatMap { SessionKey(stringValue: $0) }
             ?? StageRouting.duck(of: entry.work).flatMap { SessionKey(stringValue: $0) }
         RailPopoverState.shared.close()
-        stages.model(for: pond).open(entry, duck: key, app: self)
+        stages.model(for: pond).open(entry, duck: key, chip: chip, app: self)
         return true
     }
 

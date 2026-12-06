@@ -15,6 +15,8 @@ struct PondRouteView: View {
     /// The one top bar is drawn above by WorkbenchCentre; the Dashboard and Room draw only their pages.
     var barHosted = false
     @Environment(AppModel.self) private var model
+    /// The Room's chips and the Stage's layer share it: a chip grows into the Stage (`StageChipGeometry`).
+    @Namespace private var stageNamespace
 
     /// A pond opens on its Dashboard; the Room is the other page beside it (`PondSpace`), swapped by the switch or a
     /// two-finger swipe. A pond with no native project (or still waiting to join) has no room, so it keeps the dashboard.
@@ -57,11 +59,12 @@ struct PondRouteView: View {
                             standard(header: false)
                         }
                         .id(project)
-                        .workbenchLayer(hidden: strip.currentItem != nil || model.stages.model(for: project).showsLayer)
+                        .workbenchLayer(hidden: strip.currentItem != nil || model.stages.model(for: project).state.isOpen)
                         if let item = strip.currentItem { PondItemPage(item: item, workspace: workspace) }
                         // The Stage covers the page (and a pinned item) while it is up; Esc brings the origin back.
                         StageHost(workspace: workspace)
                     }
+                    .environment(\.stageNamespace, stageNamespace)
                 }
             } else {
                 PondSpace(key: project, projectId: room.id, member: room.member, leadingInset: sidebarClearance) { standard() }

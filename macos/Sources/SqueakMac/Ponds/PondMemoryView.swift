@@ -17,11 +17,22 @@ struct PondMemoryView: View {
     let canEdit: Bool
     @Environment(AppModel.self) private var model
     @State private var session: MemorySession?
+    /// A session already loaded (a snapshot's): the view then reads nothing from the host.
+    private let injected: MemorySession?
     @State private var draft = ""
     @State private var editing: String?
     @State private var filter = MemoryListModel.Filter()
     @State private var hovered: String?
     @State private var spans: [String: MemoryHover.Span] = [:]
+    /// Where the pointer is in the list's viewport (nil when it is outside), and how far the content has scrolled: with both,
+    /// the hovered row is worked out again on every scroll step, so a row slides under a still pointer and takes the hover.
+    @State private var pointerY: Double?
+    @State private var scrollOffset: Double = 0
+
+    init(project: NativeProject, canEdit: Bool, session: MemorySession? = nil) {
+        self.project = project; self.canEdit = canEdit; self.injected = session
+        _session = State(initialValue: session)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -33,6 +44,7 @@ struct PondMemoryView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task(id: "\(project.id)-\(canEdit)") {
+            guard injected == nil else { return }
             let s = MemorySession(host: model.nativeHost, projectId: project.id, canEdit: canEdit)
             session = s
             RoomRosterStore.shared.model(for: project.id).keepFresh(host: model.nativeHost)
@@ -69,18 +81,31 @@ struct PondMemoryView: View {
             }
             .padding(.horizontal, Space.s).padding(.bottom, Space.m)
             .coordinateSpace(name: Self.space)
-            .onPreferenceChange(MemoryRowSpans.self) { spans = $0 }
-            .onContinuousHover(coordinateSpace: .named(Self.space)) { phase in
-                switch phase {
-                case .active(let p): hovered = MemoryHover.row(at: Double(p.y), in: spans)
-                case .ended: hovered = nil
-                }
+            .onPreferenceChange(MemoryRowSpans.self) { spans = $0; refreshHover() }
+            .background(GeometryReader { g in
+                Color.clear.preference(key: MemoryScrollOffset.self, value: Double(-g.frame(in: .named(Self.viewport)).minY))
+            })
+        }
+        // One tracker for the whole list: the pointer's place in the viewport and the scroll offset decide the row.
+        .coordinateSpace(name: Self.viewport)
+        .onPreferenceChange(MemoryScrollOffset.self) { scrollOffset = $0; refreshHover() }
+        .onContinuousHover(coordinateSpace: .named(Self.viewport)) { phase in
+            switch phase {
+            case .active(let p): pointerY = Double(p.y)
+            case .ended: pointerY = nil
             }
+            refreshHover()
         }
         if let removed = session.undoable { undoBar(removed, session) }
     }
 
     private static let space = "memory-list"
+    private static let viewport = "memory-viewport"
+
+    private func refreshHover() {
+        let row = MemoryHover.row(atViewportY: pointerY, scrollOffset: scrollOffset, in: spans)
+        if row != hovered { hovered = row }
+    }
 
     /// Search, then who wrote it and which stream (each only when there is a choice), then Clear while any is on.
     private func filterRow(_ list: MemoryListModel) -> some View {
@@ -155,6 +180,12 @@ struct PondMemoryView: View {
             if !Task.isCancelled { session.dismissUndo() }
         }
     }
+}
+
+/// How far the list's content has scrolled up inside its viewport (0 at the top).
+private struct MemoryScrollOffset: PreferenceKey {
+    static let defaultValue: Double = 0
+    static func reduce(value: inout Double, nextValue: () -> Double) { value = nextValue() }
 }
 
 /// Each row's vertical extent in the list's coordinates, for the one pointer tracker.

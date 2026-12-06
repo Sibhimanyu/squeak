@@ -62,9 +62,6 @@ final class PopoutSnapshotTests: XCTestCase {
         try write(popout(.changes, status: "42 files") {
             VStack(spacing: 2) { ForEach(Array(names.enumerated()), id: \.offset) { self.fileRow($0.element, 12 + $0.offset * 3, $0.offset) } }.padding(6)
         }, size: PopoutSize.desired(.changes), as: "popout-changes")
-        try write(popout(.files) {
-            VStack(spacing: 2) { ForEach(names, id: \.self) { n in PopoverRow(action: {}) { Text(verbatim: n) } } }.padding(6)
-        }, size: PopoutSize.desired(.files), as: "popout-files")
         try write(popout(.terminal) {
             Text(verbatim: "~/heresay %").font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.ink).padding(12).frame(maxWidth: .infinity, alignment: .leading)
         }, size: PopoutSize.desired(.terminal), as: "popout-terminal")

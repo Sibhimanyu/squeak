@@ -6,7 +6,9 @@ import SwiftUI
 // The Stage's prompt bar and chat drawer. The bar is the zoom's visual language (the card surface, radius and border of
 // `DuckChatCard`): the Duck's live line, its last reply in one line, the zoom's own composer (`ChatBottomBar`, composer only: "To
 // <Duck> · steering" comes from `ZoomComposerPlan`), and the Duck's moment (question chips, Allow once / Deny, Ship it) pressed
-// through `WorkCardPress`, the same path the Room card's buttons use. The drawer is the Duck's real chat (`DuckChatCard`), never a copy.
+// through `WorkCardPress`, the same path the Room card's buttons use. The drawer is the Duck's real chat (`SessionDetail`), never a copy,
+// and it is the SAME card as the bar: one surface whose height grows from the bar to ~45% of the Stage (`StageMorph`). The chat is
+// laid out at its final size and only revealed by the growing frame; the composer under it is the bar's own, so it never remounts.
 
 /// What the bar says, from the Duck's session and its latest card (`StageBarPlan`, Core, decides the words).
 @MainActor
@@ -38,23 +40,42 @@ struct StagePromptBar: View {
     let stage: StageModel
     let session: HostSession
     let projectId: String
-    /// The Stage's height, for the drag rule.
+    /// The Stage's height, for the drag rule and the card's growth.
     let window: CGFloat
     @Environment(AppModel.self) private var model
     @Environment(PondRoomStore.self) private var rooms
+    @Environment(PondsModel.self) private var pondsModel
     @State private var focusToken = 0
     @State private var composerExpanded = false
     @State private var changesOpen = false
     @State private var changesText = ""
+    /// The rows that are always there (grab area and composer), measured: the chat region takes the rest of the drawer's height.
+    @State private var topHeight: CGFloat = 70
+    @State private var composerHeight: CGFloat = 56
+    /// The chat is mounted while the card has any chat showing, and a beat after it folds so it can finish animating away.
+    @State private var chatMounted = false
 
     private var sessionId: String { NativeAdapter.nativeId(session) ?? session.key.hostSessionId }
+
+    /// What the Duck's chat and composer are told about who they belong to (the zoom's own context, `DuckChatCard.zoomContext`).
+    private var zoomContext: ZoomComposerContext {
+        let name = model.composerDuckName(session)
+        return ZoomComposerContext(
+            mode: .steer, presentation: .fullHeight,
+            duck: DuckIdentity(name: name.isEmpty ? "Duck" : name, colourSeed: session.duckId ?? sessionId, agent: session.agent),
+            duckName: name, pondName: DuckChatCard.pondName(for: session, projectId: projectId, model: model, pondsModel: pondsModel), cardTitle: nil)
+    }
 
     var body: some View {
         let plan = StageBarModel.plan(session: session, projectId: projectId, drawer: stage.state.drawer, model: model, rooms: rooms)
         let held = StageBarModel.card(sessionId: sessionId, projectId: projectId, rooms: rooms)
         let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+        let fraction = StageMorph.fraction(drawer: stage.state.drawer, dragTranslation: stage.dragTranslation, window: Double(window))
+        let chrome = Double(topHeight + 1 + composerHeight)
+        let chat = CGFloat(StageMorph.chatHeight(fraction: fraction, window: Double(window), chrome: chrome))
+        let finalChat = CGFloat(StageMorph.finalChatHeight(window: Double(window), chrome: chrome))
         VStack(spacing: 0) {
-            // The grab area: dragging the bar up opens the drawer.
+            // The grab area: dragging the card up grows it into the drawer, down folds it back.
             VStack(spacing: 0) {
                 Capsule().fill(Theme.lineStrong).frame(width: 36, height: 4).padding(.top, 6).padding(.bottom, 2)
                 if let moment = plan.moment, let held {
@@ -65,14 +86,28 @@ struct StagePromptBar: View {
             }
             .contentShape(Rectangle())
             .gesture(drag)
+            .onGeometryChangeCompat { topHeight = $0 }
+            chatRegion(height: chat, finalHeight: finalChat)
             Rectangle().fill(Theme.line).frame(height: 1)
-            composer
+            composer.onGeometryChangeCompat { composerHeight = $0 }
         }
         .background(Theme.surfaceRaised, in: shape)
-        .overlay { shape.strokeBorder(held?.card != nil && plan.moment != nil ? Theme.warning.opacity(0.55) : Theme.line).allowsHitTesting(false) }
+        .overlay { shape.strokeBorder(Theme.line).allowsHitTesting(false) }
+        // A moment waiting on the person: a thin amber edge on the card's left, as the mock draws it (the border stays quiet).
+        .overlay(alignment: .leading) {
+            if plan.moment != nil { Rectangle().fill(Theme.warning).frame(width: 2).allowsHitTesting(false) }
+        }
         .clipShape(shape)
         .shadow(color: .black.opacity(0.32), radius: 24, y: 10)
-        .offset(y: min(0, max(CGFloat(stage.dragTranslation), -window * CGFloat(StageDrawer.fraction))))
+        .onAppear { chatMounted = fraction > 0 }
+        .onChange(of: fraction > 0) { _, showing in
+            if showing { chatMounted = true; return }
+            // Folded: the chat stays mounted until the card has shrunk over it.
+            Task {
+                try? await Task.sleep(for: .milliseconds(320))
+                if StageMorph.fraction(drawer: stage.state.drawer, dragTranslation: stage.dragTranslation, window: Double(window)) == 0 { chatMounted = false }
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(plan.duckName), \(plan.liveLine)")
     }
@@ -81,6 +116,31 @@ struct StagePromptBar: View {
         DragGesture(minimumDistance: 6)
             .onChanged { stage.dragTranslation = Double($0.translation.height) }
             .onEnded { stage.dragEnded(translation: Double($0.translation.height), height: Double(window)) }
+    }
+
+    // MARK: The chat
+
+    /// The Duck's real transcript, laid out at the drawer's final size and anchored to the card's bottom: the card's top edge rising
+    /// uncovers it, nothing inside is resized or moved while it animates.
+    @ViewBuilder private func chatRegion(height: CGFloat, finalHeight: CGFloat) -> some View {
+        if chatMounted || height > 0 {
+            VStack(spacing: 0) {
+                Rectangle().fill(Theme.line).frame(height: 1)
+                if model.lastChat == session.key {
+                    SessionDetail(session: session).id(session.key)
+                        .environment(\.zoomComposer, zoomContext)
+                        .environment(\.chatGround, Theme.surfaceRaised)
+                        .environment(\.chatHidesDock, true)
+                } else {
+                    Color.clear
+                }
+            }
+            .frame(height: max(finalHeight, height))
+            .frame(height: height, alignment: .bottom)
+            .clipped()
+            .allowsHitTesting(height > 1)
+            .accessibilityHidden(height <= 1)
+        }
     }
 
     // MARK: Duck line and last reply
@@ -96,9 +156,9 @@ struct StagePromptBar: View {
                     + Text(verbatim: " \u{00B7} " + plan.liveLine).font(.system(size: 13)).foregroundColor(Theme.muted))
                     .lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 8)
-                Button { stage.openDrawer() } label: {
+                Button { if stage.state.drawerIsOpen { stage.closeDrawer() } else { stage.openDrawer() } } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "bubble.left").font(.system(size: 11))
+                        Image(systemName: stage.state.drawerIsOpen ? "chevron.down" : "bubble.left").font(.system(size: 11))
                         Text(verbatim: plan.chatAffordance).font(.system(size: 12))
                     }
                     .foregroundStyle(Theme.muted)
@@ -107,7 +167,8 @@ struct StagePromptBar: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.squeakPlain)
-                .help("Open the Duck's chat under the work").accessibilityLabel("Open chat")
+                .help(stage.state.drawerIsOpen ? "Fold the chat away" : "Open the Duck's chat under the work")
+                .accessibilityLabel(stage.state.drawerIsOpen ? "Collapse the chat" : "Open chat")
             }
             if let reply = plan.lastReply {
                 HStack(spacing: 8) {
@@ -126,7 +187,7 @@ struct StagePromptBar: View {
         if model.lastChat == session.key {
             ChatBottomBar(session: session, viewportWidth: 720, focusToken: $focusToken, composerExpanded: $composerExpanded, composerOnly: true)
                 .chatView(session)
-                .environment(\.zoomComposer, ZoomComposerContext(mode: .steer, presentation: .fullHeight))
+                .environment(\.zoomComposer, zoomContext)
                 .environment(\.chatGround, Theme.surfaceRaised)
         } else {
             Color.clear.frame(height: 64)
@@ -218,57 +279,5 @@ struct StagePromptBar: View {
         .padding(.leading, 12).padding(.trailing, 4).frame(height: 32)
         .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
-    }
-}
-
-// MARK: The drawer
-
-/// The Duck's real chat under the work: `DuckChatCard` (the rebuilt zoom view) full height, in a drawer about 45% of the Stage. Its own
-/// composer is the bar's, lifted: while the drawer is open the bar is not drawn.
-struct StageChatDrawer: View {
-    let stage: StageModel
-    let session: HostSession
-    let projectId: String
-    let height: CGFloat
-    let window: CGFloat
-    @Environment(AppModel.self) private var model
-    @Environment(PondRoomStore.self) private var rooms
-
-    private var sessionId: String { NativeAdapter.nativeId(session) ?? session.key.hostSessionId }
-
-    var body: some View {
-        let held = StageBarModel.card(sessionId: sessionId, projectId: projectId, rooms: rooms)
-        VStack(spacing: 0) {
-            HStack {
-                Capsule().fill(Theme.lineStrong).frame(width: 36, height: 4)
-                    .frame(maxWidth: .infinity).overlay(alignment: .trailing) { collapse }
-            }
-            .padding(.vertical, 6).contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 6)
-                    .onChanged { stage.dragTranslation = Double($0.translation.height) }
-                    .onEnded { stage.dragEnded(translation: Double($0.translation.height), height: Double(window)) })
-            DuckChatCard(
-                session: session, source: held.map { .card($0.card) } ?? .session, projectId: projectId, composerMode: .steer,
-                presentation: .fullHeight, chatReady: model.lastChat == session.key, onCollapse: nil,
-                onDismiss: { stage.dismiss(app: model) }, onOpenAsTab: nil, send: nil)
-        }
-        .frame(height: height)
-        .shadow(color: .black.opacity(0.32), radius: 24, y: 10)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(model.composerDuckName(session)) chat")
-    }
-
-    private var collapse: some View {
-        Button { stage.closeDrawer() } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
-                Text(verbatim: "Collapse " + (ShortcutRegistry.keycap(.stageChatClose) ?? "\u{2318}\u{2193}")).font(.system(size: 12))
-            }
-            .foregroundStyle(Theme.muted)
-            .padding(.horizontal, 10).frame(height: 24).contentShape(Rectangle())
-        }
-        .buttonStyle(.squeakPlain)
-        .accessibilityLabel("Collapse the chat")
     }
 }

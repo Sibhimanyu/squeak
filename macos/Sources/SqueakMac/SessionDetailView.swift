@@ -202,6 +202,7 @@ private struct ChatTranscriptPane: View {
     @Environment(\.chatGround) private var ground
     /// Set inside a Duck chat card (the zoom): the transcript's text sits on the card's own 16 pt edge, like its header and composer.
     @Environment(\.zoomComposer) private var zoom
+    @Environment(\.chatHidesDock) private var hidesDock
     /// Mirror of the follow model (`TranscriptFollow`, driven by `TranscriptScrollFollower`): the newest end is followed.
     @State private var atBottom = true
     /// Bumped to put the view back on the newest end: the jump button, or a message just sent.
@@ -292,8 +293,13 @@ private struct ChatTranscriptPane: View {
     }
     private var firstMessageID: String? { model.displayMessages.first?.id }
 
-    private var bottomBar: some View {
-        ChatBottomBar(session: session, viewportWidth: viewportWidth, focusToken: $focusToken, composerExpanded: $composerExpanded)
+    @ViewBuilder private var bottomBar: some View {
+        // The Stage's card holds the one composer under the transcript: this page then draws the transcript alone.
+        if hidesDock {
+            Color.clear.frame(height: 0)
+        } else {
+            ChatBottomBar(session: session, viewportWidth: viewportWidth, focusToken: $focusToken, composerExpanded: $composerExpanded)
+        }
     }
 
     // MARK: Transcript

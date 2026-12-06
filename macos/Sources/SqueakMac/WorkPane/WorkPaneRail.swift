@@ -14,6 +14,8 @@ struct WorkPaneRail: View {
 
     var body: some View {
         let popovers = RailPopoverState.shared
+        // While the Stage shows, the icon of its current kind is selected (the others switch kind).
+        let stage = model.stageOnScreen
         VStack(spacing: CGFloat(RailMetrics.spacing)) {
             // Flow per icon: Changes, Files and Artifacts open the one popout under the icon (pick an item: it previews beside the
             // list; Expand makes the tool a tab); Tasks previews the picked Task there (its Open Duck opens the Duck); Memory opens
@@ -21,7 +23,7 @@ struct WorkPaneRail: View {
             ForEach(RailTool.shown(pondScope: scope.isPond)) { tool in
                 switch tool.opens {
                 case .popout:
-                    RailButton(title: tool.title, symbol: tool.symbol, selected: popovers.isOpen(tool), badge: badge(tool), dot: tool == .notebook && MemoryDot.shows(unseen: unseenMemory, open: popovers.isOpen(tool))) {
+                    RailButton(title: tool.title, symbol: tool.symbol, selected: popovers.isOpen(tool) || StageRailHighlight.isSelected(tool, work: stage?.state.work, stageUp: stage?.state.isOpen ?? false), badge: badge(tool), dot: tool == .notebook && MemoryDot.shows(unseen: unseenMemory, open: popovers.isOpen(tool))) {
                         if PinModifiers.commandHeld, popovers.pin(tool) { return }
                         if tool == .terminal, !popovers.switchStage(tool) { TerminalActions.toggle(AppModel.shared) } else if tool != .terminal { popovers.toggle(tool) }
                     }
