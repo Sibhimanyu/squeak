@@ -87,6 +87,26 @@ export interface StreamPr {
   mergedAt?: number;
 }
 
+/**
+ * A pull request as the Streams read keeps it: what the wire shows plus the merge time auto-clean needs (a squash merge
+ * leaves no trace in history, so GitHub's `mergedAt` is the only clock for it).
+ */
+export function streamPrOf(pr: {
+  number: number;
+  state: StreamPr["state"];
+  checks: StreamPr["checks"];
+  url?: string;
+  mergedAt?: number;
+}): StreamPr {
+  return {
+    number: pr.number,
+    state: pr.state,
+    checks: pr.checks,
+    ...(pr.url !== undefined ? { url: pr.url } : {}),
+    ...(pr.mergedAt !== undefined ? { mergedAt: pr.mergedAt } : {}),
+  };
+}
+
 /** The per-folder Git facts `refresh` reads (one `rev-list` and one `status`; the pull request comes from the cache of `GitActions`). */
 interface FolderFacts {
   ahead: number | null;

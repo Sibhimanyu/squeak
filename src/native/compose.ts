@@ -31,7 +31,7 @@ import { ducksOwnBranch, Placement, PlacementError } from "./placement.js";
 import { PondBoard } from "./pond-board.js";
 import { PondFiles } from "./pond-files.js";
 import { PondNotebook } from "./pond-notebook.js";
-import { PondStreams, type PondStreamsOptions } from "./pond-streams.js";
+import { PondStreams, streamPrOf, type PondStreamsOptions } from "./pond-streams.js";
 import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
 import { storeWorkReader } from "./stream-ducks.js";
 import { postStreamRef } from "./post-stream-ref.js";
@@ -300,7 +300,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
   // The Pond Dashboard's per-Stream pull request comes from the same cache the git routes read.
   defaultStreams.setPullRequestReader(async (folder, workspaceId) => {
     const pr = await git.pullRequestOf(folder, workspaceId);
-    return pr ? { number: pr.number, state: pr.state, checks: pr.checks, url: pr.url } : null;
+    return pr ? streamPrOf(pr) : null;
   });
 
   // ---- moving a Duck back into the Pond (the Mac's banner, the agent tool and a woken chat all use it) ----
