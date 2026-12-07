@@ -30,8 +30,13 @@ enum RoomChip {
     case file(WorkFile)
 }
 
+/// Where a card is drawn: in the Room's feed (its own card), or inside the quick-send popup, which draws the Duck's header itself and
+/// is the card's surface: only the sections (question, approval, result) are left.
+enum WorkCardLook { case room, popup }
+
 extension EnvironmentValues {
     @Entry var roomWork = RoomWorkContext()
+    @Entry var workCardLook = WorkCardLook.room
 }
 
 // MARK: The row (done row, live card, flash)
@@ -86,6 +91,7 @@ struct WorkCardView: View {
     var fixedNow: Date?
     var staticField: String?
     @Environment(\.roomWork) private var work
+    @Environment(\.workCardLook) private var look
     @State private var changesOpen = false
     @State private var changesText = ""
     @State private var freeText = ""
@@ -107,6 +113,25 @@ struct WorkCardView: View {
 
     var body: some View {
         let p = p
+        if look == .popup {
+            // The quick-send popup draws the header and the surface; the question, approval or result is all that is left.
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(p.sections.enumerated()), id: \.offset) { i, s in
+                    section(s, p).padding(.top, i == 0 ? 0 : 12).padding(.leading, CardMetrics.bodyInset)
+                }
+                if let e = p.error {
+                    Text(verbatim: e).font(.system(size: 12)).foregroundStyle(Theme.negative).fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8).padding(.leading, CardMetrics.bodyInset)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain).accessibilityLabel(p.spoken)
+        } else {
+            roomCard(p)
+        }
+    }
+
+    private func roomCard(_ p: WorkCardPresentation) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             header(p)
             if !p.children.isEmpty {

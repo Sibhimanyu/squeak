@@ -33,6 +33,13 @@ public struct QuickSendChip: Sendable, Equatable, Identifiable {
 
     /// "Screen \u{00B7} Safari" or the file's own name: what the chip says.
     public var label: String { kind == .screen ? (name as NSString).deletingPathExtension : name }
+
+    /// "14 KB", "1.2 MB": the size beside a file chip.
+    public var sizeLabel: String {
+        if size < 1024 { return "\(size) B" }
+        if size < 1024 * 1024 { return "\(max(1, Int((Double(size) / 1024).rounded()))) KB" }
+        return String(format: "%.1f MB", Double(size) / 1_048_576)
+    }
 }
 
 /// The popup's attachments as pure state.
@@ -78,6 +85,16 @@ public struct QuickSendAttachments: Sendable, Equatable {
         return append(Entry(chip: chip, payload: payload))
     }
 
+    /// What a capture attempt gave: a picture becomes a chip, a cancelled pick changes nothing, a failure becomes the sentence under the field.
+    @discardableResult
+    public mutating func add(_ result: QuickSendCaptureResult) -> UUID? {
+        switch result {
+        case .captured(let capture): return add(capture)
+        case .cancelled: return nil
+        case .failed(let why): error = why.sentence; return nil
+        }
+    }
+
     /// Adds a picked file (a picture stays a file here: it is sent as it is).
     @discardableResult
     public mutating func addFile(name: String, data: Data) -> UUID? {
@@ -97,6 +114,11 @@ public struct QuickSendAttachments: Sendable, Equatable {
     }
 
     public mutating func clear() { entries = []; error = nil }
+
+    public mutating func clearError() { error = nil }
+
+    /// A picked file macOS would not let Squeak read.
+    public mutating func reportUnreadable(_ name: String) { error = "Squeak could not read \(name)." }
 
     private mutating func append(_ e: Entry) -> UUID? {
         if totalBytes + e.payload.data.count > RoomAttachmentLimits.maxTotalBytes { error = "Attachments are over 16 MB together."; return nil }

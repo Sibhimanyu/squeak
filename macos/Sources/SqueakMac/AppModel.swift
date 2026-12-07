@@ -701,7 +701,8 @@ final class AppModel {
         let session = session(n.key)
         let content = settings.notificationsShowNames
             ? NotificationText.content(n, lastAgentText: got?.lastAgentText, pond: session?.workspaceTitle ?? session?.repoName) : nil
-        Notifier.shared.post(n, showName: settings.notificationsShowNames, anchor: anchor ?? NotificationAnchor(event: n), content: content)
+        let work = NativeSessionId(hostSessionId: n.key.hostSessionId).flatMap { NotificationWorkRef.resolve(event: n.kind, sessionId: $0.rawValue, in: WorkStore.shared) }
+        Notifier.shared.post(n, showName: settings.notificationsShowNames, anchor: anchor ?? NotificationAnchor(event: n), content: content, work: work)
     }
 
     private func record(_ capture: NotificationCapture, for key: SessionKey) async {

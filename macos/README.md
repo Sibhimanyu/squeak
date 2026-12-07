@@ -44,9 +44,7 @@ Only smoke-run (launched, screenshots taken with `SQUEAK_MAC_CAPTURE`):
 - The popover, conversation window and a Markdown sample, light and dark.
   Settings (Connections, About) is not in the captures.
 - The menu-bar panel, dark, light and a short screen (`SQUEAK_MAC_CAPTURE_ONLY=popover`).
-- The quick composer on a notification's reply, dark and light, and a layout check
-  at 440, 600 and 900pt screen heights (`SQUEAK_MAC_CAPTURE_ONLY=refinements`, which
-  writes `<prefix>-layout.json`). Both are demo data only and never send.
+- The quick-send popup is drawn offscreen by `QuickSendStillsTests` (`ImageRenderer`, no window) against the approved mock stills.
 
 Untested:
 
@@ -87,13 +85,17 @@ published appcast (see Updates).
 The release is signed with the Apple Development identity (not notarized), so macOS keeps its
 permission grants across updates.
 
-**Quick message panel (spec 27.8-27.10).** The shared `ItemComposer` (`host: .floating`, chromeless) on desk glass
-(`DeskGlass.swift`), "To Poppy · StuTalk" across every Pond; typing `@` opens the Duck list. The front app's selected
-text and window title or address (read through Accessibility only when already allowed, never prompting) and a
-screenshot (the system's `screencapture -i`, after the panel steps aside) are offered as dashed chips and attached only
-by a click. After a send the panel says "Sent to Poppy · working…" for two seconds, then closes; ⌘↩ sends and opens the
-Duck's chat. One ring in the Pond's accent goes round the glass and moves gently only while dictating. Logic is
-`SqueakMacCore/Room/QuickMessage.swift`; the notification's reply context (`QuickContext.swift`) still shows above the field.
+**Quick-send popup** (double-tap Control, a clicked Squeak notification, the menu's "Quick message"; mock `quick-send`). One opaque
+popover-style surface (no blur, no glow) that sends **only to a Pond's Room**: the Pond chip and a Pond-only picker
+(`GET /native/quick-send/ponds`, newest first), one `RoomClient.send` per message (`QuickSendRouting`, Core). Typing `@` lists the
+Pond's open Ducks and its people (`GET /native/projects/:id/mentionables`, status from WorkState); the pick stays in the words as
+`@Name` (drawn as a chip) and the daemon's Room rule routes it to that Duck, the Mac never posts to a Duck's chat. "Attach screen"
+captures the window behind (Shift: drag an area; `QuickScreenCapture`, Screen Recording checked first, failures said in words) and
+shows a thumbnail chip with an x; files are chips with their size. "Open <Pond> Room" is the header row in every state
+(`AppModel.openRoom(projectId:)`). A clicked notification carries its Pond, Task and kind (`NotificationWorkRef`, in `userInfo`) and
+opens on that Task's card, answerable inline through the Room's act route and stamped "You chose X \u00b7 sent to Hazel"; the
+composer starts as "@Duck ". Logic is `SqueakMacCore/Room/QuickSendFlow.swift` and `QuickSendAttachments.swift`; the views are
+`QuickSendViews.swift`, the window and state `QuickComposer.swift`.
 
 **Quick message shortcut.** Settings, General: Double-tap Control (default), Double-tap Option,
 ⌃⇧ Space, ⌥ Space, or None. A double-tap is the modifier pressed and released alone twice
@@ -387,9 +389,7 @@ Environment variables:
 - `SQUEAK_MAC_DEMO=1` — demo data only: no network, no reporting, no cache, and no send reaches a chat.
 - `SQUEAK_MAC_CAPTURE_ONLY=popup` — with `SQUEAK_MAC_CAPTURE` and demo, every menu-bar popup screen (home, needs-you, usage, controls, new-chat, new-chat-customize, workspaces, session) as `<prefix>-popup-<screen>.png`; `SQUEAK_MAC_POPUP_SCREEN=<screen>` takes one, `SQUEAK_MAC_POPUP_SCREEN_HEIGHT=<pt>` pins the screen height.
 - `SQUEAK_MAC_CAPTURE_ONLY=popover` — with `SQUEAK_MAC_CAPTURE` and demo, only the menu-bar panel: dark, light, short screen.
-- `SQUEAK_MAC_CAPTURE_ONLY=refinements` — with `SQUEAK_MAC_CAPTURE` and demo, the quick composer on a notification reply (dark, light), a layout check at 440, 600 and 900pt screen heights (`<prefix>-layout.json`, with `allFit`), then the menu panel; it quits when done.
 - `SQUEAK_MAC_REFINEMENT_DEMO=menu` — with demo, leaves the app running with only the menu-bar item (no onboarding, no window), for clicking through by hand.
-- `SQUEAK_MAC_REFINEMENT_DEMO=context` — with demo, as `menu`, and opens the quick composer on a notification reply (demo-6).
 
 The demo flags never send: the model refuses every send and reads no network.
 
