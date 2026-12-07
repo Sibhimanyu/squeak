@@ -16,6 +16,7 @@ import path from "node:path";
 
 import { isBusyStatus } from "../shared/chat-status.js";
 import { defaultGit } from "../utils/git.js";
+import { writeJsonAtomic } from "../utils/json-file.js";
 import { logger } from "../utils/logger.js";
 import {
   LEGACY_REPOS_DIR,
@@ -130,7 +131,7 @@ const journalFile = (deps: MigrationDeps, projectId: string): string =>
 export function recordMoveJournal(deps: MigrationDeps, projectId: string, container: string): void {
   const file = journalFile(deps, projectId);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ container }));
+  writeJsonAtomic(file, { container }, { mode: 0o600 });
 }
 
 function readJournal(deps: MigrationDeps, projectId: string): string | null {

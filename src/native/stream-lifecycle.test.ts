@@ -61,6 +61,13 @@ describe("streamPhase: Active or Finished", () => {
     ["nothing ahead, clean, no Duck", { aheadOfBase: 0, lastActivityAt: NOW - DAY }, "finished", "no-commits"],
     ["Git not read yet is never Finished", { aheadOfBase: null, dirtyFiles: null }, "active", null],
     ["no base to compare is never Finished", { aheadOfBase: null }, "active", null],
+    [
+      "a missing folder or broken Git link is Finished (nothing to read)",
+      { missing: true, aheadOfBase: null, dirtyFiles: null },
+      "finished",
+      "missing",
+    ],
+    ["an open Duck in a missing folder keeps it active", { missing: true, openDucks: 1 }, "active", "open-duck"],
   ];
   for (const [name, f, want, reason] of table) {
     it(name, () => {
@@ -77,6 +84,17 @@ describe("cleanVerdict (the Finished group's Clean up)", () => {
     expect(cleanVerdict(facts({ openDucks: 1 }), NOW)).toEqual({ ok: false, reason: "a Duck is open in it" });
     expect(cleanVerdict(facts({ busyChat: true }), NOW)).toEqual({ ok: false, reason: "a chat is running in it" });
     expect(cleanVerdict(facts({ dirtyFiles: 1 }), NOW)).toEqual({ ok: false, reason: "it has uncommitted changes" });
+  });
+  it("never cleans a missing Stream: there is no folder to remove", () => {
+    const missing = facts({
+      missing: true,
+      dirtyFiles: null,
+      aheadOfBase: null,
+      merged: true,
+      mergedAt: NOW - 30 * DAY,
+    });
+    expect(cleanVerdict(missing, NOW).ok).toBe(false);
+    expect(autoCleanVerdict(missing, NOW).ok).toBe(false);
   });
   it("refuses one that turned active since it was listed", () => {
     const v = cleanVerdict(facts({ aheadOfBase: 2, lastActivityAt: NOW - 1000 }), NOW);

@@ -563,8 +563,7 @@ export class DiskCleanup {
     if (!item.path) throw new CleanupError("No folder.");
     const real = realOrResolved(item.path);
     const legacy = realOrResolved(this.options.folders.legacyWorkspacesRoot);
-    const isRoot =
-      this.options.folders.isStreamFolder(real) || (inside(legacy, real) && path.dirname(real) !== legacy);
+    const isRoot = this.options.folders.isStreamFolder(real) || (inside(legacy, real) && path.dirname(real) !== legacy);
     for (const p of this.options.store.listProjects()) {
       if (real === realOrResolved(p.rootPath))
         throw new CleanupError("That is a pond's own folder; it is never removed.");

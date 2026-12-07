@@ -236,8 +236,16 @@ export interface PondStreamWire {
   /** Main is always "active". */
   phase?: StreamPhase;
   /** Why it is Active or Finished (`stream-lifecycle.ts`); absent while Git has not been read. */
-  phaseReason?: "main" | "open-duck" | "uncommitted" | "recent-unmerged" | "merged" | "stale" | "no-commits";
-  /** Finished AND the folder exists AND no running Duck AND a clean tree: what "Clean up" would remove. */
+  phaseReason?:
+    | "main"
+    | "open-duck"
+    | "uncommitted"
+    | "recent-unmerged"
+    | "merged"
+    | "stale"
+    | "no-commits"
+    | "missing";
+  /** Finished AND the folder exists (with a working Git link) AND no running Duck AND a clean tree: what "Clean up" would remove. */
   canCleanUp?: boolean;
   /** Main's entry only: how many Streams are in phase finished (what `POST /native/ponds/<id>/streams/clean-finished` works on). */
   finishedCount?: number;

@@ -5,7 +5,9 @@
  *
  * Active: a Duck is open in it, OR it has uncommitted changes, OR it has unmerged commits with activity in the last
  * 14 days, OR it is Main. Everything else is Finished. A fact not read yet (Git has not run) never makes a Stream
- * Finished: nothing is judged idle on a guess.
+ * Finished: nothing is judged idle on a guess. A Stream whose folder is gone, or whose Git link is broken (the
+ * repository no longer lists the worktree), is Finished ("missing") unless a Duck is open in it: there is no tree to
+ * read, so it would otherwise stay Active forever. It is never cleaned: there is nothing to remove.
  *
  * Clean up (the Finished group's button) removes the working copy of a Finished Stream and keeps its branch. Auto-clean
  * does the same, on a timer, for a Stream whose branch merged 7 days ago. Neither touches a Stream with an open Duck, a
@@ -37,15 +39,26 @@ export interface StreamFacts {
   mergedAt: number | null;
   /** Newest sign of life: a Duck's last chat activity or the last commit (epoch ms); 0 when none. */
   lastActivityAt: number;
+  /** Its folder is gone, or its Git link is broken (`.git` names a `.git/worktrees/<name>` that no longer exists). */
+  missing?: boolean;
 }
 
-/** Why a Stream is in its phase (the wire's `phaseReason`). Active: main, open-duck, uncommitted, recent-unmerged. Finished: merged, stale, no-commits. */
-export type PhaseReason = "main" | "open-duck" | "uncommitted" | "recent-unmerged" | "merged" | "stale" | "no-commits";
+/** Why a Stream is in its phase (the wire's `phaseReason`). Active: main, open-duck, uncommitted, recent-unmerged. Finished: merged, stale, no-commits, missing. */
+export type PhaseReason =
+  | "main"
+  | "open-duck"
+  | "uncommitted"
+  | "recent-unmerged"
+  | "merged"
+  | "stale"
+  | "no-commits"
+  | "missing";
 
 /** The one judgement: the phase and its reason. `reason` is null only while Git has not been read (Active, nothing to say yet). */
 export function judgePhase(f: StreamFacts, now: number): { phase: StreamPhase; reason: PhaseReason | null } {
   if (f.main) return { phase: "active", reason: "main" };
   if (f.openDucks > 0) return { phase: "active", reason: "open-duck" };
+  if (f.missing) return { phase: "finished", reason: "missing" };
   if (f.dirtyFiles === null || f.aheadOfBase === null) return { phase: "active", reason: null };
   if (f.dirtyFiles > 0) return { phase: "active", reason: "uncommitted" };
   const ahead = f.aheadOfBase > 0 && !f.merged;
@@ -65,6 +78,7 @@ const ACTIVE_WORDS: Record<PhaseReason, string> = {
   merged: "",
   stale: "",
   "no-commits": "",
+  missing: "",
 };
 
 /** Why a Stream is Active, in words, or null when it is Finished. */
@@ -81,6 +95,7 @@ function neverTouch(f: StreamFacts): string | null {
   if (f.main) return "it is Main";
   if (f.openDucks > 0) return "a Duck is open in it";
   if (f.busyChat) return "a chat is running in it";
+  if (f.missing) return "its folder is missing or its Git link is broken: there is nothing to remove";
   if (f.dirtyFiles === null || f.dirtyFiles > 0) return "it has uncommitted changes";
   return null;
 }

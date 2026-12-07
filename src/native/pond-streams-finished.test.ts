@@ -71,7 +71,7 @@ function rig(work?: WorkReader) {
     dir: base,
     tokenPath: path.join(base, "hook-token"),
     routines: false,
-    workspaces: { workspacesRoot: path.join(base, "ws") },
+    workspaces: { squeakRoot: path.join(base, "ws") },
     pondStreams: { runGit, ...(work ? { work } : {}) },
   });
   const { store, workspaces, placement } = graph;
@@ -212,6 +212,33 @@ describe("Active and Finished Streams of a real repository", () => {
     expect(phase(withDuck.ws.id)).toBe("active");
     expect(phase(merged.ws.id)).toBe("finished");
     expect(r.streams.streamsOf(r.project.id)[0]!.finishedCount).toBe(2);
+  });
+
+  it("judges a Stream with a missing folder or a broken Git link Finished, offers no clean-up, deletes nothing", async () => {
+    const r = rig(fakeWork());
+    // "luxembourg": the folder is still there but its `.git/worktrees/<name>` entry is gone (pruned).
+    const broken = r.stream("luxembourg", { commitAt: Date.now() - DAY });
+    fs.writeFileSync(path.join(broken.dir, "keep.txt"), "user data\n");
+    const link = fs.readFileSync(path.join(broken.dir, ".git"), "utf8");
+    const gitdir = /^gitdir:\s*(.+)$/m.exec(link)![1]!.trim();
+    fs.rmSync(gitdir, { recursive: true, force: true });
+    // A folder that is gone altogether.
+    const gone = r.stream("gone", { commitAt: Date.now() - DAY });
+    sh(r.root, ["worktree", "remove", "--force", gone.dir]);
+    await r.streams.refresh(r.project.id);
+    const view = (id: string) => r.streams.streamsOf(r.project.id).find((v) => v.id === id);
+    for (const id of [broken.ws.id, gone.ws.id]) {
+      const v = view(id);
+      if (!v) continue; // a removed folder's row may already be retired from the list
+      expect(v.phase).toBe("finished");
+      expect(v.phaseReason).toBe("missing");
+      expect(v.canCleanUp).toBe(false);
+    }
+    expect(view(broken.ws.id)).toBeDefined();
+    const out = await r.streams.cleanFinished(r.project.id);
+    expect(out.removed).toEqual([]);
+    expect(fs.readFileSync(path.join(broken.dir, "keep.txt"), "utf8")).toBe("user data\n");
+    expect(r.branches()).toContain("luxembourg");
   });
 
   it("is never Finished before Git has been read", () => {

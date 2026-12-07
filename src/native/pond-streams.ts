@@ -96,6 +96,27 @@ interface FolderFacts {
   merged: boolean;
   mergedAt: number | null;
   pr?: StreamPr;
+  /** The folder is gone or its Git link is broken (`folderMissing`): no Git was asked, the other facts are empty. */
+  missing?: boolean;
+}
+
+/**
+ * A Stream folder Git cannot work in: it is gone, or its `.git` file names a `.git/worktrees/<name>` the repository
+ * no longer has (pruned, or the repository moved without a repair). A folder with a `.git` directory, or none at all,
+ * is not judged here.
+ */
+export function folderMissing(dir: string): boolean {
+  if (!fs.existsSync(dir)) return true;
+  let link: string;
+  try {
+    const dotGit = path.join(dir, ".git");
+    if (!fs.lstatSync(dotGit).isFile()) return false;
+    link = fs.readFileSync(dotGit, "utf8");
+  } catch {
+    return false;
+  }
+  const gitdir = /^gitdir:\s*(.+)$/m.exec(link)?.[1]?.trim();
+  return !gitdir || !fs.existsSync(path.resolve(dir, gitdir));
 }
 
 /** What `cleanFinished` did: Streams whose working copy went (the branch stays), and the ones left with why. */
@@ -590,6 +611,9 @@ export class PondStreams {
     main: boolean,
     branch: string | null,
   ): Promise<FolderFacts | null> {
+    if (!main && folderMissing(dir)) {
+      return { ahead: null, behind: null, dirty: 0, lastCommitAt: null, merged: false, mergedAt: null, missing: true };
+    }
     if (!fs.existsSync(dir)) return null;
     const base = main ? project.defaultBranch : (this.baseOf(workspaceId) ?? project.defaultBranch);
     let ahead: number | null = null;
@@ -1118,6 +1142,7 @@ export class PondStreams {
       merged: f?.merged ?? false,
       mergedAt: f?.mergedAt ?? null,
       lastActivityAt: Math.max(lastActiveAt, f?.lastCommitAt ?? 0),
+      ...(f?.missing || (!base.main && folder !== null && !fs.existsSync(folder)) ? { missing: true } : {}),
     };
     const judged = judgePhase(facts, this.now());
     return {
@@ -1128,7 +1153,7 @@ export class PondStreams {
       closedDucks: duckList.length - openDucks,
       phase: judged.phase,
       ...(judged.reason ? { phaseReason: judged.reason } : {}),
-      canCleanUp: judged.phase === "finished" && !!base.path && fs.existsSync(base.path),
+      canCleanUp: judged.phase === "finished" && !facts.missing && !!base.path && fs.existsSync(base.path),
       facts,
       status: rollup(classes),
       ...counts,
