@@ -140,7 +140,7 @@ struct NewPondPage: View {
                 }
                 VStack(spacing: Space.s) {
                     choice(.blank, icon: .plus) {
-                        Text(verbatim: FirstPondJourney.choiceNote(.blank, blankPath: PondFolder.path(home: "~", name: state.form.name)) ?? "")
+                        Text(verbatim: FirstPondJourney.choiceNote(.blank) ?? "")
                             .font(Typo.meta).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                     }
                     choice(.folder, icon: .folder) {
@@ -151,7 +151,7 @@ struct NewPondPage: View {
                                     Text(verbatim: p).font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
                                 }
                             }
-                            if let note = FirstPondJourney.choiceNote(.folder, blankPath: nil) { Text(verbatim: note).font(Typo.meta).foregroundStyle(Theme.muted) }
+                            if let note = FirstPondJourney.choiceNote(.folder) { Text(verbatim: note).font(Typo.meta).foregroundStyle(Theme.muted) }
                         }
                     }
                     choice(.clone, icon: .gitBranch) {

@@ -32,10 +32,6 @@ import Testing
         #expect(PondFolder.sanitized(String(repeating: "x", count: 60)) != nil)
         #expect(PondFolder.sanitized(String(repeating: "x", count: 61)) == nil)
         #expect(PondFolder.nameProblem("") == nil && PondFolder.nameProblem(String(repeating: "x", count: 61)) != nil)
-        #expect(PondFolder.path(home: "/Users/a", name: "My/Pond") == "/Users/a/Squeak/My-Pond")
-        #expect(PondFolder.path(home: "/Users/a", name: " ") == nil)
-        #expect(PondFolder.refusal(for: .missing, name: "x") == nil && PondFolder.refusal(for: .empty, name: "x") == nil)
-        #expect(PondFolder.refusal(for: .notEmpty, name: "x")?.contains("already exists") == true)
     }
 
     @Test func newPondFormStartsOnABlankPond() {

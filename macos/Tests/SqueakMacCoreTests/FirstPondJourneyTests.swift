@@ -24,12 +24,13 @@ import Testing
     }
 
     @Test func theNewBlankPondSaysItStaysLocalAndCanBePublishedLater() {
-        let note = FirstPondJourney.choiceNote(.blank, blankPath: "~/Squeak/notes")
-        #expect(note?.contains("~/Squeak/notes") == true)
+        let note = FirstPondJourney.choiceNote(.blank)
+        #expect(note?.contains("~/squeak") == true)
+        // The daemon picks the slug; the note names only the parent, never a per-Pond path.
+        #expect(note?.contains("~/squeak/") == false && note?.contains("~/Squeak") == false && note?.contains("<") == false)
         #expect(note?.contains("stays on this Mac") == true)
         #expect(note?.contains("GitHub") == true)
-        #expect(FirstPondJourney.choiceNote(.blank, blankPath: nil)?.contains("~/Squeak") == true)
-        #expect(FirstPondJourney.choiceNote(.clone, blankPath: nil) == nil)
+        #expect(FirstPondJourney.choiceNote(.clone) == nil)
     }
 
     @Test func noCopyUsesTheAvoidedWords() {
