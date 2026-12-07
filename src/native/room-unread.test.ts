@@ -6,8 +6,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { composeForTest } from "../test-support/compose.js";
 import { Room } from "./room.js";
+import { createAttention, sqliteMarkers } from "./attention.js";
+import { storeReads } from "./attention-ports.js";
 import { pondUnread } from "./room-unread.js";
 import { NativeStore } from "./store.js";
+import { createWorkState, memoryWorkStore } from "./work-state/index.js";
 
 // 19.7: a person's unread count and mention notice come from their own `readUpTo` / `notifiedUpTo` (behind `roomPostThreads`).
 
@@ -30,45 +33,50 @@ function rig() {
       kind: "message",
       text,
     });
-  return { store, room, project, say };
+  const attention = createAttention({
+    markers: sqliteMarkers(store),
+    work: createWorkState({ store: memoryWorkStore() }),
+    ...storeReads(store, () => "Sam"),
+  });
+  return { store, room, attention, project, say };
 }
 
 describe("pondUnread", () => {
   it("counts others' messages after readUpTo and never your own", () => {
-    const { store, project, say } = rig();
+    const { store, attention, project, say } = rig();
     const a = say("one");
     say("two");
     say("mine", "owner");
     store.advanceRoomMarker(project.id, "read", a.seq);
-    const u = pondUnread(store, project.id, "Sam");
+    const u = pondUnread(attention, project.id);
     expect(u).toMatchObject({ readUpTo: a.seq, unread: 1, mentions: 0, mention: null });
   });
 
   it("a pond with no marker has nothing new, so first use never floods", () => {
-    const { store, project, say } = rig();
+    const { attention, project, say } = rig();
     say("hi @Sam");
-    expect(pondUnread(store, project.id, "Sam")).toMatchObject({ unread: 0, mentions: 0, mention: null });
+    expect(pondUnread(attention, project.id)).toMatchObject({ unread: 0, mentions: 0, mention: null });
   });
 
   it("marks a mention after the marker once; notified moves it off", () => {
-    const { store, project, say } = rig();
+    const { store, attention, project, say } = rig();
     const first = say("start");
     store.advanceRoomMarker(project.id, "read", first.seq);
     const m = say("hey @sam look");
-    const u = pondUnread(store, project.id, "Sam");
+    const u = pondUnread(attention, project.id);
     expect(u).toMatchObject({ unread: 1, mentions: 1, mention: { seq: m.seq, author: "Asha" } });
     store.advanceRoomMarker(project.id, "notified", m.seq);
-    expect(pondUnread(store, project.id, "Sam").mention).toBeNull();
-    expect(pondUnread(store, project.id, "Sam").mentions).toBe(1);
+    expect(pondUnread(attention, project.id).mention).toBeNull();
+    expect(pondUnread(attention, project.id).mentions).toBe(1);
   });
 
   it("a mention you already read does not notify", () => {
-    const { store, project, say } = rig();
+    const { store, attention, project, say } = rig();
     say("start");
     store.advanceRoomMarker(project.id, "read", 0);
     const m = say("@Sam now");
     store.advanceRoomMarker(project.id, "read", m.seq);
-    expect(pondUnread(store, project.id, "Sam")).toMatchObject({ unread: 0, mentions: 0, mention: null });
+    expect(pondUnread(attention, project.id)).toMatchObject({ unread: 0, mentions: 0, mention: null });
   });
 
   it("markers only move forward", () => {

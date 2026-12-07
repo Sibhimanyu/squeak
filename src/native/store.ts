@@ -2199,24 +2199,65 @@ export class NativeStore {
   }
 
   /**
-   * Slice 19.7: this Mac's marker for a pond's Room, a Pond feed seq (`read`: the last post read; `notified`: the last mention that
-   * notified). Null until first set. Kept in `once_flags` (the integer is the seq), apart from every table the Room serves.
+   * This Mac's place in a scope (`attention_marker`, design 4): `read` the last seq read, `notified` the last mention that
+   * notified. Null until first set. A Pond's scope is `pond:<id>`.
    */
-  roomMarker(projectId: string, kind: "read" | "notified"): number | null {
-    this.db.exec(ONCE_FLAGS_DDL);
-    const r = this.db.prepare("SELECT at FROM once_flags WHERE key=?").get(`room-${kind}:${projectId}`) as
+  attentionMarker(scope: string): { readUpTo: number | null; notifiedUpTo: number | null } | null {
+    const r = this.db.prepare("SELECT read_up_to, notified_up_to FROM attention_marker WHERE scope=?").get(scope) as
       | Row
       | undefined;
-    return r ? (r.at as number) : null;
+    return r
+      ? { readUpTo: (r.read_up_to as number | null) ?? null, notifiedUpTo: (r.notified_up_to as number | null) ?? null }
+      : null;
+  }
+
+  /** Moves one marker of a scope forward only (a lower or equal seq keeps what is held); answers the marker now held. */
+  advanceAttentionMarker(scope: string, kind: "read" | "notified", seq: number): number {
+    const col = kind === "read" ? "read_up_to" : "notified_up_to";
+    this.db
+      .prepare(
+        `INSERT INTO attention_marker (scope, ${col}) VALUES (?,?) ON CONFLICT(scope) DO UPDATE SET ${col}=MAX(COALESCE(${col}, -1), excluded.${col})`,
+      )
+      .run(scope, seq);
+    const m = this.attentionMarker(scope);
+    return (kind === "read" ? m?.readUpTo : m?.notifiedUpTo) ?? seq;
+  }
+
+  /** Slice 19.7's Pond marker, now the Pond scope's row in `attention_marker`. */
+  roomMarker(projectId: string, kind: "read" | "notified"): number | null {
+    const m = this.attentionMarker(`pond:${projectId}`);
+    return (kind === "read" ? m?.readUpTo : m?.notifiedUpTo) ?? null;
   }
 
   /** Moves the marker forward only (a lower or equal seq keeps what is held); answers the marker now held. */
   advanceRoomMarker(projectId: string, kind: "read" | "notified", seq: number): number {
+    return this.advanceAttentionMarker(`pond:${projectId}`, kind, seq);
+  }
+
+  /**
+   * `attention-markers-1`, once (after a copy of `native.db`): today's `room-read:<pond>` and `room-notified:<pond>` once_flags
+   * become the Pond scope's row. The once_flags rows stay (rollback). Returns how many markers were copied, or null when the
+   * backup failed (nothing touched, the next start tries again).
+   */
+  migrateAttentionMarkers(): number | null {
+    const key = "attention-markers-1";
+    if (this.migrationDone(key)) return 0;
+    if (!this.backupBeforeMigration(`backup-before-${key}`)) return null;
     this.db.exec(ONCE_FLAGS_DDL);
-    this.db
-      .prepare("INSERT INTO once_flags (key, at) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET at=MAX(at, excluded.at)")
-      .run(`room-${kind}:${projectId}`, seq);
-    return this.roomMarker(projectId, kind) ?? seq;
+    let copied = 0;
+    this.db.transaction(() => {
+      const rows = this.db
+        .prepare("SELECT key, at FROM once_flags WHERE key LIKE 'room-read:%' OR key LIKE 'room-notified:%'")
+        .all() as Array<{ key: string; at: number }>;
+      for (const r of rows) {
+        const read = r.key.startsWith("room-read:");
+        const pond = r.key.slice(read ? "room-read:".length : "room-notified:".length);
+        this.advanceAttentionMarker(`pond:${pond}`, read ? "read" : "notified", r.at);
+        copied += 1;
+      }
+      this.recordMigration(key);
+    })();
+    return copied;
   }
 
   markRoomBackfilled(projectId: string, at: number): boolean {

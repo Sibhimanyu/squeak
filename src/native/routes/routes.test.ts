@@ -7,6 +7,7 @@ import { NativeRoutes } from "./http-adapter.js";
 import { registerPondDataRoutes } from "./pond-data.js";
 import { registerProjectRoutes } from "./projects.js";
 import { registerRoomRoutes } from "./room.js";
+import { registerAttentionRoutes } from "./attention.js";
 import { NATIVE_ROUTES } from "./route-list.test-fixture.js";
 import { registerSessionRoutes } from "./sessions.js";
 import { registerSettingsRoutes } from "./settings.js";
@@ -24,6 +25,7 @@ function build(): NativeRoutes {
   registerDuckRoutes(routes, {} as never);
   registerProjectRoutes(routes, {} as never);
   registerRoomRoutes(routes, {} as never);
+  registerAttentionRoutes(routes, {} as never);
   registerTaskRoutes(routes, {} as never);
   registerCanvasRoutes(routes, {} as never);
   registerPondDataRoutes(routes, {} as never);

@@ -367,6 +367,13 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
     session_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, data TEXT
   );
   `,
+  // Attention (design 4, 7): the person's place in a scope (`pond:<id>`, `thread:<duckId>`, `chat:<sessionId>`), a
+  // forward-only seq. Copy first (`backup-before-attention-marker`); `attention-markers-1` copies today's once_flags markers.
+  `
+  CREATE TABLE IF NOT EXISTS attention_marker (
+    scope TEXT PRIMARY KEY, read_up_to INTEGER, notified_up_to INTEGER
+  );
+  `,
 ];
 
 /**
@@ -387,6 +394,7 @@ const BACKUP_BEFORE: ReadonlyMap<number, string> = new Map([
   [migrationIndexOf("ADD COLUMN card TEXT"), "backup-before-room-post-card"],
   [migrationIndexOf("CREATE TABLE IF NOT EXISTS work_state"), "backup-before-work-state"],
   [migrationIndexOf("CREATE TABLE IF NOT EXISTS work_cursor"), "backup-before-work-cursor"],
+  [migrationIndexOf("CREATE TABLE IF NOT EXISTS attention_marker"), "backup-before-attention-marker"],
 ]);
 
 /** True once a one-time host migration has been recorded. */

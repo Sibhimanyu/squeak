@@ -84,6 +84,7 @@ export const NATIVE_ROUTES: ListedRoute[] = [
   router("GET /native/projects/:id/room/moments"),
   router("GET /native/projects/:id/tasks"),
   router("GET /native/room/unread"),
+  router("PUT /native/attention/screen"),
   router("GET /native/projects/:id/room/read"),
   router("PUT /native/projects/:id/room/read"),
   router("PUT /native/projects/:id/room/notified"),
