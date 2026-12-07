@@ -29,7 +29,7 @@ import Testing
 
     @Test func chromeMatchesTheSidebarMenu() throws {
         let text = try String(contentsOf: sources.appendingPathComponent("SqueakPopover.swift"), encoding: .utf8)
-        #expect(text.contains("static let radius: CGFloat = 10"))
+        #expect(text.contains("static let radius: CGFloat = SqueakPanelStyle.radius"))
         #expect(text.contains("static let row: CGFloat = 34"))
         #expect(text.contains("Theme.surface"))
         #expect(text.contains("strokeBorder(Theme.line, lineWidth: 1)"))

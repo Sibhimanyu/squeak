@@ -24,6 +24,45 @@ import Testing
         #expect(visible.contains(plan.frame))
     }
 
+    /// The composer's context ring: a 28pt anchor at the window's bottom, a popover that opens above it (`.top`).
+    @Test func topEdgePopoverAtTheBottomKeepsItsFullHeight() {
+        let visible = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let anchor = CGRect(x: 700, y: 24, width: 28, height: 28)
+        let desired = CGSize(width: 264, height: 188)
+        let plan = PopoutPlacement.plan(anchor: anchor, desired: desired, visible: visible, edge: .top)
+        #expect(plan.edge == .top && !plan.scrolls)
+        #expect(plan.frame.size == desired)
+        #expect(plan.frame.minY == anchor.maxY + PopoutPlacement.gap)
+        #expect(visible.contains(plan.frame))
+    }
+
+    @Test func topEdgePopoverWithoutRoomAboveFlipsBelowAtFullHeight() {
+        let visible = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let anchor = CGRect(x: 700, y: 840, width: 28, height: 28)
+        let desired = CGSize(width: 264, height: 188)
+        let plan = PopoutPlacement.plan(anchor: anchor, desired: desired, visible: visible, edge: .top)
+        #expect(plan.edge == .bottom && !plan.scrolls)
+        #expect(plan.frame.size == desired)
+        #expect(plan.frame.maxY == anchor.minY - PopoutPlacement.gap)
+    }
+
+    @Test func topEdgePopoverWithRoomNowhereIsShiftedOnScreenNotShrunk() {
+        let visible = CGRect(x: 0, y: 0, width: 1440, height: 300)
+        let anchor = CGRect(x: 700, y: 140, width: 28, height: 28)
+        let desired = CGSize(width: 264, height: 250)
+        let plan = PopoutPlacement.plan(anchor: anchor, desired: desired, visible: visible, edge: .top)
+        #expect(plan.frame.size == desired && !plan.scrolls)
+        #expect(visible.insetBy(dx: PopoutPlacement.margin, dy: PopoutPlacement.margin).contains(plan.frame))
+    }
+
+    @Test func nearTheSideEdgeItShiftsInsteadOfClipping() {
+        let visible = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let anchor = CGRect(x: 1420, y: 24, width: 28, height: 28)
+        let plan = PopoutPlacement.plan(anchor: anchor, desired: CGSize(width: 264, height: 188), visible: visible, edge: .top)
+        #expect(plan.frame.size == CGSize(width: 264, height: 188))
+        #expect(plan.frame.maxX <= visible.maxX - PopoutPlacement.margin)
+    }
+
     @Test func shortWindowShrinksAndScrollsInside() {
         let visible = CGRect(x: 0, y: 0, width: 1440, height: 400)
         let plan = PopoutPlacement.plan(anchor: icon(y: 300), desired: CGSize(width: 420, height: 560), visible: visible)

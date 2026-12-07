@@ -220,55 +220,39 @@ struct ItemComposer: View {
     private var chooserList: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(choices) { duck in
-                Button {
+                PopoverRow(checked: duck.id == target.duck?.id, detail: duck.statusLine, action: {
                     model.picked = duck.id
                     chooser = false
                     focusToken += 1
-                } label: {
+                }) {
                     HStack(spacing: 8) {
                         ThreadDuckView(id: duck.sessionId ?? duck.id, agent: nil, size: 18)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(verbatim: duck.name).font(.system(size: 13)).foregroundStyle(duck.isOpen ? Theme.ink : Theme.muted).lineLimit(1)
-                            if let line = duck.statusLine { Text(verbatim: line).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1) }
-                        }
-                        Spacer(minLength: 0)
-                        if duck.id == target.duck?.id { Lucide(.check, size: 12, color: Theme.muted) }
+                        Text(verbatim: duck.name).foregroundStyle(duck.isOpen ? Theme.ink : Theme.muted)
                     }
-                    .padding(.horizontal, 8).frame(height: 38).contentShape(Rectangle())
                 }
-                .buttonStyle(.squeakPlain).accessibilityLabel(duck.name + (duck.statusLine.map { ", " + $0 } ?? ""))
+                .accessibilityLabel(duck.name + (duck.statusLine.map { ", " + $0 } ?? ""))
             }
             ForEach(rooms) { room in
-                Button {
+                PopoverRow(checked: { if case .room(let id, _) = target { id == room.pond.id } else { false } }(),
+                           detail: room.disabledReason, disabled: room.disabledReason != nil, action: {
                     model.picked = QuickMessageTargeting.roomPick(room.pond.id)
                     chooser = false
                     focusToken += 1
-                } label: {
+                }) {
                     HStack(spacing: 8) {
                         Lucide(.messageSquare, size: 14, color: Theme.muted).frame(width: 18)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(verbatim: "The Room \u{00B7} \(room.pond.name)").font(.system(size: 13))
-                                .foregroundStyle(room.disabledReason == nil ? Theme.ink : Theme.muted).lineLimit(1)
-                            if let why = room.disabledReason { Text(verbatim: why).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(2) }
-                        }
-                        Spacer(minLength: 0)
-                        if case .room(let id, _) = target, id == room.pond.id { Lucide(.check, size: 12, color: Theme.muted) }
+                        Text(verbatim: "The Room \u{00B7} \(room.pond.name)")
                     }
-                    .padding(.horizontal, 8).frame(minHeight: 38).contentShape(Rectangle())
                 }
-                .buttonStyle(.squeakPlain).disabled(room.disabledReason != nil)
                 .accessibilityLabel("The Room, \(room.pond.name)" + (room.disabledReason.map { ". " + $0 } ?? ""))
             }
             if let onNewDuck {
-                Button { chooser = false; onNewDuck() } label: {
+                PopoverRow(action: { chooser = false; onNewDuck() }) {
                     HStack(spacing: 8) {
                         Lucide(.plus, size: 14, color: Theme.muted).frame(width: 18)
-                        Text(verbatim: "New Duck in \(pondName)").font(.system(size: 13)).foregroundStyle(Theme.ink).lineLimit(1)
-                        Spacer(minLength: 0)
+                        Text(verbatim: "New Duck in \(pondName)")
                     }
-                    .padding(.horizontal, 8).frame(height: 38).contentShape(Rectangle())
                 }
-                .buttonStyle(.squeakPlain)
             }
         }
         .padding(6).frame(width: 300)

@@ -4,7 +4,7 @@ import SqueakMacCore
 import SwiftUI
 
 // DESIGN.md "The one popover style": every popover, picker and toolbar popout looks like the sidebar's "⋯" menu (`SqueakMenu`):
-// the surface colour, a 1pt light border, a 10pt radius, no arrow, 34pt rows with a subtle filled rounded rect under the
+// the surface colour, a 1pt light border, the menu radius (`SqueakPanelStyle.radius`, 8pt), no arrow, 34pt rows with a subtle filled rounded rect under the
 // pointer, separators inset from the edges, regular 13pt text, a trailing checkmark.
 //
 // Presentation is the menu's own: a borderless child `NSPanel` that `PopoutPlacement` (Core) places. `SwiftUI.popover` and
@@ -13,7 +13,7 @@ import SwiftUI
 // popover out of the app.
 
 enum PopoverStyle {
-    static let radius: CGFloat = 10
+    static let radius: CGFloat = SqueakPanelStyle.radius
     static let row: CGFloat = 34
     static let inset: CGFloat = 6
 }
@@ -21,7 +21,7 @@ enum PopoverStyle {
 /// The surface every popover draws on. Fills the panel it is given.
 struct PopoverSurface: ViewModifier {
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: PopoverStyle.radius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PopoverStyle.radius)
         content
             .background(Theme.surface, in: shape)
             .clipShape(shape)
@@ -123,18 +123,34 @@ extension View {
     }
 }
 
-private struct SizedPopoverContent<Content: View>: View {
+struct SizedPopoverContent<Content: View>: View {
     let report: (CGSize) -> Void
     @ViewBuilder var content: Content
     init(report: @escaping (CGSize) -> Void, @ViewBuilder content: () -> Content) { self.report = report; self.content = content() }
 
+    @State private var ideal: CGSize = .zero
+
+    /// The surface is always as big as the content wants (reported to the panel, which grows to it). Only when the screen has less
+    /// room than that does the content scroll inside the surface; it is never clipped.
     var body: some View {
-        content
-            .fixedSize()
-            .background(GeometryReader { geometry in Color.clear.preference(key: PopoverSizeKey.self, value: geometry.size) })
+        GeometryReader { outer in
+            let room = max(outer.size.height - 2 * SqueakPanelStyle.inset, 0)
+            let height = ideal == .zero ? nil : min(ideal.height, room > 1 ? room : ideal.height)
+            ScrollView(.vertical) {
+                content
+                    .fixedSize()
+                    .background(PopoverSizeReader { size in
+                        guard size != ideal else { return }
+                        ideal = size
+                        report(SqueakPanelStyle.padded(size))
+                    })
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(width: ideal == .zero ? nil : ideal.width, height: height)
             .modifier(PopoverSurface())
-            .onPreferenceChange(PopoverSizeKey.self) { if $0 != .zero { report($0) } }
+            .padding(SqueakPanelStyle.inset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
     }
 }
 
@@ -147,12 +163,28 @@ private struct FixedPopoutContent<Content: View>: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onAppear { report(size) }
-            .onChange(of: size) { _, new in report(new) }
+            .padding(SqueakPanelStyle.inset)
+            .onAppear { report(SqueakPanelStyle.padded(size)) }
+            .onChange(of: size) { _, new in report(SqueakPanelStyle.padded(new)) }
     }
 }
 
-private struct PopoverSizeKey: PreferenceKey {
-    static let defaultValue: CGSize = .zero
-    static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
+/// Reports the size AppKit gives the view it is the background of: the content's ideal size (it sits behind `.fixedSize()` content).
+/// A `GeometryReader` preference was the old route; it is coalesced by SwiftUI and can leave the panel at a stale, shorter size.
+/// Every frame change here is reported, on the next main-queue turn (never from inside SwiftUI's layout pass).
+struct PopoverSizeReader: NSViewRepresentable {
+    let onChange: @MainActor (CGSize) -> Void
+
+    func makeNSView(context: Context) -> ReaderView { ReaderView() }
+    func updateNSView(_ view: ReaderView, context: Context) { view.onChange = onChange }
+
+    final class ReaderView: NSView {
+        var onChange: (@MainActor (CGSize) -> Void)?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            guard newSize.width > 0, newSize.height > 0 else { return }
+            Task { @MainActor [weak self] in self?.onChange?(newSize) }
+        }
+    }
 }
