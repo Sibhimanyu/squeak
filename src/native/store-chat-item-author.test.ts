@@ -25,7 +25,7 @@ function oldDatabase(file: string): string {
   rawDbForTests(s).exec("UPDATE messages SET author_kind=NULL; UPDATE queue SET author_kind=NULL");
   rawDbForTests(s).exec("ALTER TABLE messages DROP COLUMN author_kind; ALTER TABLE queue DROP COLUMN author_kind");
   rawDbForTests(s).pragma(
-    `user_version = ${(rawDbForTests(s).pragma("user_version", { simple: true }) as number) - 9}`,
+    `user_version = ${(rawDbForTests(s).pragma("user_version", { simple: true }) as number) - 10}`,
   );
   rawDbForTests(s).exec(`DELETE FROM host_migrations WHERE name IN ('${KEY}','${BACKUP}','${COLUMN_BACKUP}')`);
   rawDbForTests(s).exec("ALTER TABLE room_posts DROP COLUMN card");

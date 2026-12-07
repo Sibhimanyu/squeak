@@ -148,6 +148,8 @@ private let cases: [Case] = [
     // Projects, ponds, settings
     Case(name: "projects", reply: #"{"projects":[]}"#, expect: "GET /native/projects t=8 body=-") { _ = try await $0.projects() },
     Case(name: "roles", reply: #"{"roles":[]}"#, expect: "GET /native/projects/p1/roles t=8 body=-") { _ = try await $0.roles(projectId: "p1") },
+    Case(name: "modelSetup", reply: #"{"setup":null}"#, expect: "GET /native/projects/p1/model-setup t=8 body=-") { _ = try await $0.modelSetup(projectId: "p1") },
+    Case(name: "rememberModelSetup", reply: "{}", expect: #"PUT /native/projects/p1/model-setup t=8 body={"setup":null}"#) { try await $0.rememberModelSetup(projectId: "p1", nil) },
     Case(name: "setProjectPrefs", reply: "{}", expect: #"PATCH /native/projects/k/prefs t=8 body={"colour":null,"hidden":true,"labels":["a","b"]}"#) {
         try await $0.setProjectPrefs(key: "k", hidden: true, labels: ["a", "b"], colour: .some(nil))
     },

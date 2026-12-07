@@ -69,6 +69,17 @@ public enum PondWash {
     /// preview inside another surface (the Stage, a tool list), which needs its own opaque ground.
     public static func pageLetsColumnWashShow(isCentreTab: Bool) -> Bool { isCentreTab }
 
+    /// Whether the centre column draws the Pond's wash for the page `shows` names: the one table every page kind reads, so a page cannot
+    /// forget it (2.50.1: the New duck page was flat because the window gated the wash on "a chat or the Room is open", a list that
+    /// did not name it). Every Pond page, item, the New duck page and a chat have it; only pages outside a Pond (Settings, Usage,
+    /// the empty states) draw the plain ground.
+    public static func columnWash(for shows: Screen.Shows) -> Bool {
+        switch shows {
+        case .pondPage, .item, .newDuck, .chat: true
+        case .other: false
+        }
+    }
+
     /// The gradient's stop table: `count + 1` samples of `duckFade`, `top` at location 0 down to exactly 0 at location 1.
     /// A view multiplies its colour's own opacity by each `opacity`; enough stops that no band shows.
     public static func stops(count: Int, top: Double = 1) -> [(location: Double, opacity: Double)] {

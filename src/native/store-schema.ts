@@ -350,6 +350,14 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
     );
     if (!have.has("context")) db.exec("ALTER TABLE room_posts ADD COLUMN context TEXT");
   },
+  // The model setup a Pond last started a Duck with (`pond-setup.ts`), JSON, in the Pond's settings row. Additive and
+  // nullable; a new nullable column loses nothing, so no backup of its own.
+  (db) => {
+    const have = new Set(
+      (db.prepare("PRAGMA table_info(project_settings)").all() as Array<{ name: string }>).map((c) => c.name),
+    );
+    if (!have.has("last_setup")) db.exec("ALTER TABLE project_settings ADD COLUMN last_setup TEXT");
+  },
   // WorkState (design 7): one row per Task and per Duck, JSON `data` the work-state module owns. A Duck row's id is
   // `duck:<session>` (a Duck with two chats keeps one row per chat). Additive; native.db is copied first
   // (`backup-before-work-state`) all the same, as the design asks.

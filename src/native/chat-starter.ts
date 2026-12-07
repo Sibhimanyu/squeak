@@ -3,6 +3,7 @@ import { findRole, listRoles, roleStart, type DuckRole, type RoleList } from "./
 import { builtinChatModels, resolveRequestedModel } from "./model-catalog.js";
 import { ducksOwnBranch, parsePlace, placeFromAliases, PlacementError } from "./placement.js";
 import { pondOf } from "./pond-of.js";
+import { pondSetupOf, type PondSetup } from "./pond-setup.js";
 import type { Placement } from "./placement.js";
 import { PlannerError } from "./planner.js";
 import { TaskError, taskTitle, type StartSpec } from "./room-tasks.js";
@@ -311,8 +312,12 @@ export class ChatStarter {
   }
 
   /** What a start with no choices uses in this Pond: the model of its newest chat, else the newest Claude. */
-  defaultsFor(projectId: string | null): { agent: SessionRow["agent"]; model: string } {
-    return projectId ? this.modelFor(projectId, null) : newestClaude();
+  defaultsFor(projectId: string | null): { agent: SessionRow["agent"]; model: string; setup?: PondSetup } {
+    if (!projectId) return newestClaude();
+    // The setup the Pond last chose wins: the daemon works out the default, a surface only draws it.
+    const setup = pondSetupOf(this.o.store, projectId);
+    if (setup) return { agent: setup.agent, model: setup.modelId, setup };
+    return this.modelFor(projectId, null);
   }
 
   /**
