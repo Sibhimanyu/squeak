@@ -563,6 +563,7 @@ export class SqueakApp {
       pushCounter: this.pushCounter,
       roomMoments: this.roomMoments,
       cliqHandlers: this.cliqHandlers,
+      mirrorInbound: (body) => this.nativeHost.mirrorInbound(body),
       assistant: this.assistant,
       hookStatus: () => hookStatus(config),
       onWebhook: (webhook) => {

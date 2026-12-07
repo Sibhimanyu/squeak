@@ -91,6 +91,14 @@ export class MirrorStore {
     return stmt.all(pondId).map(toBinding);
   }
 
+  /** Every binding on a platform, switched on or off. */
+  listBindings(platform: string): MirrorBinding[] {
+    const stmt = this.db.prepare(
+      `SELECT pond_id, platform, target, enabled FROM mirror_binding WHERE platform = ?`,
+    ) as unknown as { all(...a: unknown[]): BindingRow[] };
+    return stmt.all(platform).map(toBinding);
+  }
+
   removeBinding(pondId: string, platform: string): void {
     this.db.prepare(`DELETE FROM mirror_binding WHERE pond_id = ? AND platform = ?`).run(pondId, platform);
   }

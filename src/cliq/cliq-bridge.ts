@@ -1,0 +1,225 @@
+import { randomBytes } from "node:crypto";
+
+import { parseCliqWebhookUrl } from "./client.js";
+import { signCliqBox } from "./inbox.js";
+
+/**
+ * The Mac's way to make Cliq do things it cannot do itself (no OAuth here): a signed JSON command POSTed to the bot's
+ * Incoming Webhook handler, which runs the Cliq work in Deluge (`cliqMirrorHandlerBlocks` in setup.ts). The command is
+ * `{box, sig}`: `box` is the JSON text, `sig` its HMAC with the relay secret, the same signing the other handlers use.
+ */
+export type BridgeOp = "ping" | "line" | "card" | "recent" | "edit" | "create-channel";
+
+/** One message of a channel's recent list, as the handler read it back (text clipped). */
+export interface RecentMessage {
+  id: string;
+  sender: string;
+  text: string;
+}
+
+export interface BridgeResult {
+  ok: boolean;
+  error?: string;
+  recent?: RecentMessage[];
+  chatId?: string;
+  uniqueName?: string;
+}
+
+/** A signed command, ready to send. `id` is also inside `box`; the relay fallback keys the result by it. */
+export interface SignedCommand {
+  id: string;
+  box: string;
+  sig: string;
+}
+
+/**
+ * How a command's result gets back. The incoming-webhook handler's return reaching the HTTP caller is UNVERIFIED
+ * (docs/cliq.md), so there are two behind this one interface: `DirectResponseTransport` reads the HTTP body;
+ * `RelayResultTransport` waits for the handler's signed result record on the relay.
+ */
+export interface BridgeTransport {
+  execute(command: SignedCommand): Promise<BridgeResult>;
+}
+
+export class BridgeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BridgeError";
+  }
+}
+
+const REQUEST_TIMEOUT_MS = 15_000;
+
+/** The bot's incoming-webhook URL from the one-way `/message` webhook URL (same bot, same `zapikey`). */
+export function incomingUrlFrom(webhookUrl: string): URL {
+  const url = parseCliqWebhookUrl(webhookUrl);
+  const next = new URL(url);
+  next.pathname = url.pathname.replace(/\/message\/?$/, "/incoming");
+  if (!next.pathname.endsWith("/incoming")) throw new Error("SQUEAK_CLIQ_WEBHOOK_URL is not a bot /message URL");
+  return next;
+}
+
+/** The bot's unique name, from the `/bots/<name>/message` URL. */
+export function botNameFrom(webhookUrl: string): string {
+  const match = /\/bots\/([^/]+)\//.exec(parseCliqWebhookUrl(webhookUrl).pathname);
+  if (!match) throw new Error("SQUEAK_CLIQ_WEBHOOK_URL has no bot name");
+  return match[1]!;
+}
+
+function asString(v: unknown): string {
+  return typeof v === "string" ? v : typeof v === "number" ? String(v) : "";
+}
+
+/** Reads a handler result: `{ok, ...}` at the top, or one level down under `output`, `data` or `response`. */
+export function parseBridgeResult(raw: unknown): BridgeResult {
+  let value = raw;
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      throw new BridgeError("Cliq's handler answered something that is not JSON");
+    }
+  }
+  if (typeof value !== "object" || value === null) throw new BridgeError("Cliq's handler gave no result");
+  let obj = value as Record<string, unknown>;
+  if (!("ok" in obj)) {
+    for (const key of ["output", "data", "response"]) {
+      const inner = obj[key];
+      if (typeof inner === "object" && inner !== null && "ok" in inner) {
+        obj = inner as Record<string, unknown>;
+        break;
+      }
+    }
+  }
+  if (!("ok" in obj)) throw new BridgeError("Cliq's handler gave no result");
+  const ok = obj.ok === true || obj.ok === "true";
+  const recent = Array.isArray(obj.recent)
+    ? obj.recent
+        .filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null)
+        .map((r) => ({ id: asString(r.id), sender: asString(r.sender), text: asString(r.text) }))
+        .filter((r) => r.id !== "")
+    : undefined;
+  const chatId = asString(obj.chat_id);
+  const uniqueName = asString(obj.unique_name);
+  const error = asString(obj.error);
+  return {
+    ok,
+    ...(error ? { error } : {}),
+    ...(recent ? { recent } : {}),
+    ...(chatId ? { chatId } : {}),
+    ...(uniqueName ? { uniqueName } : {}),
+  };
+}
+
+/** Sends the command and reads the handler's return from the HTTP body. */
+export class DirectResponseTransport implements BridgeTransport {
+  constructor(
+    private readonly url: URL,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  async execute(command: SignedCommand): Promise<BridgeResult> {
+    const response = await postCommand(this.fetchImpl, this.url, command);
+    const text = await response.text().catch(() => "");
+    return parseBridgeResult(text);
+  }
+}
+
+/** Results that arrive on the relay (`kind: "result"`), waited for by command id. The inbox hands them to `deliver`. */
+export class ResultWaiter {
+  private readonly waiting = new Map<string, (r: BridgeResult) => void>();
+  private readonly early = new Map<string, BridgeResult>();
+
+  deliver(id: string, result: BridgeResult): void {
+    const resolve = this.waiting.get(id);
+    if (resolve) {
+      this.waiting.delete(id);
+      resolve(result);
+      return;
+    }
+    // Arrived before anyone waited (the POST returns after the handler ran): keep it briefly.
+    this.early.set(id, result);
+    if (this.early.size > 50) this.early.delete(this.early.keys().next().value as string);
+  }
+
+  wait(id: string, timeoutMs: number): Promise<BridgeResult> {
+    const got = this.early.get(id);
+    if (got) {
+      this.early.delete(id);
+      return Promise.resolve(got);
+    }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.waiting.delete(id);
+        reject(new BridgeError("Cliq did not answer in time"));
+      }, timeoutMs);
+      this.waiting.set(id, (r) => {
+        clearTimeout(timer);
+        resolve(r);
+      });
+    });
+  }
+}
+
+/** The fallback: the POST only starts the handler; its result comes back as a signed relay record. */
+export class RelayResultTransport implements BridgeTransport {
+  constructor(
+    private readonly url: URL,
+    private readonly waiter: ResultWaiter,
+    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly timeoutMs = 20_000,
+  ) {}
+
+  async execute(command: SignedCommand): Promise<BridgeResult> {
+    await postCommand(this.fetchImpl, this.url, command);
+    return this.waiter.wait(command.id, this.timeoutMs);
+  }
+}
+
+async function postCommand(fetchImpl: typeof fetch, url: URL, command: SignedCommand): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ box: command.box, sig: command.sig }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (error) {
+    // Never put the URL in the message: its zapikey is the credential.
+    throw new BridgeError(`Cliq unreachable: ${error instanceof Error ? error.name : "error"}`);
+  }
+  if (!response.ok) throw new BridgeError(`Cliq returned ${response.status}`);
+  return response;
+}
+
+export interface CliqBridgeOptions {
+  secret: string;
+  transport: BridgeTransport;
+  now?: () => number;
+  newId?: () => string;
+}
+
+/** Signs commands and runs them through a transport. */
+export class CliqBridge {
+  private readonly now: () => number;
+  private readonly newId: () => string;
+
+  constructor(private readonly o: CliqBridgeOptions) {
+    this.now = o.now ?? Date.now;
+    this.newId = o.newId ?? (() => randomBytes(12).toString("hex"));
+  }
+
+  /** The signed form of a command: `at` lets the handler refuse an old copy. */
+  sign(op: BridgeOp, fields: Record<string, string>): SignedCommand {
+    const id = this.newId();
+    const box = JSON.stringify({ op, id, at: this.now(), ...fields });
+    return { id, box, sig: signCliqBox(this.o.secret, box) };
+  }
+
+  async run(op: BridgeOp, fields: Record<string, string> = {}): Promise<BridgeResult> {
+    const result = await this.o.transport.execute(this.sign(op, fields));
+    if (!result.ok) throw new BridgeError(result.error ?? "Cliq refused the command");
+    return result;
+  }
+}

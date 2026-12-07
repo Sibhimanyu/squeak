@@ -3,7 +3,7 @@
 import { CliqChannel } from "./channel.js";
 import { CliqWebhook } from "./client.js";
 import { CliqHandlers } from "./handlers.js";
-import { CliqRelayInbox, type RelayStore } from "./inbox.js";
+import { CliqRelayInbox, type CliqInboxRecord, type RelayStore } from "./inbox.js";
 import { FleetAssistant } from "../fleet/assistant.js";
 import { ClaudeLimitsStore } from "../fleet/claude-limits.js";
 import { channelFilter, NotifySettingsStore, PushCounter } from "../fleet/notify-settings.js";
@@ -34,8 +34,46 @@ export interface CliqHostDeps {
   cliqHandlers: CliqHandlers;
   assistant: FleetAssistant;
   hookStatus: () => string;
+  /** Hands the session host's Room mirror what a `room` or `result` relay record carried. Absent: those records drop. */
+  mirrorInbound?: (body: Record<string, unknown>) => Promise<unknown>;
   /** The webhook the channel posts through, handed back so the app can post one-off notes (an awake session's end). */
   onWebhook: (webhook: CliqWebhook) => void;
+}
+
+/**
+ * The Room mirror's two record kinds, forwarded to the session host (where the Room lives). With no Pond bound the
+ * host answers 404 and nothing happens; any other failure is a warning, never a stalled inbox.
+ */
+export function mirrorHooks(send: (body: Record<string, unknown>) => Promise<unknown>): {
+  onRoom: (record: CliqInboxRecord) => Promise<void>;
+  onResult: (record: CliqInboxRecord) => void;
+} {
+  const forward = async (body: Record<string, unknown>): Promise<void> => {
+    try {
+      await send(body);
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      if (status !== 404) logger.warn("cliq room mirror forward failed", { error: String(error) });
+    }
+  };
+  return {
+    onRoom: async (record) => {
+      const room = record.room;
+      if (!room) return;
+      await forward({
+        kind: "room",
+        chatId: room.chatId,
+        messageId: room.messageId,
+        replyToId: room.replyToId,
+        orgId: room.orgId,
+        userId: record.userId,
+        name: room.name,
+        text: record.body,
+        sentAt: record.sentAt,
+      });
+    },
+    onResult: (record) => void forward({ kind: "result", cmdId: record.cmdId ?? "", body: record.body }),
+  };
 }
 
 function logCliqInbox(inbox: CliqRelayInbox): CliqRelayInbox {
@@ -102,6 +140,7 @@ export function createCliqChannel(deps: CliqHostDeps): CliqChannel | null {
             ownerId: twoWay.ownerId,
             ownerEmail: twoWay.ownerEmail,
             onOwnerRecord: () => deps.cliqHandlers.recordTap(),
+            ...(deps.mirrorInbound ? mirrorHooks(deps.mirrorInbound) : {}),
             hookStatus: () => deps.hookStatus(),
             ask: (question) =>
               deps.assistant.ask(question, {
