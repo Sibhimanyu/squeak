@@ -151,7 +151,7 @@ export class WorkCards {
    */
   window(projectId: string, window?: { from: number; to: number }): RoomTask[] {
     const cutoff = this.d.now() - TASK_LISTED_MS;
-    const all = this.tasks(projectId);
+    const all = this.tasks(projectId).filter((t) => !t.hidden);
     const byAge = (a: RoomTask, b: RoomTask): number => a.createdAt - b.createdAt || a.id.localeCompare(b.id);
     // Live: not over yet, or touched inside the window.
     const isLive = (t: RoomTask): boolean => !taskEnded(t) || t.updatedAt >= cutoff;

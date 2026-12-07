@@ -92,6 +92,8 @@ export interface RoomTask {
   /** One line: the Task's first clause. */
   title: string;
   state: TaskState;
+  /** Hidden from the Room by the `clean-thread-hi-1` migration (a Task a thread reply once made); kept as history. */
+  hidden?: true;
   /** Only suggested by the check so far: the person has not taken it up, and it does not cut the discussion. */
   proposed?: boolean;
   parentTaskId?: string;

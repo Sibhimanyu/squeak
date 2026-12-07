@@ -67,6 +67,11 @@ export class WorkTables {
     });
   }
 
+  /** Every Pond that has a stored row. */
+  ponds(): string[] {
+    return (this.db.prepare("SELECT DISTINCT pond_id FROM work_state").all() as Row[]).map((r) => r.pond_id as string);
+  }
+
   /** The Pond a stored Task or Duck row is in. */
   pondOfRow(kind: "task" | "duck", id: string): string | undefined {
     const r =

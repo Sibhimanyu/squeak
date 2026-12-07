@@ -175,7 +175,7 @@ export function createWorkShell(deps: WorkShellDeps): WorkShell {
   const recover: WorkShell["recover"] = () => {
     let replayed = 0;
     const log = store.timelineLog();
-    const ponds = new Set<string>();
+    const ponds = new Set<string>(sqlite.tables.ponds());
     for (const cursor of sqlite.tables.allCursors()) {
       if (cursor.pond) ponds.add(cursor.pond);
       for (let from = cursor.seq; ; ) {
@@ -188,10 +188,11 @@ export function createWorkShell(deps: WorkShellDeps): WorkShell {
         from = events[events.length - 1]!.seq;
       }
     }
-    // A Duckling that died with the old process ends: the host has no live process to ask yet.
+    // The boot snapshot: every chat's Ducklings, empty when the host has no live process for it, so a Duckling that
+    // died with the old process ends (a live one reports itself through the host's own status event).
     for (const pond of ponds) {
       for (const d of work.read({ pond }).ducks) {
-        if (d.ducklings.some((x) => x.status === "running")) {
+        if (d.ducklings.some((x) => x.status === "running") && (host.helpersOf(d.sessionId)?.running ?? 0) === 0) {
           apply({ t: "ducklings", session: d.sessionId, items: [], at: now() });
         }
       }

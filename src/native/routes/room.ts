@@ -105,6 +105,27 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
     return json(ownerAway({ store, view }, id, raw === null ? undefined : Number(raw)));
   });
 
+  // L9 quick-send: what the popup's "@" completes from, and the Ponds the person can post in. Read-only, token-gated like
+  // every native route. The Ducks are the Pond's OPEN ones (a Closed Duck is not mentioned); the colour is its seed.
+  routes.route("GET", "/native/projects/:id/mentionables", (c) => {
+    const id = c.params.id!;
+    if (!store.getProject(id)) throw new HttpError(404, "no such project");
+    return json({
+      ducks: room
+        .listDucks(id)
+        .filter((duck) => duck.open)
+        .map((duck) => ({ id: duck.id, name: duck.name, colourSeed: duck.colourSeed, open: true })),
+      members: d.memberNames(id).map((name) => ({ name })),
+    });
+  });
+  routes.route("GET", "/native/quick-send/ponds", () => {
+    const ponds = store.listProjects().map((p) => {
+      const lastActiveAt = room.listDucks(p.id).reduce((m, duck) => Math.max(m, duck.lastActiveAt), 0);
+      return { id: p.id, name: p.name, lastActiveAt: Math.max(lastActiveAt, Date.parse(p.createdAt) || 0) };
+    });
+    return json({ ponds: ponds.sort((a, b) => b.lastActiveAt - a.lastActiveAt || a.id.localeCompare(b.id)) });
+  });
+
   // The Tasks tool: three lanes, the Ducks' strip and a summary, all decided in tasks-view.ts. Read-only: it does not mark the Room viewed.
   routes.route("GET", "/native/projects/:id/tasks", (c) => {
     const id = c.params.id!;

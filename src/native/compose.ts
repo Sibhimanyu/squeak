@@ -181,10 +181,16 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
   const port = deps.port ?? DEFAULT_HOST_PORT;
   const tokenPath = deps.tokenPath ?? defaultHookInstallPaths(supportDir).tokenPath;
 
-  const late: { server: NativeServer | null; flotilla: Flotilla | null; tasks: RoomTasks | null } = {
+  const late: {
+    server: NativeServer | null;
+    flotilla: Flotilla | null;
+    tasks: RoomTasks | null;
+    work: WorkReader | null;
+  } = {
     server: null,
     flotilla: null,
     tasks: null,
+    work: null,
   };
   /** What Flotilla answers, or the quiet answer when no Flotilla is running. */
   const ponds = {
@@ -275,6 +281,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     members: (id) => late.server?.pondMembers(id) ?? 0,
     streamOf: (session) => postStreamRef(store, session, (folder: string) => defaultStreams.cachedPullRequest(folder)),
     helpers: (id) => host.helpersOf(id),
+    work: () => late.work ?? undefined,
     accessRequests: ponds.accessRequests,
     deliver: async (id, text, o) => {
       if (o?.woke) await restoreWoken(id);
@@ -447,6 +454,12 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     tasks,
     isPrivate: (projectId, sessionId) => ponds.isPrivate(projectId, sessionId),
   });
+  late.work = workShell.reader;
+  // A Duck's working state changed (a turn began or ended, a Duckling came or went): its thread frame goes out again, so a
+  // Duck that finished never stays "working" on a screen that heard nothing.
+  workShell.work.watch((c) => {
+    if (c.kind === "duck") room.emitDuck(c.id);
+  });
   // What is in a Room: the page, the moments, the away list, the live push and the Member publish all read this.
   const view = new RoomView({ store, room, tasks });
 
@@ -549,6 +562,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
 
   // ---- the server ----
   const server = new NativeServer({
+    work: workShell.work,
     host,
     store,
     workspaces,

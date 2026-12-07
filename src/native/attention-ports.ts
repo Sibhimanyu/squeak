@@ -31,8 +31,10 @@ export function storeReads(store: NativeStore, ownerName: () => string): Pick<At
         const pond = scope.slice("pond:".length);
         if (store.latestRoomSeq(pond) <= after) return [];
         const name = ownerName();
-        return store
-          .roomPosts(pond, { since: after, limit: 500 })
+        const posts = store.roomPosts(pond, { since: after, limit: 500 });
+        const hidden = store.absorbedPostIds(posts.map((r) => r.id));
+        return posts
+          .filter((r) => !hidden.has(r.id))
           .map((r) => arrivalOfPost(r, name))
           .filter((a) => a.counts || a.mentionsOwner);
       }
