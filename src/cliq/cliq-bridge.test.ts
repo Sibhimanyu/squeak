@@ -51,6 +51,12 @@ describe("CliqBridge signing", () => {
 });
 
 describe("parseBridgeResult", () => {
+  it("reads a ping's connection answer, and leaves it out when the handler sent none", () => {
+    expect(parseBridgeResult('{"ok":true,"connection":true}')).toEqual({ ok: true, connection: true });
+    expect(parseBridgeResult('{"ok":true,"connection":false}')).toEqual({ ok: true, connection: false });
+    expect(parseBridgeResult('{"ok":true}')).toEqual({ ok: true });
+  });
+
   it("reads ok, the recent list, and a created channel", () => {
     const r = parseBridgeResult(
       JSON.stringify({

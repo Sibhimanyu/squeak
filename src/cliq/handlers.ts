@@ -7,7 +7,7 @@ import type { CloudLocation } from "../cloud/location.js";
 import { databaseUrl as remoteDatabaseUrl } from "../squeak/config.js";
 import { logger } from "../utils/logger.js";
 import { readEnvValues } from "../squeak/channels-setup.js";
-import { cliqHandlerBlocks, setEnvValues, writeCliqRelay } from "./setup.js";
+import { cliqHandlerBlocks, setEnvValues, writeCliqRelay, type RelaySettings } from "./setup.js";
 
 /**
  * The Mac app's in-app Cliq setup (Extensions > Zoho Cliq): the three handlers to paste, built from the same
@@ -151,20 +151,39 @@ export class CliqHandlers {
     }
   }
 
-  view(): HandlersView {
+  /**
+   * The relay this Mac's handlers post to, or null while it is not ready (no relay yet, no Cliq key, or a hosted key
+   * Squeak's cloud does not know yet). Holds the signing secret: it never leaves the daemon except inside handler code.
+   */
+  relaySettings(): RelaySettings | null {
     const env = readEnvValues(this.options.envPath);
     const cloud = this.options.cloud();
     const relayId = env.SQUEAK_CLIQ_RELAY_ID?.trim();
     const secret = env.SQUEAK_CLIQ_RELAY_SECRET?.trim();
     const catalyst = cloud?.provider === "catalyst";
     const cliqKey = env.SQUEAK_CLIQ_KEY?.trim();
+    // A hosted Mac's key counts only once Squeak's cloud knows it for this relay id.
+    const unregistered = Boolean(cloud?.provider === "catalyst" && cloud.hosted) && env[KEY_FOR]?.trim() !== relayId;
+    if (!relayId || !secret || (catalyst && !cliqKey) || unregistered) return null;
+    return {
+      projectId: env.SQUEAK_REMOTE_PROJECT?.trim() ?? "",
+      relayId,
+      secret,
+      databaseUrl: remoteDatabaseUrl(env.SQUEAK_REMOTE_DATABASE_URL),
+      catalyst: catalyst && cliqKey ? { relayUrl: cloud.relayUrl, cliqKey } : null,
+    };
+  }
+
+  view(): HandlersView {
+    const env = readEnvValues(this.options.envPath);
+    const cloud = this.options.cloud();
+    const catalyst = cloud?.provider === "catalyst";
     const projectId = env.SQUEAK_REMOTE_PROJECT?.trim() ?? "";
     const inbox: HandlersView["inbox"] = catalyst ? (projectId ? "both" : "catalyst") : "firebase";
     const lastTapAt = this.lastTapAt();
-    // A hosted Mac's key counts only once Squeak's cloud knows it for this relay id.
-    const unregistered = Boolean(cloud?.provider === "catalyst" && cloud.hosted) && env[KEY_FOR]?.trim() !== relayId;
     const automatic = this.hostedCloud() ? ({ automatic: true } as const) : {};
-    if (!relayId || !secret || (catalyst && !cliqKey) || unregistered) {
+    const settings = this.relaySettings();
+    if (!settings) {
       return {
         blocks: [],
         relayReady: false,
@@ -174,13 +193,7 @@ export class CliqHandlers {
         ...(lastTapAt ? { lastTapAt } : {}),
       };
     }
-    const code = cliqHandlerBlocks({
-      projectId,
-      relayId,
-      secret,
-      databaseUrl: remoteDatabaseUrl(env.SQUEAK_REMOTE_DATABASE_URL),
-      catalyst: catalyst && cliqKey ? { relayUrl: cloud.relayUrl, cliqKey } : null,
-    });
+    const code = cliqHandlerBlocks(settings);
     return {
       blocks: [
         {

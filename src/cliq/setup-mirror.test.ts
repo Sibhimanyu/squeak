@@ -32,7 +32,9 @@ describe("cliqMirrorHandlerBlocks", () => {
       }
     }
     const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
-    expect(incoming.match(/connection:"squeakmirror"/g)).toHaveLength(3);
+    expect(incoming.match(/connection:"squeakmirror"/g)).toHaveLength(4);
+    // The ping asks for one channel through the connection: a cheap call that proves the connection works.
+    expect(incoming).toContain('"https://cliq.zoho.in/api/v2/channels?limit=1"');
     expect(incoming).toContain('"https://cliq.zoho.in/api/v2/channels"');
     expect(incoming).toContain('"/messages?limit=5"');
     expect(incoming).toContain('newchannel.put("level","private")');
@@ -58,7 +60,14 @@ describe("cliqMirrorHandlerBlocks", () => {
     expect(participation).toContain("https://relay.example/server/doc?path=channels/");
     expect(participation).toContain('"x-squeak-cliq":"CK"');
     // Not for other operations.
-    expect(participation.indexOf('operation != "message_sent"')).toBeLessThan(participation.indexOf("record = Map()"));
+    expect(participation.indexOf('operation != "message_sent"')).toBeLessThan(
+      participation.lastIndexOf("record = Map()"),
+    );
+    // The bot being added to a channel is forwarded as `joined`, before the message_sent gate.
+    expect(participation.indexOf('operation == "added"')).toBeLessThan(
+      participation.indexOf('operation != "message_sent"'),
+    );
+    expect(participation).toContain('record.put("kind","joined")');
   });
 
   it("returns the result to the caller by default, and also posts it to the relay in the fallback", () => {

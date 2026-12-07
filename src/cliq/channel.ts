@@ -71,6 +71,8 @@ export interface CliqInbound {
   onRoom?: ((record: CliqInboxRecord) => Promise<void> | void) | null;
   /** A bridge command's result that came back on the relay (kind `result`, the webhook-return fallback). */
   onResult?: ((record: CliqInboxRecord) => void) | null;
+  /** The bot was added to a channel (kind `joined`): the Room in Cliq setup ticks its participation step. */
+  onJoined?: ((record: CliqInboxRecord) => void) | null;
 }
 
 export interface CliqChannelDependencies {
@@ -235,6 +237,10 @@ export class CliqChannel {
     }
     if (record.kind === "room") {
       await inbound.onRoom?.(record);
+      return;
+    }
+    if (record.kind === "joined") {
+      inbound.onJoined?.(record);
       return;
     }
     if (record.userId !== inbound.ownerId) {

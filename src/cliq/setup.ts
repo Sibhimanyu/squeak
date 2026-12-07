@@ -240,6 +240,17 @@ result = Map();
 result.put("ok",true);
 hdrs = Map();
 hdrs.put("Content-Type","application/json");
+if(op == "ping")
+{
+	pingurl = "${base}/channels?limit=1";
+	pinged = invokeurl
+	[
+		url :pingurl
+		type :GET
+		connection:"${connection}"
+	];
+	result.put("connection",pinged != null && pinged.get("code") == null);
+}
 if(op == "line" || op == "card")
 {
 	msg = Map();
@@ -331,7 +342,18 @@ if(op == "line" || op == "card" || op == "recent")
 }
 ${resultRecord}return result;`;
 
-  const participation = `if(operation != "message_sent")
+  const participation = `if(operation == "added")
+{
+	record = Map();
+	record.put("kind","joined");
+	record.put("chatid",chat.get("id"));
+	record.put("channelid",chat.get("channel_id"));
+	record.put("userid",user.get("id"));
+	record.put("sentat",zoho.currenttime.toLong());
+${postToRelay(settings, "return Map();").replace(/^/gm, "	")}
+	return Map();
+}
+if(operation != "message_sent")
 {
 	return Map();
 }

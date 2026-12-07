@@ -94,10 +94,12 @@ const msg = (over: Partial<CliqRoomMessage> = {}): CliqRoomMessage => ({
 });
 
 describe("startCliqMirror", () => {
-  it("is inert with no binding: nothing is built and nothing follows the Room", () => {
+  it("starts with no binding but hears nothing: a Pond linked later needs no restart, an unlinked chat is ignored", () => {
     const t = setup({ bind: false });
-    expect(t.running).toBeNull();
-    expect(t.room.listenerCount("post")).toBe(0);
+    expect(t.running).not.toBeNull();
+    expect(t.running!.service.receive(msg())).toMatchObject({ ok: false, reason: "ignored" });
+    expect(t.posted).toHaveLength(0);
+    expect(handleMirrorInbound(t.running!, { kind: "status" })).toEqual({ ok: true, running: true });
   });
 
   it("starts when a Pond is bound", () => {
@@ -218,6 +220,20 @@ describe("the daemon's side: relay records to the host", () => {
         replyToId: "1796628054042_11111111111",
       },
     });
+  });
+
+  it("reads a joined record (the bot was added to a channel) with its chat id", async () => {
+    const docs = [
+      { id: "d2", doc: signed({ kind: "joined", chatid: "CT_7", channelid: "P7", userid: OWNER, sentat: 5 }) },
+    ];
+    const inbox = new CliqRelayInbox({
+      store: { list: async () => docs, delete: async () => undefined },
+      relayId: "r".repeat(43),
+      secret: SECRET,
+      seen: { hasSeenCliqSignature: () => false, markCliqSignatureSeen: () => undefined },
+    });
+    const [record] = await inbox.list();
+    expect(record).toMatchObject({ kind: "joined", room: { chatId: "CT_7", channelId: "P7" } });
   });
 
   it("forwards a room record to the host, and stays quiet when no mirror runs there (404)", async () => {

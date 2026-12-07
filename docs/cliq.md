@@ -181,12 +181,13 @@ The app restarts the daemon for you after Regenerate. From a terminal, run
 `launchctl kickstart -k gui/$(id -u)/com.squeak.daemon`. Type `radar` to the bot: the relay usually
 answers within a second. `grep -i cliq ~/Library/Logs/squeak/squeak.log` shows any failure.
 
-## Room mirror (owner-only, off until bound)
+## Room mirror (owner-only; a Pond is mirrored only once linked)
 
 A Pond's Room can be mirrored two ways into a private Cliq channel. The core is `src/mirror/`; the Cliq side is
 `src/cliq/cliq-bridge.ts`, `cliq-mirror-adapter.ts`, `cliq-mirror.ts` and `cliq-mirror-cli.ts`. The mirror runs in the
-session host (that is where the Room lives), started by `src/squeak/room-mirrors.ts` only when a Pond is bound. With no
-binding nothing is built and nothing follows the Room. Only the Owner (`SQUEAK_CLIQ_OWNER_ID`) is heard from Cliq; anyone
+session host (that is where the Room lives), started by `src/squeak/room-mirrors.ts` when Cliq's two-way settings are
+present. It reads bindings per post, so a Pond linked later needs no restart; a Pond with no binding is never mirrored,
+and an install with no Cliq settings builds nothing. Only the Owner (`SQUEAK_CLIQ_OWNER_ID`) is heard from Cliq; anyone
 else is not linked, and one line is logged.
 
 How it works, in short:
@@ -202,19 +203,33 @@ How it works, in short:
   verifies it and passes it to the host (`POST /native/mirror/inbound`), which finds the Pond by the channel's chat id.
   Message ids are kept in one form (`1796628054042_22806560652`; `%20`, space and underscore are the same id).
 
-Setting it up (the owner does this once):
+Setting it up from the Mac app (Settings, Extensions, Zoho Cliq, Room in Cliq). The daemon computes the steps and the
+text to copy (`src/cliq/mirror-setup.ts`, `GET /control/cliq/mirror`); the screen only draws them, each with a Copy
+button. The owner does this once:
 
-1. Have two-way Cliq working (steps above) and `SQUEAK_CLIQ_WEBHOOK_URL` and `SQUEAK_CLIQ_OWNER_ID` set.
-2. In the bot's settings allow it in channels: "Allow users to add this bot to any channel", Send messages, Listen to
-   messages.
-3. In Cliq make a connection: Integrations, Connections, Create, Default Services, Zoho Cliq, name `squeakmirror`, scopes
-   Channels.CREATE, Channels.READ, Channels.UPDATE, Messages.READ, Messages.UPDATE. Connect it with your own account.
-   Another name goes in `SQUEAK_CLIQ_MIRROR_CONNECTION`.
-4. Run `squeak cliq-mirror handlers`. It writes `cliq-mirror-handlers.txt` (0600, next to `cliq-handlers.txt`) with two
-   handlers. Paste handler 1 into Edit Handlers, Incoming Webhook handler, and handler 2 into Participation handler.
-5. Run `squeak cliq-mirror bind <pondId>`. It makes the private channel through the bot and stores the binding. Add the
-   bot to that channel in Cliq (bot profile, add to channel).
-6. Restart the session host. `squeak cliq-mirror status` lists what is mirrored.
+1. The bot's webhook and your Zoho user id are saved (the cards setup above). The step ticks by itself.
+2. In Cliq open Bots, Squeak, Edit Bot and tick "Allow users to add this bot to any channel", Send messages, Listen to
+   messages and Auto-follow threads. Cliq cannot be asked whether this was done, so the step ticks when the bot first
+   hears a channel (a message, or being added to one).
+3. In Cliq make a connection: Integrations, Connections, Create, Default Services, Zoho Cliq, named `squeakmirror`
+   (another name goes in `SQUEAK_CLIQ_MIRROR_CONNECTION`), scopes Channels.CREATE, Channels.READ, Channels.UPDATE,
+   Messages.READ, Messages.UPDATE. Connect it with your own account. The step ticks when Check finds it working.
+4. Paste handler 1 into Bots, Squeak, Edit Handlers, Incoming Webhook Handler, and handler 2 into the Participation
+   Handler (both replace everything). Press Check: the app sends a signed `ping`, the handler answers, and the step
+   ticks. The answer also says whether one call through the connection worked (`GET /api/v2/channels?limit=1`).
+5. Pick a Pond under Link a Pond. Squeak makes a private channel for it ("Channel <name> created") and records the
+   link. Add the Squeak bot to that channel in Cliq (the bot's profile, Add to channel). The row says "The bot is in the
+   channel" once the Participation handler reports it. Unlink stops mirroring and drops the link; it does not delete the
+   Cliq channel.
+
+The same by command line: `squeak cliq-mirror handlers` writes `cliq-mirror-handlers.txt` (0600), `squeak cliq-mirror
+bind <pondId>` links a Pond, `squeak cliq-mirror status` lists them.
+
+The routes are token-gated with no CORS header: `GET /control/cliq/mirror` (steps with their copy texts, the connection
+name and scopes, linked Ponds newest first, the Ponds that can be linked, the last Check, whether the host's mirror is
+running), `POST .../check`, `POST .../bind` and `POST .../unbind` with `{pondId}`. The handler code holds the signing
+secret and is never logged. State the Cliq side cannot be asked for (the bot was heard, the last Check) is kept in
+`cliq-mirror-state.json` in the support folder.
 
 Optional: `SQUEAK_CLIQ_MIRROR_IMAGE` is a public https picture for Duck lines that carry none.
 
@@ -227,6 +242,11 @@ Not probed, so unverified until the first live try:
 - The Incoming Webhook handler's variable names (the generated text reads the payload as `body`) and `toMap()`. If Cliq
   names the payload differently, fix the first lines of handler 1. Every other Deluge form is one the 2026-12-07 probe
   ran (see `.context/room-mirror/probe-results.md`).
+- The `ping` the Check sends is new and has not run against Cliq: whether a failed connection call is recognised by the
+  absence of a `code` key in the answer (Cliq's error bodies carry `code` and `message`) is a guess. If Check says the
+  connection does not work while it does, look at the `ping` branch of handler 1.
+- The Participation handler's `added` operation (the bot added to a channel) was seen in the probe's sample, but its
+  signed `joined` record has not been seen arriving; the step also ticks from the first message the bot hears.
 - An edit's failure is invisible: Cliq answers it with an empty body, so a refused edit reads as done.
 
 ## Limits
