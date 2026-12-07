@@ -181,6 +181,54 @@ The app restarts the daemon for you after Regenerate. From a terminal, run
 `launchctl kickstart -k gui/$(id -u)/com.squeak.daemon`. Type `radar` to the bot: the relay usually
 answers within a second. `grep -i cliq ~/Library/Logs/squeak/squeak.log` shows any failure.
 
+## Room mirror (owner-only, off until bound)
+
+A Pond's Room can be mirrored two ways into a private Cliq channel. The core is `src/mirror/`; the Cliq side is
+`src/cliq/cliq-bridge.ts`, `cliq-mirror-adapter.ts`, `cliq-mirror.ts` and `cliq-mirror-cli.ts`. The mirror runs in the
+session host (that is where the Room lives), started by `src/squeak/room-mirrors.ts` only when a Pond is bound. With no
+binding nothing is built and nothing follows the Room. Only the Owner (`SQUEAK_CLIQ_OWNER_ID`) is heard from Cliq; anyone
+else is not linked, and one line is logged.
+
+How it works, in short:
+
+- The Mac cannot run Deluge and has no OAuth. It POSTs a signed command (`{box, sig}`, the same HMAC as the other
+  handlers) to the bot's Incoming Webhook (`.../bots/<bot>/incoming?zapikey=`, made from the one-way webhook URL). The
+  handler does the Cliq work: post a Duck line as the bot with the Duck's name and picture (`postToChannelAsBot`, no
+  echo), post a card as the bot, edit a card, create the private channel, and read the channel's last five messages
+  through a Cliq connection so the Mac can learn the new message's id.
+- A Duck's chat line is sent once and never edited, because an edit drops the custom sender. A milestone card goes out as
+  the bot ("Squeak", the Duck's name on its first line) and is edited in place.
+- The Participation handler forwards each channel message as a signed `room` record to the relay. The daemon's inbox
+  verifies it and passes it to the host (`POST /native/mirror/inbound`), which finds the Pond by the channel's chat id.
+  Message ids are kept in one form (`1796628054042_22806560652`; `%20`, space and underscore are the same id).
+
+Setting it up (the owner does this once):
+
+1. Have two-way Cliq working (steps above) and `SQUEAK_CLIQ_WEBHOOK_URL` and `SQUEAK_CLIQ_OWNER_ID` set.
+2. In the bot's settings allow it in channels: "Allow users to add this bot to any channel", Send messages, Listen to
+   messages.
+3. In Cliq make a connection: Integrations, Connections, Create, Default Services, Zoho Cliq, name `squeakmirror`, scopes
+   Channels.CREATE, Channels.READ, Channels.UPDATE, Messages.READ, Messages.UPDATE. Connect it with your own account.
+   Another name goes in `SQUEAK_CLIQ_MIRROR_CONNECTION`.
+4. Run `squeak cliq-mirror handlers`. It writes `cliq-mirror-handlers.txt` (0600, next to `cliq-handlers.txt`) with two
+   handlers. Paste handler 1 into Edit Handlers, Incoming Webhook handler, and handler 2 into Participation handler.
+5. Run `squeak cliq-mirror bind <pondId>`. It makes the private channel through the bot and stores the binding. Add the
+   bot to that channel in Cliq (bot profile, add to channel).
+6. Restart the session host. `squeak cliq-mirror status` lists what is mirrored.
+
+Optional: `SQUEAK_CLIQ_MIRROR_IMAGE` is a public https picture for Duck lines that carry none.
+
+Not probed, so unverified until the first live try:
+
+- Whether the Incoming Webhook handler's `return` reaches the HTTP caller. The Mac reads it from the HTTP body
+  (`DirectResponseTransport`). If the bind or the first post says Cliq gave no result, run
+  `squeak cliq-mirror handlers --relay` and set `SQUEAK_CLIQ_MIRROR_RESULT=relay`: the handler then also posts each
+  result to the relay and the Mac waits for it (`RelayResultTransport`). Both sit behind `BridgeTransport`.
+- The Incoming Webhook handler's variable names (the generated text reads the payload as `body`) and `toMap()`. If Cliq
+  names the payload differently, fix the first lines of handler 1. Every other Deluge form is one the 2026-12-07 probe
+  ran (see `.context/room-mirror/probe-results.md`).
+- An edit's failure is invisible: Cliq answers it with an empty body, so a refused edit reads as done.
+
 ## Limits
 
 - The relay streams changes and polls once a minute as a safety net.

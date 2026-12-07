@@ -29,7 +29,7 @@ FLEET_CODEX_QUOTA_WARN_PERCENT=85
 `;
 
 async function printUsage(): Promise<void> {
-  console.log(`Usage: squeak [start|host|setup|init|config-path|install-hooks|uninstall-hooks|hooks-status|uninstall|cliq-relay|voice-test|voice-tts-setup|voice-relay|voice-gateway|help]
+  console.log(`Usage: squeak [start|host|setup|init|config-path|install-hooks|uninstall-hooks|hooks-status|uninstall|cliq-relay|cliq-mirror|voice-test|voice-tts-setup|voice-relay|voice-gateway|help]
 
 Commands:
   start            Start squeaking (default)
@@ -42,6 +42,7 @@ Commands:
   hooks-status     Show whether the hooks are installed
   uninstall        Remove Squeak from this Mac: [--dry-run] [--keep-data] [--yes] [--json] [--orphan] (docs/uninstall.md)
   cliq-relay       Set up two-way Zoho Cliq; writes the handlers to paste (--rotate: new secret)
+  cliq-mirror      Mirror a Pond's Room into a Cliq channel (handlers | bind <pondId> | status)
   voice-relay      Make the key Squeak and the Home Assistant voice gateway share; prints the add-on options
   voice-gateway    Run the voice gateway (the Home Assistant add-on runs this)
   voice-tts-setup  Install the realistic voice for phone calls on this Mac (Kokoro, about 350 MB once; --engine qwen3|ming|chatterbox for an expressive one, about 4 GB)
@@ -301,6 +302,20 @@ export async function main(argv: string[]): Promise<void> {
       const values = readValues(envPath);
       const cloud = activeLocation(readCloudConfig(path.dirname(envPath)), values.SQUEAK_REMOTE_DATABASE_URL ?? null);
       for (const line of runCliqRelay(envPath, values, argv.slice(1), cloud)) {
+        console.log(line);
+      }
+      return;
+    }
+    case "cliq-mirror": {
+      const { runCliqMirror } = await import("../cliq/cliq-mirror-cli.js");
+      const { activeLocation, readCloudConfig } = await import("../cloud/config.js");
+      const envPath = resolveSqueakEnvPath();
+      const values = readValues(envPath);
+      const cloud = activeLocation(readCloudConfig(path.dirname(envPath)), values.SQUEAK_REMOTE_DATABASE_URL ?? null);
+      for (const line of await runCliqMirror(envPath, values, argv.slice(1), {
+        supportDir: path.dirname(envPath),
+        cloud,
+      })) {
         console.log(line);
       }
       return;

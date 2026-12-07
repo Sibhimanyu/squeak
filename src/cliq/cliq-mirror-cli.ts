@@ -1,0 +1,121 @@
+import fs from "node:fs";
+import path from "node:path";
+
+import Database from "better-sqlite3";
+
+import type { CloudLocation } from "../cloud/location.js";
+import { MirrorStore } from "../mirror/mirror-store.js";
+import { botNameFrom } from "./cliq-bridge.js";
+import { bindCliqMirror, buildCliqMirrorParts, CLIQ_PLATFORM } from "./cliq-mirror.js";
+import { parseCliqTarget } from "./cliq-mirror-adapter.js";
+import { parseCliqWebhookUrl } from "./client.js";
+import { CLIQ_MIRROR_CONNECTION, cliqMirrorHandlerScripts, writeCliqRelay } from "./setup.js";
+
+export interface CliqMirrorCliDeps {
+  /** Where native.db lives (the session host's database). */
+  supportDir: string;
+  cloud: CloudLocation | null;
+  fetch?: typeof fetch;
+}
+
+const USAGE = [
+  "Usage: squeak cliq-mirror <command>",
+  "  handlers [--relay]   Write the two handlers to paste into the bot (Incoming Webhook, Participation)",
+  "  bind <pondId>        Make a private Cliq channel for a Pond and mirror its Room there",
+  "  status               Show which Ponds are mirrored",
+];
+
+/**
+ * `squeak cliq-mirror`: owner-only setup for the Room mirror. The secret is never printed. Nothing here starts the
+ * mirror: the session host starts it at its next start when a binding exists.
+ */
+export async function runCliqMirror(
+  envPath: string,
+  env: Record<string, string>,
+  args: string[],
+  deps: CliqMirrorCliDeps,
+): Promise<string[]> {
+  const [command, ...rest] = args;
+  const webhook = env.SQUEAK_CLIQ_WEBHOOK_URL?.trim();
+  if (command === "handlers") {
+    if (!webhook) return ["Set SQUEAK_CLIQ_WEBHOOK_URL first (docs/cliq.md, step 1)."];
+    const written = writeCliqRelay(envPath, env, deps.cloud, { rotate: false });
+    const relayHost = parseCliqWebhookUrl(webhook).hostname;
+    const text = cliqMirrorHandlerScripts(
+      {
+        projectId: env.SQUEAK_REMOTE_PROJECT?.trim() ?? "",
+        relayId: written.relayId,
+        secret: written.secret,
+        databaseUrl: written.databaseUrl,
+        catalyst: written.catalyst,
+      },
+      {
+        bot: botNameFrom(webhook),
+        connection: env.SQUEAK_CLIQ_MIRROR_CONNECTION?.trim() || CLIQ_MIRROR_CONNECTION,
+        cliqHost: relayHost,
+        resultViaRelay: rest.includes("--relay"),
+      },
+    );
+    const file = path.join(path.dirname(envPath), "cliq-mirror-handlers.txt");
+    fs.writeFileSync(file, text, { mode: 0o600 });
+    fs.chmodSync(file, 0o600);
+    return [
+      `The two Room mirror handlers, filled in, are in ${file}`,
+      "Make the Cliq connection first (the file's step 0), then paste handlers 1 and 2 into the bot.",
+    ];
+  }
+  if (command === "bind") {
+    const pondId = rest[0];
+    if (!pondId) return USAGE;
+    if (!webhook || !env.SQUEAK_CLIQ_RELAY_SECRET || !env.SQUEAK_CLIQ_OWNER_ID) {
+      return ["Two-way Cliq must be set up first: SQUEAK_CLIQ_WEBHOOK_URL, the relay secret and SQUEAK_CLIQ_OWNER_ID."];
+    }
+    const dbPath = path.join(deps.supportDir, "native.db");
+    if (!fs.existsSync(dbPath)) return [`No session host database at ${dbPath}.`];
+    const db = new Database(dbPath);
+    try {
+      const pond = db.prepare("SELECT name FROM projects WHERE id = ?").get(pondId) as { name: string } | undefined;
+      if (!pond) return [`No Pond has the id ${pondId}.`];
+      const store = new MirrorStore(db);
+      const existing = store.getBinding(pondId, CLIQ_PLATFORM);
+      if (existing) {
+        return [`That Pond is already mirrored to Cliq channel ${parseCliqTarget(existing.target).unique}.`];
+      }
+      const { bridge } = buildCliqMirrorParts(
+        {
+          webhookUrl: webhook,
+          secret: env.SQUEAK_CLIQ_RELAY_SECRET,
+          ownerId: env.SQUEAK_CLIQ_OWNER_ID,
+          resultVia: env.SQUEAK_CLIQ_MIRROR_RESULT === "relay" ? "relay" : "response",
+        },
+        deps.fetch ? { fetch: deps.fetch } : {},
+      );
+      const made = await bindCliqMirror(pondId, pond.name, { bridge, store });
+      return [
+        `Made the private Cliq channel ${made.unique} for ${pond.name} and bound it.`,
+        "In Cliq, add the Squeak bot to that channel (open the bot's profile, Add to channel).",
+        "Restart Squeak's session host so it starts the mirror.",
+      ];
+    } finally {
+      db.close();
+    }
+  }
+  if (command === "status") {
+    const dbPath = path.join(deps.supportDir, "native.db");
+    if (!fs.existsSync(dbPath)) return ["No session host database yet."];
+    const db = new Database(dbPath, { readonly: true });
+    try {
+      const rows = db
+        .prepare("SELECT pond_id, target, enabled FROM mirror_binding WHERE platform = ?")
+        .all(CLIQ_PLATFORM) as Array<{ pond_id: string; target: string; enabled: number }>;
+      return rows.length
+        ? rows.map((r) => `${r.pond_id} -> ${r.target.split("|")[0]} (${r.enabled ? "on" : "off"})`)
+        : ["No Pond is mirrored to Cliq."];
+    } catch {
+      return ["No Pond is mirrored to Cliq."];
+    } finally {
+      db.close();
+    }
+  }
+  return USAGE;
+}

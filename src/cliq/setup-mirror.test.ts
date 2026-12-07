@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest";
+
+import { cliqMirrorHandlerBlocks, cliqMirrorHandlerScripts } from "./setup.js";
+
+describe("cliqMirrorHandlerBlocks", () => {
+  const relay = { projectId: "p", relayId: "r".repeat(43), secret: "k".repeat(64), databaseUrl: null, catalyst: null };
+  const catalyst = { ...relay, catalyst: { relayUrl: "https://relay.example/server", cliqKey: "CK" } };
+  const mirror = { bot: "squeakbot", connection: "squeakmirror", cliqHost: "cliq.zoho.in" };
+
+  it("checks the signature and the age before it does anything", () => {
+    const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    expect(incoming).toContain(`zoho.encryption.hmacsha256("${relay.secret}",box,"hex")`);
+    expect(incoming.indexOf("bad signature")).toBeLessThan(incoming.indexOf("postToChannelAsBot"));
+    expect(incoming.indexOf("command too old")).toBeLessThan(incoming.indexOf("postToChannelAsBot"));
+  });
+
+  it("posts Ducks as the bot with a bot map, never the plain postToChannel that echoes", () => {
+    const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    expect(incoming).toContain('zoho.cliq.postToChannelAsBot(cmd.get("channel"),"squeakbot",msg)');
+    expect(incoming).not.toMatch(/zoho\.cliq\.postToChannel\(/);
+    expect(incoming).toContain('botinfo.put("name",cmd.get("name"))');
+  });
+
+  it("uses only the probed Deluge forms: plain-variable invokeurl url and parameters, the connection, guarded subString", () => {
+    for (const text of Object.values(cliqMirrorHandlerBlocks(catalyst, mirror))) {
+      for (const m of text.matchAll(/\burl\s*:(\S+)/g)) expect(m[1]).toMatch(/^\w+$|^"https:\/\/[^"]+"$/);
+      for (const m of text.matchAll(/\bparameters\s*:(\S+)/g)) expect(m[1]).toMatch(/^\w+$|^payload\.toString\(\)$/);
+      // Every subString follows a length check on the same variable.
+      for (const m of text.matchAll(/(\w+)\.subString\(/g)) {
+        const before = text.slice(0, text.lastIndexOf("\n", m.index));
+        expect(before).toMatch(new RegExp(`${m[1]}\\.length\\(\\) > \\d+\\)\\s*\\{\\s*$`));
+      }
+    }
+    const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    expect(incoming.match(/connection:"squeakmirror"/g)).toHaveLength(3);
+    expect(incoming).toContain('"https://cliq.zoho.in/api/v2/channels"');
+    expect(incoming).toContain('"/messages?limit=5"');
+    expect(incoming).toContain('newchannel.put("level","private")');
+  });
+
+  it("the participation handler writes the fields the inbox reads, and posts through the relay", () => {
+    const { participation } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    for (const key of [
+      "kind",
+      "chatid",
+      "channelid",
+      "orgid",
+      "userid",
+      "name",
+      "body",
+      "messageid",
+      "sentat",
+      "replytoid",
+    ]) {
+      expect(participation).toContain(`record.put("${key}"`);
+    }
+    expect(participation).toContain('record.put("kind","room")');
+    expect(participation).toContain("https://relay.example/server/doc?path=channels/");
+    expect(participation).toContain('"x-squeak-cliq":"CK"');
+    // Not for other operations.
+    expect(participation.indexOf('operation != "message_sent"')).toBeLessThan(participation.indexOf("record = Map()"));
+  });
+
+  it("returns the result to the caller by default, and also posts it to the relay in the fallback", () => {
+    expect(cliqMirrorHandlerBlocks(catalyst, mirror).incoming).not.toContain('record.put("kind","result")');
+    const fallback = cliqMirrorHandlerBlocks(catalyst, { ...mirror, resultViaRelay: true }).incoming;
+    expect(fallback).toContain('record.put("kind","result")');
+    expect(fallback).toContain('record.put("cmdid",cmd.get("id"))');
+    expect(fallback.trimEnd().endsWith("return result;")).toBe(true);
+  });
+
+  it("refuses a name that could break out of a Deluge string", () => {
+    expect(() => cliqMirrorHandlerBlocks(catalyst, { ...mirror, bot: 'x"; evil' })).toThrow(/bot name/);
+    expect(() => cliqMirrorHandlerBlocks(catalyst, { ...mirror, connection: "a b" })).toThrow(/connection/);
+  });
+
+  it("the file names the connection scopes and holds the secret only inside the handlers", () => {
+    const text = cliqMirrorHandlerScripts(catalyst, mirror);
+    expect(text).toContain("Channels.CREATE");
+    expect(text).toContain("Messages.UPDATE");
+    expect(text).toContain("name squeakmirror");
+    // The signature check in handler 1, and the relay post in handler 2 (sig and doc id): never anywhere else.
+    expect(text).toContain("Incoming Webhook handler");
+    expect(text).toContain("Participation handler");
+    expect(text.split("===== 0.")[1]!.split("===== 1.")[0]).not.toContain(relay.secret);
+  });
+});
