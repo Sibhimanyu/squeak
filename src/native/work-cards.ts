@@ -27,6 +27,7 @@ import {
   buildWorkCard,
   factsFromMilestones,
   type OpenRequestFact,
+  taskViewOfRow,
   type StepFacts,
   type WorkCard,
 } from "./room-work-card.js";
@@ -35,6 +36,7 @@ import { countFor, TaskDiffCounts, type TaskChangesPort, type TaskCounts } from 
 import { pondOf } from "./pond-of.js";
 import type { NativeStore } from "./store.js";
 import type { Room } from "./room.js";
+import type { TaskView, WorkReader } from "./work-state/index.js";
 
 /** The id prefix of the one Room post an outside turn's card replaces. */
 export const OUTSIDE_POST_PREFIX = "ot:";
@@ -53,6 +55,11 @@ export interface WorkCardsDeps {
   store: NativeStore;
   room: Pick<Room, "cardSteps" | "ownerName">;
   now: () => number;
+  /**
+   * WorkState's reads: every card's status, now, Ducklings, Need, outcome and routing come from the Task's `TaskView`.
+   * Absent (or a Task it does not know): a view is made from the Task row alone, with the chat's open request as its Need.
+   */
+  work?: () => Pick<WorkReader, "task"> | undefined;
   /** The chat's pull request as the git cache last knew it (sync, never runs git). Absent: the Task's milestones only. */
   pullRequest?: NonNullable<RoomTasksOptions["pullRequest"]>;
   /** A private Duck's chat: nothing of it reaches the Shelf or a card's files. */
@@ -314,10 +321,16 @@ export class WorkCards {
     return {
       task,
       askedBy: this.askedByOf(task),
-      duck: { duckId: duck?.id ?? to.duckId ?? "", name: duck?.name?.trim() || to.title, sessionId: to.sessionId },
+      duck: {
+        duckId: duck?.id ?? to.duckId ?? "",
+        name: duck?.name?.trim() || to.title,
+        sessionId: to.sessionId,
+        ...(duck?.id || to.duckId ? { id: duck?.id ?? to.duckId! } : {}),
+        ...(duck?.colourSeed ? { colourSeed: duck.colourSeed } : {}),
+      },
       steps: counts ? withCounts(steps, counts) : steps,
       ...(counts && task.state === "done" ? { diffstat: counts.totals } : {}),
-      request: open ? this.openRequestOf(to.sessionId) : null,
+      view: this.viewOf(task, to.sessionId, open),
       pr: live ?? facts.pr ?? null,
       release: facts.release ?? null,
       artifacts: task.state === "done" ? this.artifactsOf(task, to.sessionId) : [],
@@ -325,6 +338,14 @@ export class WorkCards {
       sessionTitle: store.getSession(to.sessionId)?.title ?? null,
       outside: task.messageId.startsWith(OUTSIDE_POST_PREFIX),
     };
+  }
+
+  /** The Task as WorkState reads it; for a Task it does not know, one made from the row (a Need only from the chat's open request). */
+  private viewOf(task: RoomTask, sessionId: string, open: boolean): TaskView {
+    const known = this.d.work?.()?.task(task.id);
+    if (known) return known;
+    const projectId = this.d.store.roomTaskRow(task.id)?.projectId ?? "";
+    return taskViewOfRow(task, projectId, open ? this.openRequestOf(sessionId) : null);
   }
 
   /** The Duck's newest open question or approval request, as the card shows it. */

@@ -49,10 +49,17 @@ describe("the host's room moments route, read through the daemon's client", () =
 
     expect(await client.listProjects()).toEqual([{ id: project.id, name: "Shop" }]);
     room.agentPost(duck, { kind: "working", text: "Starting" });
-    room.agentPost(duck, { kind: "needs", text: "Which database?" });
+    room.post({
+      projectId: project.id,
+      author: { kind: "person", id: "ava", name: "Ava" },
+      kind: "message",
+      level: "room",
+      text: "hello",
+    });
+    room.agentPost(duck, { kind: "message", text: "@Ava Which database?" });
     const first = await client.roomMoments(project.id, 0);
     expect(first.pond).toBe("Shop");
-    expect(first.asks).toMatchObject([{ duck: "Maple", text: "Which database?" }]);
+    expect(first.asks).toMatchObject([{ duck: "Maple", text: "@Ava Which database?" }]);
     expect((await client.roomMoments(project.id, first.latestSeq)).asks).toEqual([]);
     expect((await client.roomMoments(project.id, Number.MAX_SAFE_INTEGER)).asks).toEqual([]);
 

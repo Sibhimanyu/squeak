@@ -5,7 +5,6 @@
 import { classify } from "../../shared/chat-status.js";
 import { flag as readFlag } from "../../squeak/flags.js";
 import { logger } from "../../utils/logger.js";
-import { cardStatus } from "../room-work-card.js";
 import type { RoomTask } from "../room-task-types.js";
 import type { NativeStore } from "../store.js";
 import { backfillWorkState } from "./backfill.js";
@@ -61,6 +60,16 @@ export interface WorkShell {
 }
 
 type Word = "waiting" | "working" | "asking" | "done" | "failed";
+
+/** The Task row's own reading of its card status, as the shadow compare saw it before cards read the view (`cardStatus`, deleted by L4c). */
+function cardStatus(task: RoomTask, hasRequest: boolean): Word {
+  if (task.state === "dropped" || task.denied) return "failed";
+  if (task.state === "done") return "done";
+  if (hasRequest) return "asking";
+  if (task.needsYou || task.state === "blocked") return "failed";
+  if (task.state === "waiting" || task.stopped || task.paused) return "waiting";
+  return "working";
+}
 
 /** A TaskView's status in the words `cardStatus` uses, so the two can be compared. */
 export function cardWordOf(v: TaskView): Word {

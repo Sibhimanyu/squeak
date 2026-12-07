@@ -12,6 +12,7 @@ import type { DuckRow, NativeStore } from "./store.js";
 import type { MessageAuthor, SessionRow } from "./types.js";
 import type { TaskFileRef, TaskFolders } from "./room-task-folder.js";
 import type { WorkCard, WorkDecision } from "./room-work-card.js";
+import type { TaskView, WorkReader } from "./work-state/index.js";
 import type { DecidePorts } from "./room-task-decide.js";
 import type { TurnOrigin } from "../shared/timeline-event.js";
 import type { RoomRefusal, TaskDocumentRef, TaskMilestoneCard, TaskState } from "../shared/room-documents.js";
@@ -56,6 +57,8 @@ export interface RoomTaskItem extends RoomTask {
   milestoneCard?: TaskMilestoneCard;
   /** Room v3: the work card (what the Mac draws in the feed); built by `buildWorkCard`. Additive; absent for a Task with no Duck. */
   card?: WorkCard;
+  /** WorkState L4c: the Task as WorkState reads it (status, now, Ducklings, Need, outcome, routing). Additive; absent when WorkState does not hold it. */
+  work?: TaskView;
 }
 
 /** What a Task card draws of its Milestones: computed by the daemon, drawn as is by the Mac and the web. */
@@ -265,6 +268,8 @@ export const TASK_CONTINUE_SCORE = 4.5;
 export interface RoomTasksOptions {
   store: NativeStore;
   room: Room;
+  /** WorkState's reads, late (it is built after the Tasks): every card and `RoomTaskItem.work` come from it. Absent: views are made from the Task row. */
+  work?: () => Pick<WorkReader, "task"> | undefined;
   /** A new turn for an existing chat, from the person (queued if busy). */
   send: (
     sessionId: string,
