@@ -33,6 +33,8 @@ import { PondFiles } from "./pond-files.js";
 import { PondNotebook } from "./pond-notebook.js";
 import { PondStreams, type PondStreamsOptions } from "./pond-streams.js";
 import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
+import { createAttention, sqliteMarkers, type Attention } from "./attention.js";
+import { feedAttention, storeReads } from "./attention-ports.js";
 import { postStreamRef } from "./post-stream-ref.js";
 import { ProjectPrefs, type IconEncoder } from "./project-prefs.js";
 import { RememberedSetups } from "./remembered-setups.js";
@@ -150,6 +152,8 @@ export interface NativeGraph {
   flotilla: Flotilla | null;
   /** What work is in (WorkState's reads and change feed): the one thing other modules receive. Shadow mode: nothing reads it yet. */
   work: WorkReader;
+  /** What the person has seen and what needs them (attention.ts): the one place unread, dividers and marks are decided. */
+  attention: Attention;
   /** The shell behind `work` (its writer, shadow counters, recovery): ports and tests only. */
   workShell: WorkShell;
   server: NativeServer;
@@ -436,6 +440,19 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
   // What is in a Room: the page, the moments, the away list, the live push and the Member publish all read this.
   const view = new RoomView({ store, room, tasks });
 
+  // ---- Attention (design 4): per-scope unread, dividers and marks; fed by Room posts and Duck replies ----
+  try {
+    store.migrateAttentionMarkers(); // `attention-markers-1`: today's once_flags markers, once
+  } catch (error) {
+    logger.warn("attention markers copy failed", { error: String(error) });
+  }
+  const attention = createAttention({
+    markers: sqliteMarkers(store),
+    work: workShell.work,
+    ...storeReads(store, () => room.ownerName()),
+    duckOfChat: (sessionId) => store.duckBySession(sessionId)?.id ?? null,
+  });
+
   // ---- what the workspaces and the host do on the server's behalf ----
   // A new workspace's first message waits for its setup script; the first message names the branch.
   workspaces.on("setup-settled", (ws: { id: string }, failure: string | null) => {
@@ -530,6 +547,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     room,
     tasks,
     view,
+    attention,
     notebook,
     board,
     artifacts,
@@ -589,11 +607,14 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     // WorkState: replay each chat's timeline past its cursor, then keep time (before the host can emit anything).
     workShell.recover();
     workShell.start();
+    const stopAttention = feedAttention({ attention, store, room, host });
     host.start();
     await server.start();
     return {
       stop: async () => {
         flotilla?.stop();
+        stopAttention();
+        attention.dispose();
         workShell.dispose();
         stopFolderSweep();
         await server.stop();
@@ -631,6 +652,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     prefs,
     flotilla,
     work: workShell.reader,
+    attention,
     workShell,
     server,
     tokenPath,

@@ -3,6 +3,32 @@
 exports[`native.db schema > a new in-memory store has exactly this schema 1`] = `
 {
   "columns": {
+    "attention_marker": [
+      {
+        "cid": 0,
+        "dflt_value": null,
+        "name": "scope",
+        "notnull": 0,
+        "pk": 1,
+        "type": "TEXT",
+      },
+      {
+        "cid": 1,
+        "dflt_value": null,
+        "name": "read_up_to",
+        "notnull": 0,
+        "pk": 0,
+        "type": "INTEGER",
+      },
+      {
+        "cid": 2,
+        "dflt_value": null,
+        "name": "notified_up_to",
+        "notnull": 0,
+        "pk": 0,
+        "type": "INTEGER",
+      },
+    ],
     "backlog": [
       {
         "cid": 0,
@@ -1787,6 +1813,90 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
         "type": "TEXT",
       },
     ],
+    "work_cursor": [
+      {
+        "cid": 0,
+        "dflt_value": null,
+        "name": "session_id",
+        "notnull": 0,
+        "pk": 1,
+        "type": "TEXT",
+      },
+      {
+        "cid": 1,
+        "dflt_value": null,
+        "name": "seq",
+        "notnull": 1,
+        "pk": 0,
+        "type": "INTEGER",
+      },
+      {
+        "cid": 2,
+        "dflt_value": null,
+        "name": "data",
+        "notnull": 0,
+        "pk": 0,
+        "type": "TEXT",
+      },
+    ],
+    "work_state": [
+      {
+        "cid": 0,
+        "dflt_value": null,
+        "name": "id",
+        "notnull": 0,
+        "pk": 1,
+        "type": "TEXT",
+      },
+      {
+        "cid": 1,
+        "dflt_value": null,
+        "name": "kind",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT",
+      },
+      {
+        "cid": 2,
+        "dflt_value": null,
+        "name": "pond_id",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT",
+      },
+      {
+        "cid": 3,
+        "dflt_value": null,
+        "name": "session_id",
+        "notnull": 0,
+        "pk": 0,
+        "type": "TEXT",
+      },
+      {
+        "cid": 4,
+        "dflt_value": null,
+        "name": "data",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT",
+      },
+      {
+        "cid": 5,
+        "dflt_value": null,
+        "name": "version",
+        "notnull": 1,
+        "pk": 0,
+        "type": "INTEGER",
+      },
+      {
+        "cid": 6,
+        "dflt_value": null,
+        "name": "changed_at",
+        "notnull": 1,
+        "pk": 0,
+        "type": "INTEGER",
+      },
+    ],
     "workspaces": [
       {
         "cid": 0,
@@ -1887,12 +1997,24 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
     ],
   },
   "hostMigrations": [
+    "backup-before-attention-marker",
     "backup-before-chat-item-author",
     "backup-before-idempotency-keys",
     "backup-before-memory-entries",
     "backup-before-room-post-card",
+    "backup-before-work-cursor",
+    "backup-before-work-state",
   ],
   "indexes": {
+    "attention_marker": [
+      {
+        "name": "sqlite_autoindex_attention_marker_1",
+        "origin": "pk",
+        "partial": 0,
+        "seq": 0,
+        "unique": 1,
+      },
+    ],
     "backlog": [
       {
         "name": "backlog_project",
@@ -2254,6 +2376,31 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
         "unique": 1,
       },
     ],
+    "work_cursor": [
+      {
+        "name": "sqlite_autoindex_work_cursor_1",
+        "origin": "pk",
+        "partial": 0,
+        "seq": 0,
+        "unique": 1,
+      },
+    ],
+    "work_state": [
+      {
+        "name": "work_state_pond",
+        "origin": "c",
+        "partial": 0,
+        "seq": 0,
+        "unique": 0,
+      },
+      {
+        "name": "sqlite_autoindex_work_state_1",
+        "origin": "pk",
+        "partial": 0,
+        "seq": 1,
+        "unique": 1,
+      },
+    ],
     "workspaces": [
       {
         "name": "sqlite_autoindex_workspaces_2",
@@ -2354,6 +2501,12 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
       "name": "shown_artifacts_project",
       "sql": "CREATE INDEX shown_artifacts_project ON shown_artifacts(project_id, at DESC)",
       "tbl_name": "shown_artifacts",
+      "type": "index",
+    },
+    {
+      "name": "sqlite_autoindex_attention_marker_1",
+      "sql": null,
+      "tbl_name": "attention_marker",
       "type": "index",
     },
     {
@@ -2513,6 +2666,18 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
       "type": "index",
     },
     {
+      "name": "sqlite_autoindex_work_cursor_1",
+      "sql": null,
+      "tbl_name": "work_cursor",
+      "type": "index",
+    },
+    {
+      "name": "sqlite_autoindex_work_state_1",
+      "sql": null,
+      "tbl_name": "work_state",
+      "type": "index",
+    },
+    {
       "name": "sqlite_autoindex_workspaces_1",
       "sql": null,
       "tbl_name": "workspaces",
@@ -2529,6 +2694,20 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
       "sql": "CREATE INDEX timeline_turn ON timeline_events(session_id, turn_id)",
       "tbl_name": "timeline_events",
       "type": "index",
+    },
+    {
+      "name": "work_state_pond",
+      "sql": "CREATE INDEX work_state_pond ON work_state(pond_id, kind)",
+      "tbl_name": "work_state",
+      "type": "index",
+    },
+    {
+      "name": "attention_marker",
+      "sql": "CREATE TABLE attention_marker (
+    scope TEXT PRIMARY KEY, read_up_to INTEGER, notified_up_to INTEGER
+  )",
+      "tbl_name": "attention_marker",
+      "type": "table",
     },
     {
       "name": "backlog",
@@ -2805,6 +2984,23 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
       "type": "table",
     },
     {
+      "name": "work_cursor",
+      "sql": "CREATE TABLE work_cursor (
+    session_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, data TEXT
+  )",
+      "tbl_name": "work_cursor",
+      "type": "table",
+    },
+    {
+      "name": "work_state",
+      "sql": "CREATE TABLE work_state (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL, pond_id TEXT NOT NULL, session_id TEXT,
+    data TEXT NOT NULL, version INTEGER NOT NULL, changed_at INTEGER NOT NULL
+  )",
+      "tbl_name": "work_state",
+      "type": "table",
+    },
+    {
       "name": "workspaces",
       "sql": "CREATE TABLE workspaces (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
@@ -2814,7 +3010,7 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
       "type": "table",
     },
   ],
-  "userVersion": 42,
+  "userVersion": 45,
 }
 `;
 
@@ -2929,6 +3125,32 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
 exports[`native.db schema > the tables the store makes on first use (not as migrations) have exactly this schema 2`] = `
 {
   "columns": {
+    "attention_marker": [
+      {
+        "cid": 0,
+        "dflt_value": null,
+        "name": "scope",
+        "notnull": 0,
+        "pk": 1,
+        "type": "TEXT",
+      },
+      {
+        "cid": 1,
+        "dflt_value": null,
+        "name": "read_up_to",
+        "notnull": 0,
+        "pk": 0,
+        "type": "INTEGER",
+      },
+      {
+        "cid": 2,
+        "dflt_value": null,
+        "name": "notified_up_to",
+        "notnull": 0,
+        "pk": 0,
+        "type": "INTEGER",
+      },
+    ],
     "backlog": [
       {
         "cid": 0,
@@ -4873,6 +5095,90 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
         "type": "TEXT",
       },
     ],
+    "work_cursor": [
+      {
+        "cid": 0,
+        "dflt_value": null,
+        "name": "session_id",
+        "notnull": 0,
+        "pk": 1,
+        "type": "TEXT",
+      },
+      {
+        "cid": 1,
+        "dflt_value": null,
+        "name": "seq",
+        "notnull": 1,
+        "pk": 0,
+        "type": "INTEGER",
+      },
+      {
+        "cid": 2,
+        "dflt_value": null,
+        "name": "data",
+        "notnull": 0,
+        "pk": 0,
+        "type": "TEXT",
+      },
+    ],
+    "work_state": [
+      {
+        "cid": 0,
+        "dflt_value": null,
+        "name": "id",
+        "notnull": 0,
+        "pk": 1,
+        "type": "TEXT",
+      },
+      {
+        "cid": 1,
+        "dflt_value": null,
+        "name": "kind",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT",
+      },
+      {
+        "cid": 2,
+        "dflt_value": null,
+        "name": "pond_id",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT",
+      },
+      {
+        "cid": 3,
+        "dflt_value": null,
+        "name": "session_id",
+        "notnull": 0,
+        "pk": 0,
+        "type": "TEXT",
+      },
+      {
+        "cid": 4,
+        "dflt_value": null,
+        "name": "data",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT",
+      },
+      {
+        "cid": 5,
+        "dflt_value": null,
+        "name": "version",
+        "notnull": 1,
+        "pk": 0,
+        "type": "INTEGER",
+      },
+      {
+        "cid": 6,
+        "dflt_value": null,
+        "name": "changed_at",
+        "notnull": 1,
+        "pk": 0,
+        "type": "INTEGER",
+      },
+    ],
     "workspaces": [
       {
         "cid": 0,
@@ -4973,12 +5279,24 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
     ],
   },
   "hostMigrations": [
+    "backup-before-attention-marker",
     "backup-before-chat-item-author",
     "backup-before-idempotency-keys",
     "backup-before-memory-entries",
     "backup-before-room-post-card",
+    "backup-before-work-cursor",
+    "backup-before-work-state",
   ],
   "indexes": {
+    "attention_marker": [
+      {
+        "name": "sqlite_autoindex_attention_marker_1",
+        "origin": "pk",
+        "partial": 0,
+        "seq": 0,
+        "unique": 1,
+      },
+    ],
     "backlog": [
       {
         "name": "backlog_project",
@@ -5390,6 +5708,31 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
         "unique": 1,
       },
     ],
+    "work_cursor": [
+      {
+        "name": "sqlite_autoindex_work_cursor_1",
+        "origin": "pk",
+        "partial": 0,
+        "seq": 0,
+        "unique": 1,
+      },
+    ],
+    "work_state": [
+      {
+        "name": "work_state_pond",
+        "origin": "c",
+        "partial": 0,
+        "seq": 0,
+        "unique": 0,
+      },
+      {
+        "name": "sqlite_autoindex_work_state_1",
+        "origin": "pk",
+        "partial": 0,
+        "seq": 1,
+        "unique": 1,
+      },
+    ],
     "workspaces": [
       {
         "name": "sqlite_autoindex_workspaces_2",
@@ -5502,6 +5845,12 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
       "name": "shown_artifacts_project",
       "sql": "CREATE INDEX shown_artifacts_project ON shown_artifacts(project_id, at DESC)",
       "tbl_name": "shown_artifacts",
+      "type": "index",
+    },
+    {
+      "name": "sqlite_autoindex_attention_marker_1",
+      "sql": null,
+      "tbl_name": "attention_marker",
       "type": "index",
     },
     {
@@ -5685,6 +6034,18 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
       "type": "index",
     },
     {
+      "name": "sqlite_autoindex_work_cursor_1",
+      "sql": null,
+      "tbl_name": "work_cursor",
+      "type": "index",
+    },
+    {
+      "name": "sqlite_autoindex_work_state_1",
+      "sql": null,
+      "tbl_name": "work_state",
+      "type": "index",
+    },
+    {
       "name": "sqlite_autoindex_workspaces_1",
       "sql": null,
       "tbl_name": "workspaces",
@@ -5701,6 +6062,20 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
       "sql": "CREATE INDEX timeline_turn ON timeline_events(session_id, turn_id)",
       "tbl_name": "timeline_events",
       "type": "index",
+    },
+    {
+      "name": "work_state_pond",
+      "sql": "CREATE INDEX work_state_pond ON work_state(pond_id, kind)",
+      "tbl_name": "work_state",
+      "type": "index",
+    },
+    {
+      "name": "attention_marker",
+      "sql": "CREATE TABLE attention_marker (
+    scope TEXT PRIMARY KEY, read_up_to INTEGER, notified_up_to INTEGER
+  )",
+      "tbl_name": "attention_marker",
+      "type": "table",
     },
     {
       "name": "backlog",
@@ -6006,6 +6381,23 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
       "type": "table",
     },
     {
+      "name": "work_cursor",
+      "sql": "CREATE TABLE work_cursor (
+    session_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, data TEXT
+  )",
+      "tbl_name": "work_cursor",
+      "type": "table",
+    },
+    {
+      "name": "work_state",
+      "sql": "CREATE TABLE work_state (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL, pond_id TEXT NOT NULL, session_id TEXT,
+    data TEXT NOT NULL, version INTEGER NOT NULL, changed_at INTEGER NOT NULL
+  )",
+      "tbl_name": "work_state",
+      "type": "table",
+    },
+    {
       "name": "workspaces",
       "sql": "CREATE TABLE workspaces (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
@@ -6015,6 +6407,6 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
       "type": "table",
     },
   ],
-  "userVersion": 42,
+  "userVersion": 45,
 }
 `;

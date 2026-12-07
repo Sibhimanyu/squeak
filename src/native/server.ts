@@ -45,6 +45,8 @@ import { decodeKey, NativeRoutes, safeEquals, str, TOKEN_HEADER } from "./routes
 import { registerPondDataRoutes } from "./routes/pond-data.js";
 import { registerProjectRoutes } from "./routes/projects.js";
 import { registerRoomRoutes } from "./routes/room.js";
+import { CONN_HEADER, registerAttentionRoutes } from "./routes/attention.js";
+import type { Attention } from "./attention.js";
 import { RoomView } from "./room-view.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
@@ -80,6 +82,8 @@ export interface NativeServerOptions {
   room: Room;
   tasks: RoomTasks;
   view: RoomView;
+  /** What the person has seen and what needs them (attention.ts); the Room stream carries its frames. */
+  attention: Attention;
   notebook: PondNotebook;
   board: PondBoard;
   artifacts: Artifacts;
@@ -192,6 +196,7 @@ export class NativeServer {
   private readonly focus: ChatFocus;
   readonly tasks: RoomTasks;
   readonly view: RoomView;
+  private readonly attention: Attention;
   private readonly github: GitHubAdapter;
   private readonly artifacts: Artifacts;
   private readonly showRelay: ShowRelay;
@@ -221,6 +226,7 @@ export class NativeServer {
     this.starter = options.starter;
     this.tasks = options.tasks;
     this.view = options.view;
+    this.attention = options.attention;
     this.cleanup =
       options.cleanup ?? new DiskCleanup({ store: options.store, workspacesRoot: workspaces.workspacesRoot });
     this.agentSettings = options.agentSettings;
@@ -269,11 +275,13 @@ export class NativeServer {
       room: this.room,
       tasks: this.tasks,
       view: this.view,
+      attention: options.attention,
       host,
       restoreWoken: (id) => this.options.restoreWoken(id),
       mayMessageDuck: (id) => this.options.mayMessageDuck?.(id) ?? true,
       memberNames: (id) => this.directoryLast?.value.ponds.find((p) => p.id === id)?.members.map((m) => m.name) ?? [],
     });
+    registerAttentionRoutes(this.native, { attention: options.attention });
     registerTaskRoutes(this.native, { store: options.store, tasks: this.tasks });
     registerCanvasRoutes(this.native, {
       store: options.store,
@@ -993,6 +1001,17 @@ export class NativeServer {
     room.on("thread", onThread);
     this.tasks.on("task", onTask);
     room.streamOpened(projectId);
+    // The Mac's connection (its own id, `x-squeak-conn` or `?conn=`): while any stream carries it, what it reported on screen
+    // stands; when the last one closes, nothing is on screen. A live `attention` frame follows every scope's change.
+    const connHeader = req.headers[CONN_HEADER];
+    const conn =
+      (typeof connHeader === "string" ? connHeader.trim() : "") ||
+      new URL(req.url ?? "/", "http://127.0.0.1").searchParams.get("conn")?.trim() ||
+      "";
+    const releaseConn = conn && conn.length <= 100 ? this.attention.connect(conn) : null;
+    const unwatchAttention = this.attention.watch((scope, v) => {
+      res.write(`event: attention\ndata: ${JSON.stringify({ scope, ...v })}\n\n`);
+    });
     res.write(`event: hello\ndata: ${JSON.stringify({ latestSeq: this.options.store.latestRoomSeq(projectId) })}\n\n`);
     const beat = setInterval(() => {
       room.markViewed(projectId);
@@ -1006,6 +1025,8 @@ export class NativeServer {
       room.off("turn", onTurn);
       room.off("thread", onThread);
       this.tasks.off("task", onTask);
+      unwatchAttention();
+      releaseConn?.();
       room.streamClosed(projectId);
     });
   }
