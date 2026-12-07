@@ -70,6 +70,9 @@ public struct Screen: Equatable, Sendable {
     public var pagePond: String?
     /// The Pond whose wash tints the columns: the screen's, else the selected chat's (Settings keeps the chat's).
     public var washPond: String?
+    /// The Pond whose wash the centre column and the rail draw: `washPond` for every page kind that has the wash (`PondWash.columnWash`).
+    /// The window reads this and nothing else; it keeps no list of pages.
+    public var columnWashPond: String? { PondWash.columnWash(for: shows) ? washPond : nil }
     /// The switch's selected page: only while a page shows.
     public var switchSelection: PondPage?
     /// The Pond's centre, the one value the switch, swipe and Esc read and write (nil when no Pond page is the base).
