@@ -184,6 +184,9 @@ describe("the work-state fixtures the Mac decodes", () => {
         markers.set(scope, m);
         return m[key]!;
       },
+      rewind(scope, seq) {
+        markers.set(scope, { readUpTo: seq, notifiedUpTo: markers.get(scope)?.notifiedUpTo ?? null });
+      },
     };
     const feed = new Map<Scope, Arrival[]>();
     const attention = createAttention({
@@ -268,7 +271,7 @@ describe("the work-state fixtures the Mac decodes", () => {
       dir,
       tokenPath,
       heartbeatMs: 40,
-      workspaces: { workspacesRoot: path.join(dir, "ws") },
+      workspaces: { squeakRoot: path.join(dir, "ws") },
       room: { ownerName: () => "Sam", attachmentsDir: path.join(dir, "attachments") },
     });
     const port = await server.start();

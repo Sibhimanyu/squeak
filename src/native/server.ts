@@ -46,8 +46,8 @@ import { registerPondDataRoutes } from "./routes/pond-data.js";
 import { registerProjectRoutes } from "./routes/projects.js";
 import { registerRoomRoutes } from "./routes/room.js";
 import { CONN_HEADER, registerAttentionRoutes } from "./routes/attention.js";
-import type { Attention } from "./attention.js";
-import type { WorkReader } from "./work-state/index.js";
+import type { Attention, Scope } from "./attention.js";
+import type { WorkReader, WorkState } from "./work-state/index.js";
 import { RoomView } from "./room-view.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
@@ -86,7 +86,7 @@ export interface NativeServerOptions {
   /** What the person has seen and what needs them (attention.ts); the Room stream carries its frames. */
   attention: Attention;
   /** What work is in: the Room stream sends one `work` frame per Task and per Duck change. Absent: no `work` frames. */
-  work?: WorkReader;
+  work?: WorkReader & Partial<Pick<WorkState, "read">>;
   notebook: PondNotebook;
   board: PondBoard;
   artifacts: Artifacts;
@@ -945,13 +945,38 @@ export class NativeServer {
       res.write(`event: repo\ndata: ${JSON.stringify({ projectId, ...(ws ? { workspaceId: ws.id } : {}) })}\n\n`);
     };
     host.repoStates.on("change", onChange);
+    // Always-on, so it also carries the Mac's sidebar state (additive: a Mac that reads only `repo` ignores both):
+    // `attention` for every Pond and thread whenever its view changes, and one `snapshot` after hello.
+    const unwatchAttention = this.attention.watch((scope, v) => {
+      res.write(`event: attention\ndata: ${JSON.stringify({ scope, ...v })}\n\n`);
+    });
     res.write(`event: hello\ndata: {}\n\n`);
+    res.write(`event: snapshot\ndata: ${JSON.stringify(this.workSnapshot())}\n\n`);
     const beat = setInterval(() => res.write(": ping\n\n"), this.options.heartbeatMs ?? 25_000);
     beat.unref();
     req.on("close", () => {
       clearInterval(beat);
+      unwatchAttention();
       host.repoStates.off("change", onChange);
     });
+  }
+
+  /**
+   * The always-on stream's first state: every Pond's work (what `work.read({pond})` gives) and attention views (the Pond
+   * and each of its Ducks' threads). Chosen over a route so the Mac holds one source: the same stream then carries the
+   * changes, and a reconnect re-sends it.
+   */
+  private workSnapshot(): {
+    ponds: { id: string; work: { tasks: unknown[]; ducks: unknown[] }; attention: Record<string, unknown> }[];
+  } {
+    const { work, store } = this.options;
+    return {
+      ponds: store.listProjects().map((p) => {
+        const w = work?.read?.({ pond: p.id }) ?? { tasks: [], ducks: [] };
+        const scopes = [`pond:${p.id}`, ...w.ducks.map((d) => `thread:${d.id}`)] as Scope[];
+        return { id: p.id, work: w, attention: this.attention.read([...new Set(scopes)]) };
+      }),
+    };
   }
 
   /** `event: hello`, then `event: artifacts` whenever a duck shows a file or the pond's folders change; a ping every 25 s. */

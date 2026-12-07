@@ -88,6 +88,7 @@ export const NATIVE_ROUTES: ListedRoute[] = [
   router("POST /native/mirror/inbound"),
   router("GET /native/room/unread"),
   router("PUT /native/attention/screen"),
+  router("POST /native/attention/unread"),
   router("GET /native/projects/:id/room/read"),
   router("PUT /native/projects/:id/room/read"),
   router("PUT /native/projects/:id/room/notified"),

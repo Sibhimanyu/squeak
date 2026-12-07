@@ -2299,6 +2299,15 @@ export class NativeStore {
     return (kind === "read" ? m?.readUpTo : m?.notifiedUpTo) ?? seq;
   }
 
+  /** Sets a scope's `read` marker (backward too): the Mac's "Mark as unread". */
+  rewindAttentionMarker(scope: string, seq: number): void {
+    this.db
+      .prepare(
+        "INSERT INTO attention_marker (scope, read_up_to) VALUES (?,?) ON CONFLICT(scope) DO UPDATE SET read_up_to=excluded.read_up_to",
+      )
+      .run(scope, Math.max(0, seq));
+  }
+
   /** Slice 19.7's Pond marker, now the Pond scope's row in `attention_marker`. */
   roomMarker(projectId: string, kind: "read" | "notified"): number | null {
     const m = this.attentionMarker(`pond:${projectId}`);

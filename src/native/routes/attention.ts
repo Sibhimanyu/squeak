@@ -35,4 +35,12 @@ export function registerAttentionRoutes(routes: NativeRoutes, d: { attention: At
     d.attention.apply({ t: "screen", conn, shown });
     return json({ views: d.attention.read(shown.map((s) => s.scope)) });
   });
+  // "Mark as unread": the daemon moves readUpTo back before the newest counted item and answers the view.
+  routes.route("POST", "/native/attention/unread", async (c) => {
+    const b = await c.body();
+    if (Object.keys(b).some((k) => k !== "scope")) throw new HttpError(400, "unknown key");
+    if (typeof b.scope !== "string" || !SCOPE.test(b.scope)) throw new HttpError(400, "bad scope");
+    const scope = b.scope as Scope;
+    return json({ views: { [scope]: d.attention.markUnread(scope) } });
+  });
 }

@@ -41,6 +41,11 @@ function rig(opts: { now?: () => number } = {}) {
       markers.set(scope, m);
       return m[key]!;
     },
+    rewind(scope, seq) {
+      const m = markers.get(scope) ?? { readUpTo: null, notifiedUpTo: null };
+      m.readUpTo = seq;
+      markers.set(scope, m);
+    },
   };
   // What the feeds hold (a restart rebuilds from this).
   const feed = new Map<Scope, Arrival[]>();
@@ -322,6 +327,45 @@ describe("watch", () => {
     f.work();
     f.ask();
     expect(attention.header(POND)).toEqual({ working: 1, needsYou: 1 });
+  });
+});
+
+describe("watch: every Pond and Duck", () => {
+  it("reports a work change for scopes nothing has touched yet", () => {
+    const { attention, f } = rig();
+    const seen: Array<[Scope, AttentionView]> = [];
+    attention.watch((s, v) => seen.push([s, v]));
+    f.ask();
+    expect(seen.some(([s, v]) => s === P && v.mark === "waiting")).toBe(true);
+    expect(seen.some(([s, v]) => s === T && v.mark === "waiting")).toBe(true);
+  });
+});
+
+describe("markUnread", () => {
+  it("moves readUpTo before the newest counted item, once, and keeps older ones read", () => {
+    const { attention, arrive, view } = rig();
+    view(P);
+    const a = arrive(P);
+    const b = arrive(P);
+    attention.apply({ t: "screen", conn: "c", shown: [{ scope: P, through: b.seq, atBottom: true }] });
+    attention.apply({ t: "closed", conn: "c" });
+    expect(view(P)).toMatchObject({ readUpTo: b.seq, unread: 0 });
+    const seen: AttentionView[] = [];
+    attention.watch((_s, v) => seen.push(v));
+    expect(attention.markUnread(P)).toMatchObject({ readUpTo: b.seq - 1, unread: 1, mark: "unread" });
+    expect(seen.at(-1)).toMatchObject({ unread: 1 });
+    expect(attention.markUnread(P)).toMatchObject({ readUpTo: b.seq - 1, unread: 1 });
+    expect(a.seq).toBeLessThan(b.seq);
+  });
+
+  it("ignores a scope with nothing counted", () => {
+    const { attention, arrive, view } = rig();
+    view(P);
+    expect(attention.markUnread(P)).toMatchObject({ unread: 0 });
+    arrive(P, { counts: false, mentionsOwner: true });
+    attention.apply({ t: "screen", conn: "c", shown: [{ scope: P, through: 99, atBottom: true }] });
+    attention.apply({ t: "closed", conn: "c" });
+    expect(attention.markUnread(P).unread).toBe(0);
   });
 });
 

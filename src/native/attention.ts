@@ -56,6 +56,11 @@ export interface Attention {
   pendingMention(scope: Scope): PendingMention | null;
   /** `notified`: the mention notice for `seq` was shown (forward only). Answers the marker now held. */
   notified(scope: Scope, seq: number): number;
+  /**
+   * Mark as unread: moves the scope's readUpTo to just before its newest counted item, so the daemon stays the only holder
+   * of read state. Answers the view now; unchanged when the scope holds nothing that counts or already has unread.
+   */
+  markUnread(scope: Scope): AttentionView;
   /** A connection that holds a stream: `release` clears what it showed once its last stream closes. */
   connect(conn: string): () => void;
   dispose(): void;
@@ -72,6 +77,8 @@ export interface MarkerPort {
   get(scope: Scope): { readUpTo: number | null; notifiedUpTo: number | null } | null;
   /** Forward only; answers the value now held. */
   advance(scope: Scope, kind: "read" | "notified", seq: number): number;
+  /** Moves `read` back to `seq` (mark as unread); the only backward move. */
+  rewind(scope: Scope, seq: number): void;
 }
 
 export interface AttentionDeps {
@@ -280,6 +287,9 @@ export function createAttention(deps: AttentionDeps): Attention {
   const unwatchWork = deps.work.watch((c: Change) => {
     const scopes: Scope[] = [`pond:${c.pond}`];
     if (c.kind === "duck") scopes.push(`thread:${c.id}`);
+    // Every Pond and Duck reports its change, not only the scopes a screen or an arrival has touched (the Mac's always-on
+    // stream keeps every sidebar mark current).
+    for (const scope of scopes) ensure(scope);
     for (const scope of states.keys()) {
       if (!scope.startsWith("chat:")) continue;
       const duck = deps.duckOfChat?.(scope.slice("chat:".length));
@@ -329,6 +339,23 @@ export function createAttention(deps: AttentionDeps): Attention {
       prune(scope, st);
       return held;
     },
+    markUnread(scope) {
+      const st = ensure(scope);
+      if (view(scope).unread === 0) {
+        let newest = 0;
+        for (const w of [50, 500]) {
+          for (const a of deps.history(scope, Math.max(0, st.latest - w)))
+            if (a.counts) newest = Math.max(newest, a.seq);
+          if (newest > 0) break;
+        }
+        if (newest > 0 && newest <= readOf(scope)) {
+          deps.markers.rewind(scope, newest - 1);
+          for (const a of deps.history(scope, newest - 1)) st.log.set(a.seq, a);
+        }
+      }
+      emit([scope]);
+      return view(scope);
+    },
     connect(conn) {
       open.set(conn, (open.get(conn) ?? 0) + 1);
       let released = false;
@@ -356,5 +383,6 @@ export function sqliteMarkers(store: NativeStore): MarkerPort {
   return {
     get: (scope) => store.attentionMarker(scope),
     advance: (scope, kind, seq) => store.advanceAttentionMarker(scope, kind, seq),
+    rewind: (scope, seq) => store.rewindAttentionMarker(scope, seq),
   };
 }
