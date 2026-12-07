@@ -57,20 +57,28 @@ extension View {
     func pondWashGround() -> some View { modifier(PondWashGround()) }
 }
 
-private struct PondWashTop: ViewModifier {
+private struct PondWashContinued: ViewModifier {
     @Environment(\.pondWashKey) private var pond
 
     func body(content: Content) -> some View {
-        content.overlay(alignment: .top) {
-            if pond != nil {
-                DuckPondGradient(pond: pond).ignoresSafeArea(edges: .top).allowsHitTesting(false).accessibilityHidden(true)
+        content
+            .background(Theme.bg)
+            .overlay(alignment: .top) {
+                if pond != nil {
+                    // The surface's top in the window: the column's wash starts at the window top, so shift this copy up by that much.
+                    GeometryReader { geo in
+                        DuckPondGradient(pond: pond)
+                            .offset(y: CGFloat(PondWash.gradientOffset(pageTop: Double(geo.frame(in: .global).minY))))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    }
+                    .clipped().allowsHitTesting(false).accessibilityHidden(true)
+                }
             }
-        }
     }
 }
 
 extension View {
-    /// The Room's top gradient (`DuckPondGradient`, the same values) over a view that draws its own opaque ground: every expanded
-    /// view (the Stage, a pinned tab) wears it, so the Pond's tint reads the same everywhere. Nothing without an open Pond.
-    func pondWashTop() -> some View { modifier(PondWashTop()) }
+    /// An opaque surface under the tab strip (the Stage) that still wears the Pond's wash: the same window-anchored gradient the
+    /// columns draw, continued rather than restarted at this surface's top. Nothing without an open Pond.
+    func pondWashContinued() -> some View { modifier(PondWashContinued()) }
 }
