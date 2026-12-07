@@ -146,12 +146,14 @@ public struct StreamPullRequest: Equatable, Sendable, Decodable {
     public var number: Int
     public var state: State
     public var checks: Checks
+    /// The pull request's page on GitHub, from the daemon's same cached read; nil when it sent none (or not an http(s) URL).
+    public var url: URL?
 
-    public init(number: Int, state: State, checks: Checks = .none) {
-        self.number = number; self.state = state; self.checks = checks
+    public init(number: Int, state: State, checks: Checks = .none, url: URL? = nil) {
+        self.number = number; self.state = state; self.checks = checks; self.url = url
     }
 
-    enum CodingKeys: String, CodingKey { case number, state, checks }
+    enum CodingKeys: String, CodingKey { case number, state, checks, url }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         number = try c.decode(Int.self, forKey: .number)
@@ -160,6 +162,7 @@ public struct StreamPullRequest: Equatable, Sendable, Decodable {
         }
         state = s
         checks = (try? c.decode(String.self, forKey: .checks)).flatMap(Checks.init(rawValue:)) ?? .none
+        url = c.lenient(String.self, .url).flatMap(URL.init(string:)).flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
     }
 }
 

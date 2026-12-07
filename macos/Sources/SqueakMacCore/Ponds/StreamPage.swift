@@ -26,8 +26,10 @@ public struct StreamPagePlan: Equatable, Sendable {
     /// "New Duck in Main" or "New Duck in this Stream"; offered on a Finished Stream too.
     public var newDuckTitle: String
     public var showsOpenInFinder: Bool
-    /// Only while the daemon reports a PR for the branch (never on Main).
-    public var showsOpenPR: Bool
+    /// Only while the daemon reports a PR with its URL for the branch (never on Main).
+    public var showsOpenPR: Bool { prURL != nil }
+    /// What Open PR opens: the daemon's URL of the branch's PR; nil on Main or with no URL.
+    public var prURL: URL?
     /// Only when the daemon says so (`canCleanUp`); never on Main.
     public var showsCleanUp: Bool
     public var facts: [Fact]
@@ -63,7 +65,7 @@ public struct StreamPagePlan: Equatable, Sendable {
         subtitle = s.isMain ? "The Pond\u{2019}s own folder." : nil
         newDuckTitle = s.isMain ? "New Duck in Main" : "New Duck in this Stream"
         showsOpenInFinder = s.isMain || (s.path?.isEmpty == false)
-        showsOpenPR = !s.isMain && s.pr != nil
+        prURL = s.isMain ? nil : s.pr?.url
         showsCleanUp = !s.isMain && s.canCleanUp
         checks = s.isMain ? nil : s.pr.flatMap { $0.checks == .none ? nil : $0.checks }
         prMerged = s.pr?.state == .merged
@@ -106,11 +108,6 @@ public struct StreamPagePlan: Equatable, Sendable {
         case .running: "Checks running"
         case .none: ""
         }
-    }
-
-    /// A closed Duck's corner: "1d".
-    public static func age(_ duck: StreamDuckWire, now: Date = Date()) -> String {
-        RelativeAge.short(duck.lastActiveAt.map { Date(timeIntervalSince1970: Double($0) / 1000) }, now: now)
     }
 }
 

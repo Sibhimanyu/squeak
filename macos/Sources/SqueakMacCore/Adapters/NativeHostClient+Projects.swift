@@ -76,6 +76,12 @@ extension NativeHostClient {
         try await decode(StreamCleanResult.self, try await call(NativeRoutes.streamsCleanFinished, pondId, body: .object([:]), timeout: 120))
     }
 
+    /// `POST /native/ponds/<id>/streams/<streamId>/clean` (the Stream page's Clean up): removes that one Stream's working copy
+    /// only when the host, judging again now, allows it; keeps its branch. Answers what it removed or why it left it.
+    public func cleanStream(pondId: String, streamId: String) async throws -> StreamCleanResult {
+        try await decode(StreamCleanResult.self, try await call(NativeRoutes.streamClean, pondId, streamId, body: .object([:]), timeout: 120))
+    }
+
     public func addProject(rootPath: String, name: String? = nil) async throws -> NativeProject {
         var body: [String: NativeJSON] = ["rootPath": .string(rootPath)]
         if let n = Self.typed(name) { body["name"] = .string(n) }

@@ -147,6 +147,9 @@ private let cases: [Case] = [
     Case(name: "sendSteerNow", reply: "{}", expect: "POST /native/sessions/s1/pending/i1/send-now t=20 body={}") { try await $0.sendSteerNow(id: "s1", itemId: "i1") },
     // Projects, ponds, settings
     Case(name: "projects", reply: #"{"projects":[]}"#, expect: "GET /native/projects t=8 body=-") { _ = try await $0.projects() },
+    Case(name: "cleanStream", reply: #"{"removed":[],"skipped":[]}"#, expect: "POST /native/ponds/p1/streams/git:a%2Fb/clean t=120 body={}") {
+        _ = try await $0.cleanStream(pondId: "p1", streamId: "git:a/b")
+    },
     Case(name: "roles", reply: #"{"roles":[]}"#, expect: "GET /native/projects/p1/roles t=8 body=-") { _ = try await $0.roles(projectId: "p1") },
     Case(name: "setProjectPrefs", reply: "{}", expect: #"PATCH /native/projects/k/prefs t=8 body={"colour":null,"hidden":true,"labels":["a","b"]}"#) {
         try await $0.setProjectPrefs(key: "k", hidden: true, labels: ["a", "b"], colour: .some(nil))

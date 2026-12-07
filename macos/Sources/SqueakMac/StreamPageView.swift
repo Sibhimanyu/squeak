@@ -74,7 +74,7 @@ struct StreamPageView: View {
                             .buttonStyle(SecondaryButtonStyle()).fixedSize()
                     }
                     if plan.showsOpenPR {
-                        Button { openPR(stream) } label: {
+                        Button { openPR(plan) } label: {
                             HStack(spacing: 6) {
                                 Lucide(.gitPullRequest, size: 13, color: Theme.ink)
                                 Text(verbatim: StreamPagePlan.openPR)
@@ -298,14 +298,9 @@ struct StreamPageView: View {
         NSWorkspace.shared.open(URL(fileURLWithPath: path))
     }
 
-    /// The daemon's Stream git read names the PR's URL (`GitPresentation.prURL`); the page asks only when clicked.
-    private func openPR(_ stream: PondStream) {
-        let host = model.nativeHost
-        Task {
-            if let status = try? await host.streamGitStatus(workspaceId: stream.id), let url = GitPresentation.prURL(status) {
-                NSWorkspace.shared.open(url)
-            }
-        }
+    /// The daemon's `pondStreams` names the PR's URL; the button shows only when it does.
+    private func openPR(_ plan: StreamPagePlan) {
+        if let url = plan.prURL { NSWorkspace.shared.open(url) }
     }
 
     /// The Stream's changes in the Stage (its review-all diff, read through the Stream), else the Changes list narrowed to it.
@@ -325,8 +320,9 @@ struct StreamPageView: View {
         guard !cleaning else { return }
         cleaning = true
         let projectId = workspace.project.id
+        let id = streamId
         Task {
-            let result = try? await model.nativeHost.cleanFinishedStreams(pondId: projectId)
+            let result = try? await model.nativeHost.cleanStream(pondId: projectId, streamId: id)
             await model.refreshPondStreams()
             cleaning = false
             cleanResult = result ?? StreamCleanResult(skipped: [.init(branch: "Clean up", reason: "Squeak could not reach the Pond. Try again.")])

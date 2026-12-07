@@ -28,8 +28,21 @@ import Testing
     @Test func theHeadNamesMainAndKeepsNewDuckOnAFinishedStream() {
         let main = StreamPagePlan(PondStream(id: "main", branch: "main", isMain: true))
         #expect(main.title == "Main" && main.newDuckTitle == "New Duck in Main" && main.badge == "Active" && !main.showsOpenPR)
-        let done = StreamPagePlan(PondStream(id: "w", name: "fix-cors", pr: StreamPullRequest(number: 209, state: .merged, checks: .passing), phase: .finished))
+        let url = URL(string: "https://github.com/o/r/pull/209")!
+        let done = StreamPagePlan(PondStream(id: "w", name: "fix-cors", pr: StreamPullRequest(number: 209, state: .merged, checks: .passing, url: url), phase: .finished))
         #expect(done.badge == "Finished" && done.newDuckTitle == "New Duck in this Stream" && done.showsOpenPR && done.prMerged && done.checks == .passing)
+        #expect(done.prURL == url)
+    }
+
+    @Test func openPRIsHiddenWithoutTheDaemonsURL() throws {
+        let noURL = StreamPagePlan(PondStream(id: "w", pr: StreamPullRequest(number: 214, state: .open, checks: .running)))
+        #expect(!noURL.showsOpenPR && noURL.prURL == nil)
+        #expect(noURL.facts[3].value == "#214 open" && noURL.checks == .running) // the PR fact still shows
+        #expect(!StreamPagePlan(PondStream(id: "w")).showsOpenPR)
+        let main = try decode(#"{"id":"main","main":true,"pr":{"number":1,"state":"open","url":"https://github.com/o/r/pull/1"}}"#)
+        #expect(!StreamPagePlan(main).showsOpenPR)
+        let wired = try decode(#"{"id":"w","pr":{"number":3,"state":"open","checks":"none","url":"https://github.com/o/r/pull/3"}}"#)
+        #expect(StreamPagePlan(wired).showsOpenPR && StreamPagePlan(wired).prURL?.absoluteString == "https://github.com/o/r/pull/3")
     }
 
     @Test func theFactsSayWhatTheDaemonRead() {
