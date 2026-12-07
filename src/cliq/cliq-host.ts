@@ -3,7 +3,7 @@
 import { CliqChannel } from "./channel.js";
 import { CliqWebhook } from "./client.js";
 import { CliqHandlers } from "./handlers.js";
-import { CliqRelayInbox, type RelayStore } from "./inbox.js";
+import { CliqRelayInbox, type CliqInboxRecord, type RelayStore } from "./inbox.js";
 import { FleetAssistant } from "../fleet/assistant.js";
 import { ClaudeLimitsStore } from "../fleet/claude-limits.js";
 import { channelFilter, NotifySettingsStore, PushCounter } from "../fleet/notify-settings.js";
@@ -18,6 +18,7 @@ import type { SqueakConfig } from "../squeak/config.js";
 import type { FleetMonitor } from "../fleet/fleet-monitor.js";
 import type { FleetStore } from "../fleet/fleet-store.js";
 import type { CliqStore } from "./cliq-store.js";
+import type { MirrorSetupEvents } from "./mirror-setup.js";
 
 export interface CliqHostDeps {
   config: Pick<SqueakConfig, "cliqWebhookUrl" | "cliqTwoWay" | "remoteDatabaseUrl">;
@@ -34,8 +35,60 @@ export interface CliqHostDeps {
   cliqHandlers: CliqHandlers;
   assistant: FleetAssistant;
   hookStatus: () => string;
+  /** Hands the session host's Room mirror what a `room` or `result` relay record carried. Absent: those records drop. */
+  mirrorInbound?: (body: Record<string, unknown>) => Promise<unknown>;
+  /** The Room in Cliq setup (cliq/mirror-setup.ts): told what arrives so its steps can tick, and handed bridge results. */
+  mirrorSetup?: Pick<MirrorSetupEvents, "heard" | "joined" | "deliverResult">;
   /** The webhook the channel posts through, handed back so the app can post one-off notes (an awake session's end). */
   onWebhook: (webhook: CliqWebhook) => void;
+}
+
+/**
+ * The Room mirror's two record kinds, forwarded to the session host (where the Room lives). With no Pond bound the
+ * host answers 404 and nothing happens; any other failure is a warning, never a stalled inbox.
+ */
+export function mirrorHooks(
+  send: (body: Record<string, unknown>) => Promise<unknown>,
+  setup?: Pick<MirrorSetupEvents, "heard" | "joined" | "deliverResult">,
+): {
+  onRoom: (record: CliqInboxRecord) => Promise<void>;
+  onResult: (record: CliqInboxRecord) => void;
+  onJoined: (record: CliqInboxRecord) => void;
+} {
+  const forward = async (body: Record<string, unknown>): Promise<void> => {
+    try {
+      await send(body);
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      if (status !== 404) logger.warn("cliq room mirror forward failed", { error: String(error) });
+    }
+  };
+  return {
+    onRoom: async (record) => {
+      const room = record.room;
+      if (!room) return;
+      setup?.heard(room.chatId);
+      await forward({
+        kind: "room",
+        chatId: room.chatId,
+        messageId: room.messageId,
+        replyToId: room.replyToId,
+        orgId: room.orgId,
+        userId: record.userId,
+        name: room.name,
+        text: record.body,
+        sentAt: record.sentAt,
+      });
+    },
+    onResult: (record) => {
+      // The daemon's own Check waits for its result here; the session host's bridge gets the rest.
+      setup?.deliverResult(record.cmdId ?? "", record.body);
+      void forward({ kind: "result", cmdId: record.cmdId ?? "", body: record.body });
+    },
+    onJoined: (record) => {
+      if (record.room) setup?.joined(record.room.chatId);
+    },
+  };
 }
 
 function logCliqInbox(inbox: CliqRelayInbox): CliqRelayInbox {
@@ -102,6 +155,7 @@ export function createCliqChannel(deps: CliqHostDeps): CliqChannel | null {
             ownerId: twoWay.ownerId,
             ownerEmail: twoWay.ownerEmail,
             onOwnerRecord: () => deps.cliqHandlers.recordTap(),
+            ...(deps.mirrorInbound ? mirrorHooks(deps.mirrorInbound, deps.mirrorSetup) : {}),
             hookStatus: () => deps.hookStatus(),
             ask: (question) =>
               deps.assistant.ask(question, {

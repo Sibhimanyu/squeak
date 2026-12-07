@@ -21,6 +21,14 @@ export interface ChannelsDeps {
   cliqRegenerate?(): unknown;
   /** `POST /control/cliq/handlers/retry`: hosted Macs try registering the Cliq key again now. */
   cliqRetry?(): unknown;
+  /**
+   * Room in Cliq, guided: `GET /control/cliq/mirror` (steps, copies, links, Ponds: the handler code holds the signing
+   * secret), `POST .../check`, `POST .../bind` and `POST .../unbind` with `{ pondId }` (cliq/mirror-setup.ts).
+   */
+  cliqMirror?(): unknown;
+  cliqMirrorCheck?(): unknown;
+  cliqMirrorBind?(request: unknown): unknown;
+  cliqMirrorUnbind?(request: unknown): unknown;
   /** Which channels are set up and healthy. Never carries a secret. */
   channels?(): unknown;
   /** Chats that messaged the Telegram bot without being allowed. */
@@ -61,6 +69,33 @@ export function registerChannelsRoutes(routes: ControlRoutes<ChannelsDeps>): voi
         // Never the error: it could carry the handlers' text.
         logger.warn("control cliq handlers failed");
         return text("cliq handlers failed", 500);
+      }
+    });
+  }
+
+  const mirror = {
+    "/control/cliq/mirror": ["GET", "cliqMirror", false],
+    "/control/cliq/mirror/check": ["POST", "cliqMirrorCheck", false],
+    "/control/cliq/mirror/bind": ["POST", "cliqMirrorBind", true],
+    "/control/cliq/mirror/unbind": ["POST", "cliqMirrorUnbind", true],
+  } as const;
+  for (const [path, [method, key, withBody]] of Object.entries(mirror)) {
+    routes.route([method], path, async (c) => {
+      if (c.method !== method) return text("method not allowed", 405);
+      const handler = c.control[key] as ((request?: unknown) => unknown) | undefined;
+      if (!handler) return text("cliq setup unavailable", 503);
+      let request: unknown;
+      if (withBody) {
+        const read = await c.body("lenient");
+        if (!read.ok) return read.reply;
+        request = read.value;
+      }
+      try {
+        return json(await Promise.resolve().then(() => handler.call(c.control, request)));
+      } catch {
+        // Never the error: the answer could carry handler text.
+        logger.warn("control cliq mirror failed");
+        return text("cliq mirror failed", 500);
       }
     });
   }

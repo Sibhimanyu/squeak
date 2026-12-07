@@ -64,6 +64,15 @@ export interface CliqInbound {
   /** Every tracked session, to turn an assistant's `send` into a card. */
   sessions: () => FleetSession[];
   pollIntervalMs?: number;
+  /**
+   * A message in a mirrored channel (kind `room`). Not the owner-only card path: who may speak is the Room mirror's
+   * call (it resolves the Zoho user to an account). Absent: such records are dropped.
+   */
+  onRoom?: ((record: CliqInboxRecord) => Promise<void> | void) | null;
+  /** A bridge command's result that came back on the relay (kind `result`, the webhook-return fallback). */
+  onResult?: ((record: CliqInboxRecord) => void) | null;
+  /** The bot was added to a channel (kind `joined`): the Room in Cliq setup ticks its participation step. */
+  onJoined?: ((record: CliqInboxRecord) => void) | null;
 }
 
 export interface CliqChannelDependencies {
@@ -221,6 +230,19 @@ export class CliqChannel {
   }
 
   private async handle(record: CliqInboxRecord, inbound: CliqInbound): Promise<void> {
+    // Signed like every record (the inbox checked), but not a card command: the Room mirror decides who may speak.
+    if (record.kind === "result") {
+      inbound.onResult?.(record);
+      return;
+    }
+    if (record.kind === "room") {
+      await inbound.onRoom?.(record);
+      return;
+    }
+    if (record.kind === "joined") {
+      inbound.onJoined?.(record);
+      return;
+    }
     if (record.userId !== inbound.ownerId) {
       logger.warn("cliq record from another user ignored", { kind: record.kind });
       return;

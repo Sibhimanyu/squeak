@@ -297,6 +297,39 @@ public struct DaemonClient: Sendable {
         return try decode(CliqHandlersView.self, r.body)
     }
 
+    // MARK: Room in Cliq (nil means the daemon predates the routes: 404 or 503)
+
+    public func cliqMirror() async throws -> CliqMirrorView? {
+        let r = try await get("/control/cliq/mirror", token: true)
+        if r.status == 404 || r.status == 503 { return nil }
+        try Self.check(r.status)
+        return try decode(CliqMirrorView.self, r.body)
+    }
+
+    /// Sends a ping through the bot's handler; Cliq can take several seconds to answer.
+    public func cliqMirrorCheck() async throws -> CliqMirrorView.Check? {
+        let r = try await post("/control/cliq/mirror/check", timeout: 40)
+        if r.status == 404 || r.status == 503 { return nil }
+        try Self.check(r.status)
+        return try decode(CliqMirrorView.Check.self, r.body)
+    }
+
+    public func cliqMirrorBind(pondId: String) async throws -> CliqMirrorOutcome? {
+        try await cliqMirrorChange("bind", pondId: pondId)
+    }
+
+    public func cliqMirrorUnbind(pondId: String) async throws -> CliqMirrorOutcome? {
+        try await cliqMirrorChange("unbind", pondId: pondId)
+    }
+
+    private func cliqMirrorChange(_ action: String, pondId: String) async throws -> CliqMirrorOutcome? {
+        struct Body: Encodable { var pondId: String }
+        let r = try await post("/control/cliq/mirror/\(action)", body: try JSONEncoder().encode(Body(pondId: pondId)), timeout: 40)
+        if r.status == 404 || r.status == 503 { return nil }
+        try Self.check(r.status)
+        return try decode(CliqMirrorOutcome.self, r.body)
+    }
+
     // MARK: Notification settings (nil means the daemon predates the route: 404)
 
     public func notifySettings() async throws -> NotifySettings? {

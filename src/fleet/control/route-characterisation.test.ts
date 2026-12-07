@@ -137,6 +137,10 @@ const PATHS = [
   "/control/cliq/handlers",
   "/control/cliq/handlers/regenerate",
   "/control/cliq/handlers/retry",
+  "/control/cliq/mirror",
+  "/control/cliq/mirror/check",
+  "/control/cliq/mirror/bind",
+  "/control/cliq/mirror/unbind",
   "/control/channels",
   "/control/telegram/candidates",
   "/control/telegram/test",
@@ -219,6 +223,10 @@ const EXPECTED_EMPTY: Record<string, number[]> = {
   "/control/cliq/handlers": [503, 405, 405, 405],
   "/control/cliq/handlers/regenerate": [405, 503, 405, 405],
   "/control/cliq/handlers/retry": [405, 503, 405, 405],
+  "/control/cliq/mirror": [503, 405, 405, 405],
+  "/control/cliq/mirror/check": [405, 503, 405, 405],
+  "/control/cliq/mirror/bind": [405, 503, 405, 405],
+  "/control/cliq/mirror/unbind": [405, 503, 405, 405],
   "/control/channels": [503, 405, 405, 405],
   "/control/telegram/candidates": [503, 405, 405, 405],
   "/control/telegram/test": [405, 503, 405, 405],
@@ -1195,6 +1203,37 @@ describe("channel routes, exact answers", () => {
       "cliq handlers failed",
     );
     expectText(await get("/control/cliq/handlers/", control), 404, "not found");
+  });
+
+  it("serves the Room in Cliq setup: view, check, bind and unbind with the Pond id, never an error's text", async () => {
+    const bound: unknown[] = [];
+    const control: Partial<IngressControl> = {
+      cliqMirror: () => ({ steps: [] }),
+      cliqMirrorCheck: () => ({ ok: true }),
+      cliqMirrorBind: (request: unknown) => {
+        bound.push(request);
+        return { ok: true };
+      },
+      cliqMirrorUnbind: () => ({ ok: true }),
+    };
+    expectJson(await get("/control/cliq/mirror", control), 200, { steps: [] });
+    expectJson(await post("/control/cliq/mirror/check", "", control), 200, { ok: true });
+    expectJson(await post("/control/cliq/mirror/bind", '{"pondId":"p1"}', control), 200, { ok: true });
+    expect(bound).toEqual([{ pondId: "p1" }]);
+    expectJson(await post("/control/cliq/mirror/unbind", '{"pondId":"p1"}', control), 200, { ok: true });
+    expectText(await post("/control/cliq/mirror", "{}", control), 405, NOT_ALLOWED);
+    expectText(await get("/control/cliq/mirror/bind", control), 405, NOT_ALLOWED);
+    expectText(await get("/control/cliq/mirror", {}), 503, "cliq setup unavailable");
+    expectText(await post("/control/cliq/mirror/check", "{}", {}), 503, "cliq setup unavailable");
+    expectText(
+      await get("/control/cliq/mirror", {
+        cliqMirror: () => {
+          throw new Error("secret detail");
+        },
+      }),
+      500,
+      "cliq mirror failed",
+    );
   });
 
   it("serves the channels, the Telegram candidates and the Telegram test", async () => {

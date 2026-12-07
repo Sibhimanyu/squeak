@@ -1,0 +1,145 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  BridgeError,
+  CliqBridge,
+  DirectResponseTransport,
+  RelayResultTransport,
+  ResultWaiter,
+  botNameFrom,
+  incomingUrlFrom,
+  parseBridgeResult,
+  type BridgeTransport,
+} from "./cliq-bridge.js";
+import { signCliqBox } from "./inbox.js";
+
+const SECRET = "s".repeat(64);
+const WEBHOOK = "https://cliq.zoho.in/api/v2/bots/squeakbot/message?zapikey=KEY123";
+
+describe("incomingUrlFrom and botNameFrom", () => {
+  it("turns the one-way /message URL into the bot's /incoming URL, same key", () => {
+    expect(incomingUrlFrom(WEBHOOK).href).toBe("https://cliq.zoho.in/api/v2/bots/squeakbot/incoming?zapikey=KEY123");
+    expect(botNameFrom(WEBHOOK)).toBe("squeakbot");
+  });
+
+  it("refuses a host that is not Cliq", () => {
+    expect(() => incomingUrlFrom("https://evil.example/api/v2/bots/b/message?zapikey=k")).toThrow(/Zoho Cliq/);
+  });
+});
+
+describe("CliqBridge signing", () => {
+  it("signs the exact box text with the relay secret and stamps id, op and time", async () => {
+    const sent: Array<{ box: string; sig: string; id: string }> = [];
+    const transport: BridgeTransport = {
+      execute: async (c) => (sent.push(c), { ok: true }),
+    };
+    const bridge = new CliqBridge({ secret: SECRET, transport, now: () => 1_000, newId: () => "cmd1" });
+    await bridge.run("line", { channel: "chan", text: "hi", name: "Pip" });
+    const [c] = sent;
+    expect(c!.id).toBe("cmd1");
+    expect(JSON.parse(c!.box)).toEqual({ op: "line", id: "cmd1", at: 1000, channel: "chan", text: "hi", name: "Pip" });
+    expect(c!.sig).toBe(signCliqBox(SECRET, c!.box));
+  });
+
+  it("throws the handler's own error when it answers not-ok", async () => {
+    const bridge = new CliqBridge({
+      secret: SECRET,
+      transport: { execute: async () => ({ ok: false, error: "bad signature" }) },
+    });
+    await expect(bridge.run("ping")).rejects.toThrow("bad signature");
+  });
+});
+
+describe("parseBridgeResult", () => {
+  it("reads a ping's connection answer, and leaves it out when the handler sent none", () => {
+    expect(parseBridgeResult('{"ok":true,"connection":true}')).toEqual({ ok: true, connection: true });
+    expect(parseBridgeResult('{"ok":true,"connection":false}')).toEqual({ ok: true, connection: false });
+    expect(parseBridgeResult('{"ok":true}')).toEqual({ ok: true });
+  });
+
+  it("reads ok, the recent list, and a created channel", () => {
+    const r = parseBridgeResult(
+      JSON.stringify({
+        ok: true,
+        recent: [{ id: "1_2", sender: "Squeak", text: "hello" }, { sender: "no id" }],
+        chat_id: "CT_1",
+        unique_name: "squeakpond",
+      }),
+    );
+    expect(r).toEqual({
+      ok: true,
+      recent: [{ id: "1_2", sender: "Squeak", text: "hello" }],
+      chatId: "CT_1",
+      uniqueName: "squeakpond",
+    });
+  });
+
+  it("finds a result one level down, and refuses what has no ok", () => {
+    expect(parseBridgeResult({ output: { ok: true } })).toEqual({ ok: true });
+    expect(() => parseBridgeResult("{}")).toThrow(BridgeError);
+    expect(() => parseBridgeResult("<html>")).toThrow(/not JSON/);
+    expect(parseBridgeResult({ ok: false, error: "no" })).toEqual({ ok: false, error: "no" });
+  });
+});
+
+describe("DirectResponseTransport", () => {
+  const command = { id: "c1", box: '{"op":"ping"}', sig: "ab" };
+
+  it("posts {box, sig} as JSON and reads the HTTP body", async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ ok: true, chat_id: "CT_9" }), { status: 200 }));
+    const t = new DirectResponseTransport(incomingUrlFrom(WEBHOOK), fetchImpl as unknown as typeof fetch);
+    expect(await t.execute(command)).toEqual({ ok: true, chatId: "CT_9" });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [URL, RequestInit];
+    expect(String(url)).toContain("/incoming?zapikey=");
+    expect(JSON.parse(init.body as string)).toEqual({ box: command.box, sig: command.sig });
+  });
+
+  it("never puts the webhook key in an error", async () => {
+    const down = vi.fn(async () => {
+      throw new Error("connect ECONNREFUSED https://cliq.zoho.in/...zapikey=KEY123");
+    });
+    const t = new DirectResponseTransport(incomingUrlFrom(WEBHOOK), down as unknown as typeof fetch);
+    const error = await t.execute(command).catch((e: Error) => e);
+    expect((error as Error).message).not.toContain("KEY123");
+    const bad = new DirectResponseTransport(
+      incomingUrlFrom(WEBHOOK),
+      (async () => new Response("no", { status: 500 })) as unknown as typeof fetch,
+    );
+    await expect(bad.execute(command)).rejects.toThrow("Cliq returned 500");
+  });
+});
+
+describe("RelayResultTransport (the fallback)", () => {
+  it("waits for the result record keyed by the command id, even one that came first", async () => {
+    const waiter = new ResultWaiter();
+    const fetchImpl = vi.fn(async () => new Response("{}", { status: 200 }));
+    const t = new RelayResultTransport(incomingUrlFrom(WEBHOOK), waiter, fetchImpl as unknown as typeof fetch, 1000);
+    // The handler's relay record can land before the POST returns.
+    waiter.deliver("c1", { ok: true, uniqueName: "x" });
+    expect(await t.execute({ id: "c1", box: "{}", sig: "ab" })).toEqual({ ok: true, uniqueName: "x" });
+
+    const pending = t.execute({ id: "c2", box: "{}", sig: "ab" });
+    await Promise.resolve();
+    await Promise.resolve();
+    waiter.deliver("c2", { ok: true, chatId: "CT_2" });
+    expect(await pending).toEqual({ ok: true, chatId: "CT_2" });
+  });
+
+  it("times out when no result comes", async () => {
+    vi.useFakeTimers();
+    try {
+      const waiter = new ResultWaiter();
+      const t = new RelayResultTransport(
+        incomingUrlFrom(WEBHOOK),
+        waiter,
+        (async () => new Response("{}")) as unknown as typeof fetch,
+        500,
+      );
+      const result = t.execute({ id: "c3", box: "{}", sig: "ab" }).catch((e: Error) => e.message);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(await result).toBe("Cliq did not answer in time");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

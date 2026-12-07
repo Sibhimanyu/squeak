@@ -67,6 +67,8 @@ function setup(
     ask?: (question: string) => Promise<AssistantAnswer>;
     notify?: NotifyFilter;
     onOwnerRecord?: () => void;
+    onRoom?: (record: CliqInboxRecord) => void;
+    onResult?: (record: CliqInboxRecord) => void;
     roomMoments?: { decide(handle: number, approve: boolean): Promise<string> };
   } = {},
 ) {
@@ -126,6 +128,8 @@ function setup(
     ownerId: OWNER,
     ownerEmail: "owner@example.com",
     ...(options.onOwnerRecord ? { onOwnerRecord: options.onOwnerRecord } : {}),
+    ...(options.onRoom ? { onRoom: options.onRoom } : {}),
+    ...(options.onResult ? { onResult: options.onResult } : {}),
     hookStatus: () => "**Hooks: installed**",
     ask: options.ask ?? null,
     sessions: () => [session()],
@@ -176,6 +180,33 @@ describe("CliqChannel owner records", () => {
     t.records.push(record({ kind: "button", arg: "pick:B", msgid: "m1" }));
     await t.channel.pollOnce();
     expect(seen).toHaveBeenCalledOnce();
+  });
+});
+
+describe("CliqChannel Room mirror records", () => {
+  it("hands a room record to the mirror whoever sent it (the mirror decides who may speak), and does not run it as a command", async () => {
+    const onRoom = vi.fn();
+    const owner = vi.fn();
+    const t = setup({ onRoom, onOwnerRecord: owner });
+    t.records.push(record({ kind: "room", body: "radar", userId: "someone-else" }));
+    await t.channel.pollOnce();
+    expect(onRoom).toHaveBeenCalledOnce();
+    expect(owner).not.toHaveBeenCalled();
+    expect(t.webhook.post).not.toHaveBeenCalled();
+    expect(t.inbox.delete).toHaveBeenCalledWith("r1");
+  });
+
+  it("drops a room record when no mirror is wired, and passes a result to its waiter", async () => {
+    const quiet = setup();
+    quiet.records.push(record({ kind: "room", body: "hello" }));
+    await quiet.channel.pollOnce();
+    expect(quiet.webhook.post).not.toHaveBeenCalled();
+
+    const onResult = vi.fn();
+    const t = setup({ onResult });
+    t.records.push(record({ kind: "result", body: "{}", cmdId: "c1", userId: "" }));
+    await t.channel.pollOnce();
+    expect(onResult).toHaveBeenCalledOnce();
   });
 });
 

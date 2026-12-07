@@ -12,6 +12,7 @@ import { appOwnsSignals, shutdownOnSignals } from "./early-listen.js";
 import { CliqChannel } from "../cliq/channel.js";
 import { CliqWebhook } from "../cliq/client.js";
 import { CliqHandlers } from "../cliq/handlers.js";
+import { CliqMirrorSetup } from "../cliq/mirror-setup.js";
 import { claudeCliRunner, FleetAssistant } from "../fleet/assistant.js";
 import { ClaudeLimitsStore } from "../fleet/claude-limits.js";
 import { ClaudeLimitsRefresher } from "../fleet/claude-limits-refresh.js";
@@ -109,6 +110,8 @@ export class SqueakApp {
   private readonly channelsSetup: ChannelsSetup;
   /** The in-app Cliq setup: the handlers to paste and when the first tap arrived (`/control/cliq/handlers`). */
   private readonly cliqHandlers: CliqHandlers;
+  /** Room in Cliq, guided (`/control/cliq/mirror`). */
+  private readonly cliqMirror: CliqMirrorSetup;
   /** What Telegram and Cliq may push (notify-settings.json), edited from the Mac app and the phone. */
   private readonly notifySettings: NotifySettingsStore;
   private readonly projectInference: ProjectInference;
@@ -239,6 +242,16 @@ export class SqueakApp {
         logger.info("cliq handlers regenerated; restarting to verify with the new secret");
         setTimeout(() => process.exit(0), RESTART_DELAY_MS).unref();
       },
+    });
+    this.cliqMirror = new CliqMirrorSetup({
+      envPath: resolveSqueakEnvPath(),
+      supportDir: config.supportDir,
+      handlers: this.cliqHandlers,
+      hostMirrorRunning: () =>
+        this.nativeHost.mirrorInbound({ kind: "status" }).then(
+          () => true,
+          () => false,
+        ),
     });
     startupPhase("database");
     this.projectInference = new ProjectInference({
@@ -515,6 +528,7 @@ export class SqueakApp {
         applyPresets: (request) => this.applyPresets(request),
         telegramAvatar: this.telegramAvatar,
         cliqHandlers: this.cliqHandlers,
+        cliqMirror: this.cliqMirror,
         voice: this.voiceHost.control(),
         hooks: this.hooksSetup(),
       }),
@@ -563,6 +577,8 @@ export class SqueakApp {
       pushCounter: this.pushCounter,
       roomMoments: this.roomMoments,
       cliqHandlers: this.cliqHandlers,
+      mirrorInbound: (body) => this.nativeHost.mirrorInbound(body),
+      mirrorSetup: this.cliqMirror,
       assistant: this.assistant,
       hookStatus: () => hookStatus(config),
       onWebhook: (webhook) => {

@@ -1,4 +1,5 @@
 import type { FileChange } from "./checkpoints.js";
+import type { SharedDb } from "../fleet/fleet-store.js";
 import { pickDuckName } from "./duck-names.js";
 import type { RoomCard } from "../shared/pond-documents.js";
 import { prettifyName } from "./stream-names.js";
@@ -646,6 +647,11 @@ export class NativeStore {
    */
   addonDb(): InstanceType<typeof Database> {
     return this.db;
+  }
+
+  /** The connection for a store that owns its own tables here (the Room mirror's `mirror_binding`, `mirror_message`). */
+  sharedDb(): SharedDb {
+    return this.db as unknown as SharedDb;
   }
 
   /** The per-chat timeline log over this database (`timeline_events`). */

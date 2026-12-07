@@ -23,6 +23,8 @@ final class ChannelsModel {
     @ObservationIgnored let env: EnvFile
     @ObservationIgnored let service: DaemonService
     let demo: Bool
+    /// Room in Cliq, guided (its own model: the steps come from the daemon).
+    let cliqMirror: CliqMirrorModel
 
     // What the daemon says. nil until the first answer.
     private(set) var channels: ChannelsStatus?
@@ -75,6 +77,7 @@ final class ChannelsModel {
         self.demo = demo
         self.env = env
         self.service = service
+        self.cliqMirror = CliqMirrorModel(api: client)
         if demo { seedDemo() } else { reloadEnv() }
     }
 

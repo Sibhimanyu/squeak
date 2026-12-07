@@ -169,6 +169,252 @@ export function cliqHandlerScripts(settings: RelaySettings): string {
   ].join("\n");
 }
 
+/** What the Room mirror's two handlers need beyond the relay: the bot, the Cliq connection, the data centre's host. */
+export interface MirrorHandlerSettings {
+  /** The bot's unique name (`/bots/<name>/message` in the webhook URL). */
+  bot: string;
+  /** The Cliq connection (Default Services, Zoho Cliq) the person makes; its name as it was saved. */
+  connection: string;
+  /** The data centre's Cliq host, e.g. `cliq.zoho.in`. */
+  cliqHost: string;
+  /** Also post each command's result to the relay (the fallback when the webhook's return does not reach the caller). */
+  resultViaRelay?: boolean;
+}
+
+/** The connection's default name, and the scopes it needs (the setup text tells the person both). */
+export const CLIQ_MIRROR_CONNECTION = "squeakmirror";
+export const CLIQ_MIRROR_SCOPES = [
+  "Channels.CREATE",
+  "Channels.READ",
+  "Channels.UPDATE",
+  "Messages.READ",
+  "Messages.UPDATE",
+];
+
+/** A Deluge string literal's content: the names the generator fills in never carry a quote or a backslash. */
+function delugeSafe(value: string, what: string): string {
+  if (!/^[A-Za-z0-9._-]+$/.test(value)) {
+    throw new Error(`${what} may only use letters, digits, dot, dash and underscore.`);
+  }
+  return value;
+}
+
+/**
+ * The Room mirror's two handlers, with this Mac's relay filled in. Only Deluge forms the 2026-12-07 probe ran are used:
+ * `postToChannelAsBot` with a bot map, `invokeurl` with plain-variable url and parameters and a connection, and
+ * `subString` only after a length check. Two things are NOT probed: the incoming-webhook handler's variable names
+ * (`body`) and `toMap()` (docs/cliq.md).
+ */
+export function cliqMirrorHandlerBlocks(
+  settings: RelaySettings,
+  mirror: MirrorHandlerSettings,
+): { incoming: string; participation: string } {
+  const bot = delugeSafe(mirror.bot, "The bot name");
+  const connection = delugeSafe(mirror.connection, "The connection name");
+  const host = delugeSafe(mirror.cliqHost, "The Cliq host");
+  const base = `https://${host}/api/v2`;
+  const resultRecord = mirror.resultViaRelay
+    ? `record = Map();
+record.put("kind","result");
+record.put("cmdid",cmd.get("id"));
+record.put("body",result.toString());
+record.put("sentat",zoho.currenttime.toLong());
+${postToRelay(settings, `return {"ok":false,"error":"relay"};`)}
+`
+    : "";
+  const incoming = `box = body.get("box");
+sig = body.get("sig");
+expected = zoho.encryption.hmacsha256("${settings.secret}",box,"hex");
+if(expected != sig)
+{
+	return {"ok":false,"error":"bad signature"};
+}
+cmd = box.toMap();
+age = zoho.currenttime.toLong() - cmd.get("at").toLong();
+if(age > 600000 || age < -600000)
+{
+	return {"ok":false,"error":"command too old"};
+}
+op = cmd.get("op");
+result = Map();
+result.put("ok",true);
+hdrs = Map();
+hdrs.put("Content-Type","application/json");
+if(op == "ping")
+{
+	pingurl = "${base}/channels?limit=1";
+	pinged = invokeurl
+	[
+		url :pingurl
+		type :GET
+		connection:"${connection}"
+	];
+	result.put("connection",pinged != null && pinged.get("code") == null);
+}
+if(op == "line" || op == "card")
+{
+	msg = Map();
+	msg.put("text",cmd.get("text"));
+	if(op == "line")
+	{
+		botinfo = Map();
+		botinfo.put("name",cmd.get("name"));
+		if(cmd.get("image") != null)
+		{
+			botinfo.put("image",cmd.get("image"));
+		}
+		msg.put("bot",botinfo);
+	}
+	zoho.cliq.postToChannelAsBot(cmd.get("channel"),"${bot}",msg);
+}
+if(op == "edit")
+{
+	editurl = "${base}/chats/" + cmd.get("chat") + "/messages/" + cmd.get("messageId");
+	editbody = Map();
+	editbody.put("text",cmd.get("text"));
+	editparams = editbody.toString();
+	editresp = invokeurl
+	[
+		url :editurl
+		type :PUT
+		parameters:editparams
+		headers:hdrs
+		connection:"${connection}"
+	];
+}
+if(op == "create-channel")
+{
+	createurl = "${base}/channels";
+	newchannel = Map();
+	newchannel.put("name",cmd.get("name"));
+	newchannel.put("description",cmd.get("description"));
+	newchannel.put("level","private");
+	createparams = newchannel.toString();
+	created = invokeurl
+	[
+		url :createurl
+		type :POST
+		parameters:createparams
+		headers:hdrs
+		connection:"${connection}"
+	];
+	if(created.get("chat_id") == null)
+	{
+		return {"ok":false,"error":"Cliq refused the channel"};
+	}
+	result.put("chat_id",created.get("chat_id"));
+	result.put("unique_name",created.get("unique_name"));
+}
+if(op == "line" || op == "card" || op == "recent")
+{
+	listurl = "${base}/chats/" + cmd.get("chat") + "/messages?limit=5";
+	listed = invokeurl
+	[
+		url :listurl
+		type :GET
+		connection:"${connection}"
+	];
+	recent = List();
+	items = listed.get("data");
+	if(items != null)
+	{
+		for each item in items
+		{
+			row = Map();
+			row.put("id",item.get("id"));
+			if(item.get("sender") != null)
+			{
+				row.put("sender",item.get("sender").get("name"));
+			}
+			if(item.get("content") != null)
+			{
+				shown = item.get("content").get("text");
+				if(shown != null && shown.length() > 200)
+				{
+					shown = shown.subString(0,200);
+				}
+				row.put("text",shown);
+			}
+			recent.add(row);
+		}
+	}
+	result.put("recent",recent);
+}
+${resultRecord}return result;`;
+
+  const participation = `if(operation == "added")
+{
+	record = Map();
+	record.put("kind","joined");
+	record.put("chatid",chat.get("id"));
+	record.put("channelid",chat.get("channel_id"));
+	record.put("userid",user.get("id"));
+	record.put("sentat",zoho.currenttime.toLong());
+${postToRelay(settings, "return Map();").replace(/^/gm, "	")}
+	return Map();
+}
+if(operation != "message_sent")
+{
+	return Map();
+}
+message = data.get("message");
+if(message == null || message.get("text") == null)
+{
+	return Map();
+}
+text = message.get("text");
+if(text.length() > ${CLIQ_MAX_MESSAGE_CHARS})
+{
+	text = text.subString(0,${CLIQ_MAX_MESSAGE_CHARS});
+}
+name = "";
+if(user.get("first_name") != null)
+{
+	name = user.get("first_name");
+}
+if(user.get("last_name") != null)
+{
+	name = name + " " + user.get("last_name");
+}
+record = Map();
+record.put("kind","room");
+record.put("chatid",chat.get("id"));
+record.put("channelid",chat.get("channel_id"));
+record.put("orgid",user.get("organization_id"));
+record.put("userid",user.get("id"));
+record.put("name",name);
+record.put("body",text);
+record.put("messageid",message.get("id"));
+record.put("sentat",zoho.currenttime.toLong());
+replied = message.get("replied_message");
+if(replied != null)
+{
+	record.put("replytoid",replied.get("id"));
+}
+${postToRelay(settings, "return Map();")}
+return Map();`;
+
+  return { incoming, participation };
+}
+
+/** The Room mirror's two handlers as one private file, with the connection steps. */
+export function cliqMirrorHandlerScripts(settings: RelaySettings, mirror: MirrorHandlerSettings): string {
+  const { incoming, participation } = cliqMirrorHandlerBlocks(settings, mirror);
+  return [
+    "Squeak's Cliq Room mirror handlers. They hold the signing secret: keep this file to yourself.",
+    "",
+    `===== 0. Connection: Cliq → Integrations → Connections → Create, Default Services → Zoho Cliq, name ${mirror.connection} =====`,
+    `Scopes: ${CLIQ_MIRROR_SCOPES.join(", ")}. Connect it with your own Zoho account.`,
+    "",
+    "===== 1. Bots → Squeak → Edit Handlers → Incoming Webhook handler (replace everything) =====",
+    incoming,
+    "",
+    "===== 2. Bots → Squeak → Edit Handlers → Participation handler (replace everything) =====",
+    participation,
+    "",
+  ].join("\n");
+}
+
 export interface WrittenRelay {
   relayId: string;
   secret: string;
