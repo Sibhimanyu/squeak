@@ -43,10 +43,13 @@ struct PersonAvatar: View {
     let name: String
     var size: CGFloat = CGFloat(RoomRowPlan.avatar)
     var tintId: String?
+    /// A filled circle instead of the soft tile (the quick-send @ list).
+    var round = false
     var body: some View {
-        Text(verbatim: RoomPresentation.initials(name)).font(.system(size: size * 0.34, weight: .semibold)).foregroundStyle(tintId == nil ? Theme.muted : Theme.ink)
+        let fill = tintId.map { PersonTintColour.disc($0) } ?? Theme.selectedStrong
+        Text(verbatim: RoomPresentation.initials(name)).font(.system(size: size * (round ? 0.45 : 0.34), weight: .semibold)).foregroundStyle(tintId == nil ? Theme.muted : Theme.ink)
             .frame(width: size, height: size)
-            .background(tintId.map { PersonTintColour.disc($0) } ?? Theme.selectedStrong, in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+            .background(fill, in: round ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)))
             .accessibilityHidden(true)
     }
 }

@@ -28,6 +28,12 @@ enum QuickSendMetrics {
     static let margin: CGFloat = 48
     static var windowWidth: CGFloat { width + margin * 2 }
     static let mentionListWidth: CGFloat = 310
+    /// The text area's least height in lines of 22: two at rest (stills 01, 03, 06), five while the @ list is open so the list
+    /// sits over empty text area, above the footer (still 02).
+    static func fieldMinLines(listOpen: Bool) -> Int { listOpen ? 5 : 2 }
+    static let footerHeight: CGFloat = 36
+    /// The @ list never starts left of this, so it clears the footer's "Esc Close".
+    static let mentionListMinX: CGFloat = 360
     static let pondListWidth: CGFloat = 300
 }
 
@@ -347,7 +353,10 @@ struct QuickSendSurface<Field: View>: View {
 
     @ViewBuilder private func lists(controls: CGRect?) -> some View {
         if state.pondPickerOpen, let controls { pondPicker.offset(x: 10, y: controls.minY + 40) }
-        if !state.mentionRows.isEmpty { mentionList.offset(x: state.mentionAt.x - 14, y: state.mentionAt.y + 6) }
+        if !state.mentionRows.isEmpty {
+            // Just under the caret line, over the empty text area; it starts right of the footer's "Esc Close" so that stays readable.
+            mentionList.offset(x: max(state.mentionAt.x - 14, QuickSendMetrics.mentionListMinX), y: state.mentionAt.y + 6)
+        }
     }
 
     private var mentionList: some View {
@@ -370,7 +379,7 @@ struct QuickSendSurface<Field: View>: View {
         Button { actions.pickMention(row) } label: {
             HStack(spacing: 9) {
                 if row.kind == .duck { DuckAvatar(sessionId: row.colourSeed ?? row.name, size: 20) }
-                else { PersonAvatar(name: row.name, size: 20, tintId: nil) }
+                else { PersonAvatar(name: row.name, size: 20, tintId: PersonTint.id(forName: row.name, in: []), round: true) }
                 Text(verbatim: row.name).font(.system(size: 13)).foregroundStyle(Theme.ink)
                 Spacer(minLength: 8)
                 HStack(spacing: 6) {

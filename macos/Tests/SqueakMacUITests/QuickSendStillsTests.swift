@@ -164,7 +164,7 @@ final class QuickSendStillsTests: XCTestCase {
 
     private func surface(_ s: QuickState, text: String = "", names: [String] = [], placeholder: String? = nil, task: AnyView? = nil) -> some View {
         QuickSendSurface(state: s, taskSection: task) {
-            StaticField(text: text, placeholder: placeholder ?? "Message the \(s.pondName) Room\u{2026}", names: names)
+            StaticField(text: text, placeholder: placeholder ?? "Message the \(s.pondName) Room\u{2026}", names: names, minLines: QuickSendMetrics.fieldMinLines(listOpen: !s.mentionRows.isEmpty))
         }
     }
 
