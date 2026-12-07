@@ -81,6 +81,8 @@ export interface Routing {
   lastWorkedAt?: number;
   reason: string;
   by: "decider" | "person";
+  /** Deviation (L3 back-fill): a Task routed before WorkState; the hatch fact was never stored, so `duck` is "existing". */
+  legacy?: true;
 }
 
 export type Status =

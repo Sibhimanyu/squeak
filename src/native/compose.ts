@@ -56,6 +56,8 @@ import { WorkspaceSources, type WorkspaceSourcesOptions } from "./workspace-sour
 import { startWorkUnits } from "./work-units.js";
 import { streamChangesPort } from "./work-card-changes.js";
 import type { NativeStore } from "./store.js";
+import type { WorkReader } from "./work-state/index.js";
+import { createWorkShell, type WorkShell } from "./work-state/shell.js";
 
 /**
  * The dependencies a daemon cannot do without. Everything else is built here, in dependency order, so the daemon and
@@ -146,6 +148,10 @@ export interface NativeGraph {
   agentSettings: AgentSettings;
   prefs: ProjectPrefs;
   flotilla: Flotilla | null;
+  /** What work is in (WorkState's reads and change feed): the one thing other modules receive. Shadow mode: nothing reads it yet. */
+  work: WorkReader;
+  /** The shell behind `work` (its writer, shadow counters, recovery): ports and tests only. */
+  workShell: WorkShell;
   server: NativeServer;
   tokenPath: string;
   port: number;
@@ -418,6 +424,15 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
   host.settledCaption = (sessionId) => tasks.settledCaption(sessionId);
   // A Duck's room posts about its work become work cards; the legacy migrations still owed run now (once each).
   startWorkUnits({ store, room, tasks });
+
+  // ---- WorkState, shadow mode (design 7, L3): folds real events and persists; nothing reads it, no effect runs ----
+  // Built after the card migrations (the back-fill is the next one) and before any event can flow.
+  const workShell = createWorkShell({
+    store,
+    host,
+    tasks,
+    isPrivate: (projectId, sessionId) => ponds.isPrivate(projectId, sessionId),
+  });
   // What is in a Room: the page, the moments, the away list, the live push and the Member publish all read this.
   const view = new RoomView({ store, room, tasks });
 
@@ -571,11 +586,15 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
       },
     }).attach(host);
     workspaces.recover();
+    // WorkState: replay each chat's timeline past its cursor, then keep time (before the host can emit anything).
+    workShell.recover();
+    workShell.start();
     host.start();
     await server.start();
     return {
       stop: async () => {
         flotilla?.stop();
+        workShell.dispose();
         stopFolderSweep();
         await server.stop();
         await workspaces.shutdown();
@@ -611,6 +630,8 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     agentSettings,
     prefs,
     flotilla,
+    work: workShell.reader,
+    workShell,
     server,
     tokenPath,
     port,

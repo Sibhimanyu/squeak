@@ -28,6 +28,7 @@ import {
 } from "./store-schema.js";
 import { flag } from "../squeak/flags.js";
 import { cachedStmt } from "./stmt-cache.js";
+import { WorkTables } from "./work-state/sqlite-store.js";
 import type { RoomPostKind } from "../shared/room-documents.js";
 
 import type {
@@ -639,6 +640,11 @@ export class NativeStore {
   /** The per-chat timeline log over this database (`timeline_events`). */
   timelineLog(): TimelineLog {
     return new TimelineLog(this.db);
+  }
+
+  /** WorkState's tables (`work_state`, `work_cursor`) over this database. */
+  workTables(): WorkTables {
+    return new WorkTables(this.db);
   }
 
   /** The one-time resumable compaction of old rows in this database (`compact.ts`). */
