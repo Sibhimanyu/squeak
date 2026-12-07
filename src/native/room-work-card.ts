@@ -5,10 +5,20 @@
 // Ambient progress (a step added or updated) changes `currentStep`, `stepCount`, `files` and `version` only. It never
 // writes a Room post; `RoomTasks` re-emits the `task` event (at most about once a second per Task).
 
+import type {
+  WorkCardChipDoc,
+  WorkCardDucklingDoc,
+  WorkCardNeedDoc,
+  WorkCardNowDoc,
+  WorkCardOutcomeDoc,
+  WorkCardRoutingDoc,
+} from "../shared/room-card-documents.js";
 import { looksWeak } from "./auto-title.js";
 import type { WorkArtifact } from "./room-shelf.js";
 import type { RoomTask } from "./room-task-types.js";
 import type { StepFacts } from "./room-turns.js";
+import { emptyPond, type Need, type TaskView } from "./work-state/types.js";
+import { taskView } from "./work-state/views.js";
 
 export type { StepFacts };
 
@@ -60,7 +70,8 @@ export interface WorkCard {
   postId: string;
   title: string;
   askedBy: { kind: "person" | "duck"; id: string; name: string };
-  duck: { duckId: string; name: string; sessionId: string };
+  /** `id` repeats `duckId`; `colourSeed` is what the Duck's colour is drawn from. */
+  duck: { duckId: string; name: string; sessionId: string; id?: string; colourSeed?: string };
   status: WorkCardStatus;
   /** Tool steps across the Task's turns (steps, not text blocks). */
   stepCount: number;
@@ -86,11 +97,18 @@ export interface WorkCard {
   /** Bumps on every card change (for "while you were away"). */
   version: number;
   /**
-   * THE definition of settled, decided here and only drawn by the surfaces (`isSettledCard`): an outcome and nothing
-   * left to decide. A settled card folds into one line; a card with an open question, a failure to retry or an unmerged
-   * pull request never does. Additive: an older daemon omits it and a client falls back to the same rule.
+   * THE definition of settled, decided here and only drawn by the surfaces: the Task's status is done, failed or dropped
+   * (`TaskView.status.k`), so it is over. A card that waits on a person (needsYou) never is. Additive: an older daemon omits it.
    */
   settled: boolean;
+  /** WorkState L4c, all additive and from the Task's `TaskView`: the routing line, the step split in two, the Ducklings, what it waits on, what it said. */
+  routing?: WorkCardRoutingDoc;
+  now?: WorkCardNowDoc;
+  ducklings?: WorkCardDucklingDoc[];
+  ducklingsDone?: number;
+  ducklingsTotal?: number;
+  need?: WorkCardNeedDoc;
+  outcomeView?: WorkCardOutcomeDoc;
   /** Spec 30: a split Task's card lists its sub-Tasks (creation order), one compact line each. Additive; absent on any other card. */
   children?: WorkCardChild[];
 }
@@ -145,13 +163,34 @@ export interface OpenRequestFact {
   command?: string;
 }
 
+/** An open request as the Need WorkState would hold for it (for a Task WorkState does not know yet). */
+function needOfOpenRequest(r: OpenRequestFact): Need {
+  return r.kind === "question"
+    ? { kind: "question", requestId: r.requestId, text: r.text, options: r.options ?? [] }
+    : { kind: "approval", requestId: r.requestId, command: r.command ?? "", why: r.text };
+}
+
+/**
+ * The view of a Task WorkState does not hold (no reader, or a Task it never saw): made from the row by WorkState's own
+ * `taskView`, with the chat's open request as its Need while the Task is open. Same shapes, so a card reads one kind of view.
+ */
+export function taskViewOfRow(task: RoomTask, pond: string, request?: OpenRequestFact | null): TaskView {
+  const state = emptyPond(pond);
+  const rec = { task, origin: "task" as const, version: 0, changedAt: task.updatedAt };
+  state.tasks[task.id] = rec;
+  const view = taskView(state, rec);
+  if (!request || (view.status.k !== "working" && view.status.k !== "failed")) return view;
+  const ducklings = view.status.k === "working" ? view.status.ducklings : [];
+  return { ...view, status: { k: "needsYou", need: needOfOpenRequest(request), ducklings } };
+}
+
 export interface WorkCardInput {
   task: RoomTask;
   askedBy: WorkCard["askedBy"];
   duck: WorkCard["duck"];
   steps: StepFacts;
-  /** The Duck's open question or approval, if it waits on one. */
-  request?: OpenRequestFact | null;
+  /** The Task as WorkState reads it: status, now, Ducklings, Need, outcome and routing all come from here. */
+  view: TaskView;
   pr?: { number: number; url: string; state: "open" | "merged" | "closed" } | null;
   diffstat?: { files: number; added: number; removed: number };
   tests?: { passed: number; failed: number; label: string };
@@ -224,39 +263,74 @@ export function plainStep(label: string): string {
   return out.length > STEP_MAX ? `${out.slice(0, STEP_MAX - 1).trimEnd()}…` : out;
 }
 
-/** The Task's state as the card says it. */
-export function cardStatus(task: RoomTask, hasRequest: boolean): WorkCardStatus {
-  if (task.state === "dropped") return "failed";
-  // A person said no to what the Duck asked to run: the card is failed (with Retry) until a retry or changes clears it.
+/**
+ * The card's status word, from the Task's view (queued waiting; working working, but a stopped or paused Task waiting;
+ * needsYou asking, but the three-failures need failed; done; failed and dropped failed). A person's "no" is failed too.
+ */
+export function cardWord(view: TaskView, task: Pick<RoomTask, "denied">): WorkCardStatus {
+  const k = view.status;
+  if (k.k === "dropped") return "failed";
   if (task.denied) return "failed";
-  if (task.state === "done") return "done";
-  if (hasRequest) return "asking";
-  if (task.needsYou || task.state === "blocked") return "failed";
-  if (task.state === "waiting" || task.stopped || task.paused) return "waiting";
-  return "working";
-}
-
-/** Does an open moment still need a person (or can it still be acted on)? Such a card never folds. */
-function hasOpenMoment(c: Pick<WorkCard, "moment" | "status">): boolean {
-  const m = c.moment;
-  if (!m) return c.status === "asking";
-  switch (m.kind) {
-    case "question":
-    case "approval":
-      return !m.answered;
-    case "failure":
-      return true;
-    case "result":
-      return m.pr?.state === "open" && !m.shipped;
+  switch (k.k) {
+    case "queued":
+      return "waiting";
+    case "working":
+      return view.held?.paused || view.held?.stopped ? "waiting" : "working";
+    case "needsYou":
+      return k.need.kind === "failures" ? "failed" : "asking";
+    case "done":
+      return "done";
+    case "failed":
+      return "failed";
   }
 }
 
-/** The one rule of "settled": an outcome and nothing left to decide. Every surface reads `card.settled`, none re-derives it. */
-export function isSettledCard(c: Pick<WorkCard, "moment" | "status" | "outcome">): boolean {
-  return !!c.outcome && !hasOpenMoment(c);
+/** The one rule of "settled": the Task is over (done, failed or dropped). Every surface reads `card.settled`. */
+export const isOver = (view: Pick<TaskView, "status">): boolean =>
+  view.status.k === "done" || view.status.k === "failed" || view.status.k === "dropped";
+
+const CODE_VERBS: Array<[RegExp, string]> = [
+  [/^Reading (.+)$/, "reading"],
+  [/^Editing (.+)$/, "editing"],
+  [/^Writing (.+)$/, "writing"],
+  [/^Running (?!a command$)(.+)$/, "running"],
+  [/^Starting (.+)$/, "starting"],
+];
+
+/**
+ * A step label as the card's "now" line: a verb and, when the step names one, the file path or command ("Read lib/fees.ts"
+ * gives reading + `lib/fees.ts`). A label with no target is all verb ("Updating the plan" gives "updating the plan").
+ */
+export function splitNow(label: string): WorkCardNowDoc | undefined {
+  const plain = plainStep(label);
+  if (!plain) return undefined;
+  for (const [re, verb] of CODE_VERBS) {
+    const m = plain.match(re);
+    if (m) return { verb, code: m[1]! };
+  }
+  return { verb: plain[0]!.toLowerCase() + plain.slice(1) };
 }
 
-const withSettled = (c: Omit<WorkCard, "settled">): WorkCard => ({ ...c, settled: isSettledCard(c) });
+const OUTCOME_BULLETS_MAX = 4;
+const CHIP_KIND: Record<string, WorkCardChipDoc["kind"]> = { file: "file", pr: "pr", link: "report", note: "report" };
+
+/** The finished Task's words and chips from its view: bullets capped at four, a PR chip, and a steps chip. */
+function outcomeViewOf(view: TaskView, stepCount: number, taskId: string): WorkCardOutcomeDoc | undefined {
+  if (view.status.k !== "done") return undefined;
+  const o = view.status.outcome;
+  const chips: WorkCardChipDoc[] = o.chips.map((c) => ({
+    kind: CHIP_KIND[c.kind] ?? "report",
+    label: c.label,
+    target: c.ref ?? "",
+  }));
+  if (view.pr?.number !== undefined && !chips.some((c) => c.kind === "pr"))
+    chips.push({ kind: "pr", label: `PR #${view.pr.number}`, target: view.pr.url ?? "" });
+  if (stepCount > 0)
+    chips.push({ kind: "steps", label: `${stepCount} step${stepCount === 1 ? "" : "s"}`, target: taskId });
+  return { sentence: o.sentence, bullets: o.bullets.slice(0, OUTCOME_BULLETS_MAX), chips };
+}
+
+const withSettled = (c: Omit<WorkCard, "settled">, settled: boolean): WorkCard => ({ ...c, settled });
 
 const failureTitle = (task: RoomTask, errorText: string | null | undefined): string => {
   if (task.state === "dropped") return "Dropped";
@@ -269,7 +343,7 @@ const failureTitle = (task: RoomTask, errorText: string | null | undefined): str
 
 export function buildWorkCard(i: WorkCardInput): WorkCard {
   const { task } = i;
-  const status = cardStatus(task, !!i.request);
+  const status = cardWord(i.view, task);
   const ended = status === "done" || status === "failed";
   const decisions = [...(task.decisions ?? [])].sort((a, b) => a.at - b.at);
   const files = i.steps.files.slice(0, CARD_FILES_MAX).map((f) => ({
@@ -281,16 +355,16 @@ export function buildWorkCard(i: WorkCardInput): WorkCard {
   let moment: WorkMoment | undefined;
   let outcome: string | undefined;
   let outcomeText: string | undefined;
-  if (status === "asking" && i.request) {
-    const r = i.request;
+  const need = i.view.status.k === "needsYou" ? i.view.status.need : undefined;
+  if (status === "asking" && need && need.kind !== "failures") {
     moment =
-      r.kind === "question"
-        ? { kind: "question", requestId: r.requestId, text: r.text, options: r.options ?? [], freeText: true }
+      need.kind === "question"
+        ? { kind: "question", requestId: need.requestId, text: need.text, options: need.options, freeText: true }
         : {
             kind: "approval",
-            requestId: r.requestId,
-            text: r.text,
-            ...(r.command ? { command: r.command } : {}),
+            requestId: need.requestId,
+            text: need.why,
+            ...(need.command ? { command: need.command } : {}),
           };
   } else if (status === "done") {
     const shipped = [...decisions].reverse().find((d) => d.kind === "ship");
@@ -345,27 +419,56 @@ export function buildWorkCard(i: WorkCardInput): WorkCard {
           };
   }
   const running = status === "working" && i.steps.running ? plainStep(i.steps.running) : undefined;
+  const live = i.view.status.k === "working" || i.view.status.k === "needsYou" ? i.view.status : undefined;
+  const nowLabel = status === "working" ? (live?.k === "working" ? live.now : undefined) || i.steps.running : undefined;
+  const now = nowLabel ? splitNow(nowLabel) : undefined;
+  const ducklings: WorkCardDucklingDoc[] = (live?.ducklings ?? []).map((d) => ({ name: d.name, state: d.status }));
+  const answered = task.asked?.kind === "question" ? task.asked.answered : undefined;
+  const route = i.view.routing;
+  const routing: WorkCardRoutingDoc | undefined = route
+    ? {
+        duck: route.duck,
+        ...(route.lastWorkedAt !== undefined ? { lastWorkedAt: route.lastWorkedAt } : {}),
+        reason: route.reason,
+        ...(answered ? { chose: answered.choice } : {}),
+      }
+    : undefined;
+  const outcomeView = outcomeViewOf(i.view, i.steps.stepCount, task.id);
   const startedAt = i.steps.startedAt ?? task.createdAt;
   const durationMs = ended && task.updatedAt - startedAt > 0 ? task.updatedAt - startedAt : undefined;
-  return withSettled({
-    id: task.id,
-    postId: task.messageId,
-    title: cardTitle({ title: task.title, text: task.text, sessionTitle: i.sessionTitle, outside: i.outside }),
-    askedBy: normalizeAsker(i.askedBy, i.duck),
-    duck: i.duck,
-    status,
-    stepCount: i.steps.stepCount,
-    ...(running ? { currentStep: running } : {}),
-    files,
-    startedAt,
-    ...(ended ? { endedAt: task.updatedAt } : {}),
-    ...(durationMs ? { durationMs } : {}),
-    ...(moment ? { moment } : {}),
-    decisions,
-    ...(outcome ? { outcome } : {}),
-    ...(outcomeText ? { outcomeText } : {}),
-    version: i.version,
-  });
+  return withSettled(
+    {
+      id: task.id,
+      postId: task.messageId,
+      title: cardTitle({ title: task.title, text: task.text, sessionTitle: i.sessionTitle, outside: i.outside }),
+      askedBy: normalizeAsker(i.askedBy, i.duck),
+      duck: i.duck,
+      status,
+      stepCount: i.steps.stepCount,
+      ...(running ? { currentStep: running } : {}),
+      files,
+      startedAt,
+      ...(ended ? { endedAt: task.updatedAt } : {}),
+      ...(durationMs ? { durationMs } : {}),
+      ...(moment ? { moment } : {}),
+      decisions,
+      ...(outcome ? { outcome } : {}),
+      ...(outcomeText ? { outcomeText } : {}),
+      ...(routing ? { routing } : {}),
+      ...(now ? { now } : {}),
+      ...(ducklings.length > 0
+        ? {
+            ducklings,
+            ducklingsDone: ducklings.filter((d) => d.state === "done").length,
+            ducklingsTotal: ducklings.length,
+          }
+        : {}),
+      ...(need ? { need } : {}),
+      ...(outcomeView ? { outcomeView } : {}),
+      version: i.version,
+    },
+    isOver(i.view),
+  );
 }
 
 /** The PR or release a Task's milestones name, for a Task whose PR is no longer in the git cache (`url` is "" then). */
@@ -470,23 +573,38 @@ export function buildSplitCard(i: {
   const running =
     status === "working" ? cards.find((c) => c.status === "working" && c.currentStep)?.currentStep : undefined;
   const lead = cards.find((c) => c.status === status) ?? cards[0];
+  // The parent's Ducklings and step line are its sub-Tasks' (a Duck per sub-Task), so one list.
+  const ducklings = cards.flatMap((c) => c.ducklings ?? []);
+  const now = status === "working" ? cards.find((c) => c.status === "working" && c.now)?.now : undefined;
   const endedAt = ended ? Math.max(i.task.updatedAt, ...cards.map((c) => c.endedAt ?? 0)) : undefined;
-  return withSettled({
-    id: i.task.id,
-    postId: i.task.messageId,
-    title: i.task.title,
-    askedBy: lead ? normalizeAsker(i.askedBy, lead.duck) : i.askedBy,
-    duck: lead?.duck ?? { duckId: "", name: "", sessionId: "" },
-    status,
-    stepCount: lines.reduce((n, l) => n + l.stepCount, 0),
-    ...(running ? { currentStep: running } : {}),
-    files: [...files].slice(0, CARD_FILES_MAX).map(([path, f]) => ({ path, ...f })),
-    startedAt: Math.min(i.task.createdAt, ...cards.map((c) => c.startedAt)),
-    ...(endedAt ? { endedAt } : {}),
-    ...(moment ? { moment } : {}),
-    decisions: cards.flatMap((c) => c.decisions).sort((a, b) => a.at - b.at),
-    ...(outcome ? { outcome } : {}),
-    version: i.version,
-    children: lines,
-  });
+  return withSettled(
+    {
+      id: i.task.id,
+      postId: i.task.messageId,
+      title: i.task.title,
+      askedBy: lead ? normalizeAsker(i.askedBy, lead.duck) : i.askedBy,
+      duck: lead?.duck ?? { duckId: "", name: "", sessionId: "" },
+      status,
+      stepCount: lines.reduce((n, l) => n + l.stepCount, 0),
+      ...(running ? { currentStep: running } : {}),
+      files: [...files].slice(0, CARD_FILES_MAX).map(([path, f]) => ({ path, ...f })),
+      startedAt: Math.min(i.task.createdAt, ...cards.map((c) => c.startedAt)),
+      ...(endedAt ? { endedAt } : {}),
+      ...(moment ? { moment } : {}),
+      decisions: cards.flatMap((c) => c.decisions).sort((a, b) => a.at - b.at),
+      ...(outcome ? { outcome } : {}),
+      ...(now ? { now } : {}),
+      ...(ducklings.length > 0
+        ? {
+            ducklings,
+            ducklingsDone: ducklings.filter((d) => d.state === "done").length,
+            ducklingsTotal: ducklings.length,
+          }
+        : {}),
+      ...(asking?.card?.need ? { need: asking.card.need } : {}),
+      version: i.version,
+      children: lines,
+    },
+    ended && kids.every((k) => k.card?.settled ?? true),
+  );
 }

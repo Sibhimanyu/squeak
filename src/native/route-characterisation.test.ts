@@ -1782,7 +1782,7 @@ const MATRIX_PONDS: Array<[string, string[], string[]]> = [
       "404",
     ],
     [
-      "200 keys:pond,latestSeq,asks,blocked,approvals",
+      "200 keys:pond,latestSeq,asks,needs,blocked,approvals",
       '404 {"error":"not found"}',
       '404 {"error":"not found"}',
       '404 {"error":"not found"}',

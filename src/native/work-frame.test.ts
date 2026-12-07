@@ -68,4 +68,51 @@ describe("the Room stream's work frame", () => {
     emit({ type: "turn.ended", turnId: "t1", outcome: "done", at: at() } as never);
     await until('"working":false');
   });
+
+  it("the session stream sends a work frame with the chat's Duck when its turn starts, and not for another chat", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "work-frame-session-"));
+    const tokenPath = path.join(dir, "hook-token");
+    const g = composeForTest({ dir, tokenPath, heartbeatMs: 40, workspaces: { workspacesRoot: path.join(dir, "ws") } });
+    const port = await g.server.start();
+    const ctl = new AbortController();
+    open.push(async () => {
+      ctl.abort();
+      await g.server.stop();
+      await g.host.stop();
+    });
+    const project = g.store.createProject({ name: "p", rootPath: dir, defaultBranch: "main", kind: "folder" });
+    const chat = g.store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default" });
+    const duck = g.store.duckForSession(chat.id, project.id)!;
+    const token = fs.readFileSync(tokenPath, "utf8").trim();
+    const res = await fetch(`http://127.0.0.1:${port}/native/sessions/${chat.id}/stream`, {
+      headers: { "x-squeak-token": token },
+      signal: ctl.signal,
+    });
+    const reader = res.body!.getReader();
+    let text = "";
+    const until = async (needle: string): Promise<void> => {
+      for (let i = 0; i < 200 && !text.includes(needle); i++) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        text += new TextDecoder().decode(value);
+      }
+      expect(text).toContain(needle);
+    };
+    const log = g.store.timelineLog();
+    g.host.emit("event", {
+      type: "timeline",
+      sessionId: chat.id,
+      event: log.append(chat.id, {
+        type: "turn.started",
+        turnId: "t1",
+        promptMessageId: "m1",
+        text: "hello",
+        at: new Date().toISOString(),
+        origin: { kind: "outside" },
+      } as never),
+    } satisfies HostEvent);
+    await until('"working":true');
+    const frame = /event: work\ndata: (\{"kind":"duck".*)\n/.exec(text)!;
+    expect(JSON.parse(frame[1]!)).toMatchObject({ kind: "duck", id: duck.id, view: { working: true } });
+  });
 });

@@ -13,6 +13,7 @@ import type { Attention, AttentionView } from "../attention.js";
 import { pondUnread } from "../room-unread.js";
 import { buildTasksView } from "../tasks-view.js";
 import type { RoomTasks } from "../room-tasks.js";
+import type { WorkReader } from "../work-state/index.js";
 import type { NativeStore, RoomPostRow } from "../store.js";
 import { registerDuckThreadRoutes, type DuckThreadRouteDeps } from "./duck-thread.js";
 import type { NativeRoutes } from "./http-adapter.js";
@@ -25,6 +26,8 @@ export interface RoomRouteDeps extends Omit<DuckThreadRouteDeps, "room" | "store
   view: RoomView;
   /** What the person has seen and what needs them: the unread routes, the Room page and the thread read it. */
   attention: Attention;
+  /** WorkState's reads: the Tasks tool's "Ducks right now" strip takes each Duck's working and Need from it. */
+  work?: Pick<WorkReader, "ducksOf">;
   /** The names of the pond's members as the last directory read held them (none before the first read). */
   memberNames(projectId: string): string[];
 }
@@ -130,6 +133,7 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
   routes.route("GET", "/native/projects/:id/tasks", (c) => {
     const id = c.params.id!;
     if (!store.getProject(id)) throw new HttpError(404, "no such project");
+    const views = new Map((d.work?.ducksOf(id) ?? []).map((v) => [v.sessionId, v]));
     const ducks = store
       .listDucks(id)
       .filter((d) => d.state === "open" && d.currentSessionId && (d.name ?? "").trim())
@@ -137,7 +141,16 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
         const s = store.getSession(d.currentSessionId!);
         if (!s || s.archivedAt) return [];
         const at = Date.parse(s.lastTurnEndedAt ?? s.updatedAt);
-        return [{ sessionId: s.id, name: d.name!.trim(), status: s.status, activeAt: Number.isFinite(at) ? at : 0 }];
+        const v = views.get(s.id);
+        return [
+          {
+            sessionId: s.id,
+            name: d.name!.trim(),
+            status: s.status,
+            activeAt: Number.isFinite(at) ? at : 0,
+            ...(v ? { working: v.working, needsYou: !!v.need } : {}),
+          },
+        ];
       });
     return json({ tasksView: buildTasksView({ items: view.read(id).tasks, ducks, now: Date.now() }) });
   });

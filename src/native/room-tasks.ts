@@ -166,6 +166,7 @@ export class RoomTasks extends EventEmitter {
       store: o.store,
       room: o.room,
       now: this.now,
+      ...(o.work ? { work: o.work } : {}),
       ...(o.pullRequest ? { pullRequest: (sessionId) => o.pullRequest!(sessionId) } : {}),
       ...(o.isPrivate ? { isPrivate: o.isPrivate } : {}),
       ...(o.taskChanges ? { taskChanges: o.taskChanges } : {}),
@@ -282,7 +283,8 @@ export class RoomTasks extends EventEmitter {
     if (splitCard) Object.assign(thread, { splitCard });
     // Spec 30: a split parent has one card made of its sub-Tasks; a sub-Task has none of its own (`project` knows).
     const card = this.cards.project(task);
-    if (!to) return { ...task, ...thread, ...(card ? { card } : {}) };
+    const work = this.o.work?.()?.task(task.id);
+    if (!to) return { ...task, ...thread, ...(card ? { card } : {}), ...(work ? { work } : {}) };
     const documents = this.documentsOf(task);
     const files = flag("taskFolder") ? (this.folders?.list(task.id) ?? []) : [];
     const name = (
@@ -293,6 +295,7 @@ export class RoomTasks extends EventEmitter {
       ...task,
       ...thread,
       ...(card ? { card } : {}),
+      ...(work ? { work } : {}),
       ...(documents.length > 0 ? { documents } : {}),
       ...(files.length > 0 ? { files } : {}),
       ...(task.state === "done" && !task.summary && task.result ? { summary: task.result } : {}),

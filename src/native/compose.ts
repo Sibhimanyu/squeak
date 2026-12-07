@@ -393,6 +393,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     isPrivate: (sessionId, projectId) => ponds.isPrivate(projectId, sessionId),
     store,
     room,
+    work: () => late.work ?? undefined,
     send: (id, text, o) =>
       host.send(id, text, {
         origin: o.origin,
