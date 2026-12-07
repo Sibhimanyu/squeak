@@ -16,7 +16,8 @@ import type { DiskCleanup } from "./disk-cleanup.js";
 import { GitActions, type GitActionsOptions } from "./git-actions.js";
 import type { GitHubAdapter } from "./git-pond.js";
 import { HandoverNote } from "./handover-note.js";
-import { SessionHost, logHostError, type HostOptions } from "./host.js";
+import { SQUEAK_AUTO, SessionHost, logHostError, type HostOptions } from "./host.js";
+import type { TurnOrigin } from "../shared/timeline-event.js";
 import { MemoryLessons } from "./memory-lessons.js";
 import { NotificationChoicesStore, noticeWanted } from "./notification-choices.js";
 import {
@@ -273,7 +274,15 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     accessRequests: ponds.accessRequests,
     deliver: async (id, text, o) => {
       if (o?.woke) await restoreWoken(id);
+      // A reply in a Task's thread, else an @mention: both wake the Duck and neither starts or drives a Task.
+      const duckId = store.duckBySession(id)?.id ?? id;
+      const origin: TurnOrigin = o?.fromRoom?.threadId
+        ? { kind: "thread", duckId, postId: o.fromRoom.postId }
+        : o?.fromRoom
+          ? { kind: "mention", postId: o.fromRoom.postId }
+          : { kind: "thread", duckId };
       return host.send(id, text, {
+        origin,
         room: true,
         mode: "steer",
         ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}),
@@ -291,8 +300,8 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
   const git = new GitActions({
     store,
     workspaces,
-    send: (id, text) => host.send(id, text),
-    create: (spec) => starter.create(spec),
+    send: (id, text) => host.send(id, text, { origin: SQUEAK_AUTO }),
+    create: (spec) => starter.create({ ...spec, origin: SQUEAK_AUTO }),
     onPullRequest: (workspaceId, state) => pondStreams.pullRequest(workspaceId, state),
     ...overrides.git,
   });
@@ -375,11 +384,12 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     room,
     send: (id, text, o) =>
       host.send(id, text, {
+        origin: o.origin,
         room: true,
         ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}),
         ...(o?.author ? { author: o.author } : {}),
       }),
-    newThread: (projectId, text, title, attach) => starter.taskThread(projectId, text, title, attach),
+    newThread: (projectId, text, title, attach, taskId) => starter.taskThread(projectId, text, title, attach, taskId),
     notebook: (projectId) => notebook.forBriefing(projectId),
     board,
     files,
@@ -459,7 +469,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
   const tools = new AgentTools({
     store,
     workspaces,
-    send: (id, text) => host.send(id, text),
+    send: (id, text) => host.send(id, text, { origin: { kind: "auto", by: "agent" } }),
     create: (spec) => starter.create(spec),
     // `start_chat` asks the Pond policy (spec 22.4) and takes the Pond's defaults when it has no chat of that kind.
     ...(flotillaOn ? { startGate: ponds.mayStart } : {}),

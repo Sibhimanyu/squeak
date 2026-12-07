@@ -66,7 +66,11 @@ async function rig(
       members: () => 1,
       // A message to a working Duck waits in its queue (the graph's own delivery steers it instead).
       deliver: async (id, text, o) =>
-        void (await graphHost().send(id, text, { room: true, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) })),
+        void (await graphHost().send(id, text, {
+          origin: { kind: "outside" },
+          room: true,
+          ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}),
+        })),
     },
     tasks: {
       newThread: async () => {

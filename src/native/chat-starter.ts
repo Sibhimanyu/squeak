@@ -193,7 +193,7 @@ export class ChatStarter {
       permissionMode: str(b.permissionMode) ?? NEW_THREAD_PERMISSION_MODE,
       ...(str(b.effort) ? { effort: str(b.effort)! } : {}),
       workspaceId,
-      ...(text ? { text } : {}),
+      ...(text ? { text, origin: { kind: "outside" as const } } : {}),
       ...(chat.agentPrefix ? { agentPrefix: chat.agentPrefix } : {}),
       ...(role ? { role } : {}),
       ...(role && b.modelPicked === true ? { modelPicked: true } : {}),
@@ -271,6 +271,7 @@ export class ChatStarter {
       permissionMode: req.permissionMode ?? NEW_THREAD_PERMISSION_MODE,
       ...(req.effort ? { effort: req.effort } : {}),
       text: req.text,
+      origin: { kind: "outside" as const },
       ...(req.agentPrefix ? { agentPrefix: req.agentPrefix } : {}),
       ...(req.role ? { role: req.role } : {}),
       ...(req.role && req.modelPicked ? { modelPicked: true } : {}),
@@ -351,6 +352,7 @@ export class ChatStarter {
       workspaceId,
       title: spec.title,
       text: spec.text + (spec.attach?.(cwd) ?? ""),
+      origin: { kind: "task", taskId: spec.taskId },
       duckId: spec.duck.id,
       room: true,
       ...(spec.fromRoom ? { fromRoom: spec.fromRoom } : {}),
@@ -364,6 +366,7 @@ export class ChatStarter {
     text: string,
     title: string,
     attach?: (cwd: string) => string,
+    taskId?: string,
     role?: string,
   ): Promise<SessionRow> {
     const project = this.o.store.getProject(projectId);
@@ -377,6 +380,7 @@ export class ChatStarter {
       workspaceId: null,
       title: title || taskTitle(text),
       text: text + (attach?.(project.rootPath) ?? ""),
+      origin: taskId ? { kind: "task", taskId } : { kind: "outside" },
       room: true,
       ...(role ? { role } : {}),
     });
@@ -409,6 +413,7 @@ export class ChatStarter {
       workspaceId: ws?.id ?? null,
       title: spec.title,
       text: spec.text,
+      origin: { kind: "auto", by: "squeak" },
     });
   }
 

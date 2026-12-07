@@ -241,7 +241,7 @@ async function build(): Promise<Map<string, string>> {
     permissionMode: "default",
     title: "Fix irrigation",
   });
-  await A.host.send(s.id, "Fix the irrigation timer");
+  await A.host.send(s.id, "Fix the irrigation timer", { origin: { kind: "outside" } });
   A.host.post(s.id, "assistant", {
     message: {
       content: [

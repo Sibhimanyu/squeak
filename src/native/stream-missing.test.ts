@@ -179,7 +179,7 @@ describe("a Duck whose Stream folder is gone", () => {
   it("an agent that exits while resuming in a folder that vanished is not a lost resume", async () => {
     const h = await start();
     const { ws, s } = await duckOnStream(h);
-    await h.host.send(s.id, "hello");
+    await h.host.send(s.id, "hello", { origin: { kind: "outside" } });
     expect(h.started).toHaveLength(1);
     removeWorktree(h, ws);
     h.started[0]!.onExit(new ResumeFailedError("spawn claude ENOENT"));
@@ -230,7 +230,7 @@ describe("a Duck whose Stream folder is gone", () => {
     expect(listed.streamMissing).toBeUndefined();
 
     // And the Duck runs again, in the Pond, resuming the same conversation.
-    await h.host.send(s.id, "carry on");
+    await h.host.send(s.id, "carry on", { origin: { kind: "outside" } });
     expect(h.sent).toEqual([{ session: s.id, cwd: h.repo, text: "carry on" }]);
   });
 

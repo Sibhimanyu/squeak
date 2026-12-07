@@ -1,11 +1,13 @@
 import { clip, describeClaudeTool } from "../fleet/activity.js";
 
+import { legacyFieldsOfOrigin } from "../shared/timeline-event.js";
 import type {
   FromRoom,
   StepKind,
   StepStatus,
   TimelineAuthor,
   TimelineBody,
+  TurnOrigin,
   TurnOutcome,
 } from "../shared/timeline-event.js";
 import type { MessageAuthor } from "./types.js";
@@ -133,6 +135,8 @@ export class TimelineProjector {
     auto?: boolean | undefined;
     room?: boolean | undefined;
     fromRoom?: FromRoom | undefined;
+    /** Where the turn came from (ADR 0016). Absent only for a turn rebuilt from rows that never recorded one. */
+    origin?: TurnOrigin | undefined;
     at: string;
   }): TimelineBody[] {
     const out: TimelineBody[] = [];
@@ -153,6 +157,12 @@ export class TimelineProjector {
       running: new Set(),
     };
     const author = authorOf(input.author);
+    // The old fields stay on the wire for readers that have not moved to `origin`: what the caller set wins, the rest
+    // derives from the origin.
+    const legacy = input.origin ? legacyFieldsOfOrigin(input.origin) : {};
+    const room = input.room ?? legacy.room;
+    const fromRoom = input.fromRoom ?? legacy.fromRoom;
+    const auto = input.auto ?? legacy.auto;
     out.push({
       type: "turn.started",
       turnId,
@@ -161,9 +171,10 @@ export class TimelineProjector {
       text: input.text,
       ...(author ? { author } : {}),
       ...(input.queuedId ? { queuedId: input.queuedId } : {}),
-      ...(input.auto ? { auto: true as const } : {}),
-      ...(input.room ? { room: true as const } : {}),
-      ...(input.fromRoom ? { fromRoom: input.fromRoom } : {}),
+      ...(auto ? { auto: true as const } : {}),
+      ...(room ? { room: true as const } : {}),
+      ...(fromRoom ? { fromRoom } : {}),
+      ...(input.origin ? { origin: input.origin } : {}),
       at: input.at,
     });
     return out;

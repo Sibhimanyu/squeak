@@ -37,6 +37,9 @@
           "id": "JBiYXBwQ5IYkcpa8",
           "name": "Sibhi",
           "initial": "S"
+        },
+        "origin": {
+          "kind": "outside"
         }
       }
     },

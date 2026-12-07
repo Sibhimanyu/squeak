@@ -135,6 +135,14 @@ export function registerDuckThreadRoutes(routes: NativeRoutes, d: DuckThreadRout
     }
     // Same path as the Mac's normal send (`POST /native/sessions/:id/messages`): a Closed Duck wakes, a working one is steered.
     if (room.presence.reopenForMessage(sessionId)) await d.restoreWoken(sessionId);
-    return json(await host.send(sessionId, text, { mode: "steer", ...(clientNonce ? { clientNonce } : {}) }));
+    // The person's reply in this Duck's thread: a thread turn, so it never opens or drives a Task (ADR 0016).
+    const duckId = store.duckBySession(sessionId)?.id ?? sessionId;
+    return json(
+      await host.send(sessionId, text, {
+        origin: { kind: "thread", duckId },
+        mode: "steer",
+        ...(clientNonce ? { clientNonce } : {}),
+      }),
+    );
   });
 }

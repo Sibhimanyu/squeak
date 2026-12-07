@@ -181,7 +181,7 @@ describe("Questions reach the Room", () => {
   it("a Duck waiting on its question tool is one Room ask with the options, and answering the request settles it", async () => {
     const r = rig();
     const s = r.chat("Zoom setup", "Upma");
-    await r.host.send(s.id, "go");
+    await r.host.send(s.id, "go", { origin: { kind: "outside" } });
     const resolution: Promise<Resolution> = r.hooks.get(s.id)!.onRequest("question", QUESTION as any);
     await new Promise((res) => setTimeout(res, 0));
     const ask = r.room.threadOf(r.store.getSession(s.id)!).ask!;
@@ -202,7 +202,7 @@ describe("Questions reach the Room", () => {
   it("answering in the chat settles the Room item the same way (one request, either place)", async () => {
     const r = rig();
     const s = r.chat("Zoom setup", "Upma");
-    await r.host.send(s.id, "go");
+    await r.host.send(s.id, "go", { origin: { kind: "outside" } });
     void r.hooks.get(s.id)!.onRequest("question", QUESTION as any);
     await new Promise((res) => setTimeout(res, 0));
     const request = r.store.openRequests(s.id).find((q) => q.kind === "question")!;

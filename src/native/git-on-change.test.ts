@@ -120,7 +120,7 @@ function hostSetup(repoStates: RepoStates) {
   /** Sends and waits until the agent has the message (the start checkpoint is taken by then). */
   const send = async (id: string, text: string): Promise<void> => {
     const got = new Promise<void>((resolve) => (delivered = resolve));
-    await host.send(id, text);
+    await host.send(id, text, { origin: { kind: "outside" } });
     await got;
   };
   return { host, store, hooks: () => latest!.hooks, endTurn, send };

@@ -53,7 +53,7 @@ describe("a Member's direct message", () => {
           activity: () => ({ busy: false }),
         }) as never,
     });
-    await host.send(r.s.id, "hello from the web", { author: { id: "m2", name: "Aarav" } });
+    await host.send(r.s.id, "hello from the web", { origin: { kind: "outside" }, author: { id: "m2", name: "Aarav" } });
     expect(r.store.duckRow(r.d.id)!.state).toBe("closed");
     await host.stop();
 

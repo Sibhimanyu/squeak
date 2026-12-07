@@ -29,6 +29,65 @@ export type TurnOrigin =
   | { kind: "outside"; by?: { id: string; name: string } }
   | { kind: "auto"; by: "agent" | "squeak" };
 
+/** The old turn fields an origin implies, for the readers that have not moved to `origin` yet (ADR 0016). */
+export function legacyFieldsOfOrigin(origin: TurnOrigin): { room?: true; fromRoom?: FromRoom; auto?: true } {
+  switch (origin.kind) {
+    case "task":
+    case "handoff":
+      return { room: true };
+    case "mention":
+      return { fromRoom: { postId: origin.postId } };
+    case "thread":
+      return origin.postId
+        ? { fromRoom: { postId: origin.postId, ...(origin.taskId ? { threadId: origin.taskId } : {}) } }
+        : {};
+    case "auto":
+      // Only the agent's own turn has no prompt. A Squeak-sent turn (a compaction, a pull-request action) is an ordinary
+      // prompt turn on the wire, as it was before origins.
+      return origin.by === "agent" ? { auto: true } : {};
+    case "outside":
+      return {};
+  }
+}
+
+/** An origin as another Mac sent it, rebuilt field by field; null when its kind is unknown or a field is malformed. */
+export function readTurnOrigin(v: unknown): TurnOrigin | null {
+  const o = rec(v);
+  if (!o) return null;
+  const opt = (x: unknown): x is string => x === undefined || okStr(x, 200);
+  switch (o.kind) {
+    case "task":
+      return okStr(o.taskId, 200) ? { kind: "task", taskId: o.taskId } : null;
+    case "thread":
+      if (!okStr(o.duckId, 200) || !opt(o.postId) || !opt(o.taskId)) return null;
+      return {
+        kind: "thread",
+        duckId: o.duckId,
+        ...(o.postId ? { postId: o.postId as string } : {}),
+        ...(o.taskId ? { taskId: o.taskId as string } : {}),
+      };
+    case "mention":
+      return okStr(o.postId, 200) ? { kind: "mention", postId: o.postId } : null;
+    case "handoff":
+      if (!okStr(o.fromSessionId, 200) || !opt(o.taskId)) return null;
+      return {
+        kind: "handoff",
+        fromSessionId: o.fromSessionId,
+        ...(o.taskId ? { taskId: o.taskId as string } : {}),
+      };
+    case "outside": {
+      if (o.by === undefined) return { kind: "outside" };
+      const by = rec(o.by);
+      if (!by || !okStr(by.id, 200) || !okStr(by.name, 200)) return null;
+      return { kind: "outside", by: { id: by.id, name: by.name } };
+    }
+    case "auto":
+      return o.by === "agent" || o.by === "squeak" ? { kind: "auto", by: o.by } : null;
+    default:
+      return null;
+  }
+}
+
 export type StepKind = "thinking" | "tool" | "note" | "waiting" | "retrying" | "steer" | "error" | "progress";
 export type StepStatus = "running" | "done" | "failed";
 export type TurnOutcome = "done" | "stopped" | "failed";
@@ -51,6 +110,8 @@ export type TimelineBody =
       room?: true;
       /** The Room post that put this message here (an @mention): the chat links back to it. Absent: not from a post. */
       fromRoom?: FromRoom;
+      /** Where the turn came from (ADR 0016). Absent only on a turn written before it existed. */
+      origin?: TurnOrigin;
       at: string;
     }
   | {
@@ -59,6 +120,8 @@ export type TimelineBody =
       text: string;
       author?: TimelineAuthor;
       clientNonce?: string;
+      /** Kept until the queued prompt starts its turn. Absent on one written before it existed. */
+      origin?: TurnOrigin;
       at: string;
     }
   | { type: "prompt.dequeued"; queuedId: string; at: string }
@@ -125,6 +188,8 @@ export function readTimelineEvent(v: unknown): TimelineEvent | null {
   if (author === null) return null;
   const base = { seq: e.seq, at: e.at };
   const withAuthor = author ? { author } : {};
+  const origin = e.origin === undefined ? null : readTurnOrigin(e.origin);
+  const withOrigin = origin ? { origin } : {};
   switch (e.type) {
     case "turn.started":
       if (!okStr(e.turnId, 100) || !okStr(e.promptMessageId, 100) || !okStr(e.text)) return null;
@@ -145,10 +210,11 @@ export function readTimelineEvent(v: unknown): TimelineEvent | null {
               },
             }
           : {}),
+        ...withOrigin,
       };
     case "prompt.queued":
       if (!okStr(e.queuedId, 100) || !okStr(e.text)) return null;
-      return { ...base, type: "prompt.queued", queuedId: e.queuedId, text: e.text, ...withAuthor };
+      return { ...base, type: "prompt.queued", queuedId: e.queuedId, text: e.text, ...withAuthor, ...withOrigin };
     case "prompt.dequeued":
       return okStr(e.queuedId, 100) ? { ...base, type: "prompt.dequeued", queuedId: e.queuedId } : null;
     case "step.added":

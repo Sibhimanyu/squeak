@@ -292,7 +292,10 @@ export class TaskDecisions {
 
   private async tell(task: RoomTask, text: string, actor: TaskActor): Promise<void> {
     try {
-      await this.o.send(task.handedTo!.sessionId, text, actor.kind === "owner" ? {} : { author: authorOf(actor) });
+      await this.o.send(task.handedTo!.sessionId, text, {
+        origin: { kind: "task", taskId: task.id },
+        ...(actor.kind === "owner" ? {} : { author: authorOf(actor) }),
+      });
     } catch (error) {
       throw new TaskError(error instanceof Error ? error.message : "Could not send it.", 409);
     }
