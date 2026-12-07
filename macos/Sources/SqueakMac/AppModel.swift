@@ -338,12 +338,11 @@ final class AppModel {
     // MARK: Updates the user has not seen, and the menu's reply excerpts
     /// Event ids and times per chat (no text), kept until content that includes the event is displayed.
     private(set) var unread: UnreadTracker
-    /// Which finished chats this Mac has opened (DESIGN.md §3.3: a chat is unread from a finished turn until opened).
-    /// Local only; demo and capture runs neither read nor write the real record.
-    /// The open thread's newest end is in view (see `noteBottom`); one input of `ChatLook`.
+    /// The open thread's newest end is in view (`AtBottom`, reported by the thread view through `reportChatBottom`); one input of
+    /// `ChatLook` and of the screen report. What is read is the daemon's (`AttentionStore`), never written here.
     private(set) var viewingBottom = false { didSet { if viewingBottom != oldValue { inputsChanged(); settleSeen() } } }
-    @ObservationIgnored private var readTracker = ChatReadTracker()
-    private(set) var seenLog: ChatSeenLog { didSet { if seenLog != oldValue { inputsChanged() } } }
+    /// The chat whose opening has been seen (a failure it shows is seen with it).
+    @ObservationIgnored private var openedChat: String?
     /// A short excerpt of the newest reply for recent finished and errored sessions, for the menu.
     private(set) var menuReplyPreviews: [SessionKey: String] = [:]
     @ObservationIgnored private var nativeNotifyGate = NativeNotifyGate()
@@ -510,16 +509,7 @@ final class AppModel {
         // Demo and capture runs neither read nor write the real unread and anchor state.
         let real = !(captureMode || demoMode)
         unread = real ? d.data(forKey: "unreadUpdates").flatMap { try? JSONDecoder().decode(UnreadTracker.self, from: $0) } ?? UnreadTracker() : UnreadTracker()
-        if real, let data = d.data(forKey: "chatSeenLog"), let log = try? JSONDecoder().decode(ChatSeenLog.self, from: data) {
-            seenLog = log
-        } else if real {
-            // First run: whatever finished before now counts as read, so an update does not light every recent chat.
-            let fresh = ChatSeenLog(baseline: Date())
-            d.set(try? JSONEncoder().encode(fresh), forKey: "chatSeenLog")
-            seenLog = fresh
-        } else {
-            seenLog = ChatSeenLog()
-        }
+        if real { d.removeObject(forKey: "chatSeenLog") }  // the seen log is gone: the daemon's Attention holds what was read
         anchorLog = real ? d.data(forKey: "notificationAnchors").flatMap { try? JSONDecoder().decode(NotificationAnchorLog.self, from: $0) } ?? NotificationAnchorLog() : NotificationAnchorLog()
         HotKeyCenter.shared.isDisabled = captureMode || demoMode
         HotKeyCenter.shared.previewNotGranted = demoMode
@@ -561,6 +551,10 @@ final class AppModel {
         updates.startWatching()
         native.onProjectsChanged = { [weak self] in self?.nativeProjectsChanged() }
         startLoops()
+        if !demoMode, !captureMode {
+            // A chat's unread dot comes from Attention: when a view changes, the lists' cached marks are re-derived.
+            AttentionStore.shared.onChange = { [weak self] in self?.inputsChanged() }
+        }
         if !demoMode, !captureMode, Bundled.isApp { Task { [weak self] in await self?.watchRoomUnread() } }
         if !demoMode, !captureMode, Bundled.isApp { watchShownFiles(); watchRepoEvents() }
         // The sidebar card is the update UI: make sure the conversation window (which holds it) is on screen.
@@ -787,9 +781,16 @@ final class AppModel {
         }.value
     }
 
+    /// A chat's unread dot: Attention's view of its `chat:` scope (only Squeak's own chats have one), never a count made here.
     func isUnread(_ s: HostSession) -> Bool {
         if chatLook.reads(s.key.stringValue) { return false }
-        return seenLog.isUnread(s)
+        guard let sid = Self.attentionChat(s) else { return false }
+        return AttentionStore.shared.isUnread(chat: sid)
+    }
+
+    /// The chat's id on the daemon's Attention (`chat:<id>`); nil for a chat the daemon does not run (an add-on's).
+    static func attentionChat(_ s: HostSession) -> String? {
+        s.source == .squeak ? (NativeAdapter.nativeId(s) ?? s.key.hostSessionId) : nil
     }
 
     /// What the person is looking at, from the one rule (`ChatLook`): the window's key state, whether the centre is a chat
@@ -805,41 +806,34 @@ final class AppModel {
             windowOnScreen: conversationOnScreen, windowKey: conversationWindow?.isKeyWindow ?? false, nearBottom: viewingBottom)
     }
 
-    /// The thread view says whether the newest end is in view. Arriving reads at once; leaving ends it at once.
-    func noteBottom(_ key: SessionKey, atBottom: Bool) {
+    /// The thread view says whether the newest end is in view (`AtBottom`, from its scroll geometry). Arriving reads at once; leaving
+    /// ends it at once.
+    func reportChatBottom(_ key: SessionKey, atBottom: Bool) {
         guard key == lastChat else { return }
         if viewingBottom != atBottom { viewingBottom = atBottom }
     }
 
-    /// Sending in a thread reads it: the person has plainly seen what they are answering.
-    private func readOnSend(_ key: SessionKey) {
-        guard !captureMode, !demoMode, let s = session(key) else { return }
-        let before = seenLog
-        seenLog.markOpened(s)
-        if seenLog != before { defaults.set(try? JSONEncoder().encode(seenLog), forKey: "chatSeenLog") }
-    }
-
-    /// The person's "mark as read / unread" (R on a sidebar row): the chat's finished turn counts as opened, or not yet.
+    /// The person's "mark as read / unread" (R on a sidebar row). Reading goes to the daemon; unread is kept here until the next read
+    /// (the daemon has no hand-made unread).
     func setSeen(_ s: HostSession, seen: Bool) {
-        let before = seenLog
-        if seen { seenLog.markOpened(s) } else { seenLog.markUnread(s) }
-        if seenLog != before { defaults.set(try? JSONEncoder().encode(seenLog), forKey: "chatSeenLog") }
+        guard let sid = Self.attentionChat(s) else { return }
+        AttentionStore.shared.setChat(sid, seen: seen)
     }
 
-    /// Writes the seen log from what is on screen: opening a chat reads it, and a chat on screen near its bottom reads every new
-    /// turn as it arrives. Run on every input of `screen` (location, window key, tabs, scroll, new sessions) so the log is never
-    /// behind what is drawn; a chat left behind keeps the turn it had read, so only a NEW finish makes it unread.
+    /// Tells the daemon what is on screen: opening a chat puts it there, its bottom being in view reads it as new turns arrive,
+    /// and leaving ends it. Run on every input of `screen` (location, window key, tabs, scroll, new sessions).
     private func settleSeen() {
         guard !captureMode, !demoMode else { return }
         let now = chatLook
         let s = now.visibleChat.flatMap { SessionKey(stringValue: $0) }.flatMap { session($0) }
-        guard readTracker.settle(now, available: s != nil) != nil, let s else { return }
+        let sid = s.flatMap(Self.attentionChat)
+        AttentionLink.shared.chatOnScreen(sid, atBottom: now.nearBottom, through: now.visibleChat.flatMap { SessionKey(stringValue: $0) }.map { timeline(for: $0).lastSeq })
+        guard let chat = now.visibleChat, let s else { openedChat = nil; return }
+        let firstOpen = openedChat != chat
+        openedChat = chat
         // Looking at a failed chat is seeing its failure: the host stops counting it under Needs you (the same moment the
         // finished chat reads). Dismiss is the way to let go of one you do not open.
-        if NeedsYou.failureCounts(s) { dismissFailure(s, userAction: false) }
-        let before = seenLog
-        seenLog.markOpened(s)
-        if seenLog != before { defaults.set(try? JSONEncoder().encode(seenLog), forKey: "chatSeenLog") }
+        if (firstOpen || now.nearBottom), NeedsYou.failureCounts(s) { dismissFailure(s, userAction: false) }
     }
 
     private func markSelectedDisplayed() {
@@ -853,7 +847,10 @@ final class AppModel {
     func installDemo() {
         let d = DemoData.make()
         hostSessions = d.sessions
-        for s in d.sessions where d.read.contains(s.key) { seenLog.markOpened(s) }
+        // A demo chat the data does not list as read shows its unread dot (a list shows it on a finished chat only), as the daemon's view of its scope would.
+        for s in d.sessions where !d.read.contains(s.key) {
+            if let sid = Self.attentionChat(s) { AttentionStore.shared.apply(AttentionView(readUpTo: 0, latestSeq: 1, unread: 1, mark: .unread), scope: .chat(sid)) }
+        }
         needsYouText = d.needsYouText
         asks = d.asks
         health = AdapterHealth(adapterId: "demo", status: .connected, lastSyncedAt: Date())
@@ -2059,7 +2056,6 @@ final class AppModel {
         lastUsed = key
         defaults.set(key.stringValue, forKey: "lastUsed")
         if fromRoom { nativeAdapter.roomSends.record(from: (NativeSessionId(key: key)?.rawValue ?? key.hostSessionId), to: "room") }
-        readOnSend(key)
         let clearsDraft = DraftPolicy.clearsDraft(answering: answering, requested: clearsDraft)
         if key == lastChat, clearsDraft { draftTask?.cancel(); draft = "" }
         let turn = answering ? await broker.currentTurnId(for: key) : nil

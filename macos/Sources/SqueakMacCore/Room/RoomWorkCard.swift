@@ -27,7 +27,11 @@ public struct WorkDuck: Sendable, Equatable, Decodable {
     public var duckId: String
     public var name: String
     public var sessionId: String
-    public init(duckId: String, name: String, sessionId: String) { self.duckId = duckId; self.name = name; self.sessionId = sessionId }
+    /// What the Duck's colour is drawn from (`duck.colourSeed`, additive: nil from a daemon without it).
+    public var colourSeed: String?
+    public init(duckId: String, name: String, sessionId: String, colourSeed: String? = nil) {
+        self.duckId = duckId; self.name = name; self.sessionId = sessionId; self.colourSeed = colourSeed
+    }
 }
 
 public struct WorkFile: Sendable, Equatable, Decodable {
@@ -306,6 +310,15 @@ public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
     public var outcomeText: String?
     /// Phase B1: how long the Task took (ms), sent only when known and above zero.
     public var durationMs: Int64?
+    /// WorkState's additions (all optional: a daemon without WorkState sends none): how the work was routed, the step the Duck is on, its
+    /// Ducklings, what it waits on a person for, and what a finished Task says.
+    public var routing: WorkCardExtras.Routing?
+    public var now: WorkCardExtras.Now?
+    public var ducklings: [WorkCardExtras.Duckling]
+    public var ducklingsDone: Int?
+    public var ducklingsTotal: Int?
+    public var need: Work.Need?
+    public var outcomeView: WorkCardExtras.Outcome?
 
     /// The Task a press on this card's moment acts on: the child it belongs to, else the card's own.
     public var actTaskId: String { momentTaskId ?? id }
@@ -315,8 +328,12 @@ public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
         currentStep: String? = nil, files: [WorkFile] = [], startedAt: Int64 = 0, endedAt: Int64? = nil, moment: WorkMoment? = nil,
         decisions: [WorkDecision] = [], outcome: String? = nil, version: Int = 1, artifacts: [WorkArtifact] = [],
         children: [WorkChild] = [], momentTaskId: String? = nil, settled: Bool? = nil,
-        outcomeText: String? = nil, durationMs: Int64? = nil
+        outcomeText: String? = nil, durationMs: Int64? = nil, routing: WorkCardExtras.Routing? = nil, now: WorkCardExtras.Now? = nil,
+        ducklings: [WorkCardExtras.Duckling] = [], ducklingsDone: Int? = nil, ducklingsTotal: Int? = nil, need: Work.Need? = nil,
+        outcomeView: WorkCardExtras.Outcome? = nil
     ) {
+        self.routing = routing; self.now = now; self.ducklings = ducklings; self.ducklingsDone = ducklingsDone
+        self.ducklingsTotal = ducklingsTotal; self.need = need; self.outcomeView = outcomeView
         self.outcomeText = outcomeText; self.durationMs = durationMs
         self.children = children; self.momentTaskId = momentTaskId; self.settled = settled
         self.id = id; self.postId = postId; self.title = title; self.askedBy = askedBy; self.duck = duck; self.status = status
@@ -326,6 +343,7 @@ public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, postId, title, askedBy, duck, status, stepCount, currentStep, files, startedAt, endedAt, moment, decisions, outcome, version, children, settled, outcomeText, durationMs
+        case routing, now, ducklings, ducklingsDone, ducklingsTotal, need, outcomeView
     }
 
     public init(from decoder: Decoder) throws {
@@ -349,6 +367,13 @@ public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
         outcomeText = (try? c.decode(String.self, forKey: .outcomeText)).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         durationMs = WorkWire.ms(c, .durationMs).flatMap { $0 > 0 ? $0 : nil }
         children = ((try? c.decode([WorkWire.Lenient<WorkChild>].self, forKey: .children)) ?? []).compactMap(\.value)
+        routing = try? c.decode(WorkCardExtras.Routing.self, forKey: .routing)
+        now = try? c.decode(WorkCardExtras.Now.self, forKey: .now)
+        ducklings = ((try? c.decode([WorkWire.Lenient<WorkCardExtras.Duckling>].self, forKey: .ducklings)) ?? []).compactMap(\.value)
+        ducklingsDone = try? c.decode(Int.self, forKey: .ducklingsDone)
+        ducklingsTotal = try? c.decode(Int.self, forKey: .ducklingsTotal)
+        need = try? c.decode(Work.Need.self, forKey: .need)
+        outcomeView = try? c.decode(WorkCardExtras.Outcome.self, forKey: .outcomeView)
         // `moment.taskId` of a question or approval: read apart from the moment so its cases stay as they were.
         if let m = try? c.nestedContainer(keyedBy: ArtifactKeys.self, forKey: .moment) {
             momentTaskId = (try? m.decode(String.self, forKey: .taskId)).flatMap { $0.isEmpty ? nil : $0 }

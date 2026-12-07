@@ -186,7 +186,7 @@ struct PerfBenchmarkTests {
         }
     }
 
-    /// What the Room's view body builds on each feed change: the folded items, the unread divider, the work fold, the working lines.
+    /// What the Room's view body builds on each feed change: the folded items, the unread divider, the work fold.
     @Test func roomItemsBuild500and100() {
         var feed = RoomFeed()
         feed.apply(page: generatedPage(posts: 500, cards: 100), pageSize: nil)
@@ -194,9 +194,8 @@ struct PerfBenchmarkTests {
             feedRevision: 1, owner: "Sibhi", memberView: false, selfId: nil, canMakeMemberTask: false, mentionNames: ["Sibhi"], bucket: 1)
         Perf.measure("room.itemsBuild500+100", budget: .init(debug: 80, release: 5)) {
             let items = RoomItemsCache().items(stamp, feed: feed, filesFor: { _ in nil })
-            let divided = RoomReadRules.insertDivider(into: items, readUpTo: 250, through: 500)
+            let divided = RoomUnread.insert(into: items, after: 250, count: 250)
             let folded = RoomWorkFold.apply(to: divided, seenAt: nil)
-            _ = RoomMessages.working(feed: feed)
             _ = folded.count
         }
     }

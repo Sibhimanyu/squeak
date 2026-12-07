@@ -239,6 +239,8 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
     public var milestoneDetails: String?
     /// Room v3: the work card of a Task a Duck holds; nil for a Task nobody holds (it keeps the old Task card).
     public var card: WorkCard?
+    /// WorkState's view of this Task (`work`, additive: nil from a daemon without WorkState); the `WorkStore` holds the live copy.
+    public var work: Work.TaskView?
 
     public init(
         id: String, messageId: String, text: String = "", title: String? = nil, state: RoomTaskState = .waiting, proposed: Bool = false,
@@ -260,7 +262,7 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, messageId, text, title, state, proposed, parentTaskId, discussion, suggestion, candidates, routing, place, claim, handedTo, result
         case createdAt, updatedAt, approval, needsApproval, stopped, replyCount, paused, failures, needsYou, files, plan, planMode
-        case milestoneCard, card
+        case milestoneCard, card, work
     }
     private struct MilestoneCard: Decodable { var points: [String]; var details: String? }
     private struct Approver: Decodable { var name: String }
@@ -301,6 +303,7 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
             milestoneDetails = m.details.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         }
         card = try? c.decode(WorkCard.self, forKey: .card)
+        work = try? c.decode(Work.TaskView.self, forKey: .work)
         createdAt = c.ms(.createdAt) ?? 0
         updatedAt = c.ms(.updatedAt) ?? createdAt
     }

@@ -58,15 +58,6 @@ private func chat(_ id: String, repo: String = "squeak", cwd: String, state: Ses
         #expect(p.toggle("w") == false && !p.contains("w"))
     }
 
-    @Test func markUnreadMakesAFinishedChatUnreadAgain() {
-        var log = ChatSeenLog()
-        let s = chat("a", cwd: "/w/s/h", ago: 30, now: now)
-        log.markOpened(s, now: now)
-        #expect(!log.isUnread(s, now: now))
-        log.markUnread(s)
-        #expect(log.isUnread(s, now: now))
-    }
-
     @Test func theJumpPillSaysWhatIsNextAndHowManyWait() {
         let unread: Set<String> = ["d"]
         let jump = AttentionJump.make(after: key("c"), in: tree(unread), mark: mark(unread))

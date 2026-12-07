@@ -49,24 +49,6 @@ public struct StatusRollup: Equatable, Sendable {
     }
 }
 
-/// What a pond row shows in its trailing slot (the count's place), so the row never changes size.
-public enum PondRowMark: Equatable, Sendable {
-    case count(Int)
-    case working
-    case needsYou(Int)
-    case error
-
-    /// Needs you (with its count) wins, then working, then error; idle shows the count as before.
-    public static func of(_ rollup: StatusRollup, count: Int?) -> PondRowMark? {
-        switch rollup.state {
-        case .waiting: .needsYou(max(rollup.needsYou, 1))
-        case .working: .working
-        case .failed: .error
-        case .idle, .unread: count.map(PondRowMark.count)
-        }
-    }
-}
-
 /// The daemon's `ChatRollup` on the wire (`{ activity, working, needsYou }`: a Duck's, a Pond's, a Stream's). Decoded
 /// leniently by the caller (`lenient`): a word this app does not know, or a missing field, reads as no rollup (draws nothing).
 extension StatusRollup: Decodable {

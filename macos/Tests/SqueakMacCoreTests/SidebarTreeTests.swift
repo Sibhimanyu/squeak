@@ -177,61 +177,6 @@ struct ChatMarkTests {
     }
 }
 
-@Suite("Chat seen log")
-struct ChatSeenLogTests {
-    let now = Date(timeIntervalSince1970: 1_800_000_000)
-    func done(_ ago: TimeInterval, id: String = "a") -> HostSession {
-        HostSession(key: SessionKey(provider: "t", hostSessionId: id), title: id, state: .finished,
-                    lastActivityAt: now.addingTimeInterval(-ago), alive: true)
-    }
-
-    @Test func aFinishIsUnreadUntilOpenedAndANewFinishIsUnreadAgain() {
-        var log = ChatSeenLog()
-        let first = done(600)
-        #expect(log.isUnread(first, now: now))
-        log.markOpened(first, now: now)
-        #expect(!log.isUnread(first, now: now))
-        // The same chat finishes another turn later.
-        #expect(log.isUnread(done(30), now: now))
-        log.markOpened(done(30), now: now)
-        #expect(!log.isUnread(done(30), now: now))
-    }
-
-    @Test func aNoteAfterASeenFinishDoesNotMakeTheChatUnread() {
-        var log = ChatSeenLog()
-        var chat = done(600)
-        chat.lastTurnEndedAt = now.addingTimeInterval(-600)
-        log.markOpened(chat, now: now)
-        // A system note (a move, a rename) moves last activity, but no turn ended.
-        chat.lastActivityAt = now.addingTimeInterval(-30)
-        #expect(!log.isUnread(chat, now: now))
-        // A real new finish still counts.
-        chat.lastTurnEndedAt = now.addingTimeInterval(-10)
-        #expect(log.isUnread(chat, now: now))
-    }
-
-    @Test func onlyRecentFinishesCountAndOnlyFinishedChats() {
-        let log = ChatSeenLog()
-        #expect(!log.isUnread(done(2 * 86_400), now: now))
-        var working = done(5)
-        working.state = .working
-        #expect(!log.isUnread(working, now: now))
-    }
-
-    @Test func whatFinishedBeforeTheLogBeganIsRead() {
-        let log = ChatSeenLog(baseline: now.addingTimeInterval(-100))
-        #expect(!log.isUnread(done(300), now: now))
-        #expect(log.isUnread(done(10), now: now))
-    }
-
-    @Test func roundTripsAndStaysBounded() throws {
-        var log = ChatSeenLog(baseline: now)
-        for i in 0..<(ChatSeenLog.capacity + 30) { log.markOpened(done(Double(i + 1), id: "c\(i)"), now: now) }
-        #expect(log.seen.count == ChatSeenLog.capacity)
-        #expect(try JSONDecoder().decode(ChatSeenLog.self, from: JSONEncoder().encode(log)) == log)
-    }
-}
-
 @Suite("Live step line")
 struct LiveStepLineTests {
     @Test func namesASingleEditedFileAndFormatsTheElapsedTime() {

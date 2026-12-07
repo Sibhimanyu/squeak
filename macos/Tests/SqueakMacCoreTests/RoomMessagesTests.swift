@@ -264,17 +264,6 @@ struct RoomMessagesTests {
 
     // MARK: Working, ducks, presence
 
-    @Test func workingLinesAreOnePerWorkingDuckOldestFirst() {
-        let f = feed(threads: [
-            thread("s1", name: "Pip", state: .working, progress: RoomProgress(current: 3, total: 5), workingOn: "updating the layout builder", started: base + 5 * min),
-            thread("s2", state: .working, started: base), thread("s3", state: .idle), thread("s4", state: .waiting),
-        ])
-        let w = RoomMessages.working(feed: f)
-        #expect(w.map(\.sessionId) == ["s2", "s1"])
-        #expect(w[1].name == "Pip" && w[1].detail == "updating the layout builder \u{00B7} 3 of 5")
-        #expect(w[0].detail == nil && w[0].name == "T-s2")
-    }
-
     @Test func headerShowsOnlyDucksOpen() {
         let closed = [PondDuck(id: "a", name: "A", isOpen: false, currentSessionId: "a"), PondDuck(id: "b", name: "B", isOpen: false, currentSessionId: "b")]
         #expect(RoomDucks.headerDucks(roster: closed, now: now).isEmpty)
