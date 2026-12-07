@@ -13,7 +13,7 @@ async function serve(mirrorInbound?: (b: Record<string, unknown>) => Record<stri
   const graph = composeForTest({
     dir,
     tokenPath,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     ...(mirrorInbound ? { mirrorInbound } : {}),
   });
   const port = await graph.server.start();
