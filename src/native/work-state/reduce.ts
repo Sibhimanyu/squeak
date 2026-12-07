@@ -17,7 +17,16 @@ import {
   type TaskEvent,
 } from "./moves.js";
 import { needOfReply } from "./needs.js";
-import type { Change, DuckRec, PondWork, TaskRec, WorkEffect, WorkFact } from "./types.js";
+import {
+  SPEC_KEYS,
+  type Change,
+  type DuckRec,
+  type PondWork,
+  type SpecPatch,
+  type TaskRec,
+  type WorkEffect,
+  type WorkFact,
+} from "./types.js";
 import { drawn, duckView, heldTask, isWorking, taskView } from "./views.js";
 
 export interface Reduced {
@@ -32,7 +41,9 @@ const OUTSIDE_TITLE_MAX = 80;
 
 /** A chat becomes a Duck of the Pond (the shell calls this once it knows the chat's Pond and Duck id). */
 export function registerDuck(state: PondWork, sessionId: string, duckId: string): PondWork {
-  if (state.ducks[sessionId]) return state;
+  const known = state.ducks[sessionId];
+  // a chat first seen before the directory knew its Duck carries its own id until then: the Duck's id replaces it
+  if (known) return known.id === duckId || known.id !== sessionId ? state : { ...state, ducks: { ...state.ducks, [sessionId]: { ...known, id: duckId } } };
   const duck: DuckRec = { id: duckId, pond: state.pond, sessionId, ducklings: [], version: 0, changedAt: 0 };
   return { ...state, ducks: { ...state.ducks, [sessionId]: duck } };
 }
@@ -112,7 +123,9 @@ function run(s: PondWork, f: WorkFact, fx: WorkEffect[]): void {
     case "request":
       return request(s, f, fx);
     case "task.made": {
-      if (s.tasks[f.task]) return;
+      // a dropped Task made again (the same message) is a new creation under its old id; any other repeat is a no-op
+      const old = s.tasks[f.task];
+      if (old && old.task.state !== "dropped") return;
       const spec = f.spec;
       const task = newTask({
         id: f.task,
@@ -125,14 +138,46 @@ function run(s: PondWork, f: WorkFact, fx: WorkEffect[]): void {
         createdAt: spec.createdAt ?? f.at,
         at: f.at,
       });
-      s.tasks[f.task] = { task, origin: spec.origin ?? "task", version: 0, changedAt: f.at };
+      if (spec.approval) task.approval = { ...spec.approval };
+      s.tasks[f.task] = { task, origin: spec.origin ?? "task", version: old?.version ?? 0, changedAt: f.at };
       return;
     }
     case "routed": {
       const rec = s.tasks[f.task];
       if (!rec) return void s.unmatched++;
-      s.tasks[f.task] = { ...rec, routing: f.route };
+      const next: TaskRec = { ...rec, routing: f.route };
+      if (f.patch) next.task = patched(rec.task, f.patch, f.at);
+      s.tasks[f.task] = next;
       return;
+    }
+    case "task.imported": {
+      const old = s.tasks[f.task.id];
+      const task: RoomTask = structuredClone(f.task);
+      const rec: TaskRec = old
+        ? { ...old, task }
+        : { task, origin: task.id.startsWith("task:outside:") ? "outside" : "task", version: 0, changedAt: f.at };
+      if (task.state === "done" && !rec.outcome) {
+        rec.outcome = {
+          sentence: task.result || firstSentence(task.summary ?? "") || task.title,
+          bullets: (task.milestones ?? []).slice(-OUTCOME_BULLETS_MAX),
+          chips: [],
+        };
+        rec.outcomeFinal = true;
+      }
+      s.tasks[task.id] = rec;
+      return;
+    }
+    case "spec": {
+      const rec = s.tasks[f.task];
+      if (!rec) return void s.unmatched++;
+      s.tasks[f.task] = { ...rec, task: patched(rec.task, f.patch, f.at) };
+      return;
+    }
+    case "move": {
+      const rec = s.tasks[f.task];
+      if (!rec) return void s.unmatched++;
+      const task: RoomTask = structuredClone(rec.task);
+      return runMoves(s, rec, task, [f.event], f.at, fx);
     }
     case "act":
       return act(s, f, fx);
@@ -151,8 +196,12 @@ function run(s: PondWork, f: WorkFact, fx: WorkEffect[]): void {
       if (rec.task.state !== "done") return void s.refused++;
       // 7: replaces the reply-sentence fallback in place, once
       if (rec.outcomeFinal) return;
+      // the row's `summary` (what the card draws as the finish) follows the outcome, unless a Duck's own words are there
+      const task: RoomTask =
+        rec.task.summary || !f.outcome.sentence ? rec.task : { ...rec.task, summary: f.outcome.sentence };
       s.tasks[f.task] = {
         ...rec,
+        task,
         outcome: { ...f.outcome, bullets: f.outcome.bullets.slice(0, OUTCOME_BULLETS_MAX) },
         outcomeFinal: true,
       };
@@ -266,6 +315,8 @@ function turnEnded(s: PondWork, f: Extract<WorkFact, { t: "turn.ended" }>, fx: W
   if (!duck) return;
   if (!duck.open || duck.open.turnId !== f.turnId) return void s.unmatched++;
   const taskId = duck.open.taskId;
+  // a Duck is free again: whoever waits in the start line may go (the sink runs it)
+  fx.push({ type: "start-waiting", session: f.session });
   const d: DuckRec = { ...duck };
   delete d.open;
   delete d.now;
@@ -352,6 +403,7 @@ function ducklings(s: PondWork, f: Extract<WorkFact, { t: "ducklings" }>, fx: Wo
     if (rec.pendingEnd && rec.task.handedTo?.sessionId === f.session) {
       const p = rec.pendingEnd;
       settle(s, rec, { outcome: "done", ...(p.reply ? { reply: p.reply } : {}), taskPause: p.taskPause, at: p.at }, fx);
+      fx.push({ type: "start-waiting", session: f.session });
     }
   }
 }
@@ -459,12 +511,45 @@ function act(s: PondWork, f: Extract<WorkFact, { t: "act" }>, fx: WorkEffect[]):
     case "ship":
       break;
   }
+  runMoves(s, rec, task, events, f.at, fx);
+}
+
+/** The ONE path a Task's moves run: each event in order on the clone, then the record's own bookkeeping. */
+function runMoves(s: PondWork, rec: TaskRec, task: RoomTask, events: TaskEvent[], at: number, fx: WorkEffect[]): void {
   for (const e of events) tag(fx, task.id, move(task, e));
-  task.updatedAt = f.at;
+  task.updatedAt = Math.max(at, task.updatedAt);
+  // The person's word reached the Duck before the move did (the send comes first): the turn it started is this Task's.
+  const duck = task.handedTo ? s.ducks[task.handedTo.sessionId] : undefined;
+  const open = duck?.open;
+  if (
+    task.state === "working" &&
+    task.handedTo &&
+    duck &&
+    open &&
+    !open.taskId &&
+    open.origin.kind === "task" &&
+    open.origin.taskId === task.id
+  ) {
+    task.handedTo.turnId = open.turnId;
+    s.ducks[duck.sessionId] = { ...duck, open: { ...open, taskId: task.id } };
+  }
   const next: TaskRec = { ...rec, task };
   if (task.state !== "blocked") delete next.reason;
   if (task.state === "done") delete next.pendingEnd;
-  if (f.action === "changes" || f.action === "retry" || f.action === "resume" || f.action === "continue")
-    delete next.pendingEnd;
+  if (events.some((e) => ["reopen", "resume", "continue"].includes(e.type))) delete next.pendingEnd;
   s.tasks[task.id] = next;
+}
+
+/** A copy of `task` with the spec `patch` applied (`null` removes a field); time moves forward only. */
+function patched(task: RoomTask, patch: SpecPatch, at: number): RoomTask {
+  const next: RoomTask = structuredClone(task);
+  const into = next as unknown as Record<string, unknown>;
+  for (const key of SPEC_KEYS) {
+    if (!(key in patch)) continue;
+    const v = patch[key];
+    if (v === null || v === undefined) delete into[key];
+    else into[key] = structuredClone(v);
+  }
+  next.updatedAt = Math.max(at, next.updatedAt);
+  return next;
 }

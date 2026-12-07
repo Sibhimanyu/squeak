@@ -1,58 +1,46 @@
-// The WorkState shell (design 3.3): builds WorkState over native.db, subscribes the ports, recovers after a restart, and
-// runs SHADOW MODE: WorkState folds real events and persists, nothing reads it yet, its effects are not executed, and
-// each Task/Duck change is compared with today's answer (`cardStatus`, `classify`) with disagreements counted and logged.
+// The WorkState shell (design 3.3): builds WorkState over native.db, is the ONE writer of a Task (its commit writes the
+// `work_state` rows and the `room_tasks` projection in one transaction), subscribes the ports, and recovers after a restart.
+//
+// Which side runs a commit's effects: a fact the actors send (`move`, `spec`, `task.made`, `routed`, `act`) returns its
+// effects to the caller, who runs them as they ran lifecycle effects before; a fact a port sends (a turn, a snapshot, a
+// request, the clock, an outcome) has its effects run here, by the sink. Each effect has exactly one origin fact.
 
-import { classify } from "../../shared/chat-status.js";
-import { flag as readFlag } from "../../squeak/flags.js";
-import { logger } from "../../utils/logger.js";
-import { cardStatus } from "../room-work-card.js";
-import type { RoomTask } from "../room-task-types.js";
+import type { TaskBook, TaskSaved } from "../room-task-book.js";
 import type { NativeStore } from "../store.js";
-import { backfillWorkState } from "./backfill.js";
+import { logger } from "../../utils/logger.js";
+import { flag as readFlag } from "../../squeak/flags.js";
+import { backfillWorkState, type BackfillResult } from "./backfill.js";
 import { createWorkState, type WorkReader, type WorkState } from "./index.js";
-import { attachWorkPorts, loggingSink, startClock, type EffectSink, type HostPort, type WorkPorts } from "./ports.js";
+import { createWorkPorts, startClock, type EffectSink, type HostPort, type WorkPorts } from "./ports.js";
 import { sqliteWorkStore } from "./sqlite-store.js";
-import type { Change, TaskView, WorkFact } from "./types.js";
-
-/** What the shell needs of the Tasks: their change feed and the Task a chat holds. */
-export interface TasksPort {
-  on(event: "task", fn: (p: { projectId: string; task: RoomTask }) => void): unknown;
-  off(event: "task", fn: (p: { projectId: string; task: RoomTask }) => void): unknown;
-  workingTaskOf(sessionId: string): { task: { id: string } } | null;
-}
+import type { TaskRec, WorkFact, WorkStorePort } from "./types.js";
 
 export interface WorkShellDeps {
   store: NativeStore;
-  host: HostPort;
-  tasks?: TasksPort;
-  /** Where effects go. Default: the logging sink (shadow mode runs nothing). */
+  /** The Task rows' writer: the shell persists each Task through it and announces it. */
+  book: TaskBook;
+  /** Where the effects of port facts go (react, title, outcome writer, the start line). Default: none run. */
   sink?: EffectSink;
+  /** The Task a chat holds now: the `taskId` of an older turn event that carries no origin (replay only). */
+  taskOf?: (sessionId: string) => string | undefined;
   isPrivate?: (pondId: string, sessionId: string) => boolean;
   flag?: (name: "roomCards" | "taskPause") => boolean;
   now?: () => number;
-  /** Runs a comparison after the current event has reached every other listener. Default: a microtask. */
-  defer?: (fn: () => void) => void;
   /** The tick period; default 30 s. */
   tickMs?: number;
-  /** false: do not run the back-fill (a test that wants to). */
-  backfill?: boolean;
-}
-
-export interface ShadowStats {
-  /** `work.shadow.disagree`: how many comparisons differed. */
-  disagree: number;
-  /** How many comparisons were made. */
-  compared: number;
 }
 
 export interface WorkShell {
-  /** The full WorkState (writer included). Only ports and the shell write; readers get `reader`. */
+  /** The full WorkState (writer included): `apply` persists, announces, and runs port facts' effects through the sink. */
   work: WorkState;
   reader: WorkReader;
-  /** Folds a fact and hands its effects to the sink. */
+  /** Same as `work.apply`. */
   apply(fact: WorkFact): ReturnType<WorkState["apply"]>;
   ports: WorkPorts;
-  shadow: ShadowStats & { compare(change: Change): void };
+  /** Listens to a host's events (turns, Ducklings, requests). */
+  attach(host: HostPort): void;
+  /** The one-time back-fill of rows that predate WorkState (run once, before any fact is applied). */
+  backfill(): BackfillResult | null;
   /** After a restart: replays each chat's timeline past its cursor, and ends Ducklings that died with the old process. */
   recover(): { replayed: number };
   /** Starts the clock port. */
@@ -60,48 +48,68 @@ export interface WorkShell {
   dispose(): void;
 }
 
-type Word = "waiting" | "working" | "asking" | "done" | "failed";
-
-/** A TaskView's status in the words `cardStatus` uses, so the two can be compared. */
-export function cardWordOf(v: TaskView): Word {
-  switch (v.status.k) {
-    case "queued":
-      return "waiting";
-    case "working":
-      // today a stopped or paused Task reads as waiting
-      return v.held?.paused || v.held?.stopped ? "waiting" : "working";
-    case "needsYou":
-      // the 3-failures need has no request behind it: today it reads as failed
-      return v.status.need.kind === "failures" ? "failed" : "asking";
-    case "done":
-      return "done";
-    case "failed":
-    case "dropped":
-      return "failed";
-  }
-}
+/** The facts the actors send: their effects come back to the caller. Every other fact's effects run in the sink. */
+const ACTOR_FACTS = new Set<WorkFact["t"]>(["move", "spec", "task.made", "routed", "act", "task.imported"]);
+/** The facts that are about one Task by id (a Task the table has but WorkState does not is adopted first). */
+const TASK_FACTS = new Set<WorkFact["t"]>(["move", "spec", "routed", "act", "pr", "outcome"]);
 
 export function createWorkShell(deps: WorkShellDeps): WorkShell {
-  const { store, host } = deps;
+  const { store, book } = deps;
   const now = deps.now ?? Date.now;
   const flag = deps.flag ?? ((name) => readFlag(name));
-  const sink = deps.sink ?? loggingSink();
-  const defer = deps.defer ?? ((fn: () => void) => queueMicrotask(fn));
-
-  // The back-fill runs before WorkState reads a row (it loads a Pond lazily, on its first fact).
-  if (deps.backfill !== false) {
-    try {
-      backfillWorkState(store, now);
-    } catch (error) {
-      logger.warn("work state back-fill failed", { error: String(error) });
-    }
-  }
+  const sink = deps.sink;
 
   const sqlite = sqliteWorkStore(store);
-  const work = createWorkState({ store: sqlite });
-  const apply: WorkShell["apply"] = (fact) => {
-    const r = work.apply(fact);
-    if (r.effects.length > 0) {
+  /** Tasks written by the commit in progress, announced once WorkState holds the new record. */
+  let written: TaskSaved[] = [];
+  let importing = false;
+  const port: WorkStorePort = {
+    load: (pond) => sqlite.load(pond),
+    locate: (ref) => sqlite.locate(ref),
+    commit(rows, cursors) {
+      // The projection: every changed Task's row, in the transaction that stores the record it comes from.
+      const tasks: TaskSaved[] = importing
+        ? []
+        : rows.flatMap((r) => (r.kind === "task" ? [{ projectId: r.pond, task: (r.data as TaskRec).task }] : []));
+      // The tables first: one made inside a transaction that rolls back is gone while the store believes it exists.
+      store.ensureRoomCardTables();
+      store.transaction(() => {
+        book.persist(tasks);
+        sqlite.commit(rows, cursors);
+      });
+      written.push(...tasks);
+    },
+  };
+  const raw = createWorkState({ store: port });
+
+  /** A Task the table holds but WorkState does not (written before this build, or by a test): adopted as it is. */
+  const adoptKnown = (fact: WorkFact): void => {
+    if (!TASK_FACTS.has(fact.t) || !("task" in fact) || typeof fact.task !== "string") return;
+    if (raw.read({ task: fact.task }).tasks.length > 0) return;
+    const hit = book.get(fact.task);
+    if (hit) apply({ t: "task.imported", pond: hit.projectId, task: hit.task, at: hit.task.updatedAt });
+  };
+
+  const apply: WorkState["apply"] = (fact) => {
+    adoptKnown(fact);
+    importing = fact.t === "task.imported";
+    written = [];
+    let r: ReturnType<WorkState["apply"]>;
+    try {
+      r = raw.apply(fact);
+    } finally {
+      importing = false;
+    }
+    const tasks = written;
+    written = [];
+    for (const e of tasks) {
+      try {
+        book.announce([e]);
+      } catch (error) {
+        logger.warn("work state task announce failed", { error: String(error) });
+      }
+    }
+    if (!ACTOR_FACTS.has(fact.t) && r.effects.length > 0 && sink) {
       try {
         sink.run(r.effects);
       } catch (error) {
@@ -110,67 +118,21 @@ export function createWorkShell(deps: WorkShellDeps): WorkShell {
     }
     return r;
   };
+  const work: WorkState = { ...raw, apply, task: (id) => raw.read({ task: id }).tasks[0] ?? null };
 
-  const ports = attachWorkPorts({
-    host,
+  // WorkState follows a row the legacy card writers put in `room_tasks`.
+  book.adopt = (tasks) => {
+    for (const { projectId, task } of tasks) apply({ t: "task.imported", pond: projectId, task, at: task.updatedAt });
+  };
+
+  const ports = createWorkPorts({
     store,
     apply: (fact) => void apply(fact),
-    work,
-    ...(deps.tasks ? { taskOf: (session: string) => deps.tasks!.workingTaskOf(session)?.task.id } : {}),
+    ...(deps.taskOf ? { taskOf: deps.taskOf } : {}),
     ...(deps.isPrivate ? { isPrivate: deps.isPrivate } : {}),
     flag,
     now,
   });
-  const onTask = (p: { projectId: string; task: RoomTask }): void => ports.task(p.projectId, p.task);
-  deps.tasks?.on("task", onTask);
-
-  // ---- shadow mode ----
-  const stats: ShadowStats = { disagree: 0, compared: 0 };
-  const disagree = (kind: "task" | "duck", id: string, today: unknown, ws: unknown): void => {
-    stats.disagree += 1;
-    logger.debug("work.shadow.disagree", {
-      counter: "work.shadow.disagree",
-      count: stats.disagree,
-      kind,
-      id,
-      today,
-      ws,
-    });
-  };
-  const compareTask = (id: string): void => {
-    const view = work.read({ task: id }).tasks[0];
-    const row = store.roomTaskRow(id);
-    if (!view || !row) return; // outside work WorkState opened itself has no room_tasks twin
-    const t = JSON.parse(row.data) as RoomTask;
-    const asking = t.handedTo ? store.openRequests(t.handedTo.sessionId).length > 0 : false;
-    const today = cardStatus(t, asking);
-    const mine = cardWordOf(view);
-    stats.compared += 1;
-    if (today !== mine) disagree("task", id, today, mine);
-  };
-  const compareDuck = (c: Change): void => {
-    const sessionId = store.duckRow(c.id)?.currentSessionId;
-    const s = sessionId ? store.getSession(sessionId) : null;
-    if (!sessionId || !s) return;
-    const view = work.read({ pond: c.pond }).ducks.find((d) => d.sessionId === sessionId);
-    if (!view) return;
-    const running = host.helpersOf(sessionId)?.running ?? 0;
-    const today = classify(
-      { status: s.status, errorSeenAt: s.errorSeenAt, updatedAt: s.updatedAt, ducklingsRunning: running },
-      { nowMs: now() },
-    ).busy;
-    stats.compared += 1;
-    if (today !== view.working) disagree("duck", c.id, { working: today }, { working: view.working });
-  };
-  const compare = (c: Change): void => {
-    try {
-      if (c.kind === "task") compareTask(c.id);
-      else compareDuck(c);
-    } catch (error) {
-      logger.debug("work.shadow.compare failed", { error: String(error) });
-    }
-  };
-  const unwatch = work.watch((c) => defer(() => compare(c)));
 
   const recover: WorkShell["recover"] = () => {
     let replayed = 0;
@@ -192,13 +154,15 @@ export function createWorkShell(deps: WorkShellDeps): WorkShell {
     // died with the old process ends (a live one reports itself through the host's own status event).
     for (const pond of ponds) {
       for (const d of work.read({ pond }).ducks) {
-        if (d.ducklings.some((x) => x.status === "running") && (host.helpersOf(d.sessionId)?.running ?? 0) === 0) {
+        if (d.ducklings.some((x) => x.status === "running") && !liveDucklings(d.sessionId)) {
           apply({ t: "ducklings", session: d.sessionId, items: [], at: now() });
         }
       }
     }
     return { replayed };
   };
+  let hostPort: HostPort | undefined;
+  const liveDucklings = (session: string): boolean => (hostPort?.helpersOf(session)?.running ?? 0) > 0;
 
   let stopClock: (() => void) | null = null;
   return {
@@ -206,7 +170,18 @@ export function createWorkShell(deps: WorkShellDeps): WorkShell {
     reader: work,
     apply,
     ports,
-    shadow: Object.assign(stats, { compare }),
+    attach(host) {
+      hostPort = host;
+      ports.attach(host);
+    },
+    backfill() {
+      try {
+        return backfillWorkState(store, now);
+      } catch (error) {
+        logger.warn("work state back-fill failed", { error: String(error) });
+        return null;
+      }
+    },
     recover,
     start() {
       stopClock ??= startClock((f) => void apply(f), deps.tickMs, now);
@@ -214,9 +189,7 @@ export function createWorkShell(deps: WorkShellDeps): WorkShell {
     dispose() {
       stopClock?.();
       stopClock = null;
-      unwatch();
       ports.dispose();
-      deps.tasks?.off("task", onTask);
     },
   };
 }

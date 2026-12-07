@@ -60,7 +60,7 @@ import { startWorkUnits } from "./work-units.js";
 import { streamChangesPort } from "./work-card-changes.js";
 import type { NativeStore } from "./store.js";
 import type { WorkReader } from "./work-state/index.js";
-import { createWorkShell, type WorkShell } from "./work-state/shell.js";
+import type { WorkShell } from "./work-state/shell.js";
 
 /**
  * The dependencies a daemon cannot do without. Everything else is built here, in dependency order, so the daemon and
@@ -446,14 +446,11 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
   // A Duck's room posts about its work become work cards; the legacy migrations still owed run now (once each).
   startWorkUnits({ store, room, tasks });
 
-  // ---- WorkState, shadow mode (design 7, L3): folds real events and persists; nothing reads it, no effect runs ----
-  // Built after the card migrations (the back-fill is the next one) and before any event can flow.
-  const workShell = createWorkShell({
-    store,
-    host,
-    tasks,
-    isPrivate: (projectId, sessionId) => ponds.isPrivate(projectId, sessionId),
-  });
+  // ---- WorkState (design 7): the one writer of a Task; its ports listen to the host, its sink runs the turn effects ----
+  // The Tasks built it. The back-fill is the migration after the card ones just run, and comes before any event flows.
+  const workShell = tasks.workShell;
+  workShell.backfill();
+  workShell.attach(host);
   late.work = workShell.reader;
   // A Duck's working state changed (a turn began or ended, a Duckling came or went): its thread frame goes out again, so a
   // Duck that finished never stays "working" on a screen that heard nothing.

@@ -19,7 +19,7 @@ import path from "node:path";
 
 import { logger } from "../utils/logger.js";
 import { DuckPresence } from "./duck-presence.js";
-import type { DirectMessage, HostEvent } from "./host.js";
+import type { HostEvent } from "./host.js";
 import type { FileClash } from "./file-locks.js";
 import type { DuckRow, DuckState, NativeStore, RoomAuthorKind, RoomLevel, RoomPostKind, RoomPostRow } from "./store.js";
 import { pondOf } from "./pond-of.js";
@@ -838,33 +838,6 @@ export class Room extends EventEmitter {
   /** A turn that belongs to a thread began in this chat. */
   enterThread(sessionId: string, threadId: string): void {
     this.conversation.enterThread(sessionId, threadId);
-  }
-
-  /**
-   * 21.3 (flag `roomPostThreads`): a person's direct message to a Duck that holds a Task also shows in that Task's
-   * thread, credited to its sender, and the Duck's answer joins the thread. It wakes nobody (the Duck already has it).
-   */
-  mirrorDirect(
-    sessionId: string,
-    threadId: string,
-    author: { id: string; name: string },
-    text: string,
-  ): RoomPostRow | null {
-    if (!flag("roomPostThreads") || !text.trim()) return null;
-    const s = this.store.getSession(sessionId);
-    const pond = s ? pondOf(this.store, s, { lenient: true }) : null;
-    if (!pond) return null;
-    const row = this.post({
-      projectId: pond.id,
-      author: { kind: "person", id: author.id, name: author.name },
-      kind: "message",
-      level: "room",
-      text,
-      threadOf: threadId,
-      noWake: true,
-    });
-    this.conversation.enterThread(sessionId, threadId);
-    return row;
   }
 
   /** The chat's turn ended. */
@@ -2101,8 +2074,6 @@ export interface HostEvents {
   off(event: "event", listener: (e: HostEvent) => void): unknown;
   on(event: "file-clash", listener: (c: FileClash) => void): unknown;
   off(event: "file-clash", listener: (c: FileClash) => void): unknown;
-  on(event: "direct", listener: (m: DirectMessage) => void): unknown;
-  off(event: "direct", listener: (m: DirectMessage) => void): unknown;
 }
 
 /** A line Squeak says about the Pond itself (joined, left, removed, renamed): kept in the feed, and Members read it too. */

@@ -11,7 +11,7 @@
 import { createHash } from "node:crypto";
 
 import type { DecideFacts } from "./room-task-decide.js";
-import { isSplit } from "./room-task-lifecycle.js";
+import { isSplit } from "./work-state/moves.js";
 import { TASK_LISTED_MS, type RoomTask, type RoomTasksOptions } from "./room-task-types.js";
 import { momentOf } from "./room-task-decide.js";
 import {
@@ -36,8 +36,6 @@ import { pondOf } from "./pond-of.js";
 import type { NativeStore } from "./store.js";
 import type { Room } from "./room.js";
 
-/** The id prefix of the one Room post an outside turn's card replaces. */
-export const OUTSIDE_POST_PREFIX = "ot:";
 
 /** At most this many settled cards older than the listing window come with one page of the Room. */
 const SETTLED_CARDS_MAX = 200;
@@ -57,6 +55,8 @@ export interface WorkCardsDeps {
   pullRequest?: NonNullable<RoomTasksOptions["pullRequest"]>;
   /** A private Duck's chat: nothing of it reaches the Shelf or a card's files. */
   isPrivate?: RoomTasksOptions["isPrivate"];
+  /** WorkState's word for where a Task came from: an `outside` Task is work a person started outside the Room. */
+  originOf?: (taskId: string) => string | undefined;
   /** The Duck's Stream changes against its target (async, git). Absent: cards carry no counts. */
   taskChanges?: TaskChangesPort;
   /** Where a Task's counts are kept across restarts. */
@@ -323,7 +323,7 @@ export class WorkCards {
       artifacts: task.state === "done" ? this.artifactsOf(task, to.sessionId) : [],
       errorText: failed ? store.latestErrorText(to.sessionId) : null,
       sessionTitle: store.getSession(to.sessionId)?.title ?? null,
-      outside: task.messageId.startsWith(OUTSIDE_POST_PREFIX),
+      outside: this.d.originOf?.(task.id) === "outside",
     };
   }
 

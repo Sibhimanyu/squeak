@@ -21,6 +21,7 @@ import { duckView, mergeDuckViews, taskView } from "./views.js";
 export type * from "./types.js";
 export { memoryWorkStore, type MemoryWorkStore } from "./store.js";
 export { needOfReply, needOfRequest } from "./needs.js";
+export { wireStateOf } from "./views.js";
 
 /** What other modules may know about work: reads and the change feed, never a write. */
 export interface WorkReader {
@@ -69,11 +70,14 @@ export function createWorkState(deps: { store: WorkStorePort; clock?: never }): 
   const target = (fact: WorkFact): { pond: string; session?: { id: string; duckId: string } }[] => {
     switch (fact.t) {
       case "task.made":
+      case "task.imported":
         return [{ pond: fact.pond }];
       case "tick":
         return [...ponds.keys()].map((pond) => ({ pond }));
       case "routed":
       case "act":
+      case "move":
+      case "spec":
       case "pr":
       case "outcome": {
         const pond = pondOfTask(fact.task);
@@ -82,7 +86,10 @@ export function createWorkState(deps: { store: WorkStorePort; clock?: never }): 
       default: {
         for (const [pond, state] of ponds) {
           const duck = state.ducks[fact.session];
-          if (duck) return [{ pond, session: { id: fact.session, duckId: duck.id } }];
+          if (duck) {
+            const real = duck.id === duck.sessionId ? store.locate({ session: fact.session })?.duckId : undefined;
+            return [{ pond, session: { id: fact.session, duckId: real ?? duck.id } }];
+          }
         }
         const loc = store.locate({ session: fact.session });
         return loc ? [{ pond: loc.pond, session: { id: fact.session, duckId: loc.duckId ?? fact.session } }] : [];

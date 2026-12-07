@@ -3,7 +3,7 @@
 
 import type { StepKind, StepStatus, TurnOrigin, TurnOutcome } from "../../shared/timeline-event.js";
 import type { RoomTask, TaskPlace } from "../room-task-types.js";
-import type { HandedTo, TaskAction, TaskClaim, TaskEffect } from "./moves.js";
+import type { HandedTo, TaskAction, TaskClaim, TaskEffect, TaskEvent } from "./moves.js";
 
 export type { TaskAction };
 
@@ -55,12 +55,48 @@ export interface TaskSpec {
   text: string;
   title: string;
   proposed?: boolean;
+  /** A Member's Task without the start permission waits for the Owner (`gate`). */
+  approval?: RoomTask["approval"];
   parentTaskId?: string;
   discussion?: RoomTask["discussion"];
   createdAt?: number;
   /** Where the Task came from; a Room-made Task defaults to "task". */
   origin?: TurnOrigin["kind"];
 }
+
+/**
+ * The fields of a Task a `spec` fact (or a `routed` fact's patch) may set: the Task's words and what the Room, the decider,
+ * a person or the card's Duck wrote on it. Never a lifecycle field (state, handedTo, stopped, paused, failures, needsYou,
+ * plan, claim, proposed, result, resumedAt, updatedAt): those change only through a `move` fact.
+ */
+export const SPEC_KEYS = [
+  "text",
+  "title",
+  "discussion",
+  "summary",
+  "suggestion",
+  "candidates",
+  "routing",
+  "place",
+  "role",
+  "planMode",
+  "inLine",
+  "approval",
+  "milestones",
+  "nextStep",
+  "decisions",
+  "asked",
+  "refusals",
+  "denied",
+  "overlaps",
+  "split",
+  "splitPaths",
+  "hidden",
+  "parentTaskId",
+] as const satisfies readonly (keyof RoomTask)[];
+export type SpecKey = (typeof SPEC_KEYS)[number];
+/** A field set to a value, or `null` to remove it. */
+export type SpecPatch = { [K in SpecKey]?: RoomTask[K] | null };
 
 export type Need =
   | { kind: "question"; requestId: string; text: string; options: string[]; recommended?: number }
@@ -133,7 +169,24 @@ export type WorkFact =
   | { t: "ducklings"; session: string; items: Duckling[]; at: number }
   | { t: "request"; session: string; id: string; need: Need | null; at: number }
   | { t: "task.made"; pond: string; task: string; spec: TaskSpec; at: number }
-  | { t: "routed"; task: string; route: Routing; at: number }
+  /** The decider or a person routed the Task. `patch`: what the Room's row says about it (suggestion, routing line, place…), in the same write. */
+  | { t: "routed"; task: string; route: Routing; patch?: SpecPatch; at: number }
+  /**
+   * A Task moved: `event` is a `moves.ts` TaskEvent, passed verbatim (the one way a Task's state and held flags change).
+   * The actors send this; the effects it returns are theirs to run (start-waiting, start-soon, tell, interrupt).
+   */
+  | { t: "move"; task: string; event: TaskEvent; by?: Actor; at: number }
+  /**
+   * A row another writer wrote (the legacy card migrations, WorkUnits' ledger): WorkState adopts it as it is, writes no
+   * `room_tasks` row (it is there) and makes no effect. Not a way to change a Task: every other writer sends facts.
+   */
+  | { t: "task.imported"; pond: string; task: RoomTask; at: number }
+  /** An edit that is not a move: decisions, refusals, overlaps, place, split paths, milestones… (`SPEC_KEYS` lists the fields). */
+  | { t: "spec"; task: string; patch: SpecPatch; at: number }
+  /**
+   * A person's action by name (go, answer, drop, pause…): the same moves as `move`, derived from the name, with the
+   * refusal rules and `whoMay` checked, and `answer` leaving the Duck's need. One path: both run `runMoves`.
+   */
   | { t: "act"; task: string; action: TaskAction; by: Actor; args?: ActArgs; at: number }
   | { t: "pr"; task: string; pr: PrFacts | null; at: number }
   | { t: "outcome"; task: string; outcome: Outcome; at: number }

@@ -291,7 +291,11 @@ export function apply(task: RoomTask, event: TaskEvent): TaskEffect[] {
       return task.inLine ? [{ type: "start-soon" }] : [];
     case "hand":
       moveTo(task, "working");
-      task.handedTo = event.to;
+      // The chat's turn may have bound the Task (by its origin) before the hand-over finished: that binding stays.
+      {
+        const bound = task.handedTo?.sessionId === event.to.sessionId ? task.handedTo.turnId : undefined;
+        task.handedTo = { ...event.to, ...(bound && !event.to.turnId ? { turnId: bound } : {}) };
+      }
       if (event.place) task.place = event.place;
       if (event.plan)
         task.plan = {

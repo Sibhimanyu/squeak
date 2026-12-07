@@ -349,13 +349,6 @@ export interface SendOptions {
   onSteered?: (steer: { seq: number; waiting: boolean }) => void;
 }
 
-/** A person's own message the chat took (21.3): what the Room mirrors into a Task thread. */
-export interface DirectMessage {
-  sessionId: string;
-  text: string;
-  author: MessageAuthor | undefined;
-}
-
 /** Approvals that "Skip approvals" answers: tools, commands and file edits (never a plan or a question). */
 const SKIPPABLE: ReadonlySet<RequestKind> = new Set<RequestKind>(["tool", "command", "file_change"]);
 /** Squeak's own turns (a pull-request action, a compaction, a title): no person and no Duck sent them. */
@@ -1154,14 +1147,10 @@ export class SessionHost extends EventEmitter {
   }
 
   /**
-   * Sends a message into a chat. A person's own message (not a Room turn, not an @mention) is announced as `direct`
-   * once the chat has taken it, so the Room can show it in the Task thread of the Duck that holds one (21.3).
+   * Sends a message into a chat.
    */
   async send(id: string, text: string, options: SendOptions): Promise<{ queued: boolean }> {
     const r = await this.sendNow(id, text, options);
-    if (!r.dropped && !options.room && !options.fromRoom && text.trim()) {
-      this.emit("direct", { sessionId: id, text, author: options.author } satisfies DirectMessage);
-    }
     return { queued: r.queued };
   }
 

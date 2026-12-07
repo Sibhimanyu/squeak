@@ -7,7 +7,8 @@
 import { describeClaudeTool } from "../fleet/activity.js";
 import { askOfRequest } from "./room-turns.js";
 import type { TaskBook } from "./room-task-book.js";
-import { apply, cardRefusal } from "./room-task-lifecycle.js";
+import { cardRefusal } from "./work-state/moves.js";
+import type { TaskWrites } from "./room-task-writes.js";
 import { TaskError, type RoomTask, type RoomTasksOptions, type TaskMomentMemo } from "./room-task-types.js";
 import type { WorkDecision } from "./room-work-card.js";
 import type { MessageAuthor, RequestRow, Resolution, ResponseDecision } from "./types.js";
@@ -90,6 +91,7 @@ export class TaskDecisions {
   constructor(
     private readonly o: RoomTasksOptions,
     private readonly book: TaskBook,
+    private readonly writes: TaskWrites,
     /** The Task's card facts (its open pull request, its failed step), read the way the card reads them. */
     private readonly facts: (task: RoomTask) => DecideFacts,
   ) {}
@@ -231,7 +233,7 @@ export class TaskDecisions {
         by: actor.name,
       };
     }
-    return this.book.save(projectId, task);
+    return this.writes.spec(task);
   }
 
   /** Ship: merge the Task's open pull request. Refused, in words, when there is none. */
@@ -263,7 +265,7 @@ export class TaskDecisions {
       );
     }
     this.stamp(task, "ship", `Merged PR #${merged}`, actor);
-    return this.book.save(projectId, task);
+    return this.writes.spec(task);
   }
 
   /** Changes: the person's words go to the Duck as a new turn, and the card is working again. */
@@ -275,8 +277,9 @@ export class TaskDecisions {
     if (text.length > TEXT_MAX) throw new TaskError("That message is too long.", 400);
     await this.tell(task, text, actor);
     this.stamp(task, "changes", text, actor);
-    apply(task, { type: "reopen", now: this.book.now() });
-    return this.book.save(projectId, task);
+    this.writes.spec(task);
+    this.writes.move(task, { type: "reopen", now: this.book.now() });
+    return task;
   }
 
   /** Retry: the Duck is asked to carry on from the step that failed, and the failure is cleared. */
@@ -286,8 +289,9 @@ export class TaskDecisions {
     const from = task.denied?.retryFrom ?? this.facts(task).failedStep;
     await this.tell(task, from ? `Retry from ${from}` : "Retry from where you stopped", actor);
     this.stamp(task, "retry", from ? `Retry from ${from}` : "Retry", actor);
-    apply(task, { type: "reopen", now: this.book.now() });
-    return this.book.save(projectId, task);
+    this.writes.spec(task);
+    this.writes.move(task, { type: "reopen", now: this.book.now() });
+    return task;
   }
 
   private async tell(task: RoomTask, text: string, actor: TaskActor): Promise<void> {

@@ -119,3 +119,20 @@ export function mergeDuckViews(views: DuckView[]): DuckView | null {
     changedAt: first.changedAt,
   };
 }
+
+/** `RoomTask.state` as the wire draws it, computed from the Status (never stored apart from it). */
+export function wireStateOf(status: Status): "waiting" | "working" | "done" | "blocked" | "dropped" {
+  switch (status.k) {
+    case "queued":
+      return "waiting";
+    case "working":
+    case "needsYou":
+      return "working";
+    case "done":
+      return "done";
+    case "failed":
+      return "blocked";
+    case "dropped":
+      return "dropped";
+  }
+}

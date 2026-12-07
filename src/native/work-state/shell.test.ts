@@ -1,5 +1,5 @@
-// The WorkState shell: the sqlite adapter, the back-fill, restart replay, the ports from a host, shadow mode, and the
-// composed graph. Temp dirs and in-memory / temp-file sqlite only; no live machine, no timers left running.
+// The WorkState shell: the sqlite adapter, the back-fill, restart replay, the ports from a host, the Task row as a
+// projection of the record, and the composed graph. Temp dirs and in-memory / temp-file sqlite only; no live machine, no timers left running.
 
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
@@ -16,6 +16,7 @@ import { NativeStore } from "../store.js";
 import { backfillWorkState, WORK_STATE_BACKFILL } from "./backfill.js";
 import { newTask } from "./moves.js";
 import { recorderSink } from "./ports.js";
+import { TaskBook } from "../room-task-book.js";
 import { createWorkShell, type WorkShell } from "./shell.js";
 import { sqliteWorkStore } from "./sqlite-store.js";
 import type { DuckRec, TaskRec, WorkRow } from "./types.js";
@@ -83,15 +84,9 @@ function emitTimeline(store: NativeStore, host: FakeHost, session: string, body:
 
 function shellOver(store: NativeStore, host = new FakeHost(), o: Partial<Parameters<typeof createWorkShell>[0]> = {}) {
   const sink = recorderSink();
-  const shell = createWorkShell({
-    store,
-    host,
-    sink,
-    flag: () => true,
-    defer: (fn) => fn(),
-    backfill: false,
-    ...o,
-  });
+  const book = new TaskBook({ store }, Date.now);
+  const shell = createWorkShell({ store, book, sink, flag: () => true, ...o });
+  shell.attach(host);
   open.push({ close: () => shell.dispose() });
   return { shell, host, sink };
 }
@@ -434,54 +429,85 @@ describe("ports from a host", () => {
   });
 });
 
-describe("shadow mode", () => {
-  it("counts a disagreement with today's card status and an agreement alike", () => {
+describe("the Task row is a projection of the record", () => {
+  const by = { id: "owner", name: "Owner" };
+
+  it("a commit writes the room_tasks row from the record, in the same transaction as work_state", () => {
     const store = new NativeStore(":memory:");
     open.push(store);
     const { project, chat, duck } = pondWithDuck(store);
     const { shell } = shellOver(store);
     const to = { sessionId: chat.id, duckId: duck.id, title: "Duck", newThread: false };
-    // today says working; WorkState has only just heard of the Task: queued
-    saveTask(store, project.id, mk("t1", { state: "working", handedTo: to }));
-    shell.apply({ t: "task.made", pond: project.id, task: "t1", spec: { text: "x", title: "x" }, at: 1 });
-    expect(shell.shadow).toMatchObject({ compared: 1, disagree: 1 });
-    // once WorkState has handed it over too, they agree
-    shell.apply({
-      t: "act",
-      task: "t1",
-      action: "go",
-      by: { id: "owner", name: "Owner" },
-      args: { to },
-      at: 2,
-    });
-    expect(shell.shadow).toMatchObject({ compared: 2, disagree: 1 });
+    shell.apply({ t: "task.made", pond: project.id, task: "t1", spec: { text: "x", title: "x", messageId: "m1" }, at: 1 });
+    expect(JSON.parse(store.roomTaskRow("t1")!.data)).toMatchObject({ id: "t1", state: "waiting", messageId: "m1" });
+    shell.apply({ t: "move", task: "t1", event: { type: "hand", to }, at: 2 });
+    expect(JSON.parse(store.roomTaskRow("t1")!.data)).toMatchObject({ state: "working", handedTo: { sessionId: chat.id } });
+    expect(store.workTables().rows(project.id).some((r) => r.id === "t1")).toBe(true);
+    // a failing transaction leaves neither: the row and the record roll back together
+    const failing = store as unknown as { saveRoomTask: (r: unknown) => void };
+    const save = failing.saveRoomTask.bind(store);
+    failing.saveRoomTask = () => {
+      throw new Error("disk full");
+    };
+    shell.apply({ t: "move", task: "t1", event: { type: "pause", at: 3 }, at: 3 });
+    failing.saveRoomTask = save;
+    expect(JSON.parse(store.roomTaskRow("t1")!.data).paused).toBeUndefined();
+    expect(shell.work.task("t1")?.held?.paused).toBeUndefined();
   });
 
-  it("compares a Duck's working with the chat's own status", () => {
+  it("announces each written Task once, after WorkState holds the new record", () => {
     const store = new NativeStore(":memory:");
     open.push(store);
     const { project, chat, duck } = pondWithDuck(store);
-    const { shell, host } = shellOver(store);
-    store.setStatus(chat.id, "idle");
-    // WorkState sees an open turn while the chat row says idle: a disagreement
-    emitTimeline(store, host, chat.id, started("u1"));
-    expect(shell.shadow.disagree).toBeGreaterThanOrEqual(1);
-    const before = shell.shadow.disagree;
-    store.setStatus(chat.id, "working");
-    shell.shadow.compare({ kind: "duck", pond: project.id, id: duck.id, version: 9 });
-    expect(shell.shadow.disagree).toBe(before);
+    const book = new TaskBook({ store }, Date.now);
+    const shell = createWorkShell({ store, book, flag: () => true });
+    open.push({ close: () => shell.dispose() });
+    const heard: Array<{ id: string; status: string | undefined }> = [];
+    book.subscribe((e) => heard.push({ id: e.task.id, status: shell.work.task(e.task.id)?.status.k }));
+    shell.apply({ t: "task.made", pond: project.id, task: "t1", spec: { text: "x", title: "x" }, at: 1 });
+    shell.apply({
+      t: "move",
+      task: "t1",
+      event: { type: "hand", to: { sessionId: chat.id, duckId: duck.id, title: "Duck", newThread: false } },
+      at: 2,
+    });
+    expect(heard).toEqual([
+      { id: "t1", status: "queued" },
+      { id: "t1", status: "working" },
+    ]);
   });
 
-  it("changes nothing else: the Tasks' own room_tasks rows are the same after events", () => {
+  it("returns an actor fact's effects to the caller and runs a port fact's in the sink, each once", () => {
     const store = new NativeStore(":memory:");
     open.push(store);
-    const { project, chat } = pondWithDuck(store);
-    const { host } = shellOver(store);
-    saveTask(store, project.id, mk("t1"));
-    const before = store.roomTaskRows(project.id);
-    emitTimeline(store, host, chat.id, started("u1"));
+    const { project, chat, duck } = pondWithDuck(store);
+    const { shell, host, sink } = shellOver(store);
+    const to = { sessionId: chat.id, duckId: duck.id, title: "Duck", newThread: false };
+    shell.apply({ t: "task.made", pond: project.id, task: "t1", spec: { text: "x", title: "x", messageId: "m1" }, at: 1 });
+    shell.apply({ t: "move", task: "t1", event: { type: "hand", to }, at: 2 });
+    const dropped = shell.apply({ t: "move", task: "t1", event: { type: "pause", at: 3 }, by, at: 3 });
+    expect(dropped.effects).toEqual([{ type: "interrupt", sessionId: chat.id, task: "t1" }]);
+    expect(sink.effects).toEqual([]); // an actor's effects are the actor's to run
+    shell.apply({ t: "move", task: "t1", event: { type: "resume", now: 4 }, by, at: 4 });
+    emitTimeline(store, host, chat.id, started("u1", { origin: { kind: "task", taskId: "t1" } }));
+    emitTimeline(store, host, chat.id, replied("u1", "Done it."));
     emitTimeline(store, host, chat.id, ended("u1"));
-    expect(store.roomTaskRows(project.id)).toEqual(before);
+    const types = sink.effects.map((e) => e.type);
+    expect(types.filter((t) => t === "react")).toHaveLength(1);
+    expect(types.filter((t) => t === "titleDone")).toHaveLength(1);
+    expect(types.filter((t) => t === "writeOutcome")).toHaveLength(1);
+    expect(shell.work.task("t1")?.status.k).toBe("done");
+  });
+
+  it("adopts a row another writer left in room_tasks before it acts on it", () => {
+    const store = new NativeStore(":memory:");
+    open.push(store);
+    const { project } = pondWithDuck(store);
+    const { shell } = shellOver(store);
+    saveTask(store, project.id, mk("old", { state: "waiting" }));
+    shell.apply({ t: "move", task: "old", event: { type: "drop" }, at: 30 });
+    expect(JSON.parse(store.roomTaskRow("old")!.data).state).toBe("dropped");
+    expect(shell.work.task("old")?.status.k).toBe("dropped");
   });
 });
 
