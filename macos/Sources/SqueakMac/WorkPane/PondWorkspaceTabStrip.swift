@@ -91,21 +91,13 @@ struct PondWorkspaceTabStrip: View {
     }
 
     private func listRow<Icon: View>(_ tab: TabItem, title: String, @ViewBuilder icon: () -> Icon) -> some View {
-        Button {
-            showingList = false
-            select(tab)
-        } label: {
+        PopoverRow(checked: tab == selected, action: { showingList = false; select(tab) }) {
             HStack(spacing: Space.s) {
                 icon().frame(width: 16)
-                Text(verbatim: title).lineLimit(1).fixedSize()
-                if tab == selected { Lucide(.check, size: 12, color: Theme.muted) }
+                Text(verbatim: title).lineLimit(1)
             }
-            .padding(.horizontal, Space.s)
-            .frame(minWidth: 276, minHeight: 26, alignment: .leading)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.squeakPlain)
-        .accessibilityAddTraits(tab == selected ? .isSelected : [])
+        .frame(minWidth: 276)
     }
 
     private func select(_ tab: TabItem) {

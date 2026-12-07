@@ -9,7 +9,7 @@ struct PondItemPage: View {
     var composer = true
     /// What "Close tab" does where the page is not a tab (the Stage closes itself); nil closes the tab.
     var onClose: (() -> Void)?
-    /// Draws the Room's top gradient over the page (a tab in the centre); off inside the Stage (it has its own) and in previews.
+    /// A tab in the centre column: the page has no ground of its own and the column's wash shows through; off inside the Stage and in previews.
     var wash = false
     @Environment(AppModel.self) private var model
 
@@ -33,8 +33,9 @@ struct PondItemPage: View {
         }
         .id(item)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg)
-        .modifier(OptionalWashTop(on: wash))
+        // A tab in the centre column draws no ground and no wash of its own: the column's one wash (from the window top) shows
+        // through, so the gradient never restarts below the tab strip. Elsewhere (Stage, previews) the page is opaque.
+        .background { if !PondWash.pageLetsColumnWashShow(isCentreTab: wash) { Theme.bg } }
         .heresayPrivate()
         .onAppear { PondLiveTabsModel.shared.visit(item, pond: workspace.project.id) }
     }
@@ -200,9 +201,4 @@ private struct PondItemComposer: View {
     private func send(_ message: ItemComposerSend) -> String? { ItemComposerDelivery.send(message, model: model, rooms: rooms) }
 
     private func openChat(_ duck: ItemComposerDuck) { ItemComposerDelivery.openChat(duck, model: model) }
-}
-
-private struct OptionalWashTop: ViewModifier {
-    let on: Bool
-    @ViewBuilder func body(content: Content) -> some View { if on { content.pondWashTop() } else { content } }
 }

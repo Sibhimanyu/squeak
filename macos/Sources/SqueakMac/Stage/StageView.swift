@@ -130,8 +130,7 @@ struct StageView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Theme.bg)
-        .pondWashTop()
+        .pondWashContinued()
         // ⌘↑ lifts the Duck's chat under the work, ⌘↓ folds it away (the registry's chords).
         .background {
             ZStack {

@@ -485,6 +485,37 @@ struct SqueakPopoutConfig {
     var onClose: (() -> Void)?
 }
 
+/// The one look of every panel this file presents (menus, submenus, popovers, toolbar popouts): a clear, borderless panel whose
+/// shadow follows the rounded surface drawn `inset` inside it, with the menu's own radius. `SqueakPanelAnchor` builds every
+/// panel through `configure`, so a popover cannot differ from a menu.
+enum SqueakPanelStyle {
+    /// Transparent margin between the panel edge and the surface, so the border and the corner curve are never cut square.
+    static let inset: CGFloat = 2
+    static let radius: CGFloat = Radius.control
+    static let level: NSWindow.Level = .popUpMenu
+
+    /// The panel size for a surface of this size.
+    static func padded(_ size: CGSize) -> CGSize { CGSize(width: size.width + 2 * inset, height: size.height + 2 * inset) }
+
+    @MainActor static func configure(_ panel: NSPanel, appearance: NSAppearance) {
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.level = level
+        panel.animationBehavior = .none
+        panel.hidesOnDeactivate = true
+        panel.collectionBehavior = [.transient, .fullScreenAuxiliary]
+        panel.appearance = appearance
+    }
+
+    /// The hosting view must not paint a rectangle behind the rounded surface.
+    @MainActor static func configure(_ host: NSView) {
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor.clear.cgColor
+        host.layer?.isOpaque = false
+    }
+}
+
 struct SqueakPanelAnchor<Items: View>: NSViewRepresentable {
     @Binding var presented: Bool
     var submenu = false
@@ -540,15 +571,9 @@ struct SqueakPanelAnchor<Items: View>: NSViewRepresentable {
             if let host { host.rootView = root; position(); return }
             let panel = Panel(contentRect: NSRect(x: 0, y: 0, width: 284, height: height),
                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            panel.backgroundColor = .clear
-            panel.isOpaque = false
-            panel.hasShadow = true
-            panel.level = .popUpMenu
-            panel.animationBehavior = .none
-            panel.hidesOnDeactivate = true
-            panel.collectionBehavior = [.transient, .fullScreenAuxiliary]
-            panel.appearance = source.effectiveAppearance
+            SqueakPanelStyle.configure(panel, appearance: source.effectiveAppearance)
             let host = NSHostingView(rootView: root)
+            SqueakPanelStyle.configure(host)
             // The measured menu height and attachment frame have one owner. The hosting view's
             // automatic window sizing can otherwise run after position(), changing the height
             // without moving the origin and leaving a menu-height gap from its trigger.
@@ -581,6 +606,9 @@ struct SqueakPanelAnchor<Items: View>: NSViewRepresentable {
             }
             // Apply size and origin together, including when content changes while open.
             panel.setFrame(frame, display: false)
+            // The shadow follows the drawn (rounded) shape and is cached per frame, so a resize must redraw it.
+            host?.layoutSubtreeIfNeeded()
+            panel.invalidateShadow()
         }
 
         private func installMonitors(_ source: NSWindow) {

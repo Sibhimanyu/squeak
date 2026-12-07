@@ -1279,6 +1279,11 @@ export class NativeStore {
   }
 
   // messages
+  /** Rewrites one row's payload in place (a compaction row moves from running to done); the row keeps its seq and time. */
+  updateMessagePayload(seq: number, payload: unknown): void {
+    cachedStmt(this.db, "UPDATE messages SET payload=? WHERE seq=?").run(JSON.stringify(payload ?? null), seq);
+  }
+
   appendMessage(
     sessionId: string,
     role: MessageRow["role"],

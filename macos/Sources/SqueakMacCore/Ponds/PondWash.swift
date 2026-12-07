@@ -58,6 +58,17 @@ public enum PondWash {
         return 1 - t * t * (3 - 2 * t)
     }
 
+    /// Where a surface's wash starts, in points from the surface's own top. The wash is ONE gradient anchored to the window top
+    /// (the column ground draws it there); a surface that sits `pageTop` points below the window top (under the bar and tab strip)
+    /// and must be opaque (the Stage, which covers whatever is beneath while it grows) draws the same gradient shifted up by that
+    /// much, so it continues the column's wash instead of restarting it (a hard step at the strip's bottom edge). Never positive.
+    public static func gradientOffset(pageTop: Double) -> Double { -max(pageTop, 0) }
+
+    /// Whether a page under the tab strip draws no ground of its own, so the column's window-anchored wash shows through. True for
+    /// a tab page in the centre column (the layers beneath it are hidden, never visible through it); false where the page is a
+    /// preview inside another surface (the Stage, a tool list), which needs its own opaque ground.
+    public static func pageLetsColumnWashShow(isCentreTab: Bool) -> Bool { isCentreTab }
+
     /// The gradient's stop table: `count + 1` samples of `duckFade`, `top` at location 0 down to exactly 0 at location 1.
     /// A view multiplies its colour's own opacity by each `opacity`; enough stops that no band shows.
     public static func stops(count: Int, top: Double = 1) -> [(location: Double, opacity: Double)] {

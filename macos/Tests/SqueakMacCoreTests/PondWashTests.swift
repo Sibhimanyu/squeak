@@ -14,6 +14,24 @@ struct PondWashTests {
         #expect(PondWash.Role.focusRing.opacity(dark: false) == 0.45)
     }
 
+    /// Regression: a pinned tab's page restarted the wash below the tab strip (a hard step ~70 pt down). One wash, anchored to the window top.
+    @Test func washContinuesFromWindowTopInsteadOfRestarting() {
+        #expect(PondWash.gradientOffset(pageTop: 0) == 0)
+        #expect(PondWash.gradientOffset(pageTop: 70) == -70)
+        #expect(PondWash.gradientOffset(pageTop: -5) == 0)
+        // The shifted copy matches the column's gradient at every window y.
+        for y in stride(from: 70.0, to: PondWash.topFadeHeight, by: 10) {
+            let local = y - 70
+            let own = PondWash.duckFade(at: (local - PondWash.gradientOffset(pageTop: 70)) / PondWash.topFadeHeight)
+            #expect(own == PondWash.duckFade(at: y / PondWash.topFadeHeight))
+        }
+    }
+
+    @Test func centreTabPagesLetTheColumnWashShowThrough() {
+        #expect(PondWash.pageLetsColumnWashShow(isCentreTab: true))
+        #expect(!PondWash.pageLetsColumnWashShow(isCentreTab: false))
+    }
+
     @Test func blendIsSourceOver() {
         let w = PondTint.RGB(r: 1, g: 1, b: 1), k = PondTint.RGB(r: 0, g: 0, b: 0)
         #expect(PondWash.blend(w, over: k, opacity: 0) == k)
