@@ -29,6 +29,8 @@ struct DuckThreadPanel: View {
     @State private var focused = false
     @State private var focusToken = 0
     @State private var contentHeight: CGFloat = 0
+    /// The thread's newest end is in view (`AtBottom`, from its scroll geometry): what the screen report says about this thread.
+    @State private var atBottom = true
 
     private static let sideInset: CGFloat = 14
 
@@ -37,6 +39,19 @@ struct DuckThreadPanel: View {
         thread?.duckName.nilIfEmpty ?? room.feed.threads.first { $0.sessionId == target.sessionId }?.duckName ?? ""
     }
     private var items: [DuckThreadItem] { thread?.items ?? [] }
+    /// The Duck behind this chat: its thread's scope on the daemon's Attention.
+    private var duckId: String? { room.feed.threads.first { $0.sessionId == target.sessionId }?.duckId }
+
+    /// Says the thread is on screen (and whether its bottom is in view): the daemon moves its `readUpTo` and answers the view.
+    private func reportScreen() {
+        guard let duck = duckId, !room.member else { return }
+        guard model.windowVisible else { AttentionLink.shared.threadLeft(duck); return }
+        AttentionLink.shared.thread(duck, through: thread?.latestSeq ?? 0, atBottom: atBottom)
+    }
+    /// The Duck's Ducklings as the Task card shows them (WorkState's view of this Duck); nothing when it has none.
+    private var ducklings: WorkCardPresentation.DucklingsLine? {
+        WorkStore.shared.duck(sessionId: target.sessionId).flatMap { WorkCardPresentation.DucklingsLine.make($0.ducklings) }
+    }
     private var draft: Binding<String> {
         Binding(get: { room.duckThreadDrafts[target.sessionId] ?? "" }, set: { room.duckThreadDrafts[target.sessionId] = $0 })
     }
@@ -45,6 +60,9 @@ struct DuckThreadPanel: View {
         let rows = DuckThreadPanelPlan.rows(items)
         VStack(spacing: 0) {
             header
+            if let line = ducklings {
+                DucklingsRow(line: line).padding(.horizontal, Self.sideInset + 4).padding(.bottom, 10).frame(maxWidth: .infinity, alignment: .leading)
+            }
             Rectangle().fill(Theme.line).frame(height: 1)
             ScrollViewReader { proxy in
                 ScrollView {
@@ -56,12 +74,14 @@ struct DuckThreadPanel: View {
                 }
                 .defaultScrollAnchor(.bottom)
                 .scrollIndicators(.hidden)
+                .background(ScrollEdgeReader { now in atBottom = now; reportScreen() })
                 .onChange(of: rows.last?.id) { _, _ in proxy.scrollTo("thread-bottom", anchor: .bottom) }
             }
             composer
         }
         .frame(maxHeight: .infinity)
-        .background(Theme.bg)
+        // The same wash the Room draws from the window's top, continued here (one surface, never restarted at this panel's top).
+        .pondWashContinued()
         .environment(\.roomSideInset, Self.sideInset)
         // Read when it opens, whenever the Room's feed changes (a Duck's post or card), and on a light poll as the fallback.
         .task(id: target.sessionId) {
@@ -71,7 +91,10 @@ struct DuckThreadPanel: View {
             }
         }
         .onChange(of: room.feedRevision) { Task { await room.loadDuckThread(host: model.nativeHost) } }
-        .onAppear { focusToken += 1 }
+        .onChange(of: thread?.latestSeq) { reportScreen() }
+        .onChange(of: model.windowVisible) { reportScreen() }
+        .onAppear { focusToken += 1; reportScreen() }
+        .onDisappear { if let duck = duckId { AttentionLink.shared.threadLeft(duck) } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(duckName.isEmpty ? "Duck" : duckName) thread")
     }

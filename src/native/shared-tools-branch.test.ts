@@ -41,7 +41,7 @@ describe("open_stream through the host's real wiring (as main.ts builds it)", ()
     const { store, host, workspaces, server } = composeForTest({
       dir,
       routines: false,
-      workspaces: { workspacesRoot: path.join(dir, "ws") },
+      workspaces: { squeakRoot: path.join(dir, "ws") },
       host: {
         runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
           canSteer: false,
@@ -102,7 +102,7 @@ describe("show through the host's real wiring (as main.ts builds it)", () => {
       dir,
       tokenPath,
       routines: false,
-      workspaces: { workspacesRoot: path.join(dir, "ws") },
+      workspaces: { squeakRoot: path.join(dir, "ws") },
       host: {
         runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
           canSteer: false,

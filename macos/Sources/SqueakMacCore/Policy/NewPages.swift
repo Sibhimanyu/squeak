@@ -150,13 +150,9 @@ public enum NewPondKind: String, CaseIterable, Sendable, Equatable {
     }
 }
 
-/// The folder a "Start a new pond" makes: `~/Squeak/<name>`. Pure rules; the app does the disk work.
+/// The name rules for "Start a new pond". The daemon decides the folder; the Mac only checks the typed name.
 public enum PondFolder {
     public static let maxNameLength = 60
-    public static let folderName = "Squeak"
-
-    /// What is at the target path.
-    public enum Existing: Equatable, Sendable { case missing, empty, notEmpty }
 
     /// The name as a folder name: trimmed, `/` `\` `:` become `-`. Nil when empty, over 60 characters, or `.`/`..`.
     public static func sanitized(_ raw: String) -> String? {
@@ -170,16 +166,6 @@ public enum PondFolder {
     public static func nameProblem(_ raw: String) -> String? {
         if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return nil }
         return sanitized(raw) == nil ? "Use a name of 1 to \(maxNameLength) characters." : nil
-    }
-
-    public static func path(home: String, name: String) -> String? {
-        guard let n = sanitized(name) else { return nil }
-        return ((home as NSString).appendingPathComponent(folderName) as NSString).appendingPathComponent(n)
-    }
-
-    /// A folder with something in it is never adopted; a missing or empty one is fine.
-    public static func refusal(for existing: Existing, name: String) -> String? {
-        existing == .notEmpty ? "\u{201C}\(sanitized(name) ?? name)\u{201D} already exists in ~/Squeak and has files in it. Pick another name, or use \u{201C}A folder on this Mac\u{201D}." : nil
     }
 }
 

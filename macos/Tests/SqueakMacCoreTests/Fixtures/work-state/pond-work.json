@@ -1,0 +1,261 @@
+{
+  "tasks": [
+    {
+      "id": "t-approve",
+      "pond": "pond-1",
+      "status": {
+        "k": "needsYou",
+        "need": {
+          "kind": "approval",
+          "requestId": "r2",
+          "command": "gh release create 2.51.0",
+          "why": "Create the release"
+        },
+        "ducklings": []
+      },
+      "origin": "task",
+      "duckId": "duck-c",
+      "sessionId": "chat-c",
+      "version": 3,
+      "changedAt": 1800000015000
+    },
+    {
+      "id": "t-ask",
+      "pond": "pond-1",
+      "status": {
+        "k": "needsYou",
+        "need": {
+          "kind": "question",
+          "requestId": "r1",
+          "text": "Round half up or to even?",
+          "options": [
+            "Half up",
+            "To even"
+          ],
+          "recommended": 0
+        },
+        "ducklings": []
+      },
+      "origin": "task",
+      "duckId": "duck-b",
+      "sessionId": "chat-b",
+      "version": 3,
+      "changedAt": 1800000011000
+    },
+    {
+      "id": "t-done",
+      "pond": "pond-1",
+      "status": {
+        "k": "done",
+        "outcome": {
+          "sentence": "Footer fixed.",
+          "bullets": [
+            "Sticks to the bottom",
+            "No layout shift"
+          ],
+          "chips": [
+            {
+              "kind": "file",
+              "label": "Footer.swift",
+              "ref": "Footer.swift"
+            },
+            {
+              "kind": "pr",
+              "label": "PR #214"
+            }
+          ]
+        }
+      },
+      "origin": "task",
+      "duckId": "duck-d",
+      "sessionId": "chat-d",
+      "version": 4,
+      "changedAt": 1800000020000
+    },
+    {
+      "id": "t-dropped",
+      "pond": "pond-1",
+      "status": {
+        "k": "dropped"
+      },
+      "origin": "task",
+      "version": 2,
+      "changedAt": 1800000022000
+    },
+    {
+      "id": "t-queued",
+      "pond": "pond-1",
+      "status": {
+        "k": "queued"
+      },
+      "origin": "task",
+      "version": 1,
+      "changedAt": 1800000001000
+    },
+    {
+      "id": "t-working",
+      "pond": "pond-1",
+      "status": {
+        "k": "working",
+        "now": "Read lib/fees.ts",
+        "ducklings": [
+          {
+            "id": "d1",
+            "name": "Scout",
+            "status": "running"
+          },
+          {
+            "id": "d2",
+            "name": "Cartographer",
+            "status": "done"
+          }
+        ]
+      },
+      "routing": {
+        "duck": "existing",
+        "duckId": "duck-a",
+        "lastWorkedAt": 1799900000000,
+        "reason": "worked on the fee table",
+        "by": "decider"
+      },
+      "origin": "task",
+      "duckId": "duck-a",
+      "sessionId": "chat-a",
+      "version": 5,
+      "changedAt": 1800000007000
+    }
+  ],
+  "ducks": [
+    {
+      "id": "duck-a",
+      "pond": "pond-1",
+      "sessionId": "chat-a",
+      "working": true,
+      "now": "Read lib/fees.ts",
+      "ducklings": [
+        {
+          "id": "d1",
+          "name": "Scout",
+          "status": "running"
+        },
+        {
+          "id": "d2",
+          "name": "Cartographer",
+          "status": "done"
+        }
+      ],
+      "taskId": "t-working",
+      "version": 3,
+      "changedAt": 1800000006000
+    },
+    {
+      "id": "duck-b",
+      "pond": "pond-1",
+      "sessionId": "chat-b",
+      "working": true,
+      "ducklings": [],
+      "need": {
+        "kind": "question",
+        "requestId": "r1",
+        "text": "Round half up or to even?",
+        "options": [
+          "Half up",
+          "To even"
+        ],
+        "recommended": 0
+      },
+      "taskId": "t-ask",
+      "version": 2,
+      "changedAt": 1800000011000
+    },
+    {
+      "id": "duck-c",
+      "pond": "pond-1",
+      "sessionId": "chat-c",
+      "working": true,
+      "ducklings": [],
+      "need": {
+        "kind": "approval",
+        "requestId": "r2",
+        "command": "gh release create 2.51.0",
+        "why": "Create the release"
+      },
+      "taskId": "t-approve",
+      "version": 2,
+      "changedAt": 1800000015000
+    },
+    {
+      "id": "duck-d",
+      "pond": "pond-1",
+      "sessionId": "chat-d",
+      "working": false,
+      "ducklings": [],
+      "version": 2,
+      "changedAt": 1800000019000
+    }
+  ],
+  "frames": [
+    {
+      "kind": "task",
+      "id": "t-working",
+      "view": {
+        "id": "t-working",
+        "pond": "pond-1",
+        "status": {
+          "k": "working",
+          "now": "Read lib/fees.ts",
+          "ducklings": [
+            {
+              "id": "d1",
+              "name": "Scout",
+              "status": "running"
+            },
+            {
+              "id": "d2",
+              "name": "Cartographer",
+              "status": "done"
+            }
+          ]
+        },
+        "routing": {
+          "duck": "existing",
+          "duckId": "duck-a",
+          "lastWorkedAt": 1799900000000,
+          "reason": "worked on the fee table",
+          "by": "decider"
+        },
+        "origin": "task",
+        "duckId": "duck-a",
+        "sessionId": "chat-a",
+        "version": 5,
+        "changedAt": 1800000007000
+      }
+    },
+    {
+      "kind": "duck",
+      "id": "duck-a",
+      "view": {
+        "id": "duck-a",
+        "pond": "pond-1",
+        "sessionId": "chat-a",
+        "working": true,
+        "now": "Read lib/fees.ts",
+        "ducklings": [
+          {
+            "id": "d1",
+            "name": "Scout",
+            "status": "running"
+          },
+          {
+            "id": "d2",
+            "name": "Cartographer",
+            "status": "done"
+          }
+        ],
+        "taskId": "t-working",
+        "version": 3,
+        "changedAt": 1800000006000
+      }
+    }
+  ]
+}

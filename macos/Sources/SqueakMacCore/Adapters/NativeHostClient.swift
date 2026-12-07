@@ -87,9 +87,10 @@ public struct NativeHostClient: Sendable {
     }
 
     func call(
-        _ method: String, _ path: String, body: NativeJSON? = nil, timeout: TimeInterval = 8, maybeSent: Bool = false
+        _ method: String, _ path: String, body: NativeJSON? = nil, timeout: TimeInterval = 8, maybeSent: Bool = false,
+        headers extra: [String: String] = [:]
     ) async throws -> Data {
-        let response = try await exchange(method, path, body: body, timeout: timeout, maybeSent: maybeSent)
+        let response = try await exchange(method, path, body: body, timeout: timeout, maybeSent: maybeSent, headers: extra)
         guard (200..<300).contains(response.status) else {
             let message = (try? JSONDecoder().decode(NativeJSON.self, from: response.body))?["error"]?.string
             throw NativeHostError.http(response.status, message)
@@ -100,10 +101,12 @@ public struct NativeHostClient: Sendable {
     /// The host's answer whatever its status (a refusal can carry a body the caller reads); only a transport failure or a
     /// rejected token throws.
     func exchange(
-        _ method: String, _ path: String, body: NativeJSON? = nil, timeout: TimeInterval = 8, maybeSent: Bool = false
+        _ method: String, _ path: String, body: NativeJSON? = nil, timeout: TimeInterval = 8, maybeSent: Bool = false,
+        headers extra: [String: String] = [:]
     ) async throws -> HTTPResponse {
         guard let token = tokenProvider() else { throw NativeHostError.tokenMissing }
         var headers = ["x-squeak-token": token]
+        for (k, v) in extra { headers[k] = v }
         var payload: Data?
         if let body {
             headers["content-type"] = "application/json"

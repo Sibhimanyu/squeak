@@ -26,19 +26,6 @@ enum LegacyRoomRules {
 }
 
 @Suite struct RoomStoreLegacyRulesTests {
-    @Test func theSeenKeyIsPerPond() {
-        #expect(LegacyRoomRules.seenKey("p1") == "squeak.room.seenAt.p1")
-    }
-
-    @Test func aMarkIsWrittenOnlyWhenNewerThanTheStoredOne() {
-        #expect(LegacyRoomRules.markToWrite(newest: nil, stored: nil) == nil)
-        #expect(LegacyRoomRules.markToWrite(newest: 5, stored: nil) == 5)
-        #expect(LegacyRoomRules.markToWrite(newest: 5, stored: 5) == nil)
-        #expect(LegacyRoomRules.markToWrite(newest: 4, stored: 5) == nil)
-        #expect(LegacyRoomRules.markToWrite(newest: 6, stored: 5) == 6)
-        #expect(LegacyRoomRules.markToWrite(newest: 0, stored: nil) == nil)
-    }
-
     @Test func aPostNeedsWordsOrAttachmentsAndAMemberSendsWordsOnly() {
         #expect(!LegacyRoomRules.accepts(text: "  \n", attachmentCount: 0, member: false))
         #expect(LegacyRoomRules.accepts(text: " hi ", attachmentCount: 0, member: false))
@@ -60,9 +47,6 @@ enum LegacyRoomRules {
 
 @Suite struct RoomStoreMovedRulesTests {
     @Test func movedRulesMatchThePinnedOnes() {
-        #expect(RoomVisit.seenKey(projectId: "p1") == LegacyRoomRules.seenKey("p1"))
-        let ints: [Int64?] = [nil, 0, 4, 5, 6]
-        for n in ints { for s in ints { #expect(RoomVisit.markToWrite(newest: n, stored: s) == LegacyRoomRules.markToWrite(newest: n, stored: s)) } }
         for text in ["", "  \n", " hi ", "hi"] { for n in 0...2 { for member in [false, true] {
             #expect(RoomPostRules.accepts(text: text, attachmentCount: n, member: member) == LegacyRoomRules.accepts(text: text, attachmentCount: n, member: member))
         } } }

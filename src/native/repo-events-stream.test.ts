@@ -48,7 +48,7 @@ describe("GET /native/repo-events/stream", () => {
           close: async () => {},
         }),
       },
-      workspaces: { workspacesRoot: path.join(dir, "ws") },
+      workspaces: { squeakRoot: path.join(dir, "ws") },
     });
     const port = await server.start();
     const controller = new AbortController();

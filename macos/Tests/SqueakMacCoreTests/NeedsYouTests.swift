@@ -69,7 +69,6 @@ struct NeedsYouTests {
         #expect(rollup.label(for: "greenroom") == "greenroom, 1 failed")
         let mixed = StatusRollup.counting([fresh, try StatusFixture.session("awaiting-approval")].map(\.chatStatus))
         #expect(mixed.state == .waiting && mixed.needsYou == 2)
-        #expect(PondRowMark.of(rollup, count: 4) == .error)
         let busy = StatusRollup.counting([try StatusFixture.session("working"), try StatusFixture.session("idle-old")].map(\.chatStatus))
         #expect(busy.state == .working && busy.working == 1)
     }

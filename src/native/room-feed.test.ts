@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- timeline events and JSON replies are built loosely in tests */
+import { reconcile } from "./work-test-support.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -144,109 +145,63 @@ describe("a Task is one live item that fills in place", () => {
     const task = r.tasks.fromMessage(r.pid, msg.id);
     await r.tasks.act(r.pid, task.id, { action: "go" });
     r.turn(s, "u1", 0);
-    r.tasks.reconcileTask(r.pid, r.tasks.get(task.id)!.task);
+    reconcile(r.tasks, r.store, r.tasks.get(task.id)!.task);
     return task.id;
   }
   const finish = (r: ReturnType<typeof rig>, s: SessionRow, id: string, reply: string) => {
     r.log.append(s.id, { type: "reply.done", turnId: "u1", messageId: "r1", text: reply, at: iso(0) });
     r.log.append(s.id, { type: "turn.ended", turnId: "u1", outcome: "done", at: iso(0) } as any);
-    r.tasks.reconcileTask(r.pid, r.tasks.get(id)!.task);
+    reconcile(r.tasks, r.store, r.tasks.get(id)!.task);
   };
 
-  it("when the Duck posted its own message, that is the summary and nothing is written for it", async () => {
-    const asked: string[] = [];
-    const r = rig([{ write: async () => (asked.push("w"), "Squeak wrote this.") }]);
-    const s = r.chat("Layout builder");
-    const id = await working(r, s);
-    r.row(s, { text: "The spacing is fixed. Tests pass. Nothing needed from you." });
-    finish(r, s, id, "Spacing fixed. Tests pass.");
-    await r.tasks.idle();
-    expect(asked).toEqual([]);
-    expect(r.store.roomPostById(`${FINISH_ID_PREFIX}${id}`)).toBeNull();
-    expect(r.tasks.list(r.pid)[0]).toMatchObject({
-      id,
-      state: "done",
-      summary: "The spacing is fixed. Tests pass. Nothing needed from you.",
-      owner: { name: "Layout builder", sessionId: s.id },
-      open: { sessionId: s.id, turnId: "u1" },
-    });
-  });
+  const outcomeOf = (r: ReturnType<typeof rig>, id: string) => r.tasks.workShell.work.task(id)?.status;
 
-  it("without a post, the on-device writer writes one on the Duck's behalf and the item updates in place", async () => {
+  it("a finished turn asks the writer once and the answer fills the card's outcome; nothing is posted for it", async () => {
     const prompts: string[] = [];
-    vi.stubEnv("SQUEAK_ROOM_CARDS", "off"); // the writer is asked for prose here
+    vi.stubEnv("SQUEAK_ROOM_CARDS", "off");
     vi.stubEnv("SQUEAK_HANDOVER_NOTE", "off");
     const device: FinishWriterPort = {
-      write: async (i) => (
-        prompts.push(i.reply),
-        "I fixed the spacing. Everything still works. Nothing needed. A fourth sentence."
-      ),
+      write: async (i) => (prompts.push(i.reply), "I fixed the spacing. Everything still works. Nothing needed."),
     };
     const r = rig([device]);
     const s = r.chat("Layout builder");
     const id = await working(r, s);
-    const seen: any[] = [];
-    r.tasks.on("task", (f) => seen.push(f.task));
+    const before = r.store.roomPosts(r.pid, { limit: 100 }).length;
     finish(r, s, id, "Spacing fixed.\n\n```\nnpm test output...\n```");
-    expect(r.tasks.list(r.pid)[0]).toMatchObject({ id, state: "done" });
+    expect(r.tasks.list(r.pid)[0]).toMatchObject({ id, state: "done", owner: { sessionId: s.id } });
     await r.tasks.idle();
     expect(prompts).toHaveLength(1);
-    const post = r.store.roomPostById(`${FINISH_ID_PREFIX}${id}`)!;
-    expect(post).toMatchObject({ authorKind: "agent", sessionId: s.id, kind: "message", level: "room" });
-    expect(post.text).toBe("I fixed the spacing. Everything still works. Nothing needed.");
-    const [served] = r.room.page(r.pid, {}).posts.filter((p) => p.id === post.id);
-    expect(served).toMatchObject({ onBehalf: true, turnId: "u1", author: { name: "Layout builder" } });
-    // One item, same id, state done first and the summary filled in place after.
-    expect(seen.map((j) => j.id)).toEqual(seen.map(() => id));
-    expect(seen.at(-1)).toMatchObject({ state: "done", summary: post.text });
-    expect(r.tasks.list(r.pid)).toHaveLength(1);
-    // A second pass changes nothing and writes nothing more.
-    r.tasks.reconcileTask(r.pid, r.tasks.get(id)!.task);
+    expect(outcomeOf(r, id)).toMatchObject({
+      k: "done",
+      outcome: { sentence: "I fixed the spacing. Everything still works. Nothing needed." },
+    });
+    expect(r.store.roomPostById(`${FINISH_ID_PREFIX}${id}`)).toBeNull();
+    expect(r.store.roomPosts(r.pid, { limit: 100 })).toHaveLength(before);
+    // a second look at the same turn changes nothing and asks nothing more
+    reconcile(r.tasks, r.store, r.tasks.get(id)!.task);
     await r.tasks.idle();
     expect(prompts).toHaveLength(1);
   });
 
-  it("with roomCards on, a card is posted with its fb: id, text = the rendering, the card stored (17.3)", async () => {
-    const was = process.env.SQUEAK_ROOM_CARDS;
-    process.env.SQUEAK_ROOM_CARDS = "on";
-    try {
-      const card = { headline: "The spacing is fixed", status: "Done", points: ["The gaps are even again"] };
-      const asks: boolean[] = [];
-      const r = rig([{ write: async (i) => (asks.push(!!i.card), JSON.stringify(card)) }]);
-      const s = r.chat("Layout builder");
-      const id = await working(r, s);
-      finish(r, s, id, "Spacing fixed. Tests pass.");
-      await r.tasks.idle();
-      expect(asks).toEqual([true]);
-      const post = r.store.roomPostById(`${FINISH_ID_PREFIX}${id}`)!;
-      expect(post.text).toBe("The spacing is fixed · Done\n• The gaps are even again");
-      expect(JSON.parse(post.card!)).toMatchObject(card);
-      expect(r.room.page(r.pid, {}).posts.find((p) => p.id === post.id)).toMatchObject({ card, onBehalf: true });
-    } finally {
-      if (was === undefined) delete process.env.SQUEAK_ROOM_CARDS;
-      else process.env.SQUEAK_ROOM_CARDS = was;
-    }
+  it("with roomCards on the card's headline is the outcome sentence and its points the bullets", async () => {
+    vi.stubEnv("SQUEAK_ROOM_CARDS", "on");
+    const card = { headline: "The spacing is fixed", status: "Done", points: ["The gaps are even again"] };
+    const asks: boolean[] = [];
+    const r = rig([{ write: async (i) => (asks.push(!!i.card), JSON.stringify(card)) }]);
+    const s = r.chat("Layout builder");
+    const id = await working(r, s);
+    finish(r, s, id, "Spacing fixed. Tests pass.");
+    await r.tasks.idle();
+    expect(asks).toEqual([true]);
+    expect(outcomeOf(r, id)).toMatchObject({
+      k: "done",
+      outcome: { sentence: "The spacing is fixed", bullets: ["The gaps are even again"] },
+    });
+    expect(r.store.roomPostById(`${FINISH_ID_PREFIX}${id}`)).toBeNull();
   });
 
-  it("with roomCards on and no valid card twice, one prose line is posted", async () => {
-    const was = process.env.SQUEAK_ROOM_CARDS;
-    process.env.SQUEAK_ROOM_CARDS = "on";
-    try {
-      const r = rig([{ write: async (i) => (i.card ? "nope" : "I fixed the spacing. Everything still works.") }]);
-      const s = r.chat("Layout builder");
-      const id = await working(r, s);
-      finish(r, s, id, "Spacing fixed.");
-      await r.tasks.idle();
-      const post = r.store.roomPostById(`${FINISH_ID_PREFIX}${id}`)!;
-      expect(post.text).toBe("I fixed the spacing. Everything still works.");
-      expect(post.card).toBeNull();
-    } finally {
-      if (was === undefined) delete process.env.SQUEAK_ROOM_CARDS;
-      else process.env.SQUEAK_ROOM_CARDS = was;
-    }
-  });
-
-  it("falls back to the next writer when the first has no answer, and writes nothing when none do", async () => {
+  it("falls back to the next writer when the first has no answer, and keeps the reply's sentence when none do", async () => {
+    vi.stubEnv("SQUEAK_ROOM_CARDS", "off");
     const none: FinishWriterPort = { write: async () => null };
     const haiku: FinishWriterPort = { write: async () => "Haiku wrote it. It works." };
     const r = rig([none, haiku]);
@@ -254,18 +209,17 @@ describe("a Task is one live item that fills in place", () => {
     const id = await working(r, s);
     finish(r, s, id, "All fine.");
     await r.tasks.idle();
-    expect(r.store.roomPostById(`${FINISH_ID_PREFIX}${id}`)!.text).toBe("Haiku wrote it. It works.");
+    expect(outcomeOf(r, id)).toMatchObject({ k: "done", outcome: { sentence: "Haiku wrote it. It works." } });
 
     const q = rig([none, { write: async () => Promise.reject(new Error("down")) }]);
     const t = q.chat("Layout builder");
     const qid = await working(q, t);
     finish(q, t, qid, "All fine.");
     await q.tasks.idle();
-    expect(q.store.roomPostById(`${FINISH_ID_PREFIX}${qid}`)).toBeNull();
-    expect(q.tasks.list(q.pid)[0]).toMatchObject({ state: "done", summary: "All fine." });
+    expect(outcomeOf(q, qid)).toMatchObject({ k: "done", outcome: { sentence: "All fine." } });
   });
 
-  it("the written message never wakes a Duck it names", async () => {
+  it("the writer's words are no post, so they wake no Duck", async () => {
     const woken: string[] = [];
     const r = rig([{ write: async () => "Over to @Wren for review." }]);
     (r.room as any).options.deliver = (sid: string) => void woken.push(sid);
@@ -277,7 +231,6 @@ describe("a Task is one live item that fills in place", () => {
     expect(woken).toEqual([]);
   });
 });
-
 describe("the finish message text", () => {
   it("is cut to three plain sentences, without markdown, code or a preamble", () => {
     expect(cleanFinish("Room message: **Fixed** the bar. It was `padding`. Tests pass! Also a fourth.")).toBe(
@@ -323,7 +276,7 @@ describe("open at turn", () => {
     } = composeForTest({
       dir,
       tokenPath,
-      workspaces: { workspacesRoot: path.join(dir, "ws") },
+      workspaces: { squeakRoot: path.join(dir, "ws") },
     });
     const port = await srv.start();
     open.push(async () => {

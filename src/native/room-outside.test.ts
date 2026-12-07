@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCanvas } from "./canvases.js";
 import { Room } from "./room.js";
 import { RoomTrace } from "./room-trace.js";
-import { OUTSIDE_POST_PREFIX, RoomTasks, type RoomTask } from "./room-tasks.js";
+import { RoomTasks, type RoomTask } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
 import { startWorkUnits } from "./work-units.js";
 
@@ -38,141 +38,138 @@ function rig(isPrivate?: (sessionId: string) => boolean) {
   });
   const host = new EventEmitter();
   tasks.attach(host as any);
+  tasks.workShell.attach(host as any);
   startWorkUnits({ store, room, tasks });
   let n = 0;
+  let seq = 0;
   const turn = (text: string, extra: Record<string, unknown> = {}): string => {
     const turnId = `u${++n}`;
     vi.advanceTimersByTime(5);
     host.emit("event", {
       type: "timeline",
       sessionId: session.id,
-      event: { type: "turn.started", turnId, promptMessageId: "m", text, at: new Date().toISOString(), ...extra },
+      event: {
+        type: "turn.started",
+        seq: ++seq,
+        turnId,
+        promptMessageId: "m",
+        text,
+        at: new Date().toISOString(),
+        origin: { kind: "outside" },
+        ...extra,
+      },
     });
     return turnId;
   };
+  const end = (): void => {
+    vi.advanceTimersByTime(5);
+    host.emit("event", {
+      type: "timeline",
+      sessionId: session.id,
+      event: { type: "turn.ended", seq: ++seq, turnId: `u${n}`, outcome: "done", at: new Date().toISOString() },
+    });
+  };
   const taskRows = (): RoomTask[] => store.roomTaskRows(project.id).map((r) => JSON.parse(r.data) as RoomTask);
   const posts = () => store.roomPosts(project.id, { limit: 1000 });
+  /** The turn ends (done), or the Task is dropped by a person. */
   const settle = (t: RoomTask, state: "done" | "dropped" = "done"): void => {
-    vi.advanceTimersByTime(5);
-    const next = { ...t, state, updatedAt: Date.now() };
-    store.saveRoomTask({
-      id: t.id,
-      projectId: project.id,
-      messageId: t.messageId,
-      data: JSON.stringify(next),
-      updatedAt: next.updatedAt,
-    });
+    if (state === "done") end();
+    else tasks.workShell.apply({ t: "move", task: t.id, event: { type: "drop" }, at: Date.now() });
   };
   return { store, dir, project, session, duck, room, tasks, host, turn, taskRows, posts, settle };
 }
 
-describe("work started outside the Room gets a card (fromOutside)", () => {
-  it("a Duck chat turn with no Task makes a Task the Duck holds and exactly one Room post", () => {
+describe("work started outside the Room: WorkState opens the Task from the turn", () => {
+  it("an outside turn opens exactly one Task row, anchored to its turn, and writes no Room post", () => {
     const r = rig();
     const events: any[] = [];
     r.tasks.on("task", (e) => events.push(e));
     const turnId = r.turn("Fix the footer cutoff on narrow windows.");
-    const posts = r.posts();
-    expect(posts).toHaveLength(1);
-    expect(posts[0]).toMatchObject({
-      id: `${OUTSIDE_POST_PREFIX}${r.session.id}:${turnId}`,
-      authorKind: "person",
-      authorName: "Sam",
-      kind: "message",
-    });
-    const [task] = r.taskRows();
-    expect(task).toMatchObject({
-      messageId: posts[0]!.id,
+    expect(r.posts()).toHaveLength(0);
+    const rows = r.taskRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      id: `task:outside:${r.session.id}:${turnId}`,
       state: "working",
       title: "Fix the footer cutoff on narrow windows",
       handedTo: { sessionId: r.session.id, duckId: r.duck.id, turnId: `${r.session.id}:${turnId}` },
     });
-    const item = r.tasks.item(task!);
-    expect(item.card).toMatchObject({
-      postId: posts[0]!.id,
-      status: "working",
-      askedBy: { kind: "person", name: "Sam" },
-      duck: { duckId: r.duck.id, sessionId: r.session.id },
+    expect(r.tasks.workShell.work.task(rows[0]!.id)).toMatchObject({ origin: "outside", status: { k: "working" } });
+    const item = r.tasks.item(rows[0]!);
+    expect(item.card).toMatchObject({ status: "working", duck: { duckId: r.duck.id, sessionId: r.session.id } });
+    expect(events.at(-1)!.task.id).toBe(rows[0]!.id);
+    // the same turn heard again (a replay) opens nothing more
+    r.host.emit("event", {
+      type: "timeline",
+      sessionId: r.session.id,
+      event: {
+        type: "turn.started",
+        seq: 1,
+        turnId,
+        promptMessageId: "m",
+        text: "x",
+        at: "",
+        origin: { kind: "outside" },
+      },
     });
-    expect(events.at(-1)!.task.card.postId).toBe(posts[0]!.id);
-  });
-
-  it("the post is not read as a request: no second Task, no model check", async () => {
-    const r = rig();
-    r.turn("Please make a task of fixing the footer and add a test for it");
-    await r.tasks.idle();
     expect(r.taskRows()).toHaveLength(1);
-    expect(r.posts()).toHaveLength(1);
   });
 
-  it("a second turn on the same unsettled work adds no post and no Task", () => {
+  it("a second turn on the same unsettled work opens no Task", () => {
     const r = rig();
     r.turn("Fix the footer cutoff");
     r.turn("Also check the header");
     r.turn("And the sidebar");
-    expect(r.posts()).toHaveLength(1);
     expect(r.taskRows()).toHaveLength(1);
+    expect(r.posts()).toHaveLength(0);
   });
 
-  it("once the Task is settled, the next turn is new work: a new card and its one post", () => {
+  it("once the Task is settled, the next turn is new work: a new row", () => {
     const r = rig();
     r.turn("Fix the footer cutoff");
     r.settle(r.taskRows()[0]!);
     r.turn("Now the header spacing");
-    expect(r.posts()).toHaveLength(2);
     const tasks = r.taskRows();
     expect(tasks).toHaveLength(2);
     expect(tasks.map((t) => t.state).sort()).toEqual(["done", "working"]);
-    expect(new Set(tasks.map((t) => t.messageId)).size).toBe(2);
     // a dropped Task settles too
     r.settle(tasks.find((t) => t.state === "working")!, "dropped");
     r.turn("Third piece of work");
-    expect(r.posts()).toHaveLength(3);
+    expect(r.taskRows()).toHaveLength(3);
   });
 
-  it("with roomCards off nothing is posted and no Task is made", () => {
+  it("with roomCards off no Task is made", () => {
     process.env.SQUEAK_ROOM_CARDS = "off";
     const r = rig();
     r.turn("Fix the footer cutoff");
-    expect(r.posts()).toHaveLength(0);
     expect(r.taskRows()).toHaveLength(0);
   });
 
-  it("a Room turn (mention, Task start), a thread link, the agent's own turn and a Duck's message leave nothing", () => {
+  it("a mention, the Hi thread turn, the agent's own turn and a task that does not exist leave no row", () => {
     const r = rig();
-    r.turn("Fix the footer", { room: true });
-    r.turn("Fix the footer", { room: true, fromRoom: { postId: "p1" } });
-    r.turn("Fix the footer", { fromRoom: { postId: "p1" } });
-    r.turn("A helper reported in", { auto: true });
-    r.turn("From another Duck", { author: { id: "d2", name: "Kiwi", initial: "K", kind: "duck" } });
-    expect(r.posts()).toHaveLength(0);
+    r.turn("Fix the footer", { origin: { kind: "task", taskId: "task:missing" } });
+    r.turn("Fix the footer", { origin: { kind: "mention", postId: "p1" } });
+    r.turn("Hi", { origin: { kind: "thread", duckId: r.duck.id, postId: "p1" } });
+    r.turn("A helper reported in", { origin: { kind: "auto", by: "agent" } });
     expect(r.taskRows()).toHaveLength(0);
+    expect(r.posts()).toHaveLength(0);
   });
 
-  it("a mention-made Task holding the chat is not doubled by a plain turn on it", () => {
+  it("a Task a Duck already holds carries a plain turn on its chat: no second row", () => {
     const r = rig();
     const post = r.room.personPost(r.project.id, "@Pip fix the footer cutoff");
     const made = r.taskRows()[0] ?? r.tasks.fromMessage(r.project.id, post.id);
-    const t = made;
-    const held = {
-      ...t,
-      state: "working" as const,
-      handedTo: { sessionId: r.session.id, duckId: r.duck.id, title: "Pip", newThread: false },
-    };
-    r.store.saveRoomTask({
-      id: t.id,
-      projectId: r.project.id,
-      messageId: t.messageId,
-      data: JSON.stringify(held),
-      updatedAt: Date.now(),
+    r.tasks.workShell.apply({
+      t: "move",
+      task: made.id,
+      event: { type: "hand", to: { sessionId: r.session.id, duckId: r.duck.id, title: "Pip", newThread: false } },
+      at: Date.now(),
     });
-    const before = r.posts().length;
     r.turn("one more thing about it");
-    expect(r.posts()).toHaveLength(before);
     expect(r.taskRows()).toHaveLength(1);
   });
 
-  it("a chat that is no Duck, or a replayed turn id, makes nothing twice", () => {
+  it("a chat that is no Duck opens nothing", () => {
     const r = rig();
     const plain = r.store.createSession({
       cwd: r.dir,
@@ -184,24 +181,16 @@ describe("work started outside the Room gets a card (fromOutside)", () => {
     r.host.emit("event", {
       type: "timeline",
       sessionId: plain.id,
-      event: { type: "turn.started", turnId: "x", promptMessageId: "m", text: "hello there", at: "" },
+      event: { type: "turn.started", seq: 1, turnId: "x", promptMessageId: "m", text: "hello there", at: "" },
     });
-    expect(r.posts()).toHaveLength(0);
-    const turnId = r.turn("Fix the footer");
-    r.host.emit("event", {
-      type: "timeline",
-      sessionId: r.session.id,
-      event: { type: "turn.started", turnId, promptMessageId: "m", text: "Fix the footer", at: "" },
-    });
-    expect(r.posts()).toHaveLength(1);
+    expect(r.taskRows()).toHaveLength(0);
   });
 
-  it("the chat's own auto-title names the card when it has one, and a Member's name is credited", () => {
+  it("the chat's own auto-title names the card when it has one", () => {
     const r = rig();
     r.store.setAutoTitle(r.session.id, "Footer cutoff");
-    r.turn("Fix the footer cutoff on narrow windows please", { author: { id: "m1", name: "Asha", initial: "A" } });
-    expect(r.taskRows()[0]).toMatchObject({ title: "Footer cutoff" });
-    expect(r.posts()[0]).toMatchObject({ authorName: "Asha", authorId: "m1" });
+    r.turn("Fix the footer cutoff on narrow windows please");
+    expect(r.tasks.item(r.taskRows()[0]!).card!.title).toBe("Footer cutoff");
   });
 });
 
@@ -279,7 +268,6 @@ describe("a private Duck", () => {
     priv = true;
     expect(r.tasks.shelf(r.project.id)).toEqual([]);
     r.turn("Secret new work");
-    expect(r.posts()).toHaveLength(1);
     expect(r.taskRows()).toHaveLength(1);
     expect(JSON.stringify(r.tasks.item(r.taskRows()[0]!).card)).not.toContain("private.png");
   });
@@ -336,7 +324,7 @@ describe("what a Duck posts or reaches while an outside turn's card is open land
     await trace.idle();
     expect(r.taskRows()[0]!.milestones).toEqual(["Pull request #153 is merged"]);
     expect(r.posts().filter((p) => p.id.startsWith("fb:trace:"))).toEqual([]);
-    expect(r.posts()).toHaveLength(1);
+    expect(r.posts()).toHaveLength(0);
   });
 
   it("a Duck's room post joins the card, and the readers hear the card changed", () => {

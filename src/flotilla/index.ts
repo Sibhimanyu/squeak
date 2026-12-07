@@ -323,6 +323,7 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
         ...(spec.effort ? { effort: spec.effort } : {}),
         workspaceId: ws.id,
         text: spec.text,
+        origin: { kind: "outside" },
         ...(spec.agentPrefix ? { agentPrefix: spec.agentPrefix } : {}),
         ...(spec.role ? { role: spec.role } : {}),
         ...(spec.role && spec.modelPicked ? { modelPicked: true } : {}),

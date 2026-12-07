@@ -5,8 +5,9 @@
  * run that changed a Pond's Streams invalidates the snapshot so the next read, and so the ETag, moves.
  */
 import type { PondStreamWire } from "../shared/shapes.js";
-import type { CleanLandedResult, PondStreams, StreamView } from "./pond-streams.js";
+import type { CleanFinishedResult, CleanLandedResult, PondStreams, StreamView } from "./pond-streams.js";
 import type { NativeStore } from "./store.js";
+import { AutoCleanRunner } from "./stream-lifecycle.js";
 
 export const POND_STREAMS_TTL_MS = 750;
 /** How many Ponds the background Git read works on at once. */
@@ -21,6 +22,13 @@ export function streamWire(view: StreamView): PondStreamWire {
     branch: view.branch,
     main: view.main,
     ducks: view.ducks.map((d) => d.id),
+    duckList: view.duckList,
+    openDucks: view.openDucks,
+    closedDucks: view.closedDucks,
+    phase: view.phase,
+    ...(view.phaseReason ? { phaseReason: view.phaseReason } : {}),
+    canCleanUp: view.canCleanUp,
+    ...(view.finishedCount !== undefined ? { finishedCount: view.finishedCount } : {}),
     status: view.status,
     added: view.added,
     removed: view.removed,
@@ -30,7 +38,16 @@ export function streamWire(view: StreamView): PondStreamWire {
     aheadOfBase: view.aheadOfBase,
     behindBase: view.behindBase,
     dirtyFiles: view.dirtyFiles,
-    ...(view.pr ? { pr: view.pr } : {}),
+    ...(view.pr
+      ? {
+          pr: {
+            number: view.pr.number,
+            state: view.pr.state,
+            checks: view.pr.checks,
+            ...(view.pr.url ? { url: view.pr.url } : {}),
+          },
+        }
+      : {}),
     ...(view.landedLeftovers !== undefined ? { landedLeftovers: view.landedLeftovers } : {}),
   };
 }
@@ -41,6 +58,7 @@ export class PondStreamsSnapshot {
   private readonly started = new Map<string, number>();
   private readonly active = new Set<string>();
   private running = 0;
+  private autoCleaner: AutoCleanRunner | undefined;
 
   constructor(
     private readonly o: {
@@ -50,8 +68,21 @@ export class PondStreamsSnapshot {
       ttlMs?: number;
       concurrency?: number;
       gitEveryMs?: number;
+      /** Turns on auto-clean of merged Finished Streams after each background Git read (the live host only). */
+      autoClean?: boolean;
+      autoCleanEveryMs?: number;
     },
   ) {
+    if (o.autoClean) {
+      this.autoCleaner = new AutoCleanRunner({
+        clean: async (pondId) => {
+          const done = await o.streams.cleanFinished(pondId, { auto: true });
+          if (done.removed.length > 0) this.invalidate();
+        },
+        ...(o.now ? { now: o.now } : {}),
+        ...(o.autoCleanEveryMs !== undefined ? { everyMs: o.autoCleanEveryMs } : {}),
+      });
+    }
     // A merge, a removal or a new working copy seen by the watchers: the next read, and so the ETag, moves.
     o.streams.onChange(() => this.invalidate());
   }
@@ -64,6 +95,20 @@ export class PondStreamsSnapshot {
   /** `PondStreams.cleanLanded`, then the next read, and so the ETag, moves. */
   async cleanLanded(pondId: string): Promise<CleanLandedResult> {
     const result = await this.o.streams.cleanLanded(pondId);
+    this.invalidate();
+    return result;
+  }
+
+  /** `PondStreams.cleanFinished` (the Finished group's "Clean up"), then the next read, and so the ETag, moves. */
+  async cleanFinished(pondId: string): Promise<CleanFinishedResult> {
+    const result = await this.o.streams.cleanFinished(pondId);
+    this.invalidate();
+    return result;
+  }
+
+  /** `PondStreams.cleanStream` (the Stream page's "Clean up"), then the next read, and so the ETag, moves. null: no such Stream. */
+  async cleanStream(pondId: string, streamId: string): Promise<CleanFinishedResult | null> {
+    const result = await this.o.streams.cleanStream(pondId, streamId);
     this.invalidate();
     return result;
   }
@@ -126,5 +171,7 @@ export class PondStreamsSnapshot {
       return; // refresh never throws; a bug here must not stop the queue
     }
     if (JSON.stringify(this.o.streams.streamsOf(pondId).map(streamWire)) !== before) this.invalidate();
+    // Auto-clean rides this background run (never a read of /state); it rate-limits itself per Pond.
+    await this.autoCleaner?.tick(pondId);
   }
 }

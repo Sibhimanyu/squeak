@@ -35,7 +35,7 @@ function rig() {
     dir: base,
     tokenPath: path.join(base, "hook-token"),
     routines: false,
-    workspaces: { workspacesRoot: path.join(base, "ws") },
+    workspaces: { squeakRoot: path.join(base, "ws") },
     pondStreams: { runGit },
   });
   const { store, workspaces, placement } = graph;

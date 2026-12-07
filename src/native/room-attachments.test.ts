@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON replies are read loosely in tests */
+import { reconcile } from "./work-test-support.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -200,7 +201,7 @@ describe("attachments travel into a duck's turn", () => {
       text: sent.text,
       at: new Date().toISOString(),
     } as any);
-    expect(r.tasks.reconcileTask(r.pid, r.tasks.get(task.id)!.task).state).toBe("working");
+    expect(reconcile(r.tasks, r.store, r.tasks.get(task.id)!.task).state).toBe("working");
   });
 
   it("allow: a claim granted sends the attachments too", async () => {
@@ -262,7 +263,7 @@ describe("the room routes", () => {
       dir,
       tokenPath,
       heartbeatMs: 40,
-      workspaces: { workspacesRoot: path.join(dir, "ws") },
+      workspaces: { squeakRoot: path.join(dir, "ws") },
     });
     const port = await srv.start();
     open.push(async () => {

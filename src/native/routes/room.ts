@@ -9,9 +9,11 @@ import { ROOM_ATTACH_BODY_BYTES } from "../room-attachments.js";
 import { ownerAway } from "../room-away.js";
 import { roomMoments } from "../room-moments.js";
 import type { RoomView } from "../room-view.js";
+import type { Attention, AttentionView } from "../attention.js";
 import { pondUnread } from "../room-unread.js";
 import { buildTasksView } from "../tasks-view.js";
 import type { RoomTasks } from "../room-tasks.js";
+import type { WorkReader } from "../work-state/index.js";
 import type { NativeStore, RoomPostRow } from "../store.js";
 import { registerDuckThreadRoutes, type DuckThreadRouteDeps } from "./duck-thread.js";
 import type { NativeRoutes } from "./http-adapter.js";
@@ -22,6 +24,10 @@ export interface RoomRouteDeps extends Omit<DuckThreadRouteDeps, "room" | "store
   tasks: RoomTasks;
   /** What is in a Room: the page, the moments and the away list all read it. */
   view: RoomView;
+  /** What the person has seen and what needs them: the unread routes, the Room page and the thread read it. */
+  attention: Attention;
+  /** WorkState's reads: the Tasks tool's "Ducks right now" strip takes each Duck's working and Need from it. */
+  work?: Pick<WorkReader, "ducksOf">;
   /** The names of the pond's members as the last directory read held them (none before the first read). */
   memberNames(projectId: string): string[];
   /** The Room mirror's inbound: its answer, or null when no mirror is running. */
@@ -31,7 +37,7 @@ export interface RoomRouteDeps extends Omit<DuckThreadRouteDeps, "room" | "store
 }
 
 export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void {
-  const { store, room, tasks, view } = d;
+  const { store, room, tasks, view, attention } = d;
   registerDuckThreadRoutes(routes, { ...d, store, room });
 
   routes.route("GET", "/native/projects/:id/room/moments", (c) => {
@@ -67,14 +73,18 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
   // The Mac asks; the daemon holds the markers (a Pond feed seq, forward only) and counts, so no surface decides.
   routes.route("GET", "/native/room/unread", () => {
     if (!flag("roomPostThreads")) throw new HttpError(404, "unread is not on");
-    const name = room.ownerName();
-    return json({ ponds: store.listProjects().map((p) => pondUnread(store, p.id, name)) });
+    return json({
+      ponds: store.listProjects().map((p) => ({
+        ...pondUnread(attention, p.id),
+        attention: { ...attention.read([`pond:${p.id}`])[`pond:${p.id}`], header: attention.header(p.id) },
+      })),
+    });
   });
   routes.route("GET", "/native/projects/:id/room/read", (c) => {
     const id = c.params.id!;
     if (!store.getProject(id)) throw new HttpError(404, "no such project");
     if (!flag("roomPostThreads")) throw new HttpError(404, "unread is not on");
-    return json(pondUnread(store, id, room.ownerName()));
+    return json(pondUnread(attention, id));
   });
   for (const [path, kind, key] of [
     ["read", "read", "readUpTo"],
@@ -89,8 +99,15 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
       if (Object.keys(b).some((k) => k !== key)) throw new HttpError(400, "unknown key");
       if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0)
         throw new HttpError(400, `${key} must be a whole number`);
-      // Never past the newest post: a marker ahead of the feed would hide what arrives next.
-      return json({ [key]: store.advanceRoomMarker(id, kind, Math.min(seq, store.latestRoomSeq(id))) });
+      // The old routes are adapters over Attention: `read` is a screen report that is gone again at once (a marker move,
+      // not a place on screen), `notified` moves the mention marker. Neither goes past the newest post.
+      const scope = `pond:${id}` as const;
+      if (kind === "read") {
+        attention.apply({ t: "screen", conn: `legacy:${id}`, shown: [{ scope, through: seq, atBottom: true }] });
+        attention.apply({ t: "closed", conn: `legacy:${id}` });
+        return json({ [key]: attention.marker(scope).readUpTo });
+      }
+      return json({ [key]: attention.notified(scope, seq) });
     });
   }
 
@@ -103,10 +120,32 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
     return json(ownerAway({ store, view }, id, raw === null ? undefined : Number(raw)));
   });
 
+  // L9 quick-send: what the popup's "@" completes from, and the Ponds the person can post in. Read-only, token-gated like
+  // every native route. The Ducks are the Pond's OPEN ones (a Closed Duck is not mentioned); the colour is its seed.
+  routes.route("GET", "/native/projects/:id/mentionables", (c) => {
+    const id = c.params.id!;
+    if (!store.getProject(id)) throw new HttpError(404, "no such project");
+    return json({
+      ducks: room
+        .listDucks(id)
+        .filter((duck) => duck.open)
+        .map((duck) => ({ id: duck.id, name: duck.name, colourSeed: duck.colourSeed, open: true })),
+      members: d.memberNames(id).map((name) => ({ name })),
+    });
+  });
+  routes.route("GET", "/native/quick-send/ponds", () => {
+    const ponds = store.listProjects().map((p) => {
+      const lastActiveAt = room.listDucks(p.id).reduce((m, duck) => Math.max(m, duck.lastActiveAt), 0);
+      return { id: p.id, name: p.name, lastActiveAt: Math.max(lastActiveAt, Date.parse(p.createdAt) || 0) };
+    });
+    return json({ ponds: ponds.sort((a, b) => b.lastActiveAt - a.lastActiveAt || a.id.localeCompare(b.id)) });
+  });
+
   // The Tasks tool: three lanes, the Ducks' strip and a summary, all decided in tasks-view.ts. Read-only: it does not mark the Room viewed.
   routes.route("GET", "/native/projects/:id/tasks", (c) => {
     const id = c.params.id!;
     if (!store.getProject(id)) throw new HttpError(404, "no such project");
+    const views = new Map((d.work?.ducksOf(id) ?? []).map((v) => [v.sessionId, v]));
     const ducks = store
       .listDucks(id)
       .filter((d) => d.state === "open" && d.currentSessionId && (d.name ?? "").trim())
@@ -114,7 +153,16 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
         const s = store.getSession(d.currentSessionId!);
         if (!s || s.archivedAt) return [];
         const at = Date.parse(s.lastTurnEndedAt ?? s.updatedAt);
-        return [{ sessionId: s.id, name: d.name!.trim(), status: s.status, activeAt: Number.isFinite(at) ? at : 0 }];
+        const v = views.get(s.id);
+        return [
+          {
+            sessionId: s.id,
+            name: d.name!.trim(),
+            status: s.status,
+            activeAt: Number.isFinite(at) ? at : 0,
+            ...(v ? { working: v.working, needsYou: !!v.need } : {}),
+          },
+        ];
       });
     return json({ tasksView: buildTasksView({ items: view.read(id).tasks, ducks, now: Date.now() }) });
   });
@@ -133,6 +181,10 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
     const before = num("before");
     const limit = num("limit");
     room.markViewed(id);
+    const threads: Record<string, AttentionView> = {};
+    for (const duck of store.listDucks(id)) {
+      if (duck.state === "open") threads[duck.id] = attention.read([`thread:${duck.id}`])[`thread:${duck.id}`]!;
+    }
     const read = view.read(id, {
       page: {
         ...(since !== undefined ? { since } : {}),
@@ -148,6 +200,8 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
       ...room.pageExtras(id, { empty: read.rows.length === 0, ...(before !== undefined ? { before } : {}) }),
       tasks: read.tasks,
       shelf: tasks.shelf(id),
+      // Additive: the Pond's place and the header counts, and each open Duck's thread (the Mac counts nothing).
+      attention: { pond: attention.read([`pond:${id}`])[`pond:${id}`], threads, header: attention.header(id) },
     });
   });
   // 19.5 (flag `roomPostThreads`): one thread's posts, its first post and every reply (a Duck's Task updates too), oldest first.

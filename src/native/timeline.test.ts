@@ -77,7 +77,7 @@ describe("timeline event log", () => {
       r.onSend = probe;
       return r;
     };
-    await host.send(s.id, "hello", { clientNonce: "n-1" });
+    await host.send(s.id, "hello", { origin: { kind: "outside" }, clientNonce: "n-1" });
     expect(runners).toHaveLength(1);
     expect(seen[0]).toEqual(["turn.started"]);
     const started = original.after(s.id, 0)[0]!;
@@ -156,7 +156,7 @@ describe("timeline event log", () => {
     h.onMessage("agent", "assistant", text("done one"));
     h.onTurnEnd("idle");
     await tick(20);
-    await host.send(s.id, "second", { clientNonce: "n2" });
+    await host.send(s.id, "second", { origin: { kind: "outside" }, clientNonce: "n2" });
     const log = timeline(s.id);
     const starts = log.filter((e) => e.type === "turn.started");
     expect(starts).toHaveLength(2);
@@ -171,7 +171,7 @@ describe("timeline event log", () => {
     const { host, runners, timeline } = setup();
     const s = await host.create({ ...spec, text: "first" });
     const guest = { id: "m2", name: "Aarav" };
-    await host.send(s.id, "from aarav", { author: guest, clientNonce: "nz" });
+    await host.send(s.id, "from aarav", { origin: { kind: "outside" }, author: guest, clientNonce: "nz" });
     runners[0]!.hooks.onTurnEnd("idle");
     await tick(20);
     const log = timeline(s.id);
@@ -191,8 +191,8 @@ describe("timeline event log", () => {
   it("an owner's queued prompts keep their nonce through queue and start (twice, in order)", async () => {
     const { host, runners, timeline } = setup();
     const s = await host.create({ ...spec, text: "first" });
-    await host.send(s.id, "one", { clientNonce: "n1" });
-    await host.send(s.id, "two", { clientNonce: "n2" });
+    await host.send(s.id, "one", { origin: { kind: "outside" }, clientNonce: "n1" });
+    await host.send(s.id, "two", { origin: { kind: "outside" }, clientNonce: "n2" });
     runners[0]!.hooks.onTurnEnd("idle");
     await tick(20);
     runners[runners.length - 1]!.hooks.onTurnEnd("idle");
@@ -210,7 +210,7 @@ describe("timeline event log", () => {
   it("a queued prompt that is removed says so", async () => {
     const { host, timeline } = setup();
     const s = await host.create({ ...spec, text: "first" });
-    await host.send(s.id, "later");
+    await host.send(s.id, "later", { origin: { kind: "outside" } });
     const queued = timeline(s.id).find((e) => e.type === "prompt.queued") as { queuedId: string };
     host.removeQueued(s.id, queued.queuedId);
     expect(timeline(s.id).map((e) => e.type)).toContain("prompt.dequeued");
@@ -265,7 +265,7 @@ describe("timeline event log", () => {
       "reply.done",
       "turn.ended",
     ]);
-    await host.send(s.id, "new question");
+    await host.send(s.id, "new question", { origin: { kind: "outside" } });
     const after = timeline(s.id);
     expect(after.slice(0, first.length)).toEqual(first);
     expect(after.at(-1)).toMatchObject({ type: "turn.started", text: "new question" });
@@ -278,7 +278,7 @@ describe("timeline event log", () => {
     runners[0]!.hooks.onTurnEnd("idle");
     await tick(20);
     for (let n = 2; n <= 5; n++) {
-      await host.send(s.id, `turn ${n}`);
+      await host.send(s.id, `turn ${n}`, { origin: { kind: "outside" } });
       runners[0]!.hooks.onMessage("agent", "assistant", text(`a${n}`, `mm${n}`));
       runners[0]!.hooks.onTurnEnd("idle");
       await tick(20);
@@ -319,7 +319,7 @@ describe("timeline event log", () => {
     const after = b.timeline(s.id);
     expect(after.slice(0, before.length)).toEqual(before);
     expect(after.at(-1)).toMatchObject({ type: "turn.ended", outcome: "stopped", seq: before.length + 1 });
-    await b.host.send(s.id, "again");
+    await b.host.send(s.id, "again", { origin: { kind: "outside" } });
     expect(b.timeline(s.id).at(-1)).toMatchObject({ type: "turn.started", seq: before.length + 2 });
   });
 
@@ -456,7 +456,7 @@ async function start(): Promise<Harness> {
     dir,
     tokenPath,
     heartbeatMs: 50,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     host: {
       runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => {
         hooks.push(h);

@@ -1,11 +1,11 @@
 import Foundation
 
-// DESIGN.md 8.12: the one rail on the right of the Dashboard, the Room and every Duck. Each icon is a tool: Changes, Files,
+// DESIGN.md 8.12: the one rail on the right of the Dashboard, the Room and every Duck. Each icon is a tool: Changes, Streams, Files,
 // Artifacts, Tasks, Memory (the case is still `notebook`) and the Terminal open the one popout (spec 09: Expand makes it a tab; the Terminal's
 // shells belong to the app, so they survive close and Expand). There is no side pane. Pure, so the order, what each icon opens and the room for all six are tested rather than drawn.
 
 public enum RailTool: String, CaseIterable, Identifiable, Sendable {
-    case changes, files, artifacts, tasks, notebook, terminal
+    case changes, streams, files, artifacts, tasks, notebook, terminal
     /// People and Invite for a Pond: only on the Pond's own pages (never in a Duck's rail), and declared last so `allCases` keeps the six.
     case people
     public var id: String { rawValue }
@@ -23,7 +23,7 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
     public var hasPreview: Bool {
         switch self {
         case .changes, .files, .artifacts: true
-        case .tasks, .notebook, .terminal, .people: false
+        case .streams, .tasks, .notebook, .terminal, .people: false
         }
     }
 
@@ -34,6 +34,7 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .changes: "Changes"
+        case .streams: "Streams"
         case .files: "Files"
         case .artifacts: "Canvas"
         case .tasks: "Tasks"
@@ -46,6 +47,7 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
     public var symbol: String {
         switch self {
         case .changes: "plus.forwardslash.minus"
+        case .streams: "arrow.triangle.branch"
         case .files: "folder"
         case .artifacts: "photo.on.rectangle"
         case .tasks: "checklist"
@@ -55,7 +57,7 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The six tools every rail draws, in rail order.
+    /// The seven tools every rail draws, in rail order (Streams second, right after Changes).
     public static var shown: [RailTool] { allCases.filter { $0 != .people } }
 
     /// The icons a rail draws: a Pond's page adds People (before Memory); a Duck's rail, which follows the Duck, does not.

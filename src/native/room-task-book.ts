@@ -1,7 +1,7 @@
-// The Task store every Task helper shares: read a Task, save it, the clock, and the sets of work in flight. It is the ONE
-// writer of Task rows and absorb links (`commit`; `save` is a commit of one Task) and tells `subscribe`rs after every
-// commit. RoomTasks makes one and hands it to the actions, the turns, the router and the line, so none of them
-// carries its own copy of get, save and now.
+// The Task store every Task helper shares: read a Task, the clock, and the sets of work in flight. A Task row is a
+// PROJECTION of WorkState's TaskRec: the WorkState shell writes it (`persist`, in the same transaction as `work_state`)
+// and tells `subscribe`rs (`announce`); no helper saves a Task, they send WorkState facts. The one other writer is the
+// legacy card migrations and WorkUnits' ledger (`commit`, absorb links with it), whose rows WorkState then adopts.
 
 import { DEFAULT_MAX_WORKING_DUCKS } from "./project-settings.js";
 import type { RoomTask, RoomTasksOptions, StartRules } from "./room-task-types.js";
@@ -49,29 +49,45 @@ export class TaskBook {
     };
   }
 
+  /** Set by the WorkState shell: WorkState adopts rows another writer (`commit`) wrote, so its record follows the row. */
+  adopt: ((tasks: readonly TaskSaved[]) => void) | undefined;
+
   /**
-   * THE ONLY WRITER of Task rows and absorb links: the Tasks, the links and `within` land in one transaction (a throw
-   * rolls all back), then every subscriber hears of each Task. The Task is written as given: no `updatedAt` bump (a
-   * migration keeps the time of the posts it folds; `save` bumps).
+   * The projection write: each Task's row, inside whatever transaction is open (the shell's, with `work_state`). The
+   * tables come first: one made inside a transaction that rolls back is gone while the store believes it exists.
+   * Called by the WorkState shell only.
+   */
+  persist(tasks: readonly TaskSaved[]): void {
+    for (const { projectId, task } of tasks) {
+      this.o.store.saveRoomTask({
+        id: task.id,
+        projectId,
+        messageId: task.messageId,
+        data: JSON.stringify(task),
+        updatedAt: task.updatedAt,
+      });
+    }
+  }
+
+  /** Tells every subscriber of each Task written (after the commit and after WorkState holds the new record). */
+  announce(tasks: readonly TaskSaved[]): void {
+    for (const e of tasks) for (const fn of [...this.listeners]) fn(e);
+  }
+
+  /**
+   * The legacy card migrations' and WorkUnits' write: the Tasks, the absorb links and `within` land in one transaction (a
+   * throw rolls all back), subscribers hear of each Task, and WorkState adopts the rows. A Task is written as given.
    */
   commit(change: TaskCommit): void {
     const store = this.o.store;
-    // The tables first: one made inside a transaction that rolls back is gone while the store believes it exists.
     store.ensureRoomCardTables();
     store.transaction(() => {
-      for (const { projectId, task } of change.tasks) {
-        store.saveRoomTask({
-          id: task.id,
-          projectId,
-          messageId: task.messageId,
-          data: JSON.stringify(task),
-          updatedAt: task.updatedAt,
-        });
-      }
+      this.persist(change.tasks);
       for (const l of change.link ?? []) store.absorbRoomPosts(l.taskId, [...l.postIds]);
       change.within?.();
     });
-    for (const e of change.tasks) for (const fn of [...this.listeners]) fn(e);
+    this.adopt?.(change.tasks);
+    this.announce(change.tasks);
   }
 
   now(): number {
@@ -81,12 +97,6 @@ export class TaskBook {
   get(id: string): { task: RoomTask; projectId: string } | null {
     const r = this.o.store.roomTaskRow(id);
     return r ? { task: JSON.parse(r.data) as RoomTask, projectId: r.projectId } : null;
-  }
-
-  save(projectId: string, task: RoomTask): RoomTask {
-    task.updatedAt = Math.max(this.now(), task.updatedAt);
-    this.commit({ tasks: [{ projectId, task }] });
-    return task;
   }
 
   /** The Pond's start rules; absent means the defaults (start at once, 4 working Ducks). */

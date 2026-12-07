@@ -27,7 +27,7 @@ function rig() {
   sh(root, "add", ".");
   sh(root, "commit", "-q", "-m", "init");
   const store = new NativeStore(":memory:");
-  const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(base, "ws") });
+  const workspaces = new WorkspaceManager({ store, squeakRoot: path.join(base, "ws") });
   const project = store.createProject({ name: "demo", rootPath: root, defaultBranch: "main" });
   const calls: string[][] = [];
   const runGit = async (dir: string, args: string[]) => {

@@ -119,3 +119,29 @@ _Avoid_: absorbDuckPost, card migration (as the owner of the rule)
 **WorkCards** (daemon):
 The work-card projection: a Task and its facts to a versioned card, with "settled" defined once and sent to clients.
 _Avoid_: cardOf, item (as the projection)
+
+**WorkState** (daemon):
+The one module that decides the state of every Task (queued, working, needs you, done, failed, dropped) and whether each
+Duck is working. Fed only by facts (turns, steps, the host's Duckling list, asks and approvals, routing, a person's
+actions) through `apply`; every surface reads it (ADR 0016). A Task is done only when its turn ended and every Duckling
+finished.
+_Avoid_: task lifecycle, cardStatus, classifyChat (as owners of state)
+
+**TurnOrigin** (daemon, shared):
+Where a turn came from: a Room Task, a thread, an @mention, a hand-off, outside work, or the agent's own. Required on every
+send; one policy inside WorkState says what each origin may produce (a thread turn produces only thread entries).
+_Avoid_: fromOutside, mirrorDirect, the `ot:` prefix, `room`/`fromRoom` flags (as the rule)
+
+**Projection** (code):
+A surface's view of WorkState or Attention, computed and never stored or decided on its own: the Room card, the thread,
+Tasks lanes, moments, rollups, the Dashboard, the phone and web shapes.
+_Avoid_: producer, derived state
+
+**Attention** (daemon; Mac Core draws it):
+The one read model for unread, seen, needs-you counts, the "new" divider and the one mark per Pond row, per Pond, thread
+and chat. On screen means read; the Mac reports what is on screen and counts nothing.
+_Avoid_: RoomUnreadStore, forYou, PondRowMark (as owners of counts)
+
+**Outcome**:
+How a finished Task went, on its card: one sentence, at most four bullets, chips. Replaces the Squeak-written summary post.
+_Avoid_: finish line, summary post

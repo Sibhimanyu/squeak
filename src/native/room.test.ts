@@ -778,7 +778,7 @@ async function start(): Promise<Harness> {
     dir,
     tokenPath,
     heartbeatMs: 40,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     // A shared pond: these tests read the Room's status lines (solo ponds drop them).
     room: { members: () => 1 },
     host: {
@@ -836,6 +836,12 @@ describe("room routes", () => {
       counts: { open: 0, working: 0, needsYou: 0, closed: 0, total: 0 },
       // roomPostThreads is on by default: the page says so.
       postThreads: true,
+      // ADR 0016: the page carries the one read model (an empty Pond: nothing unread, no mark).
+      attention: {
+        header: { working: 0, needsYou: 0 },
+        pond: { readUpTo: 0, latestSeq: 0, unread: 0, mentions: 0, needsYou: 0, divider: null, mark: null },
+        threads: {},
+      },
     });
   });
 

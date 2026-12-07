@@ -51,7 +51,7 @@ public struct ChatMark: Equatable, Sendable {
     }
 
     /// The mark a chat shows, or nil (the age shows): read from the daemon's `chatStatus`, never derived. A row the host
-    /// has not ruled on yet shows none. `unread` is the person's own record (`ChatSeenLog`), not the daemon's.
+    /// has not ruled on yet shows none. `unread` is Attention's view of the chat's scope (`AttentionStore.isUnread(chat:)`).
     public static func of(_ s: HostSession, unread: Bool) -> ChatMark? {
         let status = s.chatStatus
         if let reason = s.needsYouReason {
@@ -100,49 +100,5 @@ public struct FoldedMark: Equatable, Sendable {
         guard let best = parts.map(\.mark).min(by: { $0.kind < $1.kind }) else { return nil }
         let count = parts.filter { $0.mark.kind == best.kind }.reduce(0) { $0 + $1.count }
         return FoldedMark(mark: best, count: count)
-    }
-}
-
-/// Which finished chats the person has opened on this Mac. A chat is unread from a finished turn until it is
-/// opened; the record is the turn's end time, so a newer finish makes it unread again. Stored locally
-/// (`AppModel`), never sent anywhere. Chats whose turn ended before the log was first made count as read, so an
-/// update does not light every recent chat blue.
-public struct ChatSeenLog: Codable, Sendable, Equatable {
-    public static let capacity = 400
-
-    /// Session key to the turn-end time that was opened.
-    public private(set) var seen: [String: Date]
-    /// Turns that ended at or before this were already there when the log began.
-    public private(set) var baseline: Date?
-
-    public init(baseline: Date? = nil) {
-        self.seen = [:]
-        self.baseline = baseline
-    }
-
-    /// Turn-end time of a finished chat: when its last turn ended. Last activity is only the fallback (a host that
-    /// serves no turn end): a note or rename moves activity but is never a finished turn.
-    static func turnEnd(_ s: HostSession) -> Date? { s.state == .finished ? (s.lastTurnEndedAt ?? s.lastActivityAt) : nil }
-
-    public func isUnread(_ s: HostSession, now: Date = Date()) -> Bool {
-        guard let end = Self.turnEnd(s), SessionGrouping.isRecent(s, now: now) else { return false }
-        if let at = seen[s.key.stringValue] { return end > at }
-        if let baseline, end <= baseline { return false }
-        return true
-    }
-
-    /// "Mark as unread": the finished turn counts as not yet opened again. Only a finished chat has a turn to mark.
-    public mutating func markUnread(_ s: HostSession) {
-        guard let end = Self.turnEnd(s) else { return }
-        seen[s.key.stringValue] = end.addingTimeInterval(-1)
-    }
-
-    /// Opening a chat: reads the turn that has ended now (or earlier ones).
-    public mutating func markOpened(_ s: HostSession, now: Date = Date()) {
-        let k = s.key.stringValue
-        let end = Self.turnEnd(s) ?? now
-        guard (seen[k] ?? .distantPast) < end else { return }
-        seen[k] = end
-        if seen.count > Self.capacity, let oldest = seen.min(by: { $0.value < $1.value })?.key { seen[oldest] = nil }
     }
 }

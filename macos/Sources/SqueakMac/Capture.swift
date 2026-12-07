@@ -24,11 +24,6 @@ enum CaptureRunner {
         if model.demoMode, env["SQUEAK_MAC_CAPTURE_ONLY"] == "windowchrome" { await runWindowChromeDemo(prefix: prefix, model: model); return }
         if model.demoMode, env["SQUEAK_MAC_CAPTURE_ONLY"] == "sidebarupdates" { await AppUpdater.captureSidebarUpdates(prefix: prefix); return }
         if model.demoMode, env["SQUEAK_MAC_CAPTURE_ONLY"] == "sidebar" { await runSidebarDemo(prefix: prefix, model: model); return }
-        if model.demoMode, env["SQUEAK_MAC_CAPTURE_ONLY"] == "refinements" {
-            await runContextPreview(prefix: prefix, model: model)
-            NSApp.terminate(nil)
-            return
-        }
         if model.demoMode { await runAskDemo(prefix: prefix, model: model) }
         if model.demoMode { await runWindowDemo(prefix: prefix, model: model) }
         if model.demoMode { await runDemo(prefix: prefix, model: model); return }
@@ -94,7 +89,7 @@ enum CaptureRunner {
         try? await Task.sleep(for: .milliseconds(600))
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
 
-        // The quick composer over a stand-in backdrop (a glass panel cannot blur a window that is not there).
+        // The quick composer over a stand-in backdrop (the popup is opaque; the backdrop only stands in for the desktop).
         let qs = QuickComposerController.shared.state
         qs.prepare(model: model)
         let backdrop = LinearGradient(

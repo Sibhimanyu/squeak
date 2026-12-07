@@ -54,10 +54,12 @@ public final class RoomSession {
     /// What happened since the person last read (Room v3); nil until read, or from a host without the route.
     public private(set) var away: AwayDigest?
 
-    /// The person's read marker, handed over each time the first page is read (not for a Member).
-    @ObservationIgnored public var onReadState: ((RoomReadState) -> Void)?
     /// A post that came through the stream, after the feed took it.
     @ObservationIgnored public var onPost: ((RoomPost) -> Void)?
+    /// Where the page's and the stream's WorkState views and Attention views go (the app's shared stores; nil in a test that does
+    /// not read them). A Member's Room is the Owner's published copy: it carries neither.
+    @ObservationIgnored public var work: WorkStore?
+    @ObservationIgnored public var attention: AttentionStore?
 
     private enum Operation { case following, warming }
     private enum Mode { case first(readState: Bool, yieldIfLoaded: Bool), since }
@@ -106,7 +108,11 @@ public final class RoomSession {
                 feed = f
                 onPost?(p)
                 await react(effect)
-            case .task(let j): feed.upsert(job: j)
+            case .task(let j):
+                feed.upsert(job: j)
+                if let v = j.work { work?.apply(task: v) }
+            case .work(let frame): work?.apply(frame)
+            case .attention(let frame): attention?.apply(frame)
             case .thread(let t): feed.upsert(thread: t)
             case .decision(let d): feed.upsert(decision: d)
             case .owner(let line): ownerOffline = RoomOwnerLine.streamed(line)
@@ -165,10 +171,11 @@ public final class RoomSession {
         away = digest
     }
 
-    /// Reads the person's marker and hands it to `onReadState`; nothing where the host does not serve it (a Member, flag off).
+    /// Reads the Pond's place from the host and hands it to the `AttentionStore`; nothing where the host does not serve it (a Member,
+    /// flag off).
     public func loadReadState() async {
         guard !member, let port, let state = try? await port.readState(project: projectId) else { return }
-        onReadState?(state)
+        attention?.apply(unread: [state])
     }
 
     // MARK: The one read path
@@ -222,6 +229,8 @@ public final class RoomSession {
         var f = feed
         f.apply(page: page, pageSize: pageSize)
         feed = f
-        if member { ownerOffline = page.ownerOffline; canPost = page.canPost }
+        if member { ownerOffline = page.ownerOffline; canPost = page.canPost; return }
+        work?.load(tasks: page.tasks ?? [])
+        if let a = page.attention { attention?.apply(page: a, pond: projectId) }
     }
 }

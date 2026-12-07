@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 
 import { HttpError, json } from "../../shared/router.js";
+import type { Attention } from "../attention.js";
 import { duckThread, quotedMessage, type ThreadPost, type ThreadQuote } from "../duck-thread.js";
 import type { SessionHost } from "../host.js";
 import { pondOf } from "../pond-of.js";
@@ -14,6 +15,7 @@ export interface DuckThreadRouteDeps {
   store: NativeStore;
   room: Room;
   host: SessionHost;
+  attention: Attention;
   /** A Closed Duck given a message gets its working copy back (the same step the normal send takes). */
   restoreWoken(sessionId: string): Promise<void>;
   /** The Pond policy's verdict on writing straight to a Duck: `true`, or the refusal sentence. */
@@ -52,6 +54,7 @@ export function registerDuckThreadRoutes(routes: NativeRoutes, d: DuckThreadRout
     const s = sessionIn(projectId, sessionId);
     const page = host.timelinePage(sessionId, { turns: THREAD_TURNS });
     const thread = room.threadOf(s);
+    const duckId = store.duckBySession(sessionId)?.id ?? sessionId;
 
     const posts = new Map<string, ThreadPost>();
     const quotes = new Map<string, ThreadQuote>();
@@ -95,6 +98,8 @@ export function registerDuckThreadRoutes(routes: NativeRoutes, d: DuckThreadRout
       chatStatus: thread.chatStatus,
       items,
       latestSeq: page.lastSeq,
+      // Additive: this thread's own readUpTo, unread and divider.
+      attention: d.attention.read([`thread:${duckId}`])[`thread:${duckId}`],
     });
   });
 
@@ -135,6 +140,14 @@ export function registerDuckThreadRoutes(routes: NativeRoutes, d: DuckThreadRout
     }
     // Same path as the Mac's normal send (`POST /native/sessions/:id/messages`): a Closed Duck wakes, a working one is steered.
     if (room.presence.reopenForMessage(sessionId)) await d.restoreWoken(sessionId);
-    return json(await host.send(sessionId, text, { mode: "steer", ...(clientNonce ? { clientNonce } : {}) }));
+    // The person's reply in this Duck's thread: a thread turn, so it never opens or drives a Task (ADR 0016).
+    const duckId = store.duckBySession(sessionId)?.id ?? sessionId;
+    return json(
+      await host.send(sessionId, text, {
+        origin: { kind: "thread", duckId },
+        mode: "steer",
+        ...(clientNonce ? { clientNonce } : {}),
+      }),
+    );
   });
 }

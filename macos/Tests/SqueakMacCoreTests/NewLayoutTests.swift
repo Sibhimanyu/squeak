@@ -67,12 +67,4 @@ import Testing
     }
 
     // MARK: Pond rows and the Pond panel
-
-    @Test func pondRowMarks() {
-        #expect(PondRowMarks.of(needsYou: 0, unread: 0) == PondRowMarks(needsYou: false, badge: nil))
-        let m = PondRowMarks.of(needsYou: 2, unread: 3)
-        #expect(m.needsYou && m.badge == 3 && m.badgeText == "3")
-        #expect(PondRowMarks.of(needsYou: 0, unread: 140).badgeText == "99+")
-        #expect(PondRowMarks.of(needsYou: 0, unread: 140).needsYou == false)
-    }
 }

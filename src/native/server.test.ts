@@ -38,7 +38,7 @@ async function start(commandsHome?: string, extra: TestGraphOptions = {}): Promi
     dir,
     tokenPath,
     heartbeatMs: 50,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     ...(commandsHome ? { commandsHome } : {}),
     host: {
       runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => {
@@ -715,7 +715,7 @@ describe("host server errors", () => {
   it("setMode answers 200 even when the agent refuses the switch", async () => {
     const h = await start();
     const s = h.store.createSession({ cwd: "/tmp", agent: "claude", model: "m", permissionMode: "default" });
-    await h.host.send(s.id, "go");
+    await h.host.send(s.id, "go", { origin: { kind: "outside" } });
     const err = vi.spyOn(logger, "error").mockImplementation(() => undefined);
     const r = await call(h, "POST", `/native/sessions/${s.id}/mode`, { permissionMode: "bypassPermissions" });
     expect(r.status).toBe(200);

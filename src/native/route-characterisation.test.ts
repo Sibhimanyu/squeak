@@ -86,6 +86,8 @@ const PROBES: Probe[] = [
   ["GET", "/native/projects", false, 200],
   ["POST", "/native/projects", true, 400],
   ["GET", "/native/pond-streams", false, 200],
+  ["POST", "/native/ponds/{id}/streams/clean-finished", true, 404],
+  ["POST", "/native/ponds/{id}/streams/s1/clean", true, 404],
   ["POST", "/native/ponds/{id}/streams/clean-landed", true, 404],
   ["GET", "/native/directory", false, 200],
   ["GET", "/native/agent-settings", false, 200],
@@ -183,7 +185,7 @@ beforeAll(async () => {
     routines: false,
     commandsHome: dir,
     github,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     host: {
       runnerFactory: () =>
         ({
@@ -1744,7 +1746,7 @@ const MATRIX_PONDS: Array<[string, string[], string[]]> = [
       "404",
     ],
     [
-      "200 keys:postThreads,posts,latestSeq,threads,turns,counts,tasks,shelf",
+      "200 keys:postThreads,posts,latestSeq,threads,turns,counts,tasks,shelf,attention",
       '400 {"error":"text must be text"}',
       '404 {"error":"not found"}',
       '404 {"error":"not found"}',
@@ -1763,7 +1765,7 @@ const MATRIX_PONDS: Array<[string, string[], string[]]> = [
       "404",
     ],
     [
-      "200 keys:postThreads,posts,latestSeq,threads,turns,counts,tasks,shelf",
+      "200 keys:postThreads,posts,latestSeq,threads,turns,counts,tasks,shelf,attention",
       '400 {"error":"text must be text"}',
       '404 {"error":"not found"}',
       '404 {"error":"not found"}',
@@ -1782,7 +1784,7 @@ const MATRIX_PONDS: Array<[string, string[], string[]]> = [
       "404",
     ],
     [
-      "200 keys:pond,latestSeq,asks,blocked,approvals",
+      "200 keys:pond,latestSeq,asks,needs,blocked,approvals",
       '404 {"error":"not found"}',
       '404 {"error":"not found"}',
       '404 {"error":"not found"}',
@@ -2107,6 +2109,7 @@ describe("NativeServer projects, streams, Room and Tasks routes, bodies and head
     expect(page.status).toBe(200);
     expect(Object.keys(page.body).sort()).toMatchInlineSnapshot(`
       [
+        "attention",
         "counts",
         "latestSeq",
         "postThreads",

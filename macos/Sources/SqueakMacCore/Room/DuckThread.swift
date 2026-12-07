@@ -11,12 +11,15 @@ public struct DuckThread: Sendable, Equatable, Decodable {
     public var items: [DuckThreadItem]
     /// The chat timeline's newest seq the thread was read at.
     public var latestSeq: Int
+    /// Attention's view of this thread (its `readUpTo`, unread and divider); nil from a daemon without Attention.
+    public var attention: AttentionView?
 
-    public init(sessionId: String, duckName: String, chatStatus: StatusRollup? = nil, items: [DuckThreadItem] = [], latestSeq: Int = 0) {
+    public init(sessionId: String, duckName: String, chatStatus: StatusRollup? = nil, items: [DuckThreadItem] = [], latestSeq: Int = 0, attention: AttentionView? = nil) {
         self.sessionId = sessionId; self.duckName = duckName; self.chatStatus = chatStatus; self.items = items; self.latestSeq = latestSeq
+        self.attention = attention
     }
 
-    private enum CodingKeys: String, CodingKey { case sessionId, duckName, chatStatus, items, latestSeq }
+    private enum CodingKeys: String, CodingKey { case sessionId, duckName, chatStatus, items, latestSeq, attention }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         sessionId = try c.decode(String.self, forKey: .sessionId)
@@ -25,6 +28,7 @@ public struct DuckThread: Sendable, Equatable, Decodable {
         // One item this Mac cannot read (a kind from a newer daemon) is skipped, never the whole thread.
         items = ((try? c.decode([Failable<DuckThreadItem>].self, forKey: .items)) ?? []).compactMap(\.value)
         latestSeq = (try? c.decode(Int.self, forKey: .latestSeq)) ?? 0
+        attention = try? c.decode(AttentionView.self, forKey: .attention)
     }
 }
 

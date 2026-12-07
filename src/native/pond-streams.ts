@@ -10,12 +10,24 @@ import path from "node:path";
 
 import { parseWorktrees, readDiffCounts } from "../fleet/git-state.js";
 import { defaultGit } from "../utils/git.js";
-import { classify, rollup, type ChatClassification, type ChatRollup } from "../shared/chat-status.js";
+import { classify, isBusyStatus, rollup, type ChatClassification, type ChatRollup } from "../shared/chat-status.js";
+import type { StreamDuckWire, StreamPhase } from "../shared/shapes.js";
 import { resolveGhBinary } from "./binaries.js";
 import { branchMergeState, type BranchState } from "./disk-cleanup.js";
 import type { OpenedStream, OpenStreamRequest, Placement } from "./placement.js";
 import { repoStates as sharedRepoStates, type RepoStates } from "./repo-state.js";
 import { PlacementError } from "./placement.js";
+import { noWorkReader, openDuckCount, orderDucks, streamDuckWires } from "./stream-ducks.js";
+import type { WorkReader } from "./work-state/index.js";
+import {
+  autoCleanVerdict,
+  cleanVerdict,
+  judgePhase,
+  type PhaseReason,
+  mergedAtOf,
+  type CleanVerdict,
+  type StreamFacts,
+} from "./stream-lifecycle.js";
 import type { DuckRow, NativeStore } from "./store.js";
 import type { ProjectRow, WorkspaceRow } from "./types.js";
 import type { WorkspaceManager } from "./workspaces.js";
@@ -28,8 +40,22 @@ export interface StreamView {
   name: string;
   branch: string;
   main: boolean;
-  /** The Ducks in it, oldest first. A Duck in several Streams is in each. */
+  /** The Ducks in it, in `duckList` order (open ones newest first, then Closed). A Duck in several Streams is in each. */
   ducks: DuckRow[];
+  /** Every Duck of the Stream with its state (from the `WorkReader`): the one list the count, avatars and click draw. */
+  duckList: StreamDuckWire[];
+  openDucks: number;
+  closedDucks: number;
+  /** Active or Finished (`stream-lifecycle.ts`); Main is always Active. */
+  phase: StreamPhase;
+  /** Why (`stream-lifecycle.ts`); absent while Git has not been read. */
+  phaseReason?: PhaseReason;
+  /** Finished, its folder exists, no running Duck, a clean tree. */
+  canCleanUp: boolean;
+  /** What the policy judged it on (internal to the daemon; not on the wire). */
+  facts: StreamFacts;
+  /** Main only: how many Streams are in phase finished. */
+  finishedCount?: number;
   status: ChatRollup;
   /** Changed lines against HEAD, from the cache `refresh` fills (zero until it has run). */
   added: number;
@@ -56,6 +82,30 @@ export interface StreamPr {
   number: number;
   state: "open" | "merged" | "closed";
   checks: "passing" | "failing" | "running" | "none";
+  /** Its page on GitHub (the same `gh pr view` read); the Stream page's Open PR opens it. */
+  url?: string;
+  /** When GitHub merged it (epoch ms), when it said. Daemon-internal; not on the wire. */
+  mergedAt?: number;
+}
+
+/**
+ * A pull request as the Streams read keeps it: what the wire shows plus the merge time auto-clean needs (a squash merge
+ * leaves no trace in history, so GitHub's `mergedAt` is the only clock for it).
+ */
+export function streamPrOf(pr: {
+  number: number;
+  state: StreamPr["state"];
+  checks: StreamPr["checks"];
+  url?: string;
+  mergedAt?: number;
+}): StreamPr {
+  return {
+    number: pr.number,
+    state: pr.state,
+    checks: pr.checks,
+    ...(pr.url !== undefined ? { url: pr.url } : {}),
+    ...(pr.mergedAt !== undefined ? { mergedAt: pr.mergedAt } : {}),
+  };
 }
 
 /** The per-folder Git facts `refresh` reads (one `rev-list` and one `status`; the pull request comes from the cache of `GitActions`). */
@@ -63,8 +113,37 @@ interface FolderFacts {
   ahead: number | null;
   behind: number | null;
   dirty: number;
+  /** The branch tip's commit date (epoch ms); null when git could not say. */
+  lastCommitAt: number | null;
+  /** The branch landed (its pull request merged, or its tip is in the base and it ever held work), and when. */
+  merged: boolean;
+  mergedAt: number | null;
   pr?: StreamPr;
+  /** The folder is gone or its Git link is broken (`folderMissing`): no Git was asked, the other facts are empty. */
+  missing?: boolean;
 }
+
+/**
+ * A Stream folder Git cannot work in: it is gone, or its `.git` file names a `.git/worktrees/<name>` the repository
+ * no longer has (pruned, or the repository moved without a repair). A folder with a `.git` directory, or none at all,
+ * is not judged here.
+ */
+export function folderMissing(dir: string): boolean {
+  if (!fs.existsSync(dir)) return true;
+  let link: string;
+  try {
+    const dotGit = path.join(dir, ".git");
+    if (!fs.lstatSync(dotGit).isFile()) return false;
+    link = fs.readFileSync(dotGit, "utf8");
+  } catch {
+    return false;
+  }
+  const gitdir = /^gitdir:\s*(.+)$/m.exec(link)?.[1]?.trim();
+  return !gitdir || !fs.existsSync(path.resolve(dir, gitdir));
+}
+
+/** What `cleanFinished` did: Streams whose working copy went (the branch stays), and the ones left with why. */
+export type CleanFinishedResult = CleanLandedResult;
 
 /** What `cleanLanded` did: branches fully removed, and the ones it left with why. */
 export interface CleanLandedResult {
@@ -76,7 +155,9 @@ export interface PondStreamsOptions {
   store: NativeStore;
   placement: Placement;
   /** Sets a working copy made outside Squeak up the first time a Duck joins it (11.6b); absent sets none up. */
-  workspaces?: Pick<WorkspaceManager, "setUpAdopted">;
+  workspaces?: Pick<WorkspaceManager, "setUpAdopted"> & Partial<Pick<WorkspaceManager, "archiveWorkspace">>;
+  /** Where Duck state comes from (open, working, needs you, closed). work-state's reader; default: a reader that knows no Duck (all open). */
+  work?: WorkReader;
   now?: () => number;
   /** Runs git in a folder and returns stdout (throws on failure). Default: the shared git helper. */
   runGit?: (dir: string, args: string[]) => Promise<string>;
@@ -164,6 +245,7 @@ export class PondStreams {
   /** Per folder: was it dirty when last asked (read again after a few seconds). */
   private readonly prMemo = new Map<string, { at: number; tip: string; pr: StreamPr | null }>();
   private pullRequestReader: PullRequestReader | undefined;
+  private readonly work: WorkReader;
   private readonly dirtyMemo = new Map<string, { at: number; dirty: boolean }>();
   private readonly listeners: Array<(pondId: string) => void> = [];
   private readonly watched = new Map<string, PondWatch>();
@@ -180,6 +262,7 @@ export class PondStreams {
     this.runGit = o.runGit ?? defaultRunGit;
     this.ttlMs = o.ttlMs ?? 30_000;
     this.pullRequestReader = o.pullRequest;
+    this.work = o.work ?? noWorkReader;
     this.states = o.repoStates ?? sharedRepoStates;
   }
 
@@ -493,10 +576,10 @@ export class PondStreams {
     }
     // Git facts for every Stream: Main's folder, each live row, each git-only copy. A few at a time, like the counts.
     const facts = new Map<string, FolderFacts>();
-    const targets: Array<{ dir: string; workspaceId?: string; main?: boolean }> = [
+    const targets: Array<{ dir: string; workspaceId?: string; main?: boolean; branch?: string }> = [
       { dir: project.rootPath, main: true },
-      ...live.map((w) => ({ dir: w.path, workspaceId: w.id })),
-      ...known.map((k) => ({ dir: k.path })),
+      ...live.map((w) => ({ dir: w.path, workspaceId: w.id, branch: w.branch })),
+      ...known.map((k) => ({ dir: k.path, branch: k.branch })),
     ];
     // Like the counts: a folder whose state key is as it was, read within the quiet refresh, keeps its facts (no git).
     const factMarks = new Map<string, { key: string; at: number }>();
@@ -511,6 +594,10 @@ export class PondStreams {
         const next: FolderFacts = { ...kept };
         if (pr) next.pr = pr;
         else if (pr === null) delete next.pr;
+        if (pr?.state === "merged" && !next.merged) {
+          next.merged = true; // merged on GitHub since the last full read
+          next.mergedAt = pr.mergedAt ?? null;
+        }
         facts.set(t.dir, next);
         factMarks.set(t.dir, mark);
       } else toRead.push(t);
@@ -519,7 +606,7 @@ export class PondStreams {
       await Promise.all(
         toRead.slice(i, i + DIFF_BATCH).map(async (t) => {
           const key = this.states.stateKey(t.dir);
-          const f = await this.readFacts(project, t.dir, t.workspaceId, t.main === true);
+          const f = await this.readFacts(project, t.dir, t.workspaceId, t.main === true, t.branch ?? null);
           if (f) {
             facts.set(t.dir, f);
             factMarks.set(t.dir, { key, at: this.now() });
@@ -545,11 +632,16 @@ export class PondStreams {
     dir: string,
     workspaceId: string | undefined,
     main: boolean,
+    branch: string | null,
   ): Promise<FolderFacts | null> {
+    if (!main && folderMissing(dir)) {
+      return { ahead: null, behind: null, dirty: 0, lastCommitAt: null, merged: false, mergedAt: null, missing: true };
+    }
     if (!fs.existsSync(dir)) return null;
     const base = main ? project.defaultBranch : (this.baseOf(workspaceId) ?? project.defaultBranch);
     let ahead: number | null = null;
     let behind: number | null = null;
+    let baseRef: string | null = null;
     for (const ref of [`origin/${base}`, base]) {
       try {
         const m = /^(\d+)\s+(\d+)$/.exec(
@@ -558,6 +650,7 @@ export class PondStreams {
         if (!m) continue;
         behind = Number(m[1]);
         ahead = Number(m[2]);
+        baseRef = ref;
         break;
       } catch {
         // no such ref: the next one
@@ -571,11 +664,30 @@ export class PondStreams {
     } catch {
       return null;
     }
-    const out: FolderFacts = { ahead, behind, dirty };
+    let lastCommitAt: number | null = null;
+    // Only a branch ahead of its base needs a commit date (the 14-day window); one at the base needs no process.
+    if ((ahead ?? 0) > 0) {
+      try {
+        const secs = Number((await this.runGit(dir, ["log", "-1", "--format=%ct", "HEAD"])).trim());
+        if (Number.isFinite(secs) && secs > 0) lastCommitAt = secs * 1000;
+      } catch {
+        // an unborn branch has no commit date
+      }
+    }
+    const out: FolderFacts = { ahead, behind, dirty, lastCommitAt, merged: false, mergedAt: null };
     // Nothing ahead of the base: no pull request to ask GitHub about (Main on the default branch included).
     if (this.pullRequestReader && (ahead ?? 0) > 0) {
       const pr = await this.pullRequestOf(dir, workspaceId);
       if (pr) out.pr = pr;
+    }
+    if (!main && ahead !== null && baseRef) {
+      if (out.pr?.state === "merged") {
+        out.merged = true;
+        out.mergedAt = out.pr.mergedAt ?? (await mergedAtOf(this.runGit, dir, "HEAD", baseRef));
+      } else if (ahead === 0 && branch && (await this.hadWork(project, branch))) {
+        out.merged = true; // the tip is in the base and the branch held work of its own
+        out.mergedAt = await mergedAtOf(this.runGit, dir, "HEAD", baseRef);
+      }
     }
     return out;
   }
@@ -718,13 +830,11 @@ export class PondStreams {
           skip("it has uncommitted changes");
           continue;
         }
-        try {
-          await this.runGit(project.rootPath, ["worktree", "remove", "--", w.path]);
-        } catch (error) {
-          skip(`git would not remove the folder: ${firstLine(error)}`);
+        const refused = await this.removeCopyFolder(project, w.path);
+        if (refused) {
+          skip(refused);
           continue;
         }
-        this.dirtyMemo.delete(w.path);
         try {
           await this.deleteMergedBranch(project, branch, tip, base);
         } catch (error) {
@@ -739,6 +849,166 @@ export class PondStreams {
     await this.refresh(pondId);
     this.emit(pondId);
     return result;
+  }
+
+  /** `git worktree remove` without `--force`; the branch stays. The reason git gave, or null when the folder is gone. */
+  private async removeCopyFolder(project: ProjectRow, dir: string): Promise<string | null> {
+    try {
+      await this.runGit(project.rootPath, ["worktree", "remove", "--", dir]);
+    } catch (error) {
+      return `git would not remove the folder: ${firstLine(error)}`;
+    }
+    this.dirtyMemo.delete(dir);
+    return null;
+  }
+
+  /** A chat with a turn open (running, stopping or waiting on a person) lives in the Stream's folder or workspace. */
+  private busyChat(dir: string | null, workspaceId: string | null): boolean {
+    return this.o.store
+      .listSessions()
+      .some(
+        (s) =>
+          !s.archivedAt &&
+          isBusyStatus(s.status) &&
+          ((dir !== null && s.cwd === dir) || (workspaceId !== null && s.workspaceId === workspaceId)),
+      );
+  }
+
+  /**
+   * "Clean up" for the Finished group (`auto: false`), and the timer's auto-clean (`auto: true`): removes the working
+   * copy of each Finished Stream and keeps its branch (it can be restored by joining it again). Facts are read again now
+   * (`refresh`, a fresh dirty check, the Ducks and chats as they are), then `stream-lifecycle.ts` judges: never a Stream
+   * with an open Duck, a running chat or uncommitted changes. The removal of one Stream is `removeStreamCopy` (and
+   * `removeLandedCopy` for the merged leftovers `dropLanded` hides; they are Finished too), shared with `cleanStream`.
+   * `auto` also needs the branch merged and 7 days gone, and reports only what it removed. One run per Pond at a time.
+   */
+  async cleanFinished(pondId: string, opts: { auto?: boolean } = {}): Promise<CleanFinishedResult> {
+    const result: CleanFinishedResult = { removed: [], skipped: [] };
+    const { store } = this.o;
+    const project = store.getProject(pondId);
+    if (!project || project.kind !== "git" || this.cleaning.has(pondId)) return result;
+    const auto = opts.auto === true;
+    this.cleaning.add(pondId);
+    try {
+      await this.refresh(pondId);
+      const now = this.now();
+      const judge = (f: StreamFacts): CleanVerdict => (auto ? autoCleanVerdict(f, now) : cleanVerdict(f, now));
+      const note = (branch: string, refused: string | null | undefined): void => {
+        if (refused === null) result.removed.push(branch);
+        else if (refused !== undefined && !auto) result.skipped.push({ branch, reason: refused });
+      };
+      for (const v of this.streamsOf(pondId).filter((x) => !x.main && x.phase === "finished")) {
+        note(v.branch, await this.removeStreamCopy(project, v, judge));
+      }
+      for (const k of [...(this.cache.get(pondId)?.landed ?? [])]) {
+        note(k.branch, await this.removeLandedCopy(project, k, judge, auto));
+      }
+    } finally {
+      this.cleaning.delete(pondId);
+    }
+    if (result.removed.length > 0 || !auto) {
+      await this.refresh(pondId);
+      this.emit(pondId);
+    }
+    return result;
+  }
+
+  /**
+   * The Stream page's "Clean up": the same removal as `cleanFinished` for ONE Stream (`streamId` is a `StreamView` id),
+   * only when `cleanVerdict` allows it on facts read again now; the branch stays. Main, an Active Stream, an open Duck, a
+   * running chat and uncommitted changes are refused in `skipped` with the reason. null when the Pond or the Stream is
+   * not there (the route's 404). Shares `cleanFinished`'s one-run-per-Pond lock.
+   */
+  async cleanStream(pondId: string, streamId: string): Promise<CleanFinishedResult | null> {
+    const project = this.o.store.getProject(pondId);
+    if (!project || project.kind !== "git") return null;
+    if (this.cleaning.has(pondId)) {
+      const v = this.streamsOf(pondId).find((x) => x.id === streamId);
+      if (!v) return null;
+      return { removed: [], skipped: [{ branch: v.branch, reason: "another clean-up of this Pond is running" }] };
+    }
+    const result: CleanFinishedResult = { removed: [], skipped: [] };
+    this.cleaning.add(pondId);
+    try {
+      await this.refresh(pondId);
+      const now = this.now();
+      const judge = (f: StreamFacts): CleanVerdict => cleanVerdict(f, now);
+      const v = this.streamsOf(pondId).find((x) => x.id === streamId);
+      // A git-only copy that landed since the page was drawn is hidden from the list but still this Stream.
+      const k = v ? undefined : this.cache.get(pondId)?.landed.find((x) => GIT_ID + x.branch === streamId);
+      if (!v && !k) return null;
+      const branch = v ? v.branch : k!.branch;
+      const refused = v
+        ? await this.removeStreamCopy(project, v, judge)
+        : await this.removeLandedCopy(project, k!, judge, false);
+      if (refused === null) result.removed.push(branch);
+      else result.skipped.push({ branch, reason: refused ?? "it is no longer a merged leftover" });
+    } finally {
+      this.cleaning.delete(pondId);
+    }
+    await this.refresh(pondId);
+    this.emit(pondId);
+    return result;
+  }
+
+  /**
+   * The one removal of a listed Stream's working copy, the branch kept: judged on its facts with a fresh dirty check and
+   * the chats as they are, then `archiveWorkspace` for a Stream with a workspace row (archive script, busy and dirty
+   * checks, row archived), else `git worktree remove` without `--force`. null when removed, else why not.
+   */
+  private async removeStreamCopy(
+    project: ProjectRow,
+    v: StreamView,
+    judge: (f: StreamFacts) => CleanVerdict,
+  ): Promise<string | null> {
+    if (v.path) this.dirtyMemo.delete(v.path);
+    const dirty = v.path ? await this.isDirty(v.path) : true;
+    const workspaceId = v.hasRow ? v.id : null;
+    const verdict = judge({
+      ...v.facts,
+      dirtyFiles: dirty ? Math.max(1, v.facts.dirtyFiles ?? 0) : 0,
+      busyChat: this.busyChat(v.path, workspaceId),
+    });
+    if (!verdict.ok) return verdict.reason;
+    if (!v.path) return "it has no working copy";
+    if (!workspaceId) return this.removeCopyFolder(project, v.path);
+    const archive = this.o.workspaces?.archiveWorkspace?.bind(this.o.workspaces);
+    if (!archive) return "no workspace manager to archive it";
+    try {
+      await archive(workspaceId);
+    } catch (error) {
+      return firstLine(error);
+    }
+    return null;
+  }
+
+  /**
+   * The same removal for a merged leftover `dropLanded` hid (git-only, Finished by definition), the branch kept. null when
+   * removed, the reason when refused, undefined when it is no longer a leftover (its branch moved): nothing to report.
+   */
+  private async removeLandedCopy(
+    project: ProjectRow,
+    k: KnownCopy,
+    judge: (f: StreamFacts) => CleanVerdict,
+    auto: boolean,
+  ): Promise<string | null | undefined> {
+    this.dirtyMemo.delete(k.path);
+    const base = await this.baseTipOf(project);
+    const tip = await this.tipOf(project.rootPath, `refs/heads/${k.branch}`);
+    if (!base || !tip || !(await this.landedByHistory(project, k.branch, tip, base))) return undefined;
+    const dirty = await this.isDirty(k.path);
+    const verdict = judge({
+      main: false,
+      openDucks: 0,
+      busyChat: this.hasChat(k.path),
+      dirtyFiles: dirty ? 1 : 0,
+      aheadOfBase: 0,
+      merged: true,
+      mergedAt: auto ? await mergedAtOf(this.runGit, project.rootPath, tip, base) : null,
+      lastActivityAt: 0,
+    });
+    if (!verdict.ok) return verdict.reason;
+    return this.removeCopyFolder(project, k.path);
   }
 
   /**
@@ -824,15 +1094,17 @@ export class PondStreams {
       for (const w of mine) members.get(w.id)?.push(duck);
     }
     const cached = this.cache.get(pondId);
+    const views = streamDuckWires({ store, work: this.work, pondId, now: this.now() });
     const main = this.view(
       { id: MAIN_STREAM_ID, name: "Main", branch: project.defaultBranch, main: true, hasRow: true, path: null },
       inMain,
       0,
       cached,
       project.rootPath,
+      views,
     );
     const streams = live.map((w) =>
-      this.view(streamOf(w), members.get(w.id) ?? [], Date.parse(w.createdAt) || 0, cached, w.path),
+      this.view(streamOf(w), members.get(w.id) ?? [], Date.parse(w.createdAt) || 0, cached, w.path, views),
     );
     // A row may have appeared since the cache was read (a join): never list one working copy twice.
     const rowPaths = new Set(store.listWorkspaces(pondId).map((w) => w.path));
@@ -846,10 +1118,11 @@ export class PondStreams {
         hasRow: false,
         path: k.path,
       };
-      streams.push(this.view(base, [], k.createdAt, cached, k.path));
+      streams.push(this.view(base, [], k.createdAt, cached, k.path, views));
     }
     // `live` is oldest first and the sort is stable, so equal activity keeps creation order.
     streams.sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+    main.finishedCount = streams.filter((v) => v.phase === "finished").length;
     return [main, ...streams];
   }
 
@@ -892,15 +1165,16 @@ export class PondStreams {
 
   private view(
     base: Pick<StreamView, "id" | "name" | "branch" | "main" | "hasRow" | "path">,
-    ducks: DuckRow[],
+    members: DuckRow[],
     created: number,
     cached: PondCache | undefined,
     folder: string | null,
+    views: Map<string, StreamDuckWire>,
   ): StreamView {
     const { store } = this.o;
     const classes: ChatClassification[] = [];
     let last = 0;
-    for (const duck of ducks) {
+    for (const duck of members) {
       const s = duck.currentSessionId ? store.getSession(duck.currentSessionId) : null;
       if (!s) continue;
       classes.push(
@@ -910,12 +1184,40 @@ export class PondStreams {
     }
     const counts = (base.path ? cached?.counts.get(base.path) : undefined) ?? { added: 0, removed: 0 };
     const f = folder ? cached?.facts.get(folder) : undefined;
+    // One list: every Duck of the Stream with its state, in the wire's order; `ducks` is the same Ducks in that order.
+    const duckList = orderDucks(
+      members.flatMap((d) => {
+        const w = views.get(d.id);
+        return w ? [w] : [];
+      }),
+    );
+    const byId = new Map(members.map((d) => [d.id, d] as const));
+    const openDucks = openDuckCount(duckList);
+    const lastActiveAt = last || created;
+    const facts: StreamFacts = {
+      main: base.main,
+      openDucks,
+      dirtyFiles: f ? f.dirty : null,
+      aheadOfBase: f?.ahead ?? null,
+      merged: f?.merged ?? false,
+      mergedAt: f?.mergedAt ?? null,
+      lastActivityAt: Math.max(lastActiveAt, f?.lastCommitAt ?? 0),
+      ...(f?.missing || (!base.main && folder !== null && !fs.existsSync(folder)) ? { missing: true } : {}),
+    };
+    const judged = judgePhase(facts, this.now());
     return {
       ...base,
-      ducks,
+      ducks: duckList.map((w) => byId.get(w.id)!),
+      duckList,
+      openDucks,
+      closedDucks: duckList.length - openDucks,
+      phase: judged.phase,
+      ...(judged.reason ? { phaseReason: judged.reason } : {}),
+      canCleanUp: judged.phase === "finished" && !facts.missing && !!base.path && fs.existsSync(base.path),
+      facts,
       status: rollup(classes),
       ...counts,
-      lastActiveAt: last || created,
+      lastActiveAt,
       aheadOfBase: f?.ahead ?? null,
       behindBase: f?.behind ?? null,
       dirtyFiles: f?.dirty ?? 0,

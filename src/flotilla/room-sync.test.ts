@@ -336,16 +336,24 @@ describe("the Room reaches Members", () => {
     expect(JSON.stringify(tasks)).not.toContain("discussion");
     // It changes on the Owner's Mac: Members see the new state.
     clock.now += 1_000;
-    host.store.saveRoomTask({
-      id: task.id,
-      projectId: host.project.id,
-      messageId: task.messageId,
-      data: JSON.stringify({ ...task, state: "done", result: "Footer links fixed.", updatedAt: clock.now }),
-      updatedAt: clock.now,
+    const work = host.tasks.workShell;
+    work.apply({
+      t: "move",
+      task: task.id,
+      event: { type: "hand", to: { sessionId: "s1", title: "Pip", newThread: false } },
+      at: clock.now,
     });
-    host.tasks.emit("task", {
-      projectId: host.project.id,
-      task: { ...task, state: "done", result: "Footer links fixed.", updatedAt: clock.now },
+    work.apply({
+      t: "move",
+      task: task.id,
+      event: {
+        type: "turn-ended",
+        outcome: "finished",
+        reply: "Footer links fixed.",
+        taskPause: false,
+        now: clock.now,
+      },
+      at: clock.now,
     });
     await host.sync.idle();
     tasks = (await bSync.page(pondId)).tasks;

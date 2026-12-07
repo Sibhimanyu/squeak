@@ -5,6 +5,9 @@ import { mentions, type NewRoomPost } from "../native/room.js";
 import { isPondLine } from "../native/room.js";
 import { readerRows, type FeedRuleDeps } from "../native/room-view.js";
 import type { RoomPostRow } from "../native/store.js";
+import type { WorkCard } from "../native/room-work-card.js";
+import type { WorkReader } from "../native/work-state/index.js";
+import { taskCardText } from "./task-card-text.js";
 import { MirrorStore, type MirrorKind } from "./mirror-store.js";
 import type { MirrorAdapter, MirrorMessage, MirrorSender } from "./mirror-types.js";
 
@@ -41,7 +44,22 @@ export function isUpdatableCard(row: RoomPostRow): boolean {
   return row.card !== null;
 }
 
+/** The post id a Task's mirrored card is kept under: not a Room post, so it never collides with one. */
+export const TASK_CARD_ID_PREFIX = "task:";
+
+/**
+ * Where a Task's card comes from: WorkState's change feed says a Task moved, and the same projection the Room card is
+ * built from (`WorkCards.project`) gives its content. The mirror reads no Room post to learn a Task's state.
+ */
+export interface MirrorTaskCardsPort {
+  watch: WorkReader["watch"];
+  /** The Task's card now, or null/undefined when it has none (a thread turn, a proposed or sub-Task). */
+  card(taskId: string): WorkCard | null | undefined;
+}
+
 export interface RoomMirrorOptions {
+  /** Absent: Task cards are not mirrored (the Room's chat lines still are). */
+  taskCards?: MirrorTaskCardsPort;
   room: MirrorRoomPort;
   /** The feed rule's inputs: the same rule a person's Room page reads through (`readerRows`). */
   feed: FeedRuleDeps;
@@ -90,6 +108,8 @@ export class RoomMirror {
   private readonly lanes = new Map<string, Lane>();
   /** The text last sent per binding and post, so a reaction's no-change update does not edit. */
   private readonly sentText = new Map<string, string>();
+  /** Task cards whose first post is queued or in flight, per binding and post: a change meanwhile is an edit, not a new post. */
+  private readonly opening = new Set<string>();
   private readonly byPlatform: Map<string, MirrorAdapter>;
 
   constructor(private readonly o: RoomMirrorOptions) {
@@ -102,9 +122,13 @@ export class RoomMirror {
     const onUpdated = (row: RoomPostRow): void => this.safely(() => this.outbound(row, true));
     this.o.room.on("post", onPost);
     this.o.room.on("post-updated", onUpdated);
+    const unwatch = this.o.taskCards?.watch((c) => {
+      if (c.kind === "task") this.safely(() => this.taskCard(c.pond, c.id));
+    });
     return () => {
       this.o.room.off("post", onPost);
       this.o.room.off("post-updated", onUpdated);
+      unwatch?.();
     };
   }
 
@@ -171,6 +195,48 @@ export class RoomMirror {
       // Editable with a known id: edit. Otherwise the new state is a new line.
       const kind = adapter.capabilities.edit && known ? "edit" : "post";
       this.enqueue(lane, adapter, b.target, { kind, as, postId: row.id, msg });
+    }
+  }
+
+  /**
+   * A Task moved: its one card goes out the first time, then is edited in place as the Task changes. The card is the
+   * projection's, so a Task with none (a thread turn) mirrors nothing, and no Room post stands in for it.
+   */
+  private taskCard(pondId: string, taskId: string): void {
+    const bindings = this.o.store.enabledBindings(pondId);
+    if (bindings.length === 0) return;
+    const card = this.o.taskCards?.card(taskId);
+    if (!card) return;
+    const postId = `${TASK_CARD_ID_PREFIX}${taskId}`;
+    // An edit cannot keep a custom sender: the card goes out as Squeak, the Duck named in its text.
+    const msg: MirrorMessage = {
+      pondId,
+      postId,
+      text: taskCardText(card),
+      sender: { kind: "room", name: CARD_SENDER_NAME },
+    };
+    for (const b of bindings) {
+      const adapter = this.byPlatform.get(b.platform);
+      if (!adapter) continue;
+      const lane = `${b.platform}\u0000${b.pondId}`;
+      const sent = this.o.store.kindOf(b.platform, pondId, postId);
+      const key = `${lane}\u0000${postId}`;
+      if (!sent && !this.opening.has(key)) {
+        this.opening.add(key);
+        this.enqueue(lane, adapter, b.target, { kind: "post", as: "card", postId, msg });
+        continue;
+      }
+      // The first send may still be in flight (a Task moves faster than a chat platform answers): this is an edit queued
+      // behind it, found by id when it runs, never a second post.
+      if (sent) this.opening.delete(key);
+      else {
+        this.enqueue(lane, adapter, b.target, { kind: "edit", as: "card", postId, msg });
+        continue;
+      }
+      if (this.sentText.get(`${lane}\u0000${postId}`) === msg.text) continue;
+      const known = this.o.store.externalIdOf(b.platform, b.pondId, postId);
+      const kind = adapter.capabilities.edit && known ? "edit" : "post";
+      this.enqueue(lane, adapter, b.target, { kind, as: "card", postId, msg });
     }
   }
 

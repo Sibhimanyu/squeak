@@ -3,7 +3,7 @@
 
 import { logger } from "../utils/logger.js";
 import type { TaskBook } from "./room-task-book.js";
-import { lineable } from "./room-task-lifecycle.js";
+import { lineable } from "./work-state/moves.js";
 import { TaskError, type RoomTask, type RoomTasksOptions } from "./room-task-types.js";
 
 /** Why a start can work a moment later: the Task or its Duck was momentarily taken. */

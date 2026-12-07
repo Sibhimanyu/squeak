@@ -61,6 +61,16 @@ export function registerProjectRoutes(routes: NativeRoutes, d: ProjectRouteDeps)
   });
   routes.route("POST", "/native/projects", async (c) => {
     const body = await c.body();
+    // `{ blank: true, name }`: a Pond from scratch. The daemon makes its folder (`~/squeak/<slug>/main`), never the caller.
+    if (body.blank === true) {
+      const name = optionalName(body.name);
+      if (name === undefined) throw new HttpError(400, "name is required");
+      try {
+        return json({ project: workspaces.createBlankPond(name) }, 201);
+      } catch (error) {
+        throw new HttpError(400, error instanceof Error ? error.message : "Squeak couldn't make that pond.");
+      }
+    }
     const rootPath = str(body.rootPath);
     if (!rootPath) throw new HttpError(400, "rootPath is required");
     return json({ project: workspaces.addProject(rootPath, optionalName(body.name)) }, 201);
@@ -123,6 +133,26 @@ export function registerProjectRoutes(routes: NativeRoutes, d: ProjectRouteDeps)
     if (!project) throw new HttpError(404, "no such pond");
     if (project.kind !== "git") throw new HttpError(409, "this pond has no repository");
     return json(await d.pondStreams.cleanLanded(id));
+  });
+
+  // The Finished group's "Clean up": removes the working copies of Finished Streams (judged again now), keeps their branches.
+  routes.route("POST", "/native/ponds/:id/streams/clean-finished", async (c) => {
+    const id = c.params.id!;
+    const project = d.store.getProject(id);
+    if (!project) throw new HttpError(404, "no such pond");
+    if (project.kind !== "git") throw new HttpError(409, "this pond has no repository");
+    return json(await d.pondStreams.cleanFinished(id));
+  });
+
+  // The Stream page's "Clean up": that one Stream's working copy, only when `cleanVerdict` allows it now; the branch stays.
+  routes.route("POST", "/native/ponds/:id/streams/:streamId/clean", async (c) => {
+    const id = c.params.id!;
+    const project = d.store.getProject(id);
+    if (!project) throw new HttpError(404, "no such pond");
+    if (project.kind !== "git") throw new HttpError(409, "this pond has no repository");
+    const result = await d.pondStreams.cleanStream(id, c.params.streamId!);
+    if (!result) throw new HttpError(404, "no such stream");
+    return json(result);
   });
 
   routes.route("GET", "/native/projects/:id/changes", async (c) => {

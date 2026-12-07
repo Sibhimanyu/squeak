@@ -7,6 +7,7 @@ import { postContextLine, readPostContext } from "./post-context.js";
 import { stripAttachmentLines } from "./room-attachments.js";
 import type { TaskBook } from "./room-task-book.js";
 import type { TaskLine } from "./room-task-line.js";
+import type { TaskWrites } from "./room-task-writes.js";
 import { ref, pitchOf, tokens } from "./room-task-text.js";
 import {
   TASK_CONTINUE_SCORE,
@@ -30,6 +31,7 @@ export class TaskRouter {
     private readonly decider: Decider,
     private readonly book: TaskBook,
     private readonly line: TaskLine,
+    private readonly writes: TaskWrites,
     /** Spec 30: makes the sub-Tasks of a split (each routes like any Task) and marks the parent; RoomTasks owns Task creation. */
     private readonly splitInto: (projectId: string, parent: RoomTask, parts: SplitPart[]) => void = () => undefined,
     private readonly splitter: TaskSplitPort | null = null,
@@ -138,7 +140,7 @@ export class TaskRouter {
     // person un-split) may be cut once into sub-Tasks. It is saved routed but not in the line first, so nothing starts
     // it while the one model call runs; a person's own choice made meanwhile stands.
     if (planned && useModel && task.planMode?.first && !task.parentTaskId && !task.split && this.splitter) {
-      this.book.save(projectId, task);
+      this.writes.routed(task);
       const parts = await trySplit(
         this.splitter,
         { task: task.text, discussion, files },
@@ -157,7 +159,7 @@ export class TaskRouter {
     if (start && this.book.hasDestination(current) && !this.book.rules(projectId).askBeforeStarting) {
       current.inLine = true;
     }
-    const saved = this.book.save(projectId, current);
+    const saved = this.writes.routed(current);
     if (saved.inLine) this.line.startSoon(projectId);
   }
 

@@ -32,7 +32,7 @@ async function setup() {
     tokenPath,
     routines: false,
     commandsHome: home,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     host: {
       runnerFactory: () =>
         ({ canSteer: false, send: async (t: string) => void sent.push(t), close: async () => {} }) as never,
@@ -77,7 +77,7 @@ describe("GET /native/sessions/:id/commands", () => {
       expect(before).toContain("foo");
       const first = JSON.parse((await t.call("GET", `/native/sessions/${s.id}/commands`)).body).commands[0];
       expect(first).toEqual(SQUEAK_SLASH_BUILTINS[0]);
-      await t.host.send(s.id, "hello");
+      await t.host.send(s.id, "hello", { origin: { kind: "outside" } });
       expect(await names()).toEqual(before);
     } finally {
       await t.server.stop();

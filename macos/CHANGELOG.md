@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.51.0
+
+**One card per piece of work, Streams you can see, and the Room in Cliq.**
+
+- **Room:** every piece of work is one card that changes in place. It shows what the Duck is doing now and its ducklings, turns amber with buttons when a question or approval needs you, and folds to one outcome line when done ("Show more" for detail). There are no more "is working" rows or Squeak-written summaries. A Duck's work only counts as done when its ducklings are done too.
+- **Threads:** a thread with a Duck stays a conversation. Saying "Hi" no longer creates a card, a summary or a badge.
+- **Unread:** whatever is on screen counts as read. Each Pond shows at most one mark in the sidebar, "N new" marks only what arrived while you were away, and "Jump to latest" shows only when you're not at the bottom.
+- **Quick send (double Control):** it sends to a Pond's Room, and typing @ reaches open Ducks and people. Attach your screen on purpose (⇧ for a region). Clicking a Squeak notification opens the same popup, with its question or approval answerable right there and "Open Room" always visible.
+- **Streams:**
+  - Each Stream has its own page, opened from the sidebar, the Dashboard or the new Streams tool on the toolbar. It shows the Stream's Ducks, changes and PR.
+  - Finished Streams fold away, and "Clean up" removes their folders but keeps the branches.
+  - The wrong "+96" Duck counts are fixed.
+- **Folders:** new Ponds live in ~/squeak/<pond>/main, with Streams in ~/squeak/<pond>/streams.
+- **Room in Cliq:** mirror a Pond's Room into a Zoho Cliq channel. Set it up in Settings › Extensions › Zoho Cliq.
+
 ## 2.50.2
 
 **One model control, and a New duck page that behaves.**

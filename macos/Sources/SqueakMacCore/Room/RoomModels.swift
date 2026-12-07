@@ -534,14 +534,16 @@ public struct RoomPage: Sendable, Equatable, Decodable {
     public var shelf: [ShelfItem]?
     /// A Member's page only: what became of the decisions they pressed (Member Room v3); nil when the host sent none.
     public var decisions: [MemberDecision]?
+    /// Attention's views for this Room (the Pond's, each open Duck's thread, the header counts); nil from a daemon without Attention.
+    public var attention: RoomAttention?
 
-    public init(posts: [RoomPost] = [], latestSeq: Int = 0, threads: [RoomThread] = [], turns: [RoomTurn]? = nil, tasks: [RoomTask]? = nil, ownerOffline: String? = nil, canPost: Bool = true, needsYouOrder: [String]? = nil, postThreads: Bool = false, shelf: [ShelfItem]? = nil, decisions: [MemberDecision]? = nil) {
-        self.postThreads = postThreads; self.shelf = shelf; self.decisions = decisions
+    public init(posts: [RoomPost] = [], latestSeq: Int = 0, threads: [RoomThread] = [], turns: [RoomTurn]? = nil, tasks: [RoomTask]? = nil, ownerOffline: String? = nil, canPost: Bool = true, needsYouOrder: [String]? = nil, postThreads: Bool = false, shelf: [ShelfItem]? = nil, decisions: [MemberDecision]? = nil, attention: RoomAttention? = nil) {
+        self.postThreads = postThreads; self.shelf = shelf; self.decisions = decisions; self.attention = attention
         self.posts = posts; self.latestSeq = latestSeq; self.threads = threads; self.turns = turns; self.tasks = tasks
         self.ownerOffline = ownerOffline; self.canPost = canPost; self.needsYouOrder = needsYouOrder
     }
 
-    private enum CodingKeys: String, CodingKey { case posts, latestSeq, threads, turns, tasks, ownerOffline, canPost, needsYouOrder, postThreads, shelf, decisions }
+    private enum CodingKeys: String, CodingKey { case posts, latestSeq, threads, turns, tasks, ownerOffline, canPost, needsYouOrder, postThreads, shelf, decisions, attention }
     private struct OfflineLine: Decodable { var line: String? }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -556,5 +558,6 @@ public struct RoomPage: Sendable, Equatable, Decodable {
         postThreads = (try? c.decode(Bool.self, forKey: .postThreads)) ?? false
         shelf = (try? c.decode([Failable<ShelfItem>].self, forKey: .shelf)).map { $0.compactMap(\.value) }
         decisions = (try? c.decode([Failable<MemberDecision>].self, forKey: .decisions)).map { $0.compactMap(\.value) }
+        attention = try? c.decode(RoomAttention.self, forKey: .attention)
     }
 }

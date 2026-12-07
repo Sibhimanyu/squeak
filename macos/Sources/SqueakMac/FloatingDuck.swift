@@ -48,7 +48,7 @@ final class FloatingDuckController: NSObject {
         guard DuckDropAttachments.accepts(drops) else { return }
         looked()
         QuickComposerController.shared.show()
-        QuickComposerController.shared.state.composer.tray.add(drops.map(\.url))
+        QuickComposerController.shared.state.attach(urls: drops.map(\.url))
     }
 
     /// A click: the squish plays, then the duck opens the same popout the menu bar icon does, anchored to itself.

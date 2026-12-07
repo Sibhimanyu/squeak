@@ -51,6 +51,8 @@ public enum StageWay: Sendable, Equatable {
     case railExpand(RailTool, picked: TabItem?)
     /// A path linked in a Duck's chat message.
     case chatLink(path: String, pond: String, chatSessionKey: String)
+    /// A Stream's page (a sidebar Stream row, the Dashboard's Streams card, the Streams tool): `project` is the native project id.
+    case streamPage(project: String, streamId: String, name: String)
 }
 
 public enum StageRouting {
@@ -93,6 +95,8 @@ public enum StageRouting {
             // Tasks and People are popout-only: no full view of their own here (a picked task is still the Tasks list).
             let entry = StageEntry.railExpand(tool, picked: picked, origin: origin)
             return entry.work.tabItem == nil ? nil : entry
+        case .streamPage(let project, let id, let name):
+            return StageEntry(.stream(project: project, id: id, name: name), origin: origin)
         case .chatLink(let path, let pond, let chatKey):
             // A link in the zoomed Duck's chat comes back to the zoom; one in a chat page, to that chat.
             let entry = StageEntry.chatArtifact(path: path, pond: pond, chatSessionKey: chatKey)

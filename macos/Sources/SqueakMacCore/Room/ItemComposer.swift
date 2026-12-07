@@ -1,26 +1,16 @@
 import Foundation
 
 // The logic of `ItemComposer` (spec 25.12): the one composer a person writes to a Duck with while looking at an item (a
-// canvas, a file, an image, changes, an expanded tool), docked under the item. Spec 27.8 hosts the same composer in a
-// floating glass Quick message panel, so nothing here knows which host draws it: the host is a style, never a rule.
+// canvas, a file, an image, changes, an expanded tool), docked under the item. (The Quick message popup is not a host of it any more:
+// it sends only to a Pond's Room, `QuickSendRouting`.)
 //
 // Pure, and the surface only draws it. Who the message goes to and whether it may go come from what the daemon says about
 // the Duck (`PondDuck`: open, its chat, its `chatStatus`) and its chat (`ChatsRules.canSend`); the view adds nothing.
 
-/// Where the composer is drawn. The rules are the same in both; only the target line and the send keys differ.
+/// Where the composer is drawn.
 public enum ItemComposerHost: Sendable, Equatable {
     /// Docked under an item tab: "To Upma".
     case docked
-    /// The floating glass Quick message panel (27.8): "To Poppy \u{00B7} StuTalk", the Pond muted after the Duck.
-    case floating
-
-    /// The keys under the field, inside the panel (27.10); the docked composer draws none.
-    public var hint: String? {
-        switch self {
-        case .docked: nil
-        case .floating: "\u{21A9} send \u{00B7} \u{2318}\u{21A9} send and open chat \u{00B7} esc close"
-        }
-    }
 }
 
 /// How a message reaches the Duck, decided by the daemon's verdicts for this person in this Pond (`me.can`, ADR 0006), never by a
@@ -99,31 +89,30 @@ public enum ItemComposerTarget: Sendable, Equatable {
         }
     }
 
-    /// "To Upma" docked; "To Poppy \u{00B7} StuTalk" floating (the Pond follows, muted by the view). Never an agent tag.
+    /// "To Upma". Never an agent tag.
     public func line(host: ItemComposerHost) -> String {
         switch self {
-        case .duck(let d): host == .floating ? "To \(d.name) \u{00B7} \(d.pondName)" : "To \(d.name)"
+        case .duck(let d): "To \(d.name)"
         case .newDuck(_, let pond): "New Duck in \(pond)"
-        case .room(_, let pond): host == .floating ? "To The Room \u{00B7} \(pond)" : "To The Room"
+        case .room: "To The Room"
         }
     }
 
     /// The one placeholder line of the field: the Duck, said once.
     public func placeholder(host: ItemComposerHost) -> String {
         switch self {
-        case .duck(let d): host == .floating ? "Message \(d.name)\u{2026}" : "Ask \(d.name) about this\u{2026}"
+        case .duck(let d): "Ask \(d.name) about this\u{2026}"
         case .newDuck(_, let pond): "No Duck in \(pond) yet"
         case .room: "Message the Room\u{2026}"
         }
     }
 
-    /// The words of the line the view draws strongly (the Duck's name) and the part drawn muted (the Pond), so a floating
-    /// host can colour them apart without parsing `line`.
+    /// The words of the line the view draws strongly (the Duck's name) and a muted part after it (none now).
     public func lineParts(host: ItemComposerHost) -> (lead: String, muted: String?) {
         switch self {
-        case .duck(let d): host == .floating ? ("To \(d.name)", d.pondName) : ("To \(d.name)", nil)
+        case .duck(let d): ("To \(d.name)", nil)
         case .newDuck(_, let pond): ("New Duck in \(pond)", nil)
-        case .room(_, let pond): host == .floating ? ("To The Room", pond) : ("To The Room", nil)
+        case .room: ("To The Room", nil)
         }
     }
 }
@@ -185,8 +174,8 @@ public struct ItemComposerSend: Sendable, Equatable {
     public var attachments: [OutgoingAttachment]
     public var context: [ItemContextChip]
     public var opensChat: Bool
-    /// What the composer remembers as "sent to": the Duck's id, or the Room's pick (`QuickMessageTargeting.roomPick`).
-    public var sentToId: String { target?.id ?? QuickMessageTargeting.roomPick(pondId) }
+    /// What the composer remembers as "sent to": the Duck's id, or the Room's ("room:<pond>").
+    public var sentToId: String { target?.id ?? "room:" + pondId }
     /// `.direct` or `.room`; a send is never built for `.none`.
     public var route: ItemComposerRoute
 }
@@ -335,19 +324,6 @@ public struct ItemComposerProgress: Sendable, Equatable {
             if said.isEmpty { return ItemComposerProgress(phase: .sending, text: "Sent to \(duck.name)", offersOpenChat: false, hidesAfter: 2) }
             return ItemComposerProgress(phase: .replied, text: said, offersOpenChat: true, hidesAfter: nil)
         }
-    }
-}
-
-extension ItemComposerProgress {
-    /// The Quick message's line after a send (27.10): "Sent to Poppy \u{00B7} working\u{2026}", gone after two seconds. The panel
-    /// is not a place to watch a Duck: \u{2318}\u{21A9} opens its chat.
-    public static func quickSent(duck: ItemComposerDuck?, sentTo: String?, ponds: [QuickMessagePond] = []) -> ItemComposerProgress? {
-        if let sentTo, sentTo.hasPrefix(QuickMessageTargeting.roomPrefix), ponds.contains(where: { QuickMessageTargeting.roomPick($0.id) == sentTo }) {
-            return ItemComposerProgress(phase: .sending, text: "Sent to The Room", offersOpenChat: false, hidesAfter: 2)
-        }
-        guard let duck, sentTo == duck.id else { return nil }
-        let working = duck.activity == .working ? " \u{00B7} working\u{2026}" : ""
-        return ItemComposerProgress(phase: .sending, text: "Sent to \(duck.name)\(working)", offersOpenChat: false, hidesAfter: 2)
     }
 }
 

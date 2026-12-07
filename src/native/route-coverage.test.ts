@@ -117,7 +117,7 @@ beforeAll(async () => {
     dir,
     routines: false,
     commandsHome: dir,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     host: { runnerFactory: () => ({}) as never },
   });
   host = graph.host;

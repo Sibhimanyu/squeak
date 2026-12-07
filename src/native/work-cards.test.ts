@@ -9,7 +9,6 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Room } from "./room.js";
-import { isSettledCard, type WorkCard } from "./room-work-card.js";
 import type { RoomTask } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
 import { rawDbForTests } from "./store-test-support.js";
@@ -154,7 +153,7 @@ describe("WorkCards.project", () => {
     r.pr.fn = () => ({ number: 9, url: "https://x/pull/9", state: "open" });
     const open = r.cards.project(r.save({ id: "o", state: "done" }, s.id))!;
     expect(open.moment).toMatchObject({ kind: "result", pr: { number: 9, state: "open" } });
-    expect(open.settled).toBe(false);
+    expect(open.settled).toBe(true); // over: nothing left but the person's merge, drawn from the result moment
   });
 
   it("an older Task never reads the chat's live pull request, and neither do the decision facts", () => {
@@ -172,20 +171,17 @@ describe("WorkCards.project", () => {
 });
 
 describe("settled is one rule", () => {
-  it("is decided from the card alone: an outcome and nothing left to decide", () => {
-    const base = { status: "done", outcome: "Done" } as const;
-    expect(isSettledCard({ ...base })).toBe(true); // an outcome and no open moment
-    expect(isSettledCard({ status: "working" })).toBe(false);
-    expect(isSettledCard({ status: "asking", outcome: "x" })).toBe(false);
-    expect(
-      isSettledCard({ ...base, moment: { kind: "result", pr: { number: 1, url: "", state: "merged" } } } as WorkCard),
-    ).toBe(true);
-    expect(
-      isSettledCard({ ...base, moment: { kind: "result", pr: { number: 1, url: "", state: "open" } } } as WorkCard),
-    ).toBe(false);
-    expect(
-      isSettledCard({ status: "failed", outcome: "Failed: x", moment: { kind: "failure", title: "x", detail: "" } }),
-    ).toBe(false);
+  it("is the Task's status: done, failed and dropped are over, a Task waiting on a person is not", () => {
+    const r = rig();
+    const s = r.session("Pip");
+    const over = (id: string, over: Partial<RoomTask>) => r.cards.project(r.save({ id, ...over }, s.id))!.settled;
+    expect(over("d", { state: "done" })).toBe(true);
+    expect(over("x", { state: "dropped" })).toBe(true);
+    expect(over("w", { state: "working" })).toBe(false);
+    expect(over("q", { state: "waiting" })).toBe(false);
+    // The three-failures need: the Task still waits on a person.
+    expect(over("f", { state: "blocked", needsYou: { reason: "Failed 3 times", at: T0 }, failures: 3 })).toBe(false);
+    expect(over("b", { state: "blocked" })).toBe(true);
   });
 
   it("agrees across the live window, the card, the shelf and the caption", () => {
@@ -221,8 +217,8 @@ describe("settled is one rule", () => {
     }
     expect(r.cards.project(r.cards.tasks(r.pid).find((t) => t.id === "landed")!)!.settled).toBe(true);
     expect(r.cards.project(r.cards.tasks(r.pid).find((t) => t.id === "running")!)!.settled).toBe(false);
-    // Over but unmerged: the Task is over, the card is not settled, and the shelf links its pull request to that card.
-    expect(r.cards.project(r.cards.tasks(r.pid).find((t) => t.id === "unmerged")!)!.settled).toBe(false);
+    // Over but unmerged: the Task is over (settled is the Task's status), and the shelf links its pull request to that card.
+    expect(r.cards.project(r.cards.tasks(r.pid).find((t) => t.id === "unmerged")!)!.settled).toBe(true);
     expect(r.cards.shelf(r.pid).map((i) => [i.id, i.cardId])).toEqual(
       expect.arrayContaining([
         ["pr:landed", "landed"],

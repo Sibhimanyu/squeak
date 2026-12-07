@@ -30,6 +30,8 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
     var id: String = ""
     /// 19.7: the post mentions the person; the row rests on a quiet tint (`Theme.mentionRow`), hover and focus still win.
     var mentionsYou = false
+    /// A still draws the row as if the pointer were on it (the pill and the highlight); nothing in the app sets it.
+    var forceHover = false
     /// A request from the feed to focus a row (arrow keys); the row takes it when it is the one named.
     var focusRequest: Binding<String?> = .constant(nil)
     /// Arrow keys: move to the previous or next row; false when there is none (the key falls through).
@@ -48,8 +50,8 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
     @State private var focusedByPointer = false
 
     private var rowFocused: Bool { rowFocus }
-    private var hover: Bool { rowHover || barHover }
-    private var showsPill: Bool { RoomRowPlan.pillVisible(hover: rowHover || barHover || picking, rowFocused: rowFocused, barFocused: barFocus != nil) }
+    private var hover: Bool { rowHover || barHover || forceHover }
+    private var showsPill: Bool { RoomRowPlan.pillVisible(hover: rowHover || barHover || picking || forceHover, rowFocused: rowFocused, barFocused: barFocus != nil) }
     private var hasPill: Bool { !actions.isEmpty || openLabel != nil }
 
     private var highlightShape: RoundedRectangle { RoundedRectangle(cornerRadius: CGFloat(RoomRowPlan.hoverRadius), style: .continuous) }
@@ -99,7 +101,7 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
         // row moves or resizes when it shows.
         .overlay(alignment: .topTrailing) {
             if hasPill {
-                RoomHoverBar(actions: actions, openLabel: openLabel, copied: copied, focus: $barFocus, perform: { a in
+                RoomHoverBar(actions: actions, openLabel: openLabel, copied: copied, focus: $barFocus, staticMore: forceHover, perform: { a in
                     if a == .copy { copied = true; Task { try? await Task.sleep(for: .seconds(1.2)); copied = false } }
                     if a == .react { picking = true; return }
                     perform(a)
@@ -129,29 +131,45 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
     }
 }
 
-/// The floating pill: Reply, Make task, Copy, then ⋯ (Open <Duck>). `surface-raised`, a `line-strong` hairline, radius 9, 12pt
-/// medium labels, a soft shadow (DESIGN.md 8.12).
+/// The floating pill (the approved mock, still 07): Reply and Open thread, then ⋯ with the rest (React, Make task, Copy, Open <Duck>).
+/// `surface-raised`, a `line-strong` hairline, radius 9, 12pt medium labels, a soft shadow (DESIGN.md 8.12).
 struct RoomHoverBar: View {
     let actions: [RoomRowPlan.Action]
     var openLabel: String?
     let copied: Bool
     var focus: FocusState<Int?>.Binding
+    /// A still draws the ⋯ as a plain glyph (a menu is a native view an offscreen render cannot draw).
+    var staticMore = false
     let perform: (RoomRowPlan.Action) -> Void
     var open: () -> Void = {}
 
+    private var divider: some View { Rectangle().fill(Theme.line).frame(width: 1, height: 14).padding(.horizontal, 1) }
+
     var body: some View {
+        let pill = actions.filter(RoomRowPlan.inPill)
+        let more = actions.filter { !RoomRowPlan.inPill($0) }
         HStack(spacing: 2) {
-            ForEach(Array(actions.enumerated()), id: \.element) { i, a in
+            ForEach(Array(pill.enumerated()), id: \.element) { i, a in
+                if i > 0 { divider }
                 RoomHoverButton(action: a, copied: copied && a == .copy, perform: perform).focused(focus, equals: i)
             }
-            if let openLabel {
-                Menu { Button(openLabel, action: open) } label: {
+            if !more.isEmpty || openLabel != nil {
+                if !pill.isEmpty { divider }
+                if staticMore {
+                    Image(systemName: "ellipsis").font(.system(size: CGFloat(RoomRowPlan.glyphSize), weight: .medium)).foregroundStyle(Theme.muted)
+                        .frame(width: CGFloat(RoomRowPlan.barHeight), height: CGFloat(RoomRowPlan.barHeight))
+                } else {
+                Menu {
+                    ForEach(more, id: \.self) { a in Button(a == .makeTask ? "Make task" : a.rawValue) { perform(a) } }
+                    if let openLabel { Button(openLabel, action: open) }
+                } label: {
                     Image(systemName: "ellipsis").font(.system(size: CGFloat(RoomRowPlan.glyphSize), weight: .medium)).foregroundStyle(Theme.muted)
                         .frame(width: CGFloat(RoomRowPlan.barHeight), height: CGFloat(RoomRowPlan.barHeight)).contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .focusable().focused(focus, equals: actions.count)
+                .focusable().focused(focus, equals: pill.count)
                 .help("More").accessibilityLabel("More")
+                }
             }
         }
         .padding(CGFloat(RoomRowPlan.pillPad))
@@ -172,6 +190,7 @@ private struct RoomHoverButton: View {
     private var symbol: String {
         switch action {
         case .reply: "arrowshape.turn.up.left"
+        case .openThread: "bubble.left"
         case .react: "face.smiling"
         case .copy: copied ? "checkmark" : "doc.on.doc"
         case .makeTask: copied ? "checkmark" : "checkmark.circle"
@@ -212,13 +231,18 @@ struct RoomRowBody: View {
     var open: (() -> Void)?
     @State private var hover = false
     @State private var expanded = false
+    @Environment(\.roomStaticText) private var staticText
 
     var body: some View {
         let clip = RoomRowPlan.shown(text, expanded: expanded)
         VStack(alignment: .leading, spacing: 6) {
-            MessageText(markdown: clip.shown, style: muted ? Self.mutedStyle : .reading)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if staticText {
+                Text(verbatim: clip.shown).font(.system(size: 14)).lineSpacing(4).foregroundStyle(muted ? Theme.muted : Theme.ink).frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                MessageText(markdown: clip.shown, style: muted ? Self.mutedStyle : .reading)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if clip.clipped, let open {
                 Button(action: open) {
                     HStack(spacing: 4) {
@@ -252,18 +276,24 @@ struct RoomNameLine<Name: View>: View {
     let at: Int64
     var mark: String?
     @ViewBuilder var name: () -> Name
+    /// "Today": set only where no day divider is on screen (a still); the Room's own rows show the clock alone.
+    @Environment(\.roomNameDay) private var day
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             name()
             if let tag { Text(verbatim: tag).font(.system(size: CGFloat(RoomRowPlan.timeSize))).foregroundStyle(Theme.subtle) }
-            Text(verbatim: RoomRipples.clock(at)).font(.system(size: CGFloat(RoomRowPlan.timeSize))).monospacedDigit().foregroundStyle(Theme.subtle)
+            Text(verbatim: day.map { "\($0) \(RoomRipples.clock(at))" } ?? RoomRipples.clock(at)).font(.system(size: CGFloat(RoomRowPlan.timeSize))).monospacedDigit().foregroundStyle(Theme.subtle)
             if let mark { Text(verbatim: "\u{00B7} \(mark)").font(.system(size: CGFloat(RoomRowPlan.timeSize))).foregroundStyle(Theme.subtle) }
         }
         .lineLimit(1)
         .padding(.bottom, 1)
         .accessibilityElement(children: .combine)
     }
+}
+
+extension EnvironmentValues {
+    @Entry var roomNameDay: String?
 }
 
 // MARK: Separators
@@ -362,7 +392,8 @@ struct RoomGroupView: View {
     private func messageRow(_ m: RoomMessage, index: Int, first: Bool) -> some View {
         let text = plainText(m)
         let offer = RoomThreads.offer(threadsOn: thread.enabled, isPost: m.postRef != nil, member: !thread.canReact)
-        let actions = RoomRowPlan.actions(for: m, text: text, canReply: reply != nil || (offer.reply && !thread.inPanel), threads: thread.inPanel ? .none : offer)
+        let hasThread = !thread.inPanel && ((m.postRef.map { thread.summary($0, 0) != nil } ?? false) || (RoomRowPlan.sender(of: m.author) == .duck && PondClick.target(message: m) != nil))
+        let actions = RoomRowPlan.actions(for: m, text: text, canReply: reply != nil || (offer.reply && !thread.inPanel), threads: thread.inPanel ? .none : offer, canOpenThread: hasThread)
         let openLabel = RoomRowPlan.openMenuLabel(for: m.author, canOpen: PondClick.target(message: m) != nil)
         return RoomRow(
             first: first, avatar: { avatar }, at: m.at, actions: actions,
@@ -391,6 +422,7 @@ struct RoomGroupView: View {
                 Button(a.name) {
                     switch a {
                     case .reply: perform(.reply, message: m, text: text)
+                    case .openThread: perform(.openThread, message: m, text: text)
                     case .makeTask: perform(.makeTask, message: m, text: text)
                     case .copy: perform(.copy, message: m, text: text)
                     case .open: opener(PondClick.target(message: m))?()
@@ -414,6 +446,10 @@ struct RoomGroupView: View {
         case .react: break
         case .copy: NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
         case .makeTask: if let id = m.postId { makeJob(id) }
+        case .openThread:
+            // A message with replies opens its thread; a Duck's message opens a thread with that Duck.
+            if let id = m.postRef, thread.summary(id, 0) != nil { thread.open(id) }
+            else { opener(PondClick.target(message: m))?() }
         }
     }
 
@@ -462,11 +498,8 @@ struct RoomGroupView: View {
     @ViewBuilder private func partView(_ m: RoomMessage, _ part: RoomPart) -> some View {
         switch part {
         case .text(let t, let tone):
-            RoomTextPart(text: t, tone: tone, name: group.author.name, open: group.author.kind == .duck ? opener(PondClick.target(part: part, in: m)) : nil)
+            RoomTextPart(text: t, tone: tone, name: group.author.name, bubble: group.author.kind == .duck, open: group.author.kind == .duck ? opener(PondClick.target(part: part, in: m)) : nil)
         case .chip(let sid, let text): FilesChip(text: text) { open(sid) }.padding(.top, 5)
-        case .ducklings(let d):
-            DucklingsDisclosure(ducklings: d, openAll: opener(PondClick.target(part: part, in: m)),
-                                openOne: { item in m.author.sessionId.map { id in { openTarget(PondClick.target(duckling: item, of: id)) } } })
         case .ask(let card): AskCardView(card: card, answer: answer, open: open).padding(.top, 6)
         case .offer(let o): OfferView(offer: o, ducks: ducks, act: act).padding(.top, 6)
         }
@@ -474,20 +507,26 @@ struct RoomGroupView: View {
 }
 
 /// A message's words. An attention line (a Duck waiting on you) or a failed one wears its mark in front.
-private struct RoomTextPart: View {
+struct RoomTextPart: View {
     let text: String
     let tone: RoomPart.Tone
     let name: String
+    /// A Duck's plain words sit in a bubble, three lines at most (the approved mock, still 05); a person's stay flat.
+    var bubble = false
     let open: (() -> Void)?
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            switch tone {
-            case .attention: Lucide(.triangleAlert, size: 14, color: Theme.warning).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
-            case .failed: Lucide(.circleX, size: 14, color: Theme.negative).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
-            case .normal: EmptyView()
+        if bubble, tone == .normal {
+            DuckBubble(text: text, name: name, open: open).padding(.top, 3)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                switch tone {
+                case .attention: Lucide(.triangleAlert, size: 14, color: Theme.warning).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+                case .failed: Lucide(.circleX, size: 14, color: Theme.negative).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+                case .normal: EmptyView()
+                }
+                RoomRowBody(text: text, name: name, open: open)
             }
-            RoomRowBody(text: text, name: name, open: open)
         }
     }
 }

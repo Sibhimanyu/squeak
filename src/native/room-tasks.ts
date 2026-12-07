@@ -9,7 +9,11 @@ import { duckMentionTokens, mentionedToken, type HostEvents, type RoomThread } f
 import { routeByRules, type Route } from "./conversation.js";
 import { TaskActions } from "./room-task-act.js";
 import { TaskBook } from "./room-task-book.js";
-import { apply, isSplit, newTask, offerable, refusal } from "./room-task-lifecycle.js";
+import { isSplit, newTask, offerable, refusal } from "./work-state/moves.js";
+import { createWorkShell, type WorkShell } from "./work-state/shell.js";
+import { productionSink } from "./work-state/sink.js";
+import { wireStateOf } from "./work-state/views.js";
+import { TaskWrites } from "./room-task-writes.js";
 import { briefingOf, discussionFor, promptOf } from "./room-task-briefing.js";
 import {
   ago,
@@ -40,18 +44,17 @@ import {
   type TaskPlace,
 } from "./room-task-types.js";
 import { TaskLine } from "./room-task-line.js";
-import { OUTSIDE_POST_PREFIX, WorkCards } from "./work-cards.js";
+import { WorkCards } from "./work-cards.js";
+import type { WorkCard } from "./room-work-card.js";
 import { TaskRouter } from "./room-task-routing.js";
 import { splitterOver, type SplitPart, type TaskSplitPort } from "./task-split.js";
 import { taskDocuments } from "./room-task-documents.js";
 import type { TaskFolders } from "./room-task-folder.js";
-import { TaskTurns } from "./room-task-turns.js";
 import { firstSentence } from "./room-turns.js";
-import { cardTitle } from "./room-work-card.js";
 import { OWNER_ID, TaskDecisions, type TaskActor } from "./room-task-decide.js";
 import { taskMilestoneCard } from "./room-milestones.js";
 import type { ShelfItem } from "./room-shelf.js";
-import type { DirectMessage, HostEvent } from "./host.js";
+import type { HostEvent } from "./host.js";
 import { pondOf } from "./pond-of.js";
 import type { BoardOverlap } from "./pond-board.js";
 import type { DuckRow, RoomPostRow } from "./store.js";
@@ -99,21 +102,8 @@ export {
   wordCount,
 } from "./room-task-text.js";
 
-// The id prefix of the one Room post an outside turn's card replaces; `onPost` never reads it as a request.
-export { OUTSIDE_POST_PREFIX };
-
 /** Card events for a Task's ambient progress go out at most this often per chat. */
 const AMBIENT_MS = 1000;
-
-/** What `fromOutside` reads of a `turn.started` event. */
-interface OutsideTurn {
-  turnId: string;
-  text?: string;
-  author?: { id: string; name: string; kind?: string };
-  room?: true;
-  fromRoom?: unknown;
-  auto?: true;
-}
 
 /** Emits `task` `{ projectId, task }` for every create or change. */
 export class RoomTasks extends EventEmitter {
@@ -123,9 +113,13 @@ export class RoomTasks extends EventEmitter {
   /** The Tasks, and the work in flight, shared with every helper below. */
   private readonly book: TaskBook;
 
-  /** The one writer of Task rows: WorkUnits commits through it and its ledger follows it. */
+  /** The Task rows' store: WorkUnits' legacy writes go through it and its ledger follows it. */
   get taskBook(): TaskBook {
     return this.book;
+  }
+  /** The WorkState shell (the composition attaches the host's ports to it and runs its back-fill and restart replay). */
+  get workShell(): WorkShell {
+    return this.shell;
   }
   /** 19.16: the Task folders (flag `taskFolder`); the agent tools read it from here. */
   readonly folders: TaskFolders | undefined;
@@ -136,8 +130,10 @@ export class RoomTasks extends EventEmitter {
   private readonly actions: TaskActions;
   /** Room v3: what a person decides on a work card. */
   private readonly decisions: TaskDecisions;
-  private readonly turns: TaskTurns;
   private readonly line: TaskLine;
+  /** WorkState and its shell: the only writer of a Task (this class sends it facts). */
+  private readonly shell: WorkShell;
+  private readonly writes: TaskWrites;
   private readonly router: TaskRouter;
   /** Members' posts being applied right now (post id to who): a Task made from one waits for approval unless they may start. */
   private readonly memberPosts = new Map<string, TaskOrigin>();
@@ -166,8 +162,10 @@ export class RoomTasks extends EventEmitter {
       store: o.store,
       room: o.room,
       now: this.now,
+      ...(o.work ? { work: o.work } : {}),
       ...(o.pullRequest ? { pullRequest: (sessionId) => o.pullRequest!(sessionId) } : {}),
       ...(o.isPrivate ? { isPrivate: o.isPrivate } : {}),
+      originOf: (taskId) => this.shell?.work.task(taskId)?.origin,
       ...(o.taskChanges ? { taskChanges: o.taskChanges } : {}),
       ...(o.countsPath ? { countsPath: o.countsPath } : {}),
       ...(o.thumbsDir ? { thumbsDir: o.thumbsDir } : {}),
@@ -185,17 +183,43 @@ export class RoomTasks extends EventEmitter {
       }
     });
     o.room.settledCaption = (sessionId) => this.settledCaption(sessionId);
+    this.shell = createWorkShell({
+      store: o.store,
+      book: this.book,
+      sink: productionSink({
+        taskOf: (id) => this.book.get(id),
+        startWaiting: (projectId) => this.line.startWaiting(projectId),
+        startSoon: (projectId) => this.line.startSoon(projectId),
+        tell: (sessionId, text, taskId) => o.send(sessionId, text, { origin: { kind: "task", taskId } }),
+        ...(o.interrupt ? { interrupt: o.interrupt } : {}),
+        react: (messageId, who, emoji) => o.room.react(messageId, who, emoji),
+        ...(o.onTaskDone ? { titleDone: o.onTaskDone } : {}),
+        wake: (sessionId, reason) => o.room.presence.wake(sessionId, reason),
+        writers: () => o.finishWriters,
+        ...(o.finishTimeoutMs ? { timeoutMs: o.finishTimeoutMs } : {}),
+        apply: (fact) => this.shell.apply(fact),
+        now: this.now,
+        track: (job) => {
+          const run = job.finally(() => this.book.inflight.delete(run));
+          this.book.inflight.add(run);
+        },
+      }),
+      taskOf: (sessionId) => this.workingTaskOf(sessionId)?.task.id,
+      ...(o.isPrivate ? { isPrivate: (pond: string, sessionId: string) => o.isPrivate!(sessionId, pond) } : {}),
+      now: this.now,
+    });
+    this.writes = new TaskWrites(this.shell.work, this.book);
     this.line = new TaskLine(o, this.book, (projectId, taskId, body) => this.act(projectId, taskId, body));
     this.router = new TaskRouter(
       o,
       this.decider,
       this.book,
       this.line,
+      this.writes,
       (projectId, parent, parts) => this.splitInto(projectId, parent, parts),
       this.splitter,
     );
-    this.turns = new TaskTurns(o, this.book);
-    this.decisions = new TaskDecisions(o, this.book, (task) => this.cards.decisionFacts(task));
+    this.decisions = new TaskDecisions(o, this.book, this.writes, (task) => this.cards.decisionFacts(task));
     this.actions = new TaskActions({
       decisions: this.decisions,
       o,
@@ -203,7 +227,7 @@ export class RoomTasks extends EventEmitter {
       book: this.book,
       line: this.line,
       router: this.router,
-      turns: this.turns,
+      writes: this.writes,
     });
   }
 
@@ -263,10 +287,13 @@ export class RoomTasks extends EventEmitter {
    * through `RoomView`, which always passes one; the Task-state tests read the live slice.
    */
   list(projectId: string, window?: { from: number; to: number }): RoomTaskItem[] {
-    // The Tasks are the cache's shared, read-only ones; a working one is reconciled, which may change it: it gets a copy.
-    return this.cards
-      .window(projectId, window)
-      .map((j) => this.item(j.state === "working" ? this.reconcileTask(projectId, structuredClone(j)) : j));
+    return this.cards.window(projectId, window).map((j) => this.item(j));
+  }
+
+  /** A Task's work card as the Room draws it (`WorkCards.project`), or undefined: no such Task, or it has no card. */
+  cardOf(taskId: string): WorkCard | undefined {
+    const task = this.book.get(taskId)?.task;
+    return task ? this.cards.project(task) : undefined;
   }
 
   /** The feed item of a Task: the Task, its owner Duck by its current name, where to open it, and on done its summary. */
@@ -282,7 +309,11 @@ export class RoomTasks extends EventEmitter {
     if (splitCard) Object.assign(thread, { splitCard });
     // Spec 30: a split parent has one card made of its sub-Tasks; a sub-Task has none of its own (`project` knows).
     const card = this.cards.project(task);
-    if (!to) return { ...task, ...thread, ...(card ? { card } : {}) };
+    // `state` on the wire is WorkState's status in the old words; the row keeps the move's own word.
+    const view = this.shell.work.task(task.id);
+    const state = view ? wireStateOf(view.status) : task.state;
+    const work = this.o.work?.()?.task(task.id);
+    if (!to) return { ...task, state, ...thread, ...(card ? { card } : {}), ...(work ? { work } : {}) };
     const documents = this.documentsOf(task);
     const files = flag("taskFolder") ? (this.folders?.list(task.id) ?? []) : [];
     const name = (
@@ -291,8 +322,10 @@ export class RoomTasks extends EventEmitter {
     const bare = to.turnId?.startsWith(`${to.sessionId}:`) ? to.turnId.slice(to.sessionId.length + 1) : to.turnId;
     return {
       ...task,
+      state,
       ...thread,
       ...(card ? { card } : {}),
+      ...(work ? { work } : {}),
       ...(documents.length > 0 ? { documents } : {}),
       ...(files.length > 0 ? { files } : {}),
       ...(task.state === "done" && !task.summary && task.result ? { summary: task.result } : {}),
@@ -413,7 +446,7 @@ export class RoomTasks extends EventEmitter {
     const found = this.book.get(taskId);
     if (!found) return false;
     found.task.refusals = readRefusals([...(found.task.refusals ?? []).filter((r) => r.key !== refusal.key), refusal]);
-    this.book.save(found.projectId, found.task);
+    this.writes.spec(found.task);
     return true;
   }
 
@@ -428,8 +461,6 @@ export class RoomTasks extends EventEmitter {
         if (card) this.emit("task", { projectId: card.projectId, task: this.item(JSON.parse(card.data) as RoomTask) });
       }
       if (p.authorKind !== "person" || p.kind !== "message" || p.level !== "room") return;
-      // The post a card for outside work replaces is not a request: it already has its Task.
-      if (p.id.startsWith(OUTSIDE_POST_PREFIX)) return;
       // The Conversation's table says what the post is for; a mention or a thread comment is delivered by the Room,
       // so the model never second-guesses it as a Task. "make it a task" is rules, not a model: it works with the check off.
       const route = this.routeOf(p);
@@ -445,119 +476,22 @@ export class RoomTasks extends EventEmitter {
         if (e.type === "timeline" && (e.event.type === "step.added" || e.event.type === "step.updated")) {
           this.onStep(e.sessionId);
         }
-        if (e.type === "timeline" && ["turn.started", "reply.done", "turn.ended"].includes(e.event.type)) {
-          this.turns.reconcileSession(e.sessionId);
-          if (e.event.type === "turn.started") {
-            this.fromOutside(e.sessionId, e.event as unknown as OutsideTurn);
-            const threadId = (e.event as { fromRoom?: { threadId?: string } }).fromRoom?.threadId;
-            if (threadId) this.o.room.enterThread(e.sessionId, threadId);
-          }
-          if (e.event.type === "turn.ended") {
-            this.turns.settleRoomTurn(e.sessionId, e.event.turnId);
-            this.o.room.endThread(e.sessionId);
-            this.startWaiting();
-          }
+        // What a turn does to a Task is WorkState's (its ports read the same events); here only the Room's thread view.
+        if (e.type === "timeline" && e.event.type === "turn.started") {
+          const threadId = (e.event as { fromRoom?: { threadId?: string } }).fromRoom?.threadId;
+          if (threadId) this.o.room.enterThread(e.sessionId, threadId);
         }
+        if (e.type === "timeline" && e.event.type === "turn.ended") this.o.room.endThread(e.sessionId);
       } catch (error) {
         logger.warn("room job watcher failed", { error: String(error) });
       }
     };
-    const onDirect = (m: DirectMessage): void => {
-      try {
-        this.mirrorDirect(m);
-      } catch (error) {
-        logger.warn("room direct mirror failed", { error: String(error) });
-      }
-    };
     this.o.room.on("post", onPost);
     host.on("event", onEvent);
-    host.on("direct", onDirect);
     return () => {
       this.o.room.off("post", onPost);
       host.off("event", onEvent);
-      host.off("direct", onDirect);
     };
-  }
-
-  /**
-   * Room v3 (flag `roomCards`, an off switch): work a person starts outside the Room, from Create or a Duck tab's composer,
-   * gets a card too. NEW WORK is a turn in a Pond Duck's chat that no Room mention or Task started (no `room`, no
-   * `fromRoom`, not the agent's own `auto` turn) while the chat's newest Task is settled (done or dropped) or there is
-   * none. The daemon makes a Task the Duck holds (bound to this turn; title the chat's auto-title, else the prompt;
-   * `askedBy` the sender) and posts ONE Room post, `ot:<chat>:<turn>`, that the card replaces. A later turn on the same
-   * unsettled Task adds no post: its card updates in place.
-   */
-  private fromOutside(sessionId: string, ev: OutsideTurn): void {
-    try {
-      if (!flag("roomCards") || ev.room || ev.fromRoom || ev.auto) return;
-      if (ev.author?.kind === "duck" || ev.author?.kind === "room") return;
-      const text = (ev.text ?? "").replace(/\s+/g, " ").trim().slice(0, 500);
-      const { store, room } = this.o;
-      const s = store.getSession(sessionId);
-      const duck = s ? store.duckBySession(sessionId) : null;
-      const pond = s ? pondOf(store, s, { lenient: true }) : null;
-      if (!s || !duck || !pond || !text) return;
-      // A private Duck's prompt stays out of the shared Room.
-      if (this.o.isPrivate?.(sessionId, pond.id)) return;
-      const id = `${OUTSIDE_POST_PREFIX}${sessionId}:${ev.turnId}`;
-      if (store.roomPostById(id)) return;
-      const rows = store.roomTaskRows(pond.id).map((r) => JSON.parse(r.data) as RoomTask);
-      const last = rows
-        .filter((t) => t.handedTo?.sessionId === sessionId && !t.proposed)
-        .sort((a, b) => b.createdAt - a.createdAt)[0];
-      if (last && last.state !== "done" && last.state !== "dropped") return;
-      const post = room.post({
-        id,
-        projectId: pond.id,
-        author: { kind: "person", id: ev.author?.id ?? "owner", name: ev.author?.name ?? room.ownerName() },
-        kind: "message",
-        text,
-        noWake: true,
-      });
-      const at = Math.max(this.now(), rows.reduce((m, t) => Math.max(m, t.createdAt), 0) + 1);
-      const task = newTask({
-        id: `task:${randomUUID()}`,
-        messageId: post.id,
-        text,
-        title: cardTitle({ title: taskTitle(text), text, sessionTitle: s.title, outside: true }),
-        discussion: [],
-        createdAt: at,
-        at,
-      });
-      apply(task, {
-        type: "hand",
-        to: {
-          sessionId,
-          duckId: duck.id,
-          title: duck.name ?? "Duck",
-          turnId: `${sessionId}:${ev.turnId}`,
-          newThread: false,
-        },
-      });
-      this.book.save(pond.id, task);
-    } catch (error) {
-      logger.warn("card for outside work failed", { error: String(error) });
-    }
-  }
-
-  /**
-   * 21.3 (flag `roomPostThreads`): a person's own message to a Duck's chat (not a Room turn, not an @mention) while
-   * the Duck holds a Task also shows in that Task's thread, credited to who sent it.
-   */
-  private mirrorDirect(m: DirectMessage): void {
-    if (!flag("roomPostThreads")) return;
-    if (m.author && m.author.kind !== undefined && m.author.kind !== "person" && m.author.kind !== "owner") return;
-    const s = this.o.store.getSession(m.sessionId);
-    const pond = s ? pondOf(this.o.store, s, { lenient: true }) : null;
-    if (!pond) return;
-    const held = this.o.store
-      .roomTaskRows(pond.id)
-      .map((r) => JSON.parse(r.data) as RoomTask)
-      .filter((t) => (t.state === "working" || t.state === "blocked") && t.handedTo?.sessionId === m.sessionId)
-      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    if (!held) return;
-    const who = m.author && m.author.kind !== "owner" ? m.author : { id: "owner", name: this.o.room.ownerName() };
-    this.o.room.mirrorDirect(m.sessionId, held.messageId, who, m.text);
   }
 
   /** Resolves when the background checks so far are done (tests). */
@@ -729,7 +663,19 @@ export class RoomTasks extends EventEmitter {
 
   /** The Task `sessionId`'s chat is working on now (the parent of what that Duck hands on). */
   currentFor(sessionId: string): RoomTask | null {
-    return this.turns.activeFor(sessionId)[0]?.[1] ?? null;
+    return this.activeFor(sessionId)[0]?.[1] ?? null;
+  }
+
+  /** The working Tasks `sessionId`'s chat holds, with their Pond (read from the rows WorkState writes). */
+  private activeFor(sessionId: string): Array<[string, RoomTask]> {
+    const out: Array<[string, RoomTask]> = [];
+    for (const p of this.o.store.listProjects()) {
+      for (const r of this.o.store.roomTaskRows(p.id)) {
+        const j = JSON.parse(r.data) as RoomTask;
+        if (j.state === "working" && j.handedTo?.sessionId === sessionId) out.push([p.id, j]);
+      }
+    }
+    return out;
   }
 
   /** The person said "make it a task": a Task from the discussion, never throwing into the post. */
@@ -773,10 +719,10 @@ export class RoomTasks extends EventEmitter {
         });
       }
       if (task.proposed) {
-        delete task.proposed;
         if (typeof parentTaskId === "string") task.parentTaskId = parentTaskId;
         this.gate(task, origin);
-        this.book.save(projectId, task);
+        this.writes.spec(task);
+        this.writes.move(task, { type: "take-up" });
         this.route(projectId, task.id, true, !task.approval && !this.book.rules(projectId).askBeforeStarting);
         return task;
       }
@@ -855,7 +801,7 @@ export class RoomTasks extends EventEmitter {
       at,
     });
     if (!o.proposed) this.gate(task, o.origin ?? this.memberPosts.get(messageId));
-    this.book.save(projectId, task);
+    this.writes.made(projectId, task);
     // A Member's Task without the start permission is routed (so the Owner sees where it would go) but does not start;
     // an @mention still names its Duck (reroute starts nothing while the approval is pending).
     if (o.direct) return this.actions.reroute(projectId, task, o.direct.duckId, o.direct.reason);
@@ -890,7 +836,7 @@ export class RoomTasks extends EventEmitter {
       if (parent.approval) child.approval = { ...parent.approval };
       return child;
     });
-    for (const child of children) this.book.save(projectId, child);
+    for (const child of children) this.writes.made(projectId, child);
     delete parent.suggestion;
     delete parent.candidates;
     delete parent.routing;
@@ -899,7 +845,7 @@ export class RoomTasks extends EventEmitter {
     delete parent.planMode;
     delete parent.inLine;
     parent.split = { children: children.map((c) => c.id), at: this.now() };
-    this.book.save(projectId, parent);
+    this.writes.spec(parent);
     for (const child of children) this.route(projectId, child.id, true, !child.approval);
   }
 
@@ -914,8 +860,11 @@ export class RoomTasks extends EventEmitter {
       if (!parent || parent.state !== "waiting" || !isSplit(parent)) return;
       const kids = parent.split!.children.map((id) => this.book.get(id)?.task);
       if (kids.length === 0 || kids.some((k) => !k || (k.state !== "done" && k.state !== "dropped"))) return;
-      apply(parent, { type: "split-ended", done: kids.filter((k) => k!.state === "done").length, total: kids.length });
-      this.book.save(projectId, parent);
+      this.writes.move(parent, {
+        type: "split-ended",
+        done: kids.filter((k) => k!.state === "done").length,
+        total: kids.length,
+      });
     } catch (error) {
       logger.warn("split parent settle failed", { error: String(error) });
     }
@@ -1104,7 +1053,7 @@ export class RoomTasks extends EventEmitter {
     recent.push(this.now());
     const cleanEta = eta?.replace(/\s+/g, " ").trim().slice(0, 60);
     const duck = this.o.store.duckBySession(session.id);
-    apply(task, {
+    this.writes.move(task, {
       type: "claim",
       claim: {
         sessionId: session.id,
@@ -1115,7 +1064,7 @@ export class RoomTasks extends EventEmitter {
         status: "asking",
       },
     });
-    return this.book.save(projectId, task);
+    return task;
   }
 
   // ---- the person's actions (room-task-act.ts) ----
@@ -1125,24 +1074,21 @@ export class RoomTasks extends EventEmitter {
     return this.actions.act(projectId, taskId, body, actor ?? this.ownerActor());
   }
 
-  // ---- following the handed turn (room-task-turns.ts) ----
+  // ---- following the handed turn (WorkState: the ports read the timeline; nothing here binds or settles a turn) ----
 
   /**
    * A person pressed Stop on this chat (08.5): every working Task it holds is marked stopped by them, so the turn
    * ending as a stop leaves it held instead of blocked. Other ways a turn is stopped (a steer, an archive) pass no name.
    */
   noteStopped(sessionId: string, by: string): void {
-    this.turns.noteStopped(sessionId, by);
-  }
-
-  /** Binds a working Task to the turn its text started, and follows that turn to its end. Saves only on change. */
-  reconcileTask(projectId: string, task: RoomTask): RoomTask {
-    return this.turns.reconcileTask(projectId, task);
+    for (const [, task] of this.activeFor(sessionId)) {
+      this.writes.move(task, { type: "stop", by, at: this.book.now() });
+    }
   }
 
   /** The Task this chat is working now (the one it took from the Room), with its pond; null when it has none. */
   workingTaskOf(sessionId: string): { projectId: string; task: RoomTask } | null {
-    const [hit] = this.turns.activeFor(sessionId);
+    const [hit] = this.activeFor(sessionId);
     return hit ? { projectId: hit[0], task: hit[1] } : null;
   }
 
@@ -1155,7 +1101,7 @@ export class RoomTasks extends EventEmitter {
     if (!hit) return false;
     if (!line.trim()) return true;
     hit.task.milestones = [...(hit.task.milestones ?? []), line].slice(-20);
-    this.book.save(hit.projectId, hit.task);
+    this.writes.spec(hit.task);
     return true;
   }
 
@@ -1165,7 +1111,7 @@ export class RoomTasks extends EventEmitter {
     if (!hit) return false;
     if (overlaps.length > 0) hit.task.overlaps = overlaps;
     else delete hit.task.overlaps;
-    this.book.save(hit.projectId, hit.task);
+    this.writes.spec(hit.task);
     return true;
   }
 
@@ -1176,7 +1122,7 @@ export class RoomTasks extends EventEmitter {
     if ((hit.task.nextStep ?? null) === line) return true;
     if (line) hit.task.nextStep = line;
     else delete hit.task.nextStep;
-    this.book.save(hit.projectId, hit.task);
+    this.writes.spec(hit.task);
     return true;
   }
 }

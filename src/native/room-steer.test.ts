@@ -43,7 +43,12 @@ function rig(mode: "steer" | "queue" = "steer") {
     ownerName: () => "Sam",
     members: () => 2,
     deliver: (id, text, o) =>
-      host.send(id, text, { room: true, mode, ...(o?.onSteered ? { onSteered: o.onSteered } : {}) }),
+      host.send(id, text, {
+        origin: { kind: "outside" },
+        room: true,
+        mode,
+        ...(o?.onSteered ? { onSteered: o.onSteered } : {}),
+      }),
   });
   attachSqueakPosts(host, store, room);
   const duck = async (name: string): Promise<SessionRow> => {

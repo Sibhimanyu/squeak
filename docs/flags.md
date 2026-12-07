@@ -54,7 +54,7 @@ updates, questions and hand-offs post as replies on the Task's card (not main-Ro
 `post_to_room` with `kind: message` takes `headline`, `status`, `points[]`, `forYou` and `details` instead of prose;
 prose-only and over-long fields are refused with a rewrite reason. Other kinds are unchanged.
 It is also the off switch for Room v3 work cards for outside work: with it off, a turn started outside the Room
-(Create, a Duck tab's composer) makes no Task and posts nothing (`RoomTasks.fromOutside`, `docs/ponds.md` Work cards).
+(Create, a Duck tab's composer) makes no Task and posts nothing (WorkState's origin rule for `outside` turns, ADR 0016).
 
 `handoverNote` / `SQUEAK_HANDOVER_NOTE` is on by default (spec 21, slice 21.16). Set `SQUEAK_HANDOVER_NOTE` to `off`, `0`, `false` or `no` (or `flags.json` to false) to turn it off. With it on, a
 Duck about to compact its chat or hand its Task on writes one short note (what is decided, what is still open) into the
@@ -115,3 +115,5 @@ switch is added, add it to the registry, not here.
 risky Tasks (the decider's word-and-file heuristic) start plan-first: the Duck's chat is held in plan mode, it posts a short
 plan into the Task's thread and waits for the `approve-plan` act; `plan-mode` switches a waiting Task between plan-first and
 straight. Off, those acts are unknown and every Task starts and works straight away.
+
+`pondFolderMigration` / `SQUEAK_POND_FOLDER_MIGRATION` is **Beta** and off by default (set it to `on`, `1`, `true` or `yes`, or `flags.json` to true; there is no Mac setting). With it on, the session host runs the one-time folder migration `pond-folders-v1` (`src/native/folder-migration.ts`, docs/ponds.md "Folders") at start and every 15 minutes until nothing is left: Pond folders move into `~/squeak/<pond>/main` and `~/squeak/<pond>/streams/<stream>`. Off, nothing moves; new Ponds and Streams use the new layout either way. The owner approves before it is turned on.

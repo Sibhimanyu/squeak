@@ -99,6 +99,14 @@ export class MirrorStore {
     return stmt.all(platform).map(toBinding);
   }
 
+  /** When each Pond's binding on a platform was made, as SQLite wrote it (UTC `YYYY-MM-DD HH:MM:SS`). */
+  boundAt(platform: string): Map<string, string> {
+    const stmt = this.db.prepare(`SELECT pond_id, created_at FROM mirror_binding WHERE platform = ?`) as unknown as {
+      all(...a: unknown[]): Array<{ pond_id: string; created_at: string }>;
+    };
+    return new Map(stmt.all(platform).map((r) => [r.pond_id, r.created_at]));
+  }
+
   removeBinding(pondId: string, platform: string): void {
     this.db.prepare(`DELETE FROM mirror_binding WHERE pond_id = ? AND platform = ?`).run(pondId, platform);
   }

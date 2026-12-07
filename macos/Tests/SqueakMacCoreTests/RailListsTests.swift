@@ -4,12 +4,12 @@ import Testing
 @testable import SqueakMacCore
 
 @Suite struct RailToolTests {
-    @Test func sixToolsInOrder() {
-        #expect(RailTool.shown == [.changes, .files, .artifacts, .tasks, .notebook, .terminal])
+    @Test func sevenToolsInOrderWithStreamsSecond() {
+        #expect(RailTool.shown == [.changes, .streams, .files, .artifacts, .tasks, .notebook, .terminal])
     }
 
     @Test func aPondPageAddsPeopleBeforeMemoryAndADuckRailDoesNot() {
-        #expect(RailTool.shown(pondScope: true) == [.changes, .files, .artifacts, .tasks, .people, .notebook, .terminal])
+        #expect(RailTool.shown(pondScope: true) == [.changes, .streams, .files, .artifacts, .tasks, .people, .notebook, .terminal])
         #expect(RailTool.shown(pondScope: false) == RailTool.shown)
         // A zoomed Room follows the Duck (a Duck scope): People is away until the zoom closes.
         #expect(!RailTool.shown(pondScope: false).contains(.people))

@@ -3,8 +3,10 @@ import SqueakIcons
 import SqueakMacCore
 import SwiftUI
 
-// Room v3, the work card: a Task a Duck holds, drawn from `WorkCardPresentation` (every word, button and state is decided in
-// Core; this only places them). Settled cards fold to one line. One row id for a card's whole life: a change repaints in place.
+// Room cards (the approved mock, stills 01 to 03): one card per Task, drawn from `WorkCardPresentation` (every word, button and
+// state is decided in Core; this only places them). A card changes in place: working (the pixel glyph and a clock, "now:", the
+// Ducklings), needs you (an amber edge, the question or approval, answered here), after the answer (`you chose "..."`). A Task that is
+// over is a done row (`RoomDoneRowView`). One row id for a card's whole life: a change repaints in place.
 
 /// What the card's buttons call; the Room sets it once for the whole feed.
 struct RoomWorkContext {
@@ -28,14 +30,19 @@ enum RoomChip {
     case file(WorkFile)
 }
 
+/// Where a card is drawn: in the Room's feed (its own card), or inside the quick-send popup, which draws the Duck's header itself and
+/// is the card's surface: only the sections (question, approval, result) are left.
+enum WorkCardLook { case room, popup }
+
 extension EnvironmentValues {
     @Entry var roomWork = RoomWorkContext()
+    @Entry var workCardLook = WorkCardLook.room
 }
 
-// MARK: The row (settled message, live card, flash)
+// MARK: The row (done row, live card, flash)
 
-/// A SETTLED card is a Duck message (`SettledWorkRowView`); a live one (working, waiting, asking) keeps the card shape. Both keep
-/// the row id "w:<taskId>" for the card's whole life, so a card that settles turns into a message in place.
+/// A Task that is over is a done row (`RoomDoneRowView`); a live one (working, waiting, asking) is the card. Both keep the row id
+/// "w:<taskId>" for the card's whole life, so a card that settles turns into a message in place.
 struct RoomWorkRowView: View {
     let row: RoomWorkRow
     @Environment(\.roomWork) private var work
@@ -45,7 +52,7 @@ struct RoomWorkRowView: View {
         let settled = WorkCardPresentation.isSettled(row.card)
         Group {
             if settled {
-                SettledWorkRowView(row: row)
+                RoomDoneRowView(row: row)
             } else {
                 WorkCardView(card: row.card, local: row.local, decision: row.decision, memberView: row.memberView)
                     .accessibilityAction(named: "Open \(row.card.duck.name)\u{2019}s thread") { work.openDuck(row.card) }
@@ -64,88 +71,89 @@ struct RoomWorkRowView: View {
     }
 }
 
-// MARK: Settled work as a Duck message
-
-/// Phase B1: the Duck's finished work in the channel's own message row (`RoomRow`): avatar, Duck name, time, the outcome words, and a
-/// quiet chip row under them ("Done \u{00B7} PR #99 \u{00B7} 12 steps"). A run of one Duck's settled cards shares one header
-/// (`RoomWorkRow.continuesGroup`, decided in Core). A click opens a thread with the Duck exactly as the card does; hover shows the
-/// normal pill (Copy, and \u{22EF} Open <Duck>).
-struct SettledWorkRowView: View {
-    let row: RoomWorkRow
-    @Environment(\.roomWork) private var work
-    @State private var hoverDuck = false
-
-    var body: some View {
-        let m = SettledWorkMessage(row.card, rowAt: row.at)
-        let first = !row.continuesGroup
-        RoomRow(
-            first: first,
-            avatar: { DuckHitAvatar(target: .duck(m.sessionId), name: m.duckName, hovering: hoverDuck, set: { hoverDuck = $0 }, avatar: AnyView(DuckAvatar(sessionId: m.sessionId))) },
-            at: m.at, actions: [.copy], perform: { _ in copy(m) },
-            openLabel: m.openLabel, open: { work.openDuck(row.card) },
-            id: row.id,
-            header: {
-                RoomNameLine(tag: nil, at: m.at) {
-                    Text(verbatim: m.duckName).font(.system(size: CGFloat(RoomRowPlan.nameSize), weight: .semibold)).foregroundStyle(Theme.ink)
-                }
-            },
-            content: {
-                Button { work.openDuck(row.card) } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: m.body).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Theme.ink)
-                            .lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                        Text(verbatim: m.chips.joined(separator: " \u{00B7} ")).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.squeakPlain)
-                .accessibilityLabel(m.spoken).accessibilityHint(m.openLabel)
-            })
-        .padding(.top, first ? CGFloat(RoomRowPlan.groupLead) : 0)
-        .accessibilityAction(named: m.openLabel) { work.openDuck(row.card) }
-    }
-
-    private func copy(_ m: SettledWorkMessage) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(m.body, forType: .string)
-    }
-}
-
 // MARK: The card
+
+/// The mock's metrics (points): the card's padding is 12 by 16, the avatar 28 with a 12 gap, so everything under the header sits
+/// 40 in from the padding.
+private enum CardMetrics {
+    static let sideInset: CGFloat = 16
+    static let vertical: CGFloat = 12
+    static let avatar: CGFloat = 28
+    static let bodyInset: CGFloat = 40
+}
 
 struct WorkCardView: View {
     let card: WorkCard
     var local: RoomTaskLocal?
     var decision: MemberDecision?
     var memberView = false
+    /// A fixed clock for the elapsed time and a text for the answer field, so a still draws the same every time (no live ticking).
+    var fixedNow: Date?
+    var staticField: String?
     @Environment(\.roomWork) private var work
+    @Environment(\.workCardLook) private var look
     @State private var changesOpen = false
     @State private var changesText = ""
     @State private var freeText = ""
+    /// "Write a different answer" is open: the field replaces the options, "Back to options" returns.
+    @State private var writing: Bool
 
-    private var p: WorkCardPresentation { WorkCardPresentation(card, local: local, decision: decision, memberView: memberView) }
+    init(
+        card: WorkCard, local: RoomTaskLocal? = nil, decision: MemberDecision? = nil, memberView: Bool = false, fixedNow: Date? = nil,
+        staticField: String? = nil, writing: Bool = false
+    ) {
+        self.card = card; self.local = local; self.decision = decision; self.memberView = memberView
+        self.fixedNow = fixedNow; self.staticField = staticField
+        _writing = State(initialValue: writing)
+    }
+
+    private var p: WorkCardPresentation {
+        WorkCardPresentation(card, local: local, decision: decision, memberView: memberView, now: fixedNow ?? Date(), task: WorkStore.shared.task(card.id))
+    }
 
     var body: some View {
         let p = p
+        if look == .popup {
+            // The quick-send popup draws the header and the surface; the question, approval or result is all that is left.
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(p.sections.enumerated()), id: \.offset) { i, s in
+                    section(s, p).padding(.top, i == 0 ? 0 : 12).padding(.leading, CardMetrics.bodyInset)
+                }
+                if let e = p.error {
+                    Text(verbatim: e).font(.system(size: 12)).foregroundStyle(Theme.negative).fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8).padding(.leading, CardMetrics.bodyInset)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain).accessibilityLabel(p.spoken)
+        } else {
+            roomCard(p)
+        }
+    }
+
+    private func roomCard(_ p: WorkCardPresentation) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             header(p)
             if !p.children.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(Array(p.children.enumerated()), id: \.element.id) { i, line in childRow(line, card.children[i]) }
                 }
-                .padding(.leading, 40).padding(.trailing, 8).padding(.bottom, 8)
+                .padding(.leading, CardMetrics.bodyInset).padding(.top, 8)
             }
-            let sections = p.sections
-            if !sections.isEmpty || p.error != nil || p.note != nil {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(sections.enumerated()), id: \.offset) { _, s in section(s, p) }
+            if let now = p.now { nowLine(now).padding(.top, 10).padding(.leading, CardMetrics.bodyInset) }
+            if let d = p.ducklings, !(writing && p.edge) { ducklingsRow(d).padding(.top, 8).padding(.leading, CardMetrics.bodyInset) }
+            ForEach(Array(p.sections.enumerated()), id: \.offset) { _, s in
+                section(s, p).padding(.top, 12).padding(.leading, CardMetrics.bodyInset)
+            }
+            if p.error != nil || p.note != nil {
+                VStack(alignment: .leading, spacing: 4) {
                     if let e = p.error { Text(verbatim: e).font(.system(size: 12)).foregroundStyle(Theme.negative).fixedSize(horizontal: false, vertical: true) }
                     if let n = p.note { Text(verbatim: n).font(.system(size: 12)).foregroundStyle(Theme.muted) }
                 }
-                .padding(.leading, 54).padding(.trailing, 14).padding(.bottom, 12)
+                .padding(.top, 8).padding(.leading, CardMetrics.bodyInset)
             }
         }
+        .padding(.horizontal, CardMetrics.sideInset).padding(.vertical, CardMetrics.vertical)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Theme.line).allowsHitTesting(false) }
@@ -164,43 +172,71 @@ struct WorkCardView: View {
     }
 
     private func headerContent(_ p: WorkCardPresentation) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            DuckAvatar(sessionId: card.duck.sessionId, size: 28)
+        HStack(alignment: .top, spacing: 12) {
+            DuckAvatar(sessionId: card.duck.colourSeed ?? card.duck.sessionId, size: CardMetrics.avatar)
             VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: card.title).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                if !p.meta.isEmpty { Text(verbatim: p.meta).font(.system(size: 12)).foregroundStyle(Theme.muted).monospacedDigit().lineLimit(1) }
+                Text(verbatim: card.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
+                    .frame(height: 20, alignment: .leading)
+                if !p.routingLine.isEmpty { Text(verbatim: p.routingLine).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).frame(height: 16, alignment: .leading) }
             }
             Spacer(minLength: 8)
-            right(p)
+            right(p).padding(.top, 0)
         }
-        .padding(.horizontal, 14).padding(.vertical, 12)
+        .contentShape(Rectangle())
     }
 
-    /// The glyph (animated only while the Duck works), the lead ("Done in") and the elapsed time. Only the label ticks.
+    /// The one mark (the pixel glyph only while the Duck works; the amber triangle while it needs a person) and the elapsed clock.
+    /// Only the label ticks.
     private func right(_ p: WorkCardPresentation) -> some View {
         HStack(spacing: 8) {
             markView(p.mark).help(p.statusWord)
             if let lead = p.elapsedLead { Text(verbatim: lead).font(.system(size: 12)).foregroundStyle(Theme.muted) }
             if card.endedAt == nil, card.status != .done, card.status != .failed {
-                TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                    Text(verbatim: WorkCardPresentation.elapsed(card, now: ctx.date)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
+                if let fixedNow {
+                    clock(WorkCardPresentation.elapsed(card, now: fixedNow))
+                } else {
+                    TimelineView(.periodic(from: .now, by: 1)) { ctx in clock(WorkCardPresentation.elapsed(card, now: ctx.date)) }
                 }
             } else if let time = WorkCardPresentation.duration(card) {
-                Text(verbatim: time).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
+                clock(time)
             }
         }
+        .frame(height: 20)
         .fixedSize()
         .accessibilityElement(children: .ignore).accessibilityLabel(p.statusWord)
+    }
+
+    private func clock(_ text: String) -> some View {
+        Text(verbatim: text).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
     }
 
     @ViewBuilder private func markView(_ m: WorkCardPresentation.Mark) -> some View {
         switch m {
         case .working: WorkingGlyph(slot: TideGlyph.Grid.micro.size.width, alignment: .center, grid: .micro).scaleEffect(1.5).frame(width: 18, height: 18)
         case .waiting: Lucide(.clock, size: 14, color: Theme.subtle)
-        case .asking: Lucide(.triangleAlert, size: 15, color: Theme.warning)
+        case .asking: Lucide(.triangleAlert, size: 14, color: Theme.warning)
         case .failed: Lucide(.circleX, size: 15, color: Theme.negative)
         case .done: EmptyView()
         }
+    }
+
+    // MARK: The step and the Ducklings
+
+    /// "now: reading `lib/fees.ts`".
+    private func nowLine(_ n: WorkCardPresentation.NowLine) -> some View {
+        HStack(spacing: 8) {
+            Text(verbatim: RoomCardsChrome.nowLead).foregroundStyle(Theme.subtle)
+            Text(verbatim: n.verb).foregroundStyle(Theme.muted).lineLimit(1)
+            if let code = n.code {
+                Text(verbatim: code).font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
+            }
+        }
+        .font(.system(size: 13)).frame(minHeight: 20)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func ducklingsRow(_ d: WorkCardPresentation.DucklingsLine) -> some View {
+        DucklingsRow(line: d)
     }
 
     /// A split card's sub-Task: one quiet line (Duck, title, live step or outcome, steps). A press opens a thread with that child's Duck.
@@ -232,9 +268,6 @@ struct WorkCardView: View {
 
     @ViewBuilder private func section(_ s: WorkCardPresentation.Section, _ p: WorkCardPresentation) -> some View {
         switch s {
-        case .liveStep(let step):
-            Text(verbatim: step).font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
-                .frame(height: 22, alignment: .leading)
         case .files(let files):
             FlowLayout(spacing: 6) { ForEach(Array(files.enumerated()), id: \.offset) { _, f in fileChip(f) } }
         case .steer(let stamp):
@@ -275,11 +308,28 @@ struct WorkCardView: View {
         .background(Theme.selectedStrong, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
     }
 
+    // MARK: Needs you
+
+    /// "Hazel asks": the amber triangle and the Duck's name, 12pt `muted`.
     private func needLine(_ text: String) -> some View {
         HStack(spacing: 6) {
-            Lucide(.triangleAlert, size: 13, color: Theme.warning)
+            Lucide(.triangleAlert, size: 14, color: Theme.warning)
             Text(verbatim: text).font(.system(size: 12)).foregroundStyle(Theme.muted)
         }
+        .frame(minHeight: 20)
+    }
+
+    /// "Open thread": the escape hatch at the right of the actions row, never the only way to answer.
+    private var openThread: some View {
+        Button { work.openDuck(card) } label: {
+            HStack(spacing: 5) {
+                Lucide(.messageSquare, size: 14, color: Theme.muted)
+                Text(verbatim: "Open thread").font(.system(size: 13)).foregroundStyle(Theme.muted)
+            }
+            .frame(height: 28).contentShape(Rectangle())
+        }
+        .buttonStyle(.squeakPlain).pointerHand()
+        .accessibilityLabel("Open \(card.duck.name)\u{2019}s thread")
     }
 
     private func stampView(_ s: WorkCardPresentation.Stamp) -> some View {
@@ -290,40 +340,99 @@ struct WorkCardView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// `$ npx wrangler deploy --env staging`, verbatim, in a quiet box.
     private func command(_ c: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(verbatim: "$").font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.subtle)
-            Text(verbatim: c).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.ink).textSelection(.enabled)
+            Text(verbatim: "$").font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Theme.subtle)
+            Text(verbatim: c).font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Theme.ink).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
     }
 
     private func questionView(_ q: WorkCardPresentation.Question) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if q.stamp == nil { needLine(q.needLine) }
-            Text(verbatim: q.text).font(.system(size: 14)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
-            if !q.options.isEmpty {
-                FlowLayout(spacing: 8) { ForEach(q.options) { actionButton($0) } }
+        VStack(alignment: .leading, spacing: 0) {
+            if q.stamp == nil, !(writing && q.freeText) { needLine(q.needLine).padding(.bottom, 4) }
+            Text(verbatim: q.text).font(.system(size: 15)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: 22, alignment: .leading).padding(.bottom, 10)
+            if writing, q.freeText, q.stamp == nil {
+                freeField(q)
+                HStack(spacing: 8) {
+                    secondaryButton("Back to options") { writing = false }
+                    Spacer(minLength: 8)
+                    openThread
+                }
+                .padding(.top, 10)
+            } else {
+                if !q.options.isEmpty {
+                    FlowLayout(spacing: 8) {
+                        ForEach(Array(q.options.enumerated()), id: \.element.id) { i, o in optionButton(o, recommended: q.recommended == i) }
+                    }
+                }
+                if q.stamp == nil {
+                    HStack(spacing: 8) {
+                        if q.freeText { secondaryButton("Write a different answer", icon: .pencil) { writing = true } }
+                        Spacer(minLength: 8)
+                        openThread
+                    }
+                    .padding(.top, q.options.isEmpty ? 0 : 10)
+                }
             }
-            if q.freeText { freeField(q) }
-            if let s = q.stamp { stampView(s) }
+            if let s = q.stamp { stampView(s).padding(.top, 8) }
         }
     }
 
-    private func freeField(_ q: WorkCardPresentation.Question) -> some View {
-        let words = freeText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return HStack(spacing: 6) {
-            TextField("Or reply in your own words", text: $freeText).textFieldStyle(.plain).font(.system(size: 13)).onSubmit { sendFree(q) }
-            Button { sendFree(q) } label: { Lucide(.arrowUp, size: 14, color: words.isEmpty ? Theme.subtle : Theme.ink).frame(width: 24, height: 24).contentShape(Rectangle()) }
-                .buttonStyle(.squeakPlain).disabled(words.isEmpty || q.freeTextState != .idle).accessibilityLabel("Send reply")
+    /// An option: a 30pt pill, the recommended one outlined in the Duck's yellow with a quiet "recommended" tag.
+    private func optionButton(_ b: WorkCardPresentation.Button, recommended: Bool) -> some View {
+        Button { press(b) } label: {
+            HStack(spacing: 8) {
+                if b.state == .inFlight { ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 12, height: 12) }
+                Text(verbatim: b.title)
+                if recommended {
+                    Text(verbatim: "recommended").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.primaryFill)
+                        .padding(.horizontal, 6).frame(height: 16)
+                        .background(Theme.primaryFill.opacity(0.16), in: Capsule())
+                }
+            }
         }
-        .padding(.leading, 12).padding(.trailing, 4).frame(height: 32)
-        .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
+        .buttonStyle(RoomOptionStyle(recommended: recommended))
+        .disabled(!b.isEnabled)
+        .accessibilityLabel(b.state == .inFlight ? "\(b.title), sending" : (recommended ? "\(b.title), recommended" : b.title))
+    }
+
+    private func secondaryButton(_ title: String, icon: LucideName? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let icon { Lucide(icon, size: 14, color: Theme.muted) }
+                Text(verbatim: title)
+            }
+        }
+        .buttonStyle(RoomGhostStyle())
+    }
+
+    /// The answer field inside the card: the typed words in `ink`, a 26pt send in the Duck's yellow once there is something to send.
+    private func freeField(_ q: WorkCardPresentation.Question) -> some View {
+        let shown = staticField ?? freeText
+        let words = shown.trimmingCharacters(in: .whitespacesAndNewlines)
+        return HStack(spacing: 8) {
+            if let staticField {
+                Text(verbatim: staticField).font(.system(size: 14)).foregroundStyle(Theme.ink).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                TextField("Write your answer", text: $freeText).textFieldStyle(.plain).font(.system(size: 14)).onSubmit { sendFree(q) }
+            }
+            Button { sendFree(q) } label: {
+                Lucide(.arrowUp, size: 14, color: words.isEmpty ? Theme.subtle : Theme.primaryText).frame(width: 26, height: 26)
+                    .background(words.isEmpty ? Theme.selectedStrong : Theme.primaryFill, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.squeakPlain).disabled(words.isEmpty || q.freeTextState != .idle).accessibilityLabel("Send reply")
+        }
+        .padding(.leading, 12).padding(.trailing, 6).frame(height: 36)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.lineStrong))
         .opacity(q.freeTextState == .idle ? 1 : 0.6)
     }
 
@@ -331,15 +440,23 @@ struct WorkCardView: View {
         let words = freeText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty, q.freeTextState == .idle else { return }
         work.act(card.actTaskId, .answer(requestId: q.requestId, choice: nil, text: words))
-        freeText = ""
+        freeText = ""; writing = false
     }
 
     private func approvalView(_ a: WorkCardPresentation.Approval) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if a.stamp == nil { needLine(a.needLine) }
+        VStack(alignment: .leading, spacing: 0) {
+            if a.stamp == nil { needLine(a.needLine).padding(.bottom, 6) }
             if let c = a.command { command(c) }
-            if !a.buttons.isEmpty { HStack(spacing: 8) { ForEach(a.buttons) { actionButton($0) } } }
-            if let s = a.stamp { stampView(s) }
+            if let why = a.why { Text(verbatim: why).font(.system(size: 13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true).frame(minHeight: 20, alignment: .leading).padding(.top, 8) }
+            if !a.buttons.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(a.buttons) { actionButton($0) }
+                    Spacer(minLength: 8)
+                    openThread
+                }
+                .padding(.top, 10)
+            }
+            if let s = a.stamp { stampView(s).padding(.top, 8) }
         }
     }
 

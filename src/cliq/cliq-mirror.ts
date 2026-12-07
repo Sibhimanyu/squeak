@@ -152,6 +152,7 @@ export interface StartCliqMirrorDeps {
   feed: RoomMirrorOptions["feed"];
   postById: RoomMirrorOptions["postById"];
   avatarUrl?: RoomMirrorOptions["avatarUrl"];
+  taskCards?: RoomMirrorOptions["taskCards"];
   adapter?: MirrorAdapter;
   fetch?: typeof fetch;
 }
@@ -169,6 +170,8 @@ export function handleMirrorInbound(
   running: RunningCliqMirror,
   body: Record<string, unknown>,
 ): Record<string, unknown> {
+  // The daemon asking whether a mirror is running at all (Room in Cliq setup): any answer says yes.
+  if (body.kind === "status") return { ok: true, running: true };
   if (body.kind === "result") {
     try {
       running.waiter.deliver(str(body.cmdId), parseBridgeResult(str(body.body)));
@@ -192,11 +195,11 @@ export function handleMirrorInbound(
 }
 
 /**
- * Starts the Cliq mirror when, and only when, a Pond is bound to Cliq. With no binding it builds nothing and follows
- * nothing, so an install that never ran `squeak cliq-mirror bind` is untouched.
+ * Starts the Cliq mirror when Cliq's two-way settings are present (the caller checks). A Pond is mirrored only once it
+ * is bound (`squeak cliq-mirror bind`, or Room in Cliq in the Mac app); the mirror reads bindings per post, so linking a
+ * Pond needs no host restart. An install with no Cliq settings never gets here.
  */
 export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | null {
-  if (!d.store.listBindings(CLIQ_PLATFORM).some((b) => b.enabled)) return null;
   const parts = buildCliqMirrorParts(d.env, d.fetch ? { fetch: d.fetch } : {});
   // The mirror asks `accounts` and the service asks the mirror: one reference closes the loop.
   const link: { service: CliqMirrorService | null } = { service: null };
@@ -213,6 +216,7 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
     accounts: { accountOf: (p, org, user) => link.service?.accountOf(p, org, user) ?? null },
     postById: d.postById,
     ...(d.avatarUrl ? { avatarUrl: d.avatarUrl } : {}),
+    ...(d.taskCards ? { taskCards: d.taskCards } : {}),
   });
   const service = new CliqMirrorService({ store: d.store, mirror, ownerId: d.env.ownerId });
   link.service = service;

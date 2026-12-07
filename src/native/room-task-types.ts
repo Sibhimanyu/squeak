@@ -12,7 +12,9 @@ import type { DuckRow, NativeStore } from "./store.js";
 import type { MessageAuthor, SessionRow } from "./types.js";
 import type { TaskFileRef, TaskFolders } from "./room-task-folder.js";
 import type { WorkCard, WorkDecision } from "./room-work-card.js";
+import type { TaskView, WorkReader } from "./work-state/index.js";
 import type { DecidePorts } from "./room-task-decide.js";
+import type { TurnOrigin } from "../shared/timeline-event.js";
 import type { RoomRefusal, TaskDocumentRef, TaskMilestoneCard, TaskState } from "../shared/room-documents.js";
 
 /** A Task's state: waiting (not taken up yet), working (a Duck has it), blocked (its turn did not finish), done, dropped. */
@@ -55,6 +57,8 @@ export interface RoomTaskItem extends RoomTask {
   milestoneCard?: TaskMilestoneCard;
   /** Room v3: the work card (what the Mac draws in the feed); built by `buildWorkCard`. Additive; absent for a Task with no Duck. */
   card?: WorkCard;
+  /** WorkState L4c: the Task as WorkState reads it (status, now, Ducklings, Need, outcome, routing). Additive; absent when WorkState does not hold it. */
+  work?: TaskView;
 }
 
 /** What a Task card draws of its Milestones: computed by the daemon, drawn as is by the Mac and the web. */
@@ -90,7 +94,11 @@ export interface RoomTask {
   text: string;
   /** One line: the Task's first clause. */
   title: string;
+  /** Who asked, when no Room post says (an outside Task: the person whose turn it was). Absent: the Room post's author. */
+  askedBy?: { id: string; name: string };
   state: TaskState;
+  /** Hidden from the Room by the `clean-thread-hi-1` migration (a Task a thread reply once made); kept as history. */
+  hidden?: true;
   /** Only suggested by the check so far: the person has not taken it up, and it does not cut the discussion. */
   proposed?: boolean;
   parentTaskId?: string;
@@ -237,6 +245,8 @@ export interface StartSpec {
   title: string;
   /** The lines for the task's message's attachments, written under the session's folder once that is known. */
   attach?: (cwd: string) => string;
+  /** The Task this thread starts for: its first turn is that Task's (ADR 0016 origin `task`). */
+  taskId: string;
   /** A Duck role by name (spec 22.7). */
   role?: string;
   /** The Room post whose @mention made this Task: the first turn links back to it (16.1b). */
@@ -260,16 +270,24 @@ export const TASK_CONTINUE_SCORE = 4.5;
 export interface RoomTasksOptions {
   store: NativeStore;
   room: Room;
+  /** WorkState's reads, late (it is built after the Tasks): every card and `RoomTaskItem.work` come from it. Absent: views are made from the Task row. */
+  work?: () => Pick<WorkReader, "task"> | undefined;
   /** A new turn for an existing chat, from the person (queued if busy). */
   send: (
     sessionId: string,
     text: string,
-    opts?: { fromRoom?: { postId: string; threadId?: string }; author?: MessageAuthor },
+    opts: { origin: TurnOrigin; fromRoom?: { postId: string; threadId?: string }; author?: MessageAuthor },
   ) => Promise<unknown>;
   /** 21.14: sets a chat's permission mode (the host's `setMode`); absent: a plan-first Task cannot be held and runs straight. */
   setMode?: (sessionId: string, mode: string) => Promise<void>;
   /** A new thread in the pond with `text`, run by the owner's defaults (used when `start` is absent). */
-  newThread: (projectId: string, text: string, title: string, attach?: (cwd: string) => string) => Promise<SessionRow>;
+  newThread: (
+    projectId: string,
+    text: string,
+    title: string,
+    attach?: (cwd: string) => string,
+    taskId?: string,
+  ) => Promise<SessionRow>;
   /** 19.17: ends the chat's running turn, the same path as Stop (the host's `interrupt`); absent: Pause only marks the Task. */
   interrupt?: (sessionId: string) => Promise<unknown>;
   /** Starts a fresh session for `duck` in `place` (creating the stream when it is new) with its identity. */

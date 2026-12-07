@@ -61,12 +61,6 @@ import Testing
         #expect(!TranscriptPin.marksNewBelow(atBottom: true, lastIsUserMessage: false))
     }
 
-    @Test func jumpButtonVisibility() {
-        #expect(TranscriptPin.jumpButtonVisible(atBottom: false, rowCount: 3))
-        #expect(!TranscriptPin.jumpButtonVisible(atBottom: true, rowCount: 3))
-        #expect(!TranscriptPin.jumpButtonVisible(atBottom: false, rowCount: 0))
-    }
-
     // MARK: A new chat: 0 rows, then growth
 
     @Test func windowFollowsAChatThatGrowsFromEmpty() {

@@ -45,9 +45,12 @@ public struct WorkCardPresentation: Sendable, Equatable {
     }
 
     public struct Question: Sendable, Equatable {
+        /// "Hazel asks".
         public var needLine: String
         public var text: String
         public var options: [Button]
+        /// The index in `options` the Duck recommends (the daemon's `need.recommended`), at most one; nil when it names none.
+        public var recommended: Int?
         /// The words field under the options (only while the question is open).
         public var freeText: Bool
         public var freeTextState: Button.State
@@ -56,8 +59,11 @@ public struct WorkCardPresentation: Sendable, Equatable {
     }
 
     public struct Approval: Sendable, Equatable {
+        /// "Bean wants to run a command".
         public var needLine: String
         public var command: String?
+        /// The Duck's one line of why (the daemon's `need.why`); nil when it gave none.
+        public var why: String?
         public var buttons: [Button]
         public var stamp: Stamp?
     }
@@ -87,13 +93,45 @@ public struct WorkCardPresentation: Sendable, Equatable {
     }
 
     public enum Section: Sendable, Equatable {
-        case liveStep(String)
         case files([WorkFile])
         case steer(Stamp)
         case question(Question)
         case approval(Approval)
         case result(Result)
         case failure(Failure)
+    }
+
+    /// "now: reading `lib/fees.ts`": the step the Duck is on (a verb and the file or command it names).
+    public struct NowLine: Sendable, Equatable {
+        public var verb: String
+        public var code: String?
+    }
+
+    /// The Ducklings line: "4 ducklings", each by name with a tick once done, and "2 of 4 done". While the Task waits on a person
+    /// the names give way to "paused while you decide".
+    public struct DucklingsLine: Sendable, Equatable {
+        public struct Item: Sendable, Equatable, Identifiable {
+            public var id: Int
+            public var name: String
+            public var state: Work.Duckling.State
+            public var done: Bool { state == .done }
+        }
+        public var countText: String
+        public var items: [Item]
+        public var paused: Bool
+        public var doneText: String
+        public static let pausedText = "paused while you decide"
+
+        /// The line for these Ducklings; nil when there are none. The counts are the daemon's when it sent them.
+        public static func make(_ ducklings: [Work.Duckling], total: Int? = nil, done: Int? = nil, paused: Bool = false) -> DucklingsLine? {
+            let count = total ?? ducklings.count
+            guard count > 0 else { return nil }
+            let finished = done ?? ducklings.filter { $0.state == .done }.count
+            return DucklingsLine(
+                countText: "\(count) \(count == 1 ? "duckling" : "ducklings")",
+                items: ducklings.enumerated().map { Item(id: $0.offset, name: $0.element.name, state: $0.element.state) },
+                paused: paused, doneText: "\(finished) of \(count) done")
+        }
     }
 
     /// One sub-Task of a split card as a compact line: the live step while working, the outcome once settled, "N steps".
@@ -120,6 +158,15 @@ public struct WorkCardPresentation: Sendable, Equatable {
     public var mark: Mark
     /// "Sibhi asked Pip · 3 steps".
     public var meta: String
+    /// Under the title: "Sibhimanyu asked Hazel \u{00B7} New Duck", "... \u{00B7} picked up \u{00B7} last worked 3d ago", or once a question is
+    /// answered `... \u{00B7} you chose "Money first"`. Parts that are not known are left out.
+    public var routingLine: String
+    /// The step the Duck is on; only while it works (a card that waits on a person has no "now").
+    public var now: NowLine?
+    /// Nil when the Task has no Ducklings.
+    public var ducklings: DucklingsLine?
+    /// When the work began (ms): the elapsed clock counts from here (`elapsed`).
+    public var startedAt: Int64
     /// "Done in" / "Failed after"; nil while the card is open or waiting.
     public var elapsedLead: String?
     /// Amber edge: a person is needed.
@@ -151,7 +198,7 @@ public struct WorkCardPresentation: Sendable, Equatable {
     /// offered to a Member.
     public init(
         _ card: WorkCard, local: RoomTaskLocal? = nil, decision: MemberDecision? = nil, memberView: Bool = false, now: Date = Date(),
-        calendar: Calendar = .current, locale: Locale = .current
+        calendar: Calendar = .current, locale: Locale = .current, task: Work.TaskView? = nil
     ) {
         let decisionHeld = decision?.isPending == true
         let waiting = WorkCardPresentation.isPressWaiting(local, now: now) || (decisionHeld && local?.pending != nil)
@@ -174,12 +221,19 @@ public struct WorkCardPresentation: Sendable, Equatable {
         statusWord = WorkCardPresentation.statusWord(card.status)
         mark = WorkCardPresentation.mark(card.status)
         meta = WorkCardPresentation.meta(card)
+        routingLine = WorkCardPresentation.routing(card, now: now)
+        startedAt = card.startedAt
+        self.now = card.status == .working && task?.held?.paused != true ? WorkCardPresentation.nowLine(card) : nil
+        ducklings = WorkCardPresentation.ducklingsLine(card, task: task, paused: card.status == .asking)
+        let need: Work.Need? = card.need ?? task.flatMap { v -> Work.Need? in
+            if case .needsYou(let n, _) = v.status { return n }
+            return nil
+        }
         // Never "Done in 0:00": an ended card with no known time says no time at all.
         elapsedLead = WorkCardPresentation.showsElapsed(card) ? (card.status == .done ? "Done in" : card.status == .failed ? "Failed after" : nil) : nil
         edge = card.status == .asking && (card.moment?.isAsking ?? true)
         error = local?.error ?? decision?.errorLine
         var out: [Section] = []
-        if card.status == .working, let step = card.currentStep { out.append(.liveStep(step)) }
         if !card.files.isEmpty { out.append(.files(card.files)) }
         let duck = card.duck.name
         switch card.moment {
@@ -193,8 +247,10 @@ public struct WorkCardPresentation: Sendable, Equatable {
             }
             var answering = false
             if case .answer = pending { answering = true }
+            var recommended: Int?
+            if case .question(_, _, _, let r)? = need, let r, buttons.indices.contains(r) { recommended = r }
             out.append(.question(Question(
-                needLine: "\(duck) needs a decision", text: text, options: buttons, freeText: freeText && answered == nil,
+                needLine: "\(duck) asks", text: text, options: buttons, recommended: recommended, freeText: freeText && answered == nil,
                 freeTextState: pending == nil ? (freeTextHeld ? .disabled : .idle) : (answering ? .inFlight : .disabled),
                 requestId: requestId, stamp: stampText(answered, options: options))))
         case .approval(let requestId, _, let command, let answered):
@@ -206,7 +262,9 @@ public struct WorkCardPresentation: Sendable, Equatable {
                     Button(id: "deny", title: "Deny", role: .deny, kind: .act(deny), state: state(deny)),
                 ]
             }
-            out.append(.approval(Approval(needLine: "\(duck) needs your OK to run a command", command: command, buttons: buttons, stamp: stampText(answered))))
+            var why: String?
+            if case .approval(_, _, let w)? = need, !w.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { why = w }
+            out.append(.approval(Approval(needLine: "\(duck) wants to run a command", command: command, why: why, buttons: buttons, stamp: stampText(answered))))
         case .result(let pr, let stat, let tests, let release, let summary, let shipped):
             var buttons: [Button] = []
             let url = (pr?.url ?? release?.url) ?? ""
@@ -244,6 +302,59 @@ public struct WorkCardPresentation: Sendable, Equatable {
         }
         sections = out
         spoken = "\(card.title), \(statusWord), \(meta)"
+    }
+
+    // MARK: Card face (WorkState's fields on the card)
+
+    /// "Sibhimanyu asked Hazel \u{00B7} New Duck": who asked, then how the work was routed. A person who is the Duck is never named as
+    /// asking it. Once the person answered the Duck's question the routing words give way to `you chose "..."`. Nothing unknown is drawn.
+    public static func routing(_ c: WorkCard, now: Date = Date()) -> String {
+        var parts: [String] = []
+        let who = c.askedBy.name.trimmingCharacters(in: .whitespaces)
+        if !who.isEmpty, who.caseInsensitiveCompare(c.duck.name.trimmingCharacters(in: .whitespaces)) != .orderedSame {
+            parts.append("\(who) asked \(c.duck.name)")
+        }
+        if let chose = chose(c) {
+            parts.append(chose)
+        } else if let r = c.routing {
+            switch r.duck {
+            case .new: parts.append("New Duck")
+            case .existing:
+                parts.append("picked up")
+                if let at = r.lastWorkedAt, at > 0 { parts.append("last worked \(lastWorked(ms: at, now: now))") }
+            case .unknown: break
+            }
+        } else if c.stepCount > 0 {
+            parts.append("\(c.stepCount) \(c.stepCount == 1 ? "step" : "steps")")
+        }
+        return parts.joined(separator: " \u{00B7} ")
+    }
+
+    /// `you chose "Money first"`: the daemon's `routing.chose` (the person's own pick), else an answered question's choice by name.
+    static func chose(_ c: WorkCard) -> String? {
+        if let ch = c.routing?.chose { return "you chose \"\(ch)\"" }
+        if case .question(_, _, let options, _, let answered?)? = c.moment, options.contains(answered.choice), !answered.choice.isEmpty {
+            let name = answered.by.name.trimmingCharacters(in: .whitespaces)
+            return "\(name.isEmpty ? "someone" : name) chose \"\(answered.choice)\""
+        }
+        return nil
+    }
+
+    /// "last worked 3d ago": the time words are `Words.ago`'s.
+    public static func lastWorked(ms: Int64, now: Date) -> String { Words.ago(max(0, now.timeIntervalSince1970 - Double(ms) / 1000)) }
+
+    /// The step the Duck is on: the daemon's verb and code, else its free-text step as the verb alone.
+    static func nowLine(_ c: WorkCard) -> NowLine? {
+        if let n = c.now { return NowLine(verb: n.verb, code: n.code) }
+        if let step = c.currentStep { return NowLine(verb: step, code: nil) }
+        return nil
+    }
+
+    /// The Ducklings line. The items are the card's, else the Task view's; the counts are the daemon's when it sent them.
+    static func ducklingsLine(_ c: WorkCard, task: Work.TaskView?, paused: Bool) -> DucklingsLine? {
+        var items = c.ducklings.enumerated().map { Work.Duckling(id: "\($0.offset)", name: $0.element.name, state: $0.element.state) }
+        if items.isEmpty, let task { items = task.status.ducklings }
+        return DucklingsLine.make(items, total: c.ducklingsTotal, done: c.ducklingsDone, paused: paused)
     }
 
     // MARK: Words
@@ -369,9 +480,16 @@ public struct WorkCardPresentation: Sendable, Equatable {
         }
     }
 
-    /// Settled: drawn from the daemon's `settled` field. Only a card from a daemon that does not send it falls back to the old
-    /// rule (an outcome and nothing left to decide).
-    public static func isSettled(_ c: WorkCard) -> Bool { c.settled ?? (c.outcome != nil && !hasOpenMoment(c)) }
+    /// Settled: drawn from the daemon's `settled` field. A card without it follows WorkState's own rule from the card's status: done
+    /// and failed are over, except a failed card that waits on a person (the three-failures Need), which never is.
+    public static func isSettled(_ c: WorkCard) -> Bool {
+        if let s = c.settled { return s }
+        switch c.status {
+        case .done: return true
+        case .failed: if case .failures? = c.need { return false } else { return true }
+        case .working, .waiting, .asking: return false
+        }
+    }
 
     /// "Fix the footer cutoff \u{00B7} PR #214 merged".
     public static func foldLine(_ c: WorkCard) -> String {

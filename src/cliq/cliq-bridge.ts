@@ -23,6 +23,8 @@ export interface BridgeResult {
   recent?: RecentMessage[];
   chatId?: string;
   uniqueName?: string;
+  /** `ping`: the one cheap call through the Cliq connection worked. */
+  connection?: boolean;
 }
 
 /** A signed command, ready to send. `id` is also inside `box`; the relay fallback keys the result by it. */
@@ -102,8 +104,10 @@ export function parseBridgeResult(raw: unknown): BridgeResult {
   const chatId = asString(obj.chat_id);
   const uniqueName = asString(obj.unique_name);
   const error = asString(obj.error);
+  const connection = "connection" in obj ? obj.connection === true || obj.connection === "true" : undefined;
   return {
     ok,
+    ...(connection === undefined ? {} : { connection }),
     ...(error ? { error } : {}),
     ...(recent ? { recent } : {}),
     ...(chatId ? { chatId } : {}),

@@ -1,4 +1,5 @@
 import { handleMirrorInbound, startCliqMirror, type RunningCliqMirror } from "../cliq/cliq-mirror.js";
+import type { RoomMirrorOptions } from "../mirror/room-mirror.js";
 import { MirrorStore } from "../mirror/mirror-store.js";
 import type { Room } from "../native/room.js";
 import type { NativeStore } from "../native/store.js";
@@ -17,6 +18,8 @@ export function startRoomMirrors(d: {
   store: NativeStore;
   room: Room;
   link: MirrorLink;
+  /** Where Task cards come from (WorkState's feed and the card projection). Absent: Task cards are not mirrored. */
+  taskCards?: RoomMirrorOptions["taskCards"];
   /** Tests pass settings; the host reads the env file's. */
   settings?: { cliqWebhookUrl: string | null; cliqTwoWay: { relaySecret: string; ownerId: string } | null };
 }): RunningCliqMirror | null {
@@ -35,6 +38,7 @@ export function startRoomMirrors(d: {
       room: d.room,
       feed: { store: d.store, turnsOf: (id) => d.room.turnsOf(id) },
       postById: (id) => d.store.roomPostById(id),
+      ...(d.taskCards ? { taskCards: d.taskCards } : {}),
     });
     if (running) d.link.inbound = (body) => handleMirrorInbound(running, body);
     return running;

@@ -28,7 +28,9 @@ import {
   recordMigration,
 } from "./store-schema.js";
 import { flag } from "../squeak/flags.js";
+import { countPathRows, rewritePathRows, type PathMove, type PathRewriteCount } from "./store-path-rewrite.js";
 import { cachedStmt } from "./stmt-cache.js";
+import { WorkTables } from "./work-state/sqlite-store.js";
 import type { RoomPostKind } from "../shared/room-documents.js";
 
 import type {
@@ -624,6 +626,16 @@ export class NativeStore {
     this.db.prepare("DELETE FROM idempotency_keys WHERE created_at < ?").run(before);
   }
 
+  /** Rows per path column that moving a folder `move.from` to `move.to` would rewrite (reads only; folder-migration.ts). */
+  countPathRows(move: PathMove): PathRewriteCount[] {
+    return countPathRows(this.db, move);
+  }
+
+  /** Moves every stored path under each `move.from` to `move.to`, all in one transaction (folder-migration.ts). */
+  rewritePaths(moves: PathMove[]): PathRewriteCount[] {
+    return this.db.transaction(() => moves.flatMap((m) => rewritePathRows(this.db, m)))();
+  }
+
   /** Runs `fn` as one SQLite transaction (it rolls back when `fn` throws). */
   transaction<T>(fn: () => T): T {
     return this.db.transaction(fn)();
@@ -645,6 +657,11 @@ export class NativeStore {
   /** The per-chat timeline log over this database (`timeline_events`). */
   timelineLog(): TimelineLog {
     return new TimelineLog(this.db);
+  }
+
+  /** WorkState's tables (`work_state`, `work_cursor`) over this database. */
+  workTables(): WorkTables {
+    return new WorkTables(this.db);
   }
 
   /** The one-time resumable compaction of old rows in this database (`compact.ts`). */
@@ -1960,6 +1977,58 @@ export class NativeStore {
   }
 
   /**
+   * Once (`clean-thread-hi-1`, after a copy of `native.db`): hides what Squeak wrote on a Duck's behalf and the rows an
+   * unmarked thread reply once made: every `fb:` finish post (not the `fb:trace:` cards), and every `ot:` post that is the
+   * echo of a thread reply (a thread post by a person with the same text a moment apart) with its Task, and every reply
+   * posted under a root it hid. Posts are linked
+   * as absorbed (the feed, the unread count and the moments no longer serve them); the Task is marked `hidden`. Nothing is
+   * removed. Idempotent; returns how many rows were hidden, or null when the backup failed (the next start tries again).
+   */
+  hideThreadHiRows(): number | null {
+    const key = "clean-thread-hi-1";
+    if (this.migrationDone(key)) return 0;
+    if (!this.backupBeforeMigration(`backup-before-${key}`)) return null;
+    this.absorbedTable();
+    this.tasksTable();
+    let hidden = 0;
+    this.db.transaction(() => {
+      const fb = this.db
+        .prepare("SELECT id FROM room_posts WHERE id LIKE 'fb:%' AND id NOT LIKE 'fb:trace:%'")
+        .all() as Array<{ id: string }>;
+      const ins = this.db.prepare("INSERT OR IGNORE INTO room_post_absorbed (post_id, task_id) VALUES (?,?)");
+      for (const r of fb) hidden += ins.run(r.id, "hidden:fb").changes;
+      const echoes = this.db
+        .prepare(
+          `SELECT o.id FROM room_posts o WHERE o.id LIKE 'ot:%' AND EXISTS (
+             SELECT 1 FROM room_posts q WHERE q.thread_of IS NOT NULL AND q.author_kind='person' AND q.text=o.text
+               AND q.id<>o.id AND ABS(q.at-o.at)<=10000)`,
+        )
+        .all() as Array<{ id: string }>;
+      const tasks = this.db.prepare("SELECT id, data FROM room_tasks WHERE message_id=?");
+      const mark = this.db.prepare("UPDATE room_tasks SET data=? WHERE id=?");
+      for (const e of echoes) {
+        hidden += ins.run(e.id, "hidden:ot").changes;
+        for (const t of tasks.all(e.id) as Array<{ id: string; data: string }>) {
+          const data = JSON.parse(t.data) as Record<string, unknown>;
+          if (data.hidden) continue;
+          mark.run(JSON.stringify({ ...data, hidden: true }), t.id);
+          hidden += 1;
+        }
+      }
+      // a reply posted under a root this step hid would be an orphan in a thread view: it goes with its root
+      hidden += this.db
+        .prepare(
+          `INSERT OR IGNORE INTO room_post_absorbed (post_id, task_id)
+             SELECT r.id, 'hidden:reply' FROM room_posts r WHERE r.thread_of IN (
+               SELECT post_id FROM room_post_absorbed WHERE task_id IN ('hidden:fb','hidden:ot'))`,
+        )
+        .run().changes;
+      this.recordMigration(key);
+    })();
+    return hidden;
+  }
+
+  /**
    * 21.8, once (`chat-item-author-kinds`, after a copy of `native.db`): a user message or queued prompt written before
    * `author_kind` existed gets its kind: no author id is the owner's own, an id is a person (a pond member). Idempotent;
    * returns how many rows changed, or null when the backup failed (nothing touched, the next start tries again).
@@ -2215,24 +2284,74 @@ export class NativeStore {
   }
 
   /**
-   * Slice 19.7: this Mac's marker for a pond's Room, a Pond feed seq (`read`: the last post read; `notified`: the last mention that
-   * notified). Null until first set. Kept in `once_flags` (the integer is the seq), apart from every table the Room serves.
+   * This Mac's place in a scope (`attention_marker`, design 4): `read` the last seq read, `notified` the last mention that
+   * notified. Null until first set. A Pond's scope is `pond:<id>`.
    */
-  roomMarker(projectId: string, kind: "read" | "notified"): number | null {
-    this.db.exec(ONCE_FLAGS_DDL);
-    const r = this.db.prepare("SELECT at FROM once_flags WHERE key=?").get(`room-${kind}:${projectId}`) as
+  attentionMarker(scope: string): { readUpTo: number | null; notifiedUpTo: number | null } | null {
+    const r = this.db.prepare("SELECT read_up_to, notified_up_to FROM attention_marker WHERE scope=?").get(scope) as
       | Row
       | undefined;
-    return r ? (r.at as number) : null;
+    return r
+      ? { readUpTo: (r.read_up_to as number | null) ?? null, notifiedUpTo: (r.notified_up_to as number | null) ?? null }
+      : null;
+  }
+
+  /** Moves one marker of a scope forward only (a lower or equal seq keeps what is held); answers the marker now held. */
+  advanceAttentionMarker(scope: string, kind: "read" | "notified", seq: number): number {
+    const col = kind === "read" ? "read_up_to" : "notified_up_to";
+    this.db
+      .prepare(
+        `INSERT INTO attention_marker (scope, ${col}) VALUES (?,?) ON CONFLICT(scope) DO UPDATE SET ${col}=MAX(COALESCE(${col}, -1), excluded.${col})`,
+      )
+      .run(scope, seq);
+    const m = this.attentionMarker(scope);
+    return (kind === "read" ? m?.readUpTo : m?.notifiedUpTo) ?? seq;
+  }
+
+  /** Sets a scope's `read` marker (backward too): the Mac's "Mark as unread". */
+  rewindAttentionMarker(scope: string, seq: number): void {
+    this.db
+      .prepare(
+        "INSERT INTO attention_marker (scope, read_up_to) VALUES (?,?) ON CONFLICT(scope) DO UPDATE SET read_up_to=excluded.read_up_to",
+      )
+      .run(scope, Math.max(0, seq));
+  }
+
+  /** Slice 19.7's Pond marker, now the Pond scope's row in `attention_marker`. */
+  roomMarker(projectId: string, kind: "read" | "notified"): number | null {
+    const m = this.attentionMarker(`pond:${projectId}`);
+    return (kind === "read" ? m?.readUpTo : m?.notifiedUpTo) ?? null;
   }
 
   /** Moves the marker forward only (a lower or equal seq keeps what is held); answers the marker now held. */
   advanceRoomMarker(projectId: string, kind: "read" | "notified", seq: number): number {
+    return this.advanceAttentionMarker(`pond:${projectId}`, kind, seq);
+  }
+
+  /**
+   * `attention-markers-1`, once (after a copy of `native.db`): today's `room-read:<pond>` and `room-notified:<pond>` once_flags
+   * become the Pond scope's row. The once_flags rows stay (rollback). Returns how many markers were copied, or null when the
+   * backup failed (nothing touched, the next start tries again).
+   */
+  migrateAttentionMarkers(): number | null {
+    const key = "attention-markers-1";
+    if (this.migrationDone(key)) return 0;
+    if (!this.backupBeforeMigration(`backup-before-${key}`)) return null;
     this.db.exec(ONCE_FLAGS_DDL);
-    this.db
-      .prepare("INSERT INTO once_flags (key, at) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET at=MAX(at, excluded.at)")
-      .run(`room-${kind}:${projectId}`, seq);
-    return this.roomMarker(projectId, kind) ?? seq;
+    let copied = 0;
+    this.db.transaction(() => {
+      const rows = this.db
+        .prepare("SELECT key, at FROM once_flags WHERE key LIKE 'room-read:%' OR key LIKE 'room-notified:%'")
+        .all() as Array<{ key: string; at: number }>;
+      for (const r of rows) {
+        const read = r.key.startsWith("room-read:");
+        const pond = r.key.slice(read ? "room-read:".length : "room-notified:".length);
+        this.advanceAttentionMarker(`pond:${pond}`, read ? "read" : "notified", r.at);
+        copied += 1;
+      }
+      this.recordMigration(key);
+    })();
+    return copied;
   }
 
   markRoomBackfilled(projectId: string, at: number): boolean {
@@ -2570,12 +2689,15 @@ export class NativeStore {
 
   /**
    * 11.2a, once (`duck-streams-implied`, after a copy of `native.db`): `duck_streams` is the only Duck membership, so the
-   * memberships the old reads implied are recorded as joined: the Stream in `ducks.workspace_id`, and the working copy of
-   * the Duck's current chat when that is not archived. Same meaning whatever `ducksOwnBranch` says (the old read ignored the
-   * flag too), so no Duck gains or loses a Stream. `ducks.workspace_id` stays in the table, unread. Returns how many
-   * memberships were added, or null when the backup failed (nothing touched, the next start tries again).
+   * memberships the old reads implied are recorded as joined: the Stream in `ducks.workspace_id` ('open': we cannot tell
+   * how the Duck came to it), and the working copy of the Duck's current chat when that is not archived ('place': only the
+   * chat runs there, so it ends when the chat moves on, never a Duck's own choice). Same meaning whatever `ducksOwnBranch`
+   * says (the old read ignored the flag too), so no Duck gains or loses a Stream. `ducks.workspace_id` stays in the table,
+   * unread. Returns how many memberships were added, or null when the backup failed (nothing touched, the next start tries
+   * again). Also runs the one-time `repairPondMoveStreams` first.
    */
   recordImpliedDuckStreams(): number | null {
+    this.repairPondMoveStreams();
     const key = "duck-streams-implied";
     if (this.migrationDone(key)) return 0;
     if (!this.backupBeforeMigration(`backup-before-${key}`)) return null;
@@ -2583,22 +2705,68 @@ export class NativeStore {
     let added = 0;
     this.db.transaction(() => {
       const at = nowIso();
-      const rows = this.db
+      const column = this.db
         .prepare(
-          `SELECT d.id AS duck_id, d.workspace_id AS ws FROM ducks d WHERE d.workspace_id IS NOT NULL AND d.workspace_id<>''
-           UNION
-           SELECT d.id, s.workspace_id FROM ducks d JOIN sessions s ON s.id = d.current_session_id
-            WHERE s.archived_at IS NULL AND s.workspace_id IS NOT NULL AND s.workspace_id<>''
-           ORDER BY 1, 2`,
+          "SELECT id AS duck_id, workspace_id AS ws FROM ducks WHERE workspace_id IS NOT NULL AND workspace_id<>''",
+        )
+        .all() as { duck_id: string; ws: string }[];
+      const chats = this.db
+        .prepare(
+          `SELECT d.id AS duck_id, s.workspace_id AS ws FROM ducks d JOIN sessions s ON s.id = d.current_session_id
+            WHERE s.archived_at IS NULL AND s.workspace_id IS NOT NULL AND s.workspace_id<>''`,
         )
         .all() as { duck_id: string; ws: string }[];
       const ins = this.db.prepare(
-        "INSERT OR IGNORE INTO duck_streams (duck_id, workspace_id, joined_at) VALUES (?,?,?)",
+        "INSERT OR IGNORE INTO duck_streams (duck_id, workspace_id, joined_at, via) VALUES (?,?,?,?)",
       );
-      for (const r of rows) added += ins.run(r.duck_id, r.ws, at).changes;
+      for (const r of column) added += ins.run(r.duck_id, r.ws, at, "open").changes;
+      for (const r of chats) added += ins.run(r.duck_id, r.ws, at, "place").changes;
       this.recordMigration(key);
     })();
     return added;
+  }
+
+  /**
+   * Once (`pond-move-streams-repair`, after a copy of `native.db` when it removes anything). The retired `ducks-to-pond`
+   * migration (Mac 2.4x, 2026-11-25) joined every chat that ran in a Stream's working copy to that Stream with the default
+   * via='open', so a Stream with a long chat history showed every old Duck as its member ("luxembourg": 99, all Closed).
+   * Those joins were only where the chat had run, never a Duck's open_stream. They are recognised by their stamp: via='open',
+   * joined within a minute before the `ducks-to-pond` row in `host_migrations` (one synchronous transaction; a real
+   * open_stream is a separate moment), on a Duck that is not open and whose current chat is not placed in that Stream. A
+   * Duck that is open, or working there now, keeps its row. No `ducks-to-pond` row (a database that never ran it) removes
+   * nothing. Returns how many rows went, or null when the backup failed (the next start tries again).
+   */
+  repairPondMoveStreams(): number | null {
+    const key = "pond-move-streams-repair";
+    if (this.migrationDone(key)) return 0;
+    this.ducksTable();
+    const moved = this.db.prepare("SELECT at FROM host_migrations WHERE name='ducks-to-pond'").get() as
+      | { at: string }
+      | undefined;
+    const bad = moved
+      ? (this.db
+          .prepare(
+            `SELECT ds.duck_id, ds.workspace_id FROM duck_streams ds JOIN ducks d ON d.id = ds.duck_id
+              WHERE ds.via='open' AND d.state<>'open'
+                AND ds.joined_at <= ? AND ds.joined_at >= ?
+                AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = d.current_session_id AND s.workspace_id = ds.workspace_id)`,
+          )
+          .all(moved.at, new Date(Date.parse(moved.at) - 60_000).toISOString()) as {
+          duck_id: string;
+          workspace_id: string;
+        }[])
+      : [];
+    if (bad.length === 0) {
+      this.recordMigration(key);
+      return 0;
+    }
+    if (!this.backupBeforeMigration(`backup-before-${key}`)) return null;
+    this.db.transaction(() => {
+      const del = this.db.prepare("DELETE FROM duck_streams WHERE duck_id=? AND workspace_id=? AND via='open'");
+      for (const r of bad) del.run(r.duck_id, r.workspace_id);
+      this.recordMigration(key);
+    })();
+    return bad.length;
   }
 
   /** Old names a Duck still answers to (@mentions, hand_off), after it was renamed. */

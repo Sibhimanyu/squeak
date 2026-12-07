@@ -151,10 +151,10 @@ import Testing
     @Test func aDuckInTwoStreamsAppearsUnderBoth() throws {
         let streams = try wire("""
         [{"id":"main","name":"Main","branch":"main","main":true,"ducks":["m"],"status":{"activity":"idle","working":0,"needsYou":0},"added":0,"removed":0,"hasRow":true,"path":null,"lastActiveAt":1000},
-         {"id":"w1","name":"Transcript search","branch":"feat/a","main":false,"ducks":["kiwi","upma"],"status":{"activity":"working","working":1,"needsYou":0},"added":184,"removed":32,"hasRow":true,"path":"/wt/a","lastActiveAt":3000},
+         {"id":"w1","name":"Transcript search","branch":"feat/a","main":false,"ducks":["kiwi","upma"],"duckList":[{"id":"kiwi","name":"Kiwi","colourSeed":"k","state":"working"},{"id":"upma","name":"Upma","state":"open"}],"status":{"activity":"working","working":1,"needsYou":0},"added":184,"removed":32,"hasRow":true,"path":"/wt/a","lastActiveAt":3000},
          {"id":"w2","name":"Consent banner","branch":"feat/b","main":false,"ducks":["kiwi","pixel"],"status":{"activity":"needs_you","working":1,"needsYou":1},"added":42,"removed":6,"hasRow":true,"path":"/wt/b","lastActiveAt":2000}]
         """)
-        let rows = SidebarStreams.rows(streams, ducks: [PondDuck(id: "kiwi", name: "Kiwi", colourSeed: "k")])
+        let rows = SidebarStreams.rows(streams)
         #expect(rows.map(\.id) == ["main", "w1", "w2"])   // the daemon's order, untouched
         #expect(rows[1].avatars.map(\.id) == ["kiwi", "upma"] && rows[2].avatars.map(\.id) == ["kiwi", "pixel"])
         #expect(rows[1].avatars.first?.name == "Kiwi" && rows[1].avatars.last?.colourSeed == "upma")

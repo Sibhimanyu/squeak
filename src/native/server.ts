@@ -45,6 +45,9 @@ import { decodeKey, NativeRoutes, safeEquals, str, TOKEN_HEADER } from "./routes
 import { registerPondDataRoutes } from "./routes/pond-data.js";
 import { registerProjectRoutes } from "./routes/projects.js";
 import { registerRoomRoutes } from "./routes/room.js";
+import { CONN_HEADER, registerAttentionRoutes } from "./routes/attention.js";
+import type { Attention, Scope } from "./attention.js";
+import type { WorkReader, WorkState } from "./work-state/index.js";
 import { RoomView } from "./room-view.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
@@ -80,6 +83,10 @@ export interface NativeServerOptions {
   room: Room;
   tasks: RoomTasks;
   view: RoomView;
+  /** What the person has seen and what needs them (attention.ts); the Room stream carries its frames. */
+  attention: Attention;
+  /** What work is in: the Room stream sends one `work` frame per Task and per Duck change. Absent: no `work` frames. */
+  work?: WorkReader & Partial<Pick<WorkState, "read">>;
   notebook: PondNotebook;
   board: PondBoard;
   artifacts: Artifacts;
@@ -196,6 +203,7 @@ export class NativeServer {
   private readonly focus: ChatFocus;
   readonly tasks: RoomTasks;
   readonly view: RoomView;
+  private readonly attention: Attention;
   private readonly github: GitHubAdapter;
   private readonly artifacts: Artifacts;
   private readonly showRelay: ShowRelay;
@@ -225,8 +233,8 @@ export class NativeServer {
     this.starter = options.starter;
     this.tasks = options.tasks;
     this.view = options.view;
-    this.cleanup =
-      options.cleanup ?? new DiskCleanup({ store: options.store, workspacesRoot: workspaces.workspacesRoot });
+    this.attention = options.attention;
+    this.cleanup = options.cleanup ?? new DiskCleanup({ store: options.store, folders: workspaces.folders });
     this.agentSettings = options.agentSettings;
     this.prefs = options.prefs;
     this.git = options.git;
@@ -273,12 +281,15 @@ export class NativeServer {
       room: this.room,
       tasks: this.tasks,
       view: this.view,
+      attention: options.attention,
+      ...(options.work ? { work: options.work } : {}),
       host,
       restoreWoken: (id) => this.options.restoreWoken(id),
       mayMessageDuck: (id) => this.options.mayMessageDuck?.(id) ?? true,
       mirrorInbound: (body) => this.options.mirrorInbound?.(body) ?? null,
       memberNames: (id) => this.directoryLast?.value.ponds.find((p) => p.id === id)?.members.map((m) => m.name) ?? [],
     });
+    registerAttentionRoutes(this.native, { attention: options.attention });
     registerTaskRoutes(this.native, { store: options.store, tasks: this.tasks });
     registerCanvasRoutes(this.native, {
       store: options.store,
@@ -934,13 +945,38 @@ export class NativeServer {
       res.write(`event: repo\ndata: ${JSON.stringify({ projectId, ...(ws ? { workspaceId: ws.id } : {}) })}\n\n`);
     };
     host.repoStates.on("change", onChange);
+    // Always-on, so it also carries the Mac's sidebar state (additive: a Mac that reads only `repo` ignores both):
+    // `attention` for every Pond and thread whenever its view changes, and one `snapshot` after hello.
+    const unwatchAttention = this.attention.watch((scope, v) => {
+      res.write(`event: attention\ndata: ${JSON.stringify({ scope, ...v })}\n\n`);
+    });
     res.write(`event: hello\ndata: {}\n\n`);
+    res.write(`event: snapshot\ndata: ${JSON.stringify(this.workSnapshot())}\n\n`);
     const beat = setInterval(() => res.write(": ping\n\n"), this.options.heartbeatMs ?? 25_000);
     beat.unref();
     req.on("close", () => {
       clearInterval(beat);
+      unwatchAttention();
       host.repoStates.off("change", onChange);
     });
+  }
+
+  /**
+   * The always-on stream's first state: every Pond's work (what `work.read({pond})` gives) and attention views (the Pond
+   * and each of its Ducks' threads). Chosen over a route so the Mac holds one source: the same stream then carries the
+   * changes, and a reconnect re-sends it.
+   */
+  private workSnapshot(): {
+    ponds: { id: string; work: { tasks: unknown[]; ducks: unknown[] }; attention: Record<string, unknown> }[];
+  } {
+    const { work, store } = this.options;
+    return {
+      ponds: store.listProjects().map((p) => {
+        const w = work?.read?.({ pond: p.id }) ?? { tasks: [], ducks: [] };
+        const scopes = [`pond:${p.id}`, ...w.ducks.map((d) => `thread:${d.id}`)] as Scope[];
+        return { id: p.id, work: w, attention: this.attention.read([...new Set(scopes)]) };
+      }),
+    };
   }
 
   /** `event: hello`, then `event: artifacts` whenever a duck shows a file or the pond's folders change; a ping every 25 s. */
@@ -998,6 +1034,25 @@ export class NativeServer {
     room.on("thread", onThread);
     this.tasks.on("task", onTask);
     room.streamOpened(projectId);
+    // The Mac's connection (its own id, `x-squeak-conn` or `?conn=`): while any stream carries it, what it reported on screen
+    // stands; when the last one closes, nothing is on screen. A live `attention` frame follows every scope's change.
+    const connHeader = req.headers[CONN_HEADER];
+    const conn =
+      (typeof connHeader === "string" ? connHeader.trim() : "") ||
+      new URL(req.url ?? "/", "http://127.0.0.1").searchParams.get("conn")?.trim() ||
+      "";
+    const releaseConn = conn && conn.length <= 100 ? this.attention.connect(conn) : null;
+    const unwatchAttention = this.attention.watch((scope, v) => {
+      res.write(`event: attention\ndata: ${JSON.stringify({ scope, ...v })}\n\n`);
+    });
+    // One `work` frame per Task or Duck change in this Pond: the view as WorkState reads it now (the old `task` and `thread`
+    // frames stay beside it until the Mac that reads `work` has shipped).
+    const work = this.options.work;
+    const unwatchWork = work?.watch((c) => {
+      if (c.pond !== projectId) return;
+      const view = c.kind === "task" ? work.task(c.id) : work.duck(c.id);
+      if (view) res.write(`event: work\ndata: ${JSON.stringify({ kind: c.kind, id: c.id, view })}\n\n`);
+    });
     res.write(`event: hello\ndata: ${JSON.stringify({ latestSeq: this.options.store.latestRoomSeq(projectId) })}\n\n`);
     const beat = setInterval(() => {
       room.markViewed(projectId);
@@ -1011,6 +1066,9 @@ export class NativeServer {
       room.off("turn", onTurn);
       room.off("thread", onThread);
       this.tasks.off("task", onTask);
+      unwatchAttention();
+      unwatchWork?.();
+      releaseConn?.();
       room.streamClosed(projectId);
     });
   }
@@ -1088,11 +1146,30 @@ export class NativeServer {
       else send("queue", {});
     };
     host.on("event", onEvent);
+    // The chat's Duck and the Task it holds, as WorkState reads them: one `work` frame now and one per change (the Room
+    // stream's frame, scoped to this chat). The status/request frames stay beside it for the Mac that has not shipped.
+    const work = this.options.work;
+    const duckId = store.duckBySession(id)?.id;
+    const sendWork = (kind: "duck" | "task", wid: string): void => {
+      const view = kind === "task" ? work?.task(wid) : work?.duck(wid);
+      if (view) send("work", { kind, id: wid, view });
+    };
+    if (work && duckId) {
+      sendWork("duck", duckId);
+      const held = work.duck(duckId)?.taskId;
+      if (held) sendWork("task", held);
+    }
+    const unwatchWork = work?.watch((c) => {
+      if (c.kind === "duck") {
+        if (c.id === duckId) sendWork("duck", c.id);
+      } else if (work.task(c.id)?.sessionId === id) sendWork("task", c.id);
+    });
     const beat = setInterval(() => res.write(": ping\n\n"), this.options.heartbeatMs ?? 15_000);
     beat.unref();
     req.on("close", () => {
       clearInterval(beat);
       host.off("event", onEvent);
+      unwatchWork?.();
     });
   }
 }

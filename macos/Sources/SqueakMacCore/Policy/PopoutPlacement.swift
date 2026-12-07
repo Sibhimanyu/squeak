@@ -54,6 +54,7 @@ public enum PopoutSize {
     public static func desired(_ tool: RailTool, grown: Bool = false) -> CGSize {
         switch tool {
         case .changes, .files: CGSize(width: 420, height: 560)
+        case .streams: CGSize(width: 420, height: 480)
         case .terminal: CGSize(width: 560, height: 360)
         case .artifacts: CGSize(width: 460, height: 520)
         case .tasks: CGSize(width: grown ? 740 : 380, height: 480)
@@ -70,6 +71,8 @@ public enum PopoutStatus {
         switch tool {
         case .changes: return count == 0 ? "No changes" : (count == 1 ? "1 file" : "\(count) files")
         case .artifacts: return count == 0 ? nil : (count == 1 ? "1 item" : "\(count) items")
+        // Active Streams, Main not counted (`StreamsToolPlan.activeCount`).
+        case .streams: return "\u{00B7} \(count) active"
         default: return nil
         }
     }

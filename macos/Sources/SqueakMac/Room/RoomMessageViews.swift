@@ -16,11 +16,9 @@ struct DuckAvatar: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let c = ThreadDuck.rgb(for: sessionId, dark: scheme == .dark)
-        let colour = Color(red: c.r, green: c.g, blue: c.b)
+        // The approved Room cards mock: a neutral tile (`selected-strong`) with the Duck's tinted glyph on it.
         RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-            .fill(Theme.surfaceRaised.opacity(1))
-            .overlay(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).fill(colour.opacity(0.15)))
+            .fill(Theme.selectedStrong)
             .frame(width: size, height: size)
             .overlay { ThreadDuckView(id: sessionId, agent: agent, size: size * 0.72) }
             .opacity(off ? 0.4 : 1).saturation(off ? 0.3 : 1)
@@ -45,10 +43,13 @@ struct PersonAvatar: View {
     let name: String
     var size: CGFloat = CGFloat(RoomRowPlan.avatar)
     var tintId: String?
+    /// A filled circle instead of the soft tile (the quick-send @ list).
+    var round = false
     var body: some View {
-        Text(verbatim: RoomPresentation.initials(name)).font(.system(size: size * 0.34, weight: .semibold)).foregroundStyle(tintId == nil ? Theme.muted : Theme.ink)
+        let fill = tintId.map { PersonTintColour.disc($0) } ?? Theme.selectedStrong
+        Text(verbatim: RoomPresentation.initials(name)).font(.system(size: size * (round ? 0.45 : 0.34), weight: .semibold)).foregroundStyle(tintId == nil ? Theme.muted : Theme.ink)
             .frame(width: size, height: size)
-            .background(tintId.map { PersonTintColour.disc($0) } ?? Theme.selectedStrong, in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+            .background(fill, in: round ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)))
             .accessibilityHidden(true)
     }
 }
@@ -165,53 +166,6 @@ struct FilesChip: View {
         }
         .buttonStyle(.squeakPlain).onHover { hover = $0 }
         .help("Open the duck").accessibilityLabel("\(text). Opens the duck")
-    }
-}
-
-/// "> handed 2 pieces to ducklings": expands to the pieces with their state.
-struct DucklingsDisclosure: View {
-    let ducklings: RoomDucklings
-    /// Opens the duck and its duckling tabs; each piece opens its own.
-    var openAll: (() -> Void)?
-    var openOne: (RoomDuckling) -> (() -> Void)? = { _ in nil }
-    @State private var open = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                Button { open.toggle() } label: {
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0))
-                        .frame(width: 16, height: 16).contentShape(Rectangle())
-                }
-                .buttonStyle(.squeakPlain).accessibilityLabel(open ? "Hide the pieces" : "Show the pieces")
-                .accessibilityValue(open ? "Expanded" : "Collapsed")
-                Button { openAll?() ?? open.toggle() } label: {
-                    Text(verbatim: RoomMessages.ducklingsLine(ducklings)).font(.system(size: 12)).contentShape(Rectangle())
-                }
-                .buttonStyle(.squeakPlain).help("Open the ducklings")
-            }
-            .foregroundStyle(Theme.subtle)
-            if open {
-                VStack(alignment: .leading, spacing: 3) {
-                    if ducklings.items.isEmpty {
-                        Text("\(ducklings.done) of \(ducklings.count) done").font(.system(size: 12)).foregroundStyle(Theme.muted)
-                    }
-                    ForEach(ducklings.items) { d in
-                        Button { openOne(d)?() } label: { HStack(spacing: 6) {
-                            switch d.state {
-                            case .running: WorkingGlyph(slot: TideGlyph.Grid.micro.size.width, alignment: .leading, grid: .micro)
-                            case .done: Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.done)
-                            case .failed: Lucide(.circleX, size: 12, color: Theme.negative)
-                            }
-                            Text(verbatim: d.label).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
-                        }.contentShape(Rectangle()) }
-                        .buttonStyle(.squeakPlain).disabled(openOne(d) == nil)
-                    }
-                }
-                .padding(.leading, 14)
-            }
-        }
-        .padding(.top, 6)
     }
 }
 
@@ -696,29 +650,5 @@ extension RoomStatusLineView {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         comment(card, text); draft = ""; sent = true
-    }
-}
-
-// MARK: Working
-
-/// "Pip is working . updating the layout builder . 3 of 5": no bubble.
-struct RoomWorkingRow: View {
-    let line: RoomWorkingLine
-    let open: (String) -> Void
-
-    var body: some View {
-        HStack(spacing: CGFloat(RoomRowPlan.gutterGap)) {
-            Button { open(line.sessionId) } label: { DuckAvatar(sessionId: line.sessionId, agent: line.agent) }.buttonStyle(.squeakPlain).help("Open \(line.name)'s chat").accessibilityLabel("Open \(line.name)'s chat")
-            // One working signal: the animated glyph. The avatar beside it is static identity, and the text starts in the text column.
-            HStack(spacing: 8) {
-                WorkingGlyph(slot: TideGlyph.Grid.mark.size.width, alignment: .leading, grid: .mark)
-                (Text(verbatim: line.name).fontWeight(.semibold).foregroundStyle(Theme.ink)
-                    + Text(verbatim: " is working" + (line.detail.map { " \u{00B7} " + $0 } ?? "")).foregroundStyle(Theme.muted))
-                    .font(.system(size: 13)).lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .roomSideInsets()
-        .accessibilityElement(children: .ignore).accessibilityLabel(line.spoken)
     }
 }

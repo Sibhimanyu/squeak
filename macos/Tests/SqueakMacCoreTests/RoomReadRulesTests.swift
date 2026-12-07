@@ -3,99 +3,10 @@ import Testing
 
 @testable import SqueakMacCore
 
-// Slice 19.7: unread from the person's `readUpTo` (a Pond feed seq). Decisions are pure; these are the tables.
+// Slice 19.7: the @mention matcher and the once-only notice. Unread, the divider and the Pond mark are the daemon's Attention now
+// (WorkStateCoreTests).
 @Suite("Room unread and mentions")
 struct RoomReadRulesTests {
-    private func msg(_ seq: Int?, _ text: String = "t") -> RoomMessage {
-        var m = RoomMessage(id: "m\(seq ?? 0)", at: Int64((seq ?? 0) * 1000), author: .person("Asha"), parts: [.text(text, .normal)])
-        m.seq = seq
-        return m
-    }
-    private func group(_ author: RoomMessageAuthor, _ seqs: [Int?]) -> RoomItem {
-        .group(RoomMessageGroup(author: author, messages: seqs.map { msg($0) }))
-    }
-
-    @Test func unreadIsSomeoneElsesMessagePastTheMarker() {
-        let rows: [(seq: Int?, mine: Bool, read: Int?, through: Int?, want: Bool)] = [
-            (5, false, 4, nil, true), (5, false, 5, nil, false), (5, false, 9, nil, false),
-            (5, true, 4, nil, false),          // your own is never unread
-            (nil, false, 4, nil, false),       // a line made from a turn or a Task has no seq
-            (5, false, nil, nil, false),       // a Pond never read has no unread
-            (7, false, 4, 6, false),           // arrived during this visit: read as it came
-            (6, false, 4, 6, true),
-        ]
-        for r in rows { #expect(RoomReadRules.isUnread(msg(r.seq), authorIsMe: r.mine, readUpTo: r.read, through: r.through) == r.want, "\(r)") }
-    }
-
-    @Test func theDividerSitsBeforeTheFirstUnreadAndCountsAll() {
-        let items = [group(.person("Asha"), [1, 2]), group(.me, [3]), group(.person("Ravi"), [4, 5])]
-        let out = RoomReadRules.insertDivider(into: items, readUpTo: 2)
-        #expect(out.count == 4)
-        guard case .unread(let n) = out[2] else { Issue.record("no divider at 2"); return }
-        #expect(n == 2)
-        #expect(RoomReadRules.unreadCount(items, readUpTo: 2) == 2)
-    }
-
-    @Test func aGroupThatStraddlesTheMarkerIsSplitThere() {
-        let out = RoomReadRules.insertDivider(into: [group(.person("Asha"), [1, 2, 3, 4])], readUpTo: 2)
-        #expect(out.count == 3)
-        guard case .group(let before) = out[0], case .unread(let n) = out[1], case .group(let after) = out[2] else { Issue.record("shape"); return }
-        #expect(before.messages.compactMap(\.seq) == [1, 2])
-        #expect(after.messages.compactMap(\.seq) == [3, 4])
-        #expect(n == 2)
-        #expect(before.id != after.id)
-    }
-
-    @Test func noDividerWhenCaughtUpOrNeverRead() {
-        let items = [group(.person("Asha"), [1, 2])]
-        #expect(RoomReadRules.insertDivider(into: items, readUpTo: 2) == items)
-        #expect(RoomReadRules.insertDivider(into: items, readUpTo: nil) == items)
-        #expect(RoomReadRules.insertDivider(into: [group(.me, [3])], readUpTo: 1).count == 1)
-    }
-
-    @Test func whatArrivesDuringTheVisitEarnsNoDivider() {
-        let items = [group(.person("Asha"), [1, 2, 3])]
-        // The visit began when seq 1 was the newest: 2 and 3 arrived while looking.
-        #expect(RoomReadRules.insertDivider(into: items, readUpTo: 1, through: 1) == items)
-        #expect(RoomReadRules.unreadCount(items, readUpTo: 0, through: 2) == 2)
-    }
-
-    @Test func theMarkerAdvancesOnlyWhenSeenAndNeverBackwards() {
-        let rows: [(cur: Int?, newest: Int?, visible: Bool, shown: Bool, bottom: Bool, want: Int?)] = [
-            (3, 9, true, true, true, 9),
-            (nil, 9, true, true, true, 9),
-            (nil, 0, true, true, true, 0),
-            (9, 9, true, true, true, nil),      // nothing newer
-            (9, 4, true, true, true, nil),      // never decreases
-            (3, 9, false, true, true, nil),     // window not visible
-            (3, 9, true, false, true, nil),     // the Room is not the shown page
-            (3, 9, true, true, false, nil),     // not at the newest end yet
-            (3, nil, true, true, true, nil),    // empty feed
-        ]
-        for r in rows { #expect(RoomReadRules.advance(current: r.cur, newest: r.newest, visible: r.visible, roomShown: r.shown, atBottom: r.bottom) == r.want, "\(r)") }
-    }
-
-    @Test func caughtUp() {
-        #expect(RoomReadRules.caughtUp(readUpTo: 9, latestSeq: 9))
-        #expect(RoomReadRules.caughtUp(readUpTo: 10, latestSeq: 9))
-        #expect(!RoomReadRules.caughtUp(readUpTo: 8, latestSeq: 9))
-        #expect(RoomReadRules.caughtUp(readUpTo: nil, latestSeq: 9))
-    }
-
-    @Test func newestSeqIgnoresLinesWithoutOne() {
-        #expect(RoomReadRules.newestSeq([group(.person("A"), [1, nil, 7]), .day(id: "d", label: "Today")]) == 7)
-        #expect(RoomReadRules.newestSeq([]) == nil)
-    }
-
-    @Test func theSidebarMarkIsAPlainCountAndAnAtWhenMentioned() {
-        #expect(RoomReadRules.pondMark(unread: 0, mentions: 0) == nil)
-        #expect(RoomReadRules.pondMark(unread: 3, mentions: 0) == .init(text: "3", mention: false, spoken: "3 unread in the Room"))
-        let m = RoomReadRules.pondMark(unread: 4, mentions: 1)
-        #expect(m?.text == "@4" && m?.mention == true && m?.spoken == "4 unread in the Room, one mentions you")
-        #expect(RoomReadRules.pondMark(unread: 5, mentions: 2)?.spoken == "5 unread in the Room, 2 mention you")
-        #expect(RoomReadRules.pondMark(unread: 0, mentions: 1)?.text == "@1")
-    }
-
     @Test func aMentionMatchesTheDaemonsRule() {
         let rows: [(String, [String], Bool)] = [
             ("hey @Sibhi look", ["Sibhi"], true), ("@sibhi", ["Sibhi"], true), ("(@Sibhi)", ["Sibhi"], true),

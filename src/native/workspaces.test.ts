@@ -36,7 +36,7 @@ function tempRepo(opts: { origin?: boolean } = {}) {
     git(repo, "remote", "set-head", "origin", "trunk");
   }
   const store = new NativeStore(":memory:");
-  const mgr = new WorkspaceManager({ store, workspacesRoot: path.join(base, "ws") });
+  const mgr = new WorkspaceManager({ store, squeakRoot: path.join(base, "ws") });
   return { base, repo, store, mgr };
 }
 
@@ -83,7 +83,7 @@ describe("WorkspaceManager", () => {
     const ws = mgr.createWorkspace(p.id);
     expect(ws.name).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
     expect(ws.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")).toContain(ws.name.replace(/-\d+$/, ""));
-    expect(ws.path).toBe(path.join(mgr.workspacesRoot, "demo", ws.name));
+    expect(ws.path).toBe(path.join(mgr.folders.squeakRoot, "demo", "streams", ws.name));
     expect(ws.branch).toBe(`test-user/${ws.name}`);
     expect(git(ws.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe(ws.branch);
     expect(fs.readFileSync(path.join(ws.path, "a.txt"), "utf8")).toBe("a\n");
@@ -289,7 +289,7 @@ describe("WorkspaceManager", () => {
       fs.writeFileSync(path.join(t.repo, ".squeak", "streams.json"), JSON.stringify({ setup: ["sleep 30"] }));
       const mgr = new WorkspaceManager({
         store: t.store,
-        workspacesRoot: path.join(t.base, "ws"),
+        squeakRoot: path.join(t.base, "ws"),
         setupTimeoutMs: 400,
       });
       mgr.setSetupApprover(async () => "allowed");

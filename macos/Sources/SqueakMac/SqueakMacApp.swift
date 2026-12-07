@@ -188,10 +188,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MenuBarController.shared.start(model: model)
         FloatingDuckController.shared.start(model: model)
         let env = ProcessInfo.processInfo.environment
-        if model.demoMode, let refinement = env["SQUEAK_MAC_REFINEMENT_DEMO"] {
+        if model.demoMode, env["SQUEAK_MAC_REFINEMENT_DEMO"] != nil {
             // Demo data only, left running for a person or a UI test. No onboarding and no ordinary window:
-            // "menu" is the menu-bar status item alone; "context" also opens the composer on demo-6's reply.
-            if refinement == "context" { RefinementDemo.showContext() }
+            // "menu" is the menu-bar status item alone.
         } else if model.demoMode, env["SQUEAK_MAC_QUICK_DEMO"] == "1" {
             // Demo data only (the model refuses every send): the real composer and panel, left
             // open so a person or a UI test can click its destination menu. No onboarding.

@@ -44,7 +44,7 @@ function setup(opts: { origin?: boolean } = {}) {
     git(repo, "remote", "set-head", "origin", "trunk");
   }
   const store = new NativeStore(":memory:");
-  const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(base, "ws") });
+  const workspaces = new WorkspaceManager({ store, squeakRoot: path.join(base, "ws") });
   const project = workspaces.addProject(repo);
   const sources = new WorkspaceSources({ store, workspaces });
   const placement = new Placement({ store, workspaces, sources });
