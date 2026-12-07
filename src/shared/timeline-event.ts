@@ -17,6 +17,18 @@ export interface FromRoom {
   threadId?: string;
 }
 
+/**
+ * Where a turn came from (ADR 0016). Required on every send; WorkState's one policy decides what each origin may produce
+ * (a thread turn produces only thread entries; no origin lets Squeak post on a Duck's behalf).
+ */
+export type TurnOrigin =
+  | { kind: "task"; taskId: string }
+  | { kind: "thread"; duckId: string; postId?: string; taskId?: string }
+  | { kind: "mention"; postId: string }
+  | { kind: "handoff"; fromSessionId: string; taskId?: string }
+  | { kind: "outside"; by?: { id: string; name: string } }
+  | { kind: "auto"; by: "agent" | "squeak" };
+
 export type StepKind = "thinking" | "tool" | "note" | "waiting" | "retrying" | "steer" | "error" | "progress";
 export type StepStatus = "running" | "done" | "failed";
 export type TurnOutcome = "done" | "stopped" | "failed";
