@@ -225,7 +225,7 @@ export class CodexRunner implements Runner {
         if (item.type === "contextCompaction") {
           // The summary replaced the history: the old reading is stale until the next turn reports a new one.
           hooks.onContext?.(null);
-          hooks.onMessage("system", "system/note", { text: "Compacted the conversation." });
+          hooks.onMessage("system", "system/note", { text: "Compacted the conversation.", compactDone: true });
           return;
         }
         if (!this.turnOpen) {

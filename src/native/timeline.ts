@@ -117,6 +117,8 @@ interface OpenTurn {
  */
 export class TimelineProjector {
   private turn: OpenTurn | null = null;
+  /** The turn each compaction row was drawn in, so a late rewrite of it finds its step. */
+  private readonly compactTurns = new Map<number, string>();
 
   get openTurnId(): string | null {
     return this.turn?.turnId ?? null;
@@ -240,7 +242,7 @@ export class TimelineProjector {
   /** A persisted row. `user/text` is explicit (`begin`/`steer`), never read from here. */
   message(m: MessageLike): TimelineBody[] {
     const t = this.turn;
-    if (!t) return [];
+    if (!t) return this.lateCompact(m);
     const p = rec(m.payload);
     if (!p) return [];
     const at = m.createdAt;
@@ -383,7 +385,19 @@ export class TimelineProjector {
       }
       case "system/note": {
         const text = str(p.text);
-        if (text && (p.linkedSessionId !== undefined || p.autoCompact !== undefined))
+        const compact = rec(p.compact);
+        if (text && compact) // One row that moves from running to done (or failed): updated, never added twice.
+        {
+          this.compactTurns.set(m.seq, t.turnId);
+          step(
+            "step.updated",
+            `native-${m.seq}`,
+            "note",
+            clip(text, 300),
+            compact.state === "running" ? "running" : compact.state === "failed" ? "failed" : "done",
+            { compact: str(compact.state) ?? "done" },
+          );
+        } else if (text && (p.linkedSessionId !== undefined || p.autoCompact !== undefined))
           step("step.added", `native-${m.seq}`, "note", clip(text, 300), "done");
         return out;
       }
@@ -440,6 +454,31 @@ export class TimelineProjector {
       default:
         return [];
     }
+  }
+
+  /**
+   * A compaction row rewritten after its turn ended (the "after" count is only known with the next usage report): the
+   * step it was drawn as is updated in its own, finished turn.
+   */
+  private lateCompact(m: MessageLike): TimelineBody[] {
+    if (m.kind !== "system/note") return [];
+    const p = rec(m.payload);
+    const compact = rec(p?.compact);
+    const text = str(p?.text);
+    const turnId = this.compactTurns.get(m.seq);
+    if (!compact || !text || !turnId) return [];
+    return [
+      {
+        type: "step.updated",
+        turnId,
+        stepId: `native-${m.seq}`,
+        kind: "note",
+        label: clip(text, 300),
+        detail: { compact: str(compact.state) ?? "done" },
+        status: compact.state === "failed" ? "failed" : compact.state === "running" ? "running" : "done",
+        at: m.createdAt,
+      },
+    ];
   }
 
   /** A stream chunk: a block that began (its step), text as it is written, and the host's wait notices. Live only. */

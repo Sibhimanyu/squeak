@@ -550,7 +550,9 @@ describe("Codex images and compaction", () => {
       note(client, "turn/started", { turn: { id: "t2" } });
       note(client, "item/completed", { item: { type: "contextCompaction", id: "c1" } });
       expect(log.context).toEqual([null]);
-      expect(log.messages).toEqual([{ kind: "system/note", payload: { text: "Compacted the conversation." } }]);
+      expect(log.messages).toEqual([
+        { kind: "system/note", payload: { text: "Compacted the conversation.", compactDone: true } },
+      ]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

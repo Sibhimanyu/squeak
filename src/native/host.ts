@@ -40,6 +40,7 @@ import { pondOf } from "./pond-of.js";
 import { streamEdits } from "./stream-edits.js";
 import { resolveOwnerName, threadContextFor, withSender } from "./thread-context.js";
 import { compactThresholdOf, shouldAutoCompact } from "./compaction-policy.js";
+import { boundaryInfo, compactPayloadOf, type CompactInfo } from "./compact-row.js";
 import { listRowOf } from "./session-rows.js";
 import {
   deriveRule,
@@ -480,6 +481,64 @@ export class SessionHost extends EventEmitter {
   /** Who started each running turn (21.11): absent for the Owner's own. `routeIncoming` reads it. */
   private readonly turnStarters = new Map<string, MessageAuthor>();
   private readonly lastAutoCompact = new Map<string, number>();
+  /** Each chat's latest compaction row: rewritten in place as the compaction runs, finishes and its "after" is read. */
+  private readonly compactRows = new Map<string, { seq: number; createdAt: string; info: CompactInfo }>();
+  /** Chats whose next `/compact` is the host's own (the chat got long). */
+  private readonly autoCompactNext = new Set<string>();
+
+  /** Writes (or rewrites) the chat's compaction row and tells every surface. */
+  private putCompactRow(id: string, info: CompactInfo, create: boolean): void {
+    const cur = this.compactRows.get(id);
+    if (cur && !create) {
+      cur.info = info;
+      this.store.updateMessagePayload(cur.seq, compactPayloadOf(info));
+      this.emitMessage({
+        seq: cur.seq,
+        sessionId: id,
+        role: "system",
+        kind: "system/note",
+        payload: compactPayloadOf(info),
+        createdAt: cur.createdAt,
+      });
+      return;
+    }
+    const row = this.store.appendMessage(id, "system", "system/note", compactPayloadOf(info), undefined, {
+      quiet: true,
+    });
+    this.compactRows.set(id, { seq: row.seq, createdAt: row.createdAt, info });
+    this.emitMessage(row);
+  }
+
+  /** A compaction began (typed, pressed, or the host's own): "Compacting…" shows at once. */
+  private startCompactRow(s: SessionRow): void {
+    const auto = this.autoCompactNext.delete(s.id);
+    const used = this.contexts.get(s.id)?.used;
+    this.putCompactRow(s.id, { state: "running", auto, ...(used ? { before: used } : {}) }, true);
+  }
+
+  /** The agent says it compacted (`before` from its own boundary). Without a running row (the CLI's own) a new one. */
+  private finishCompactRow(id: string, before?: number, auto?: boolean): void {
+    const cur = this.compactRows.get(id);
+    const running = cur?.info.state === "running";
+    const prev = running ? cur.info : undefined;
+    const b = before ?? prev?.before;
+    this.putCompactRow(id, { state: "done", auto: prev?.auto ?? auto ?? true, ...(b ? { before: b } : {}) }, !running);
+  }
+
+  /** A running compaction failed (always); `create`: and when none is running, the failure is a row of its own. */
+  private failCompactRow(id: string, reason: string, create = false): void {
+    const cur = this.compactRows.get(id);
+    const running = cur?.info.state === "running";
+    if (!running && !create) return;
+    this.putCompactRow(id, { state: "failed", auto: (running && cur?.info.auto) || false, reason }, !running);
+  }
+
+  /** The next usage report after a compaction is its "after". */
+  private noteCompactAfter(id: string, c: ContextUsage): void {
+    const cur = this.compactRows.get(id);
+    if (!cur || cur.info.state !== "done" || cur.info.after !== undefined) return;
+    this.putCompactRow(id, { ...cur.info, after: c.used }, false);
+  }
   /** Chats whose last turn failed by a lost connection and not since sent again. */
   private readonly retryable = new Set<string>();
   /** The words of each chat's newest failure row, which its failed turn ends with in the timeline. */
@@ -684,6 +743,7 @@ export class SessionHost extends EventEmitter {
   private setContext(id: string, c: ContextUsage | null): void {
     const prev = this.contexts.get(id);
     this.contexts.set(id, c);
+    if (c) this.noteCompactAfter(id, c);
     if (prev?.used === c?.used && prev?.limit === c?.limit) return;
     const now = this.store.getSession(id);
     if (!now) return;
@@ -1782,6 +1842,7 @@ export class SessionHost extends EventEmitter {
       author,
     );
     this.emitMessage(userRow);
+    if (!steered && compactRequest(text)) this.startCompactRow(s);
     // The turn opens here, synchronously, before the agent has been started: whoever reads the timeline sees the
     // new prompt and its (still empty) turn before anything the agent does.
     this.timeline.begin(s.id, {
@@ -1944,6 +2005,11 @@ export class SessionHost extends EventEmitter {
     const hooks: RunnerHooks = {
       onAgentSessionId: (agentId) => this.store.setAgentSessionId(id, agentId),
       onMessage: (role, kind, payload) => {
+        // Codex says its thread was compacted: that is the compaction row's finish, not a note of its own.
+        if (kind === "system/note" && (payload as { compactDone?: unknown } | null)?.compactDone === true) {
+          this.finishCompactRow(id);
+          return;
+        }
         const stored = this.store.appendMessage(id, role, kind, payload);
         this.emitMessage(stored);
         if (role === "agent") {
@@ -1957,6 +2023,10 @@ export class SessionHost extends EventEmitter {
         if (cur?.agent === "claude" && role === "agent") {
           const step = claudeContextStep(kind, payload, cur.model);
           if (step !== undefined) this.setContext(id, step);
+        }
+        if (role === "agent" && kind === "system/compact_boundary") {
+          const b = boundaryInfo(payload);
+          this.finishCompactRow(id, b.before, b.auto);
         }
       },
       onContext: (c) => this.setContext(id, c),
@@ -2015,7 +2085,10 @@ export class SessionHost extends EventEmitter {
         this.closeTurn(id, () => {
           for (const r of this.store.openRequests(id)) this.settle(r.id, { decision: "deny", message: "Turn ended" });
           this.setStatus(id, outcome, true);
-          if (outcome === "error") this.failureRow(id, detail ?? "error");
+          if (outcome === "error") {
+            this.failCompactRow(id, detail ?? "the agent hit an error");
+            this.failureRow(id, detail ?? "error");
+          }
           this.timeline.end(
             id,
             outcome === "error" ? "failed" : "done",
@@ -2140,6 +2213,7 @@ export class SessionHost extends EventEmitter {
 
   private failTurn(id: string, text: string): void {
     if (this.fallBackModel(id, text)) return;
+    this.failCompactRow(id, text);
     const runner = this.runners.get(id);
     this.runners.delete(id);
     if (runner) void this.closeRunner(id, runner);
@@ -2469,6 +2543,8 @@ export class SessionHost extends EventEmitter {
 
   /** The next queued message starts when a turn ends; otherwise the idle clock runs. */
   private async afterTurn(id: string): Promise<void> {
+    // The turn ended and the agent never reported a compaction: say so rather than leave "Compacting…" up.
+    this.failCompactRow(id, "there was nothing to compact");
     const s = this.store.getSession(id);
     const steer = this.steerNext.get(id);
     if (steer !== undefined && s && (s.status === "idle" || s.status === "error")) {
@@ -2500,11 +2576,7 @@ export class SessionHost extends EventEmitter {
         if (!(s.agent === "codex" && compactRequest(next.text))) throw error;
         logHostError(`queued compact ${id}`, error);
         this.timeline.dequeued(id, next.id);
-        this.emitMessage(
-          this.store.appendMessage(id, "system", "system/note", {
-            text: error instanceof Error ? error.message : "compaction failed",
-          }),
-        );
+        this.failCompactRow(id, error instanceof Error ? error.message : "compaction failed", true);
         await this.afterTurn(id);
       }
     } else {
@@ -2529,13 +2601,12 @@ export class SessionHost extends EventEmitter {
     )
       return false;
     this.lastAutoCompact.set(s.id, now);
-    this.emitMessage(
-      this.store.appendMessage(s.id, "system", "system/note", {
-        text: "This chat is getting long. Compacting it so replies stay fast.",
-        autoCompact: true,
-      }),
-    );
-    void this.send(s.id, COMPACT_COMMAND).catch((error) => logHostError(`auto compact ${s.id}`, error));
+    this.autoCompactNext.add(s.id);
+    void this.send(s.id, COMPACT_COMMAND).catch((error) => {
+      logHostError(`auto compact ${s.id}`, error);
+      this.autoCompactNext.delete(s.id);
+      this.failCompactRow(s.id, error instanceof Error ? error.message : "compaction failed", true);
+    });
     return true;
   }
 

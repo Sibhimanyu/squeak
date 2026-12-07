@@ -367,8 +367,9 @@ extension AppModel {
         if demoMode { native.note = "Demo data: nothing is compacted."; return }
         guard let c = nativeControls(for: s) else { return }
         let r = await c.compact(s)
-        if case .refused(let why) = r { native.note = why }
-        if case .failed(let why) = r { native.note = why }
+        // Never silent: a refusal (busy, nothing to compact) or a failure says why.
+        if case .refused(let why) = r { native.note = "Couldn't compact: \(why)" }
+        if case .failed(let why) = r { native.note = "Couldn't compact: \(why)" }
         await refreshNative(s)
     }
 

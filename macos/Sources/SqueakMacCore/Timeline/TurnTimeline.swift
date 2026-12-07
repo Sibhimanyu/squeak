@@ -322,7 +322,7 @@ public struct TurnTimeline: Equatable, Sendable {
                     return
                 }
             }
-            guard let i = openIndex(s.turnId) else { return }
+            guard let i = openIndex(s.turnId) ?? finishedCompactIndex(s) else { return }
             upsert(TimelineStep(
                 id: s.stepId, kind: s.kind, label: s.label, detail: s.detail, status: s.status, at: e.at, author: s.author, isMessage: false),
                 in: i)
@@ -352,6 +352,14 @@ public struct TurnTimeline: Equatable, Sendable {
     /// The open turn an event names. Events for an ended turn, or one this timeline never saw start, change nothing.
     private func openIndex(_ turnId: String) -> Int? {
         guard let i = turns.lastIndex(where: { $0.turnId == turnId }), turns[i].state == .running else { return nil }
+        return i
+    }
+
+    /// A compaction note is rewritten after its turn ended (its "after" count comes with the next usage report): the one
+    /// step an ended turn still takes an update to, and only a step it already has.
+    private func finishedCompactIndex(_ s: TimelineStepEvent) -> Int? {
+        guard s.detail["compact"] != nil, let i = turns.lastIndex(where: { $0.turnId == s.turnId }),
+              turns[i].steps.contains(where: { $0.id == s.stepId }) else { return nil }
         return i
     }
 
