@@ -11,6 +11,10 @@ public enum RoomStreamEvent: Sendable, Equatable {
     case owner(offline: String?)
     /// A Member's stream only: what became of a decision they pressed (`decision` frame).
     case decision(MemberDecision)
+    /// A Task's or Duck's view changed (`work` frame): the `WorkStore` takes it by version.
+    case work(Work.Frame)
+    /// A scope's attention changed (`attention` frame): the `AttentionStore` takes it.
+    case attention(AttentionFrame)
     /// The stream (re)connected after a drop: read `since` what is held.
     case reconnected
 }
@@ -228,7 +232,7 @@ public struct RoomClient: Sendable {
                         try? await sleep(maxBackoff)
                         continue
                     }
-                    let request = HTTPRequest(url: host.url(streamPath), headers: ["x-squeak-token": token], timeout: 90)
+                    let request = HTTPRequest(url: host.url(streamPath), headers: ["x-squeak-token": token, AttentionConnection.header: AttentionConnection.id], timeout: 90)
                     var parser = SSEParser()
                     var absent = false
                     do {
@@ -256,6 +260,10 @@ public struct RoomClient: Sendable {
                                 if let data = frame.data.data(using: .utf8), let t = try? JSONDecoder().decode(RoomThread.self, from: data) {
                                     continuation.yield(.thread(t))
                                 }
+                            case "work":
+                                if let data = frame.data.data(using: .utf8), let w = Work.Frame.decode(data) { continuation.yield(.work(w)) }
+                            case "attention":
+                                if let data = frame.data.data(using: .utf8), let a = AttentionFrame.decode(data) { continuation.yield(.attention(a)) }
                             default: break
                             }
                         }
@@ -289,11 +297,29 @@ public struct RoomReadState: Sendable, Equatable, Decodable {
     public var mentions: Int
     /// The newest mention that has not notified and was not read; nil when none.
     public var mention: Mention?
+    /// Attention's view of the Pond (`attention` on the unread route, additive: nil from a daemon without Attention) and its header counts.
+    public var attention: AttentionView?
+    public var header: AttentionHeader?
 
-    public init(projectId: String, readUpTo: Int? = nil, notifiedUpTo: Int? = nil, latestSeq: Int = 0, unread: Int = 0, mentions: Int = 0, mention: Mention? = nil) {
+    public init(projectId: String, readUpTo: Int? = nil, notifiedUpTo: Int? = nil, latestSeq: Int = 0, unread: Int = 0, mentions: Int = 0, mention: Mention? = nil, attention: AttentionView? = nil, header: AttentionHeader? = nil) {
         self.projectId = projectId; self.readUpTo = readUpTo; self.notifiedUpTo = notifiedUpTo; self.latestSeq = latestSeq
-        self.unread = unread; self.mentions = mentions; self.mention = mention
+        self.unread = unread; self.mentions = mentions; self.mention = mention; self.attention = attention; self.header = header
     }
+
+    private enum CodingKeys: String, CodingKey { case projectId, readUpTo, notifiedUpTo, latestSeq, unread, mentions, mention, attention }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        projectId = try c.decode(String.self, forKey: .projectId)
+        readUpTo = try? c.decode(Int.self, forKey: .readUpTo)
+        notifiedUpTo = try? c.decode(Int.self, forKey: .notifiedUpTo)
+        latestSeq = (try? c.decode(Int.self, forKey: .latestSeq)) ?? 0
+        unread = (try? c.decode(Int.self, forKey: .unread)) ?? 0
+        mentions = (try? c.decode(Int.self, forKey: .mentions)) ?? 0
+        mention = try? c.decode(Mention.self, forKey: .mention)
+        attention = try? c.decode(AttentionView.self, forKey: .attention)
+        header = (try? c.nestedContainer(keyedBy: HeaderKey.self, forKey: .attention)).flatMap { try? $0.decode(AttentionHeader.self, forKey: .header) }
+    }
+    private enum HeaderKey: String, CodingKey { case header }
 }
 
 public extension RoomClient {

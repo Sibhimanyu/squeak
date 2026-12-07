@@ -111,7 +111,6 @@ final class NewChatController {
     func quickMessageClosed() {
         quickState.stashDraft()
         quickState.epoch += 1
-        quickState.context.clear()
     }
 }
 

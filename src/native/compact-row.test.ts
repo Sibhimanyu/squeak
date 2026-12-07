@@ -106,7 +106,7 @@ describe("compaction row in the host", () => {
     const s = await host.create({ ...spec, text: "go" });
     runners[0]!.hooks.onTurnEnd("idle");
     await tick(30);
-    await host.send(s.id, "/compact keep the plan");
+    await host.send(s.id, "/compact keep the plan", { origin: { kind: "outside" } });
     await tick(10);
     expect(compactRows(store, s.id).map((r) => r.text)).toEqual(["Compacting…"]);
   });

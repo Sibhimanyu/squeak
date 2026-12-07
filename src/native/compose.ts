@@ -16,7 +16,8 @@ import type { DiskCleanup } from "./disk-cleanup.js";
 import { GitActions, type GitActionsOptions } from "./git-actions.js";
 import type { GitHubAdapter } from "./git-pond.js";
 import { HandoverNote } from "./handover-note.js";
-import { SessionHost, logHostError, type HostOptions } from "./host.js";
+import { SQUEAK_AUTO, SessionHost, logHostError, type HostOptions } from "./host.js";
+import type { TurnOrigin } from "../shared/timeline-event.js";
 import { MemoryLessons } from "./memory-lessons.js";
 import { NotificationChoicesStore, noticeWanted } from "./notification-choices.js";
 import {
@@ -33,7 +34,9 @@ import { PondFiles } from "./pond-files.js";
 import { PondNotebook } from "./pond-notebook.js";
 import { PondStreams, streamPrOf, type PondStreamsOptions } from "./pond-streams.js";
 import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
-import { storeWorkReader } from "./stream-ducks.js";
+import { createAttention, sqliteMarkers, type Attention } from "./attention.js";
+import { feedAttention, storeReads } from "./attention-ports.js";
+import { noWorkReader } from "./stream-ducks.js";
 import { postStreamRef } from "./post-stream-ref.js";
 import { ProjectPrefs, type IconEncoder } from "./project-prefs.js";
 import { RememberedSetups } from "./remembered-setups.js";
@@ -57,6 +60,8 @@ import { WorkspaceSources, type WorkspaceSourcesOptions } from "./workspace-sour
 import { startWorkUnits } from "./work-units.js";
 import { streamChangesPort } from "./work-card-changes.js";
 import type { NativeStore } from "./store.js";
+import type { WorkReader } from "./work-state/index.js";
+import type { WorkShell } from "./work-state/shell.js";
 
 /**
  * The dependencies a daemon cannot do without. Everything else is built here, in dependency order, so the daemon and
@@ -149,6 +154,12 @@ export interface NativeGraph {
   agentSettings: AgentSettings;
   prefs: ProjectPrefs;
   flotilla: Flotilla | null;
+  /** What work is in (WorkState's reads and change feed): the one thing other modules receive. Shadow mode: nothing reads it yet. */
+  work: WorkReader;
+  /** What the person has seen and what needs them (attention.ts): the one place unread, dividers and marks are decided. */
+  attention: Attention;
+  /** The shell behind `work` (its writer, recovery): ports and tests only. */
+  workShell: WorkShell;
   server: NativeServer;
   tokenPath: string;
   port: number;
@@ -173,10 +184,16 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
   const port = deps.port ?? DEFAULT_HOST_PORT;
   const tokenPath = deps.tokenPath ?? defaultHookInstallPaths(supportDir).tokenPath;
 
-  const late: { server: NativeServer | null; flotilla: Flotilla | null; tasks: RoomTasks | null } = {
+  const late: {
+    server: NativeServer | null;
+    flotilla: Flotilla | null;
+    tasks: RoomTasks | null;
+    work: WorkReader | null;
+  } = {
     server: null,
     flotilla: null,
     tasks: null,
+    work: null,
   };
   /** What Flotilla answers, or the quiet answer when no Flotilla is running. */
   const ponds = {
@@ -248,7 +265,13 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     store,
     placement,
     workspaces,
-    work: storeWorkReader({ store }), // TEMPORARY: work-state's WorkReader replaces it
+    // The live WorkState is built later (the Tasks make it): reads go to it once bound. PondStreams only reads (`ducksOf`).
+    work: {
+      duck: (id) => (late.work ?? noWorkReader).duck(id),
+      task: (id) => (late.work ?? noWorkReader).task(id),
+      ducksOf: (pondId) => (late.work ?? noWorkReader).ducksOf(pondId),
+      watch: (fn) => (late.work ?? noWorkReader).watch(fn),
+    },
     ...(deps.watchStreams ? { watch: true } : {}),
     ...overrides.pondStreams,
   });
@@ -273,10 +296,19 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     members: (id) => late.server?.pondMembers(id) ?? 0,
     streamOf: (session) => postStreamRef(store, session, (folder: string) => defaultStreams.cachedPullRequest(folder)),
     helpers: (id) => host.helpersOf(id),
+    work: () => late.work ?? undefined,
     accessRequests: ponds.accessRequests,
     deliver: async (id, text, o) => {
       if (o?.woke) await restoreWoken(id);
+      // A reply in a Task's thread, else an @mention: both wake the Duck and neither starts or drives a Task.
+      const duckId = store.duckBySession(id)?.id ?? id;
+      const origin: TurnOrigin = o?.fromRoom?.threadId
+        ? { kind: "thread", duckId, postId: o.fromRoom.postId }
+        : o?.fromRoom
+          ? { kind: "mention", postId: o.fromRoom.postId }
+          : { kind: "thread", duckId };
       return host.send(id, text, {
+        origin,
         room: true,
         mode: "steer",
         ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}),
@@ -294,8 +326,8 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
   const git = new GitActions({
     store,
     workspaces,
-    send: (id, text) => host.send(id, text),
-    create: (spec) => starter.create(spec),
+    send: (id, text) => host.send(id, text, { origin: SQUEAK_AUTO }),
+    create: (spec) => starter.create({ ...spec, origin: SQUEAK_AUTO }),
     onPullRequest: (workspaceId, state) => pondStreams.pullRequest(workspaceId, state),
     ...overrides.git,
   });
@@ -376,13 +408,15 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     isPrivate: (sessionId, projectId) => ponds.isPrivate(projectId, sessionId),
     store,
     room,
+    work: () => late.work ?? undefined,
     send: (id, text, o) =>
       host.send(id, text, {
+        origin: o.origin,
         room: true,
         ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}),
         ...(o?.author ? { author: o.author } : {}),
       }),
-    newThread: (projectId, text, title, attach) => starter.taskThread(projectId, text, title, attach),
+    newThread: (projectId, text, title, attach, taskId) => starter.taskThread(projectId, text, title, attach, taskId),
     notebook: (projectId) => notebook.forBriefing(projectId),
     board,
     files,
@@ -427,8 +461,35 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
   host.settledCaption = (sessionId) => tasks.settledCaption(sessionId);
   // A Duck's room posts about its work become work cards; the legacy migrations still owed run now (once each).
   startWorkUnits({ store, room, tasks });
+
+  // ---- WorkState (design 7): the one writer of a Task; its ports listen to the host, its sink runs the turn effects ----
+  // The Tasks built it. The back-fill is the migration after the card ones just run, and comes before any event flows.
+  const workShell = tasks.workShell;
+  workShell.backfill();
+  workShell.attach(host);
+  late.work = workShell.reader;
+  // A Duck's working state changed (a turn began or ended, a Duckling came or went): its thread frame goes out again, so a
+  // Duck that finished never stays "working" on a screen that heard nothing.
+  workShell.work.watch((c) => {
+    if (c.kind === "duck") room.emitDuck(c.id);
+  });
   // What is in a Room: the page, the moments, the away list, the live push and the Member publish all read this.
   const view = new RoomView({ store, room, tasks });
+
+  // ---- Attention (design 4): per-scope unread, dividers and marks; fed by Room posts and Duck replies ----
+  try {
+    store.migrateAttentionMarkers(); // `attention-markers-1`: today's once_flags markers, once
+  } catch (error) {
+    logger.warn("attention markers copy failed", { error: String(error) });
+  }
+  const attention = createAttention({
+    markers: sqliteMarkers(store),
+    work: workShell.work,
+    ...storeReads(store, () => room.ownerName()),
+    duckOfChat: (sessionId) => store.duckBySession(sessionId)?.id ?? null,
+  });
+  // Subscribed here, not in `run`, so a composed graph without `run` (tests) feeds it too; `stop` unsubscribes.
+  const stopAttention = feedAttention({ attention, store, room, host });
 
   // ---- what the workspaces and the host do on the server's behalf ----
   // A new workspace's first message waits for its setup script; the first message names the branch.
@@ -453,7 +514,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
   const tools = new AgentTools({
     store,
     workspaces,
-    send: (id, text) => host.send(id, text),
+    send: (id, text) => host.send(id, text, { origin: { kind: "auto", by: "agent" } }),
     create: (spec) => starter.create(spec),
     // `start_chat` asks the Pond policy (spec 22.4) and takes the Pond's defaults when it has no chat of that kind.
     ...(flotillaOn ? { startGate: ponds.mayStart } : {}),
@@ -514,6 +575,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
 
   // ---- the server ----
   const server = new NativeServer({
+    work: workShell.work,
     host,
     store,
     workspaces,
@@ -524,6 +586,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     room,
     tasks,
     view,
+    attention,
     notebook,
     board,
     artifacts,
@@ -581,11 +644,17 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
       },
     }).attach(host);
     workspaces.recover();
+    // WorkState: replay each chat's timeline past its cursor, then keep time (before the host can emit anything).
+    workShell.recover();
+    workShell.start();
     host.start();
     await server.start();
     return {
       stop: async () => {
         flotilla?.stop();
+        stopAttention();
+        attention.dispose();
+        workShell.dispose();
         stopFolderSweep();
         await server.stop();
         await workspaces.shutdown();
@@ -621,6 +690,9 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     agentSettings,
     prefs,
     flotilla,
+    work: workShell.reader,
+    attention,
+    workShell,
     server,
     tokenPath,
     port,

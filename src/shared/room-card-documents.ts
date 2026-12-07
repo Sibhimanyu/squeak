@@ -50,6 +50,39 @@ export type WorkMomentDoc =
     }
   | { kind: "failure"; taskId?: string; title: string; detail: string; log?: string; retryFrom?: string };
 
+/** The step the Duck is on, split for the card: a verb and the file path or command it names ("reading" + `lib/fees.ts`). */
+export interface WorkCardNowDoc {
+  verb: string;
+  code?: string;
+}
+export interface WorkCardDucklingDoc {
+  name: string;
+  state: "running" | "done" | "failed";
+}
+/** What a Task waits for a person on: an AskUserQuestion, a tool approval, or the three-failures rule. */
+export type WorkCardNeedDoc =
+  | { kind: "question"; requestId: string; text: string; options: string[]; recommended?: number }
+  | { kind: "approval"; requestId: string; command: string; why: string }
+  | { kind: "failures"; reason: string; count: number };
+/** The routing line: "New Duck" or "picked up, last worked 3d ago"; `chose` is the option a person picked on a question. */
+export interface WorkCardRoutingDoc {
+  duck: "new" | "existing";
+  lastWorkedAt?: number;
+  reason: string;
+  chose?: string;
+}
+export interface WorkCardChipDoc {
+  kind: "report" | "file" | "pr" | "steps";
+  label: string;
+  target: string;
+}
+/** What a finished Task says: one sentence, at most four bullets, chips. */
+export interface WorkCardOutcomeDoc {
+  sentence: string;
+  bullets: string[];
+  chips: WorkCardChipDoc[];
+}
+
 export interface WorkCardChildDoc {
   taskId: string;
   title: string;
@@ -65,8 +98,8 @@ export interface WorkCardDoc {
   postId: string;
   title: string;
   askedBy: { kind: "person" | "duck"; id: string; name: string };
-  /** `sessionId` is the Owner's chat id: always "" on a Member's page. */
-  duck: { duckId: string; name: string; sessionId: string };
+  /** `sessionId` is the Owner's chat id: always "" on a Member's page. `id` repeats `duckId`; `colourSeed` draws the Duck's colour. */
+  duck: { duckId: string; name: string; sessionId: string; id?: string; colourSeed?: string };
   status: WorkCardStatusDoc;
   stepCount: number;
   currentStep?: string;
@@ -81,6 +114,14 @@ export interface WorkCardDoc {
   version: number;
   settled: boolean;
   children?: WorkCardChildDoc[];
+  /** Additive (work-state L4c), all from WorkState's TaskView and absent when it has nothing to say. */
+  routing?: WorkCardRoutingDoc;
+  now?: WorkCardNowDoc;
+  ducklings?: WorkCardDucklingDoc[];
+  ducklingsDone?: number;
+  ducklingsTotal?: number;
+  need?: WorkCardNeedDoc;
+  outcomeView?: WorkCardOutcomeDoc;
 }
 
 /** One Shelf item (what a Pond's Ducks made), as `native/room-shelf.ts` `ShelfItem`. */
@@ -280,6 +321,92 @@ function readChildren(v: unknown): WorkCardChildDoc[] {
   return out;
 }
 
+const BULLETS_MAX = 4;
+const CHIP_KINDS: readonly string[] = ["report", "file", "pr", "steps"];
+
+function readCardExtras(v: Record<string, unknown>): Partial<WorkCardDoc> {
+  const out: Partial<WorkCardDoc> = {};
+  const r = v.routing;
+  if (rec(r) && (r.duck === "new" || r.duck === "existing")) {
+    const reason = text(r.reason, 300);
+    const chose = text(r.chose, 200);
+    if (reason !== null)
+      out.routing = {
+        duck: r.duck,
+        ...(num(r.lastWorkedAt) ? { lastWorkedAt: r.lastWorkedAt } : {}),
+        reason,
+        ...(chose ? { chose } : {}),
+      };
+  }
+  const n = v.now;
+  if (rec(n)) {
+    const verb = text(n.verb, 200);
+    const code = text(n.code, 300);
+    if (verb) out.now = { verb, ...(code ? { code } : {}) };
+  }
+  if (Array.isArray(v.ducklings)) {
+    const ducklings: WorkCardDucklingDoc[] = [];
+    for (const d of v.ducklings.slice(0, 30)) {
+      const name = rec(d) ? text(d.name, 100) : null;
+      if (rec(d) && name !== null && (d.state === "running" || d.state === "done" || d.state === "failed"))
+        ducklings.push({ name, state: d.state });
+    }
+    if (ducklings.length > 0) {
+      out.ducklings = ducklings;
+      out.ducklingsDone = ducklings.filter((d) => d.state === "done").length;
+      out.ducklingsTotal = ducklings.length;
+    }
+  }
+  const need = v.need;
+  if (rec(need)) {
+    if (need.kind === "question") {
+      const requestId = text(need.requestId, 200);
+      const q = text(need.text, 2000);
+      const options = Array.isArray(need.options)
+        ? need.options.filter((o): o is string => typeof o === "string").map((o) => o.slice(0, 300))
+        : [];
+      if (requestId !== null && q !== null)
+        out.need = {
+          kind: "question",
+          requestId,
+          text: q,
+          options: options.slice(0, CARD_OPTIONS_MAX),
+          ...(int(need.recommended) && need.recommended < Math.min(options.length, CARD_OPTIONS_MAX)
+            ? { recommended: need.recommended }
+            : {}),
+        };
+    } else if (need.kind === "approval") {
+      const requestId = text(need.requestId, 200);
+      const command = text(need.command, 2000);
+      const why = text(need.why, 2000);
+      if (requestId !== null && command !== null && why !== null)
+        out.need = { kind: "approval", requestId, command, why };
+    } else if (need.kind === "failures") {
+      const reason = text(need.reason, 300);
+      if (reason !== null && int(need.count)) out.need = { kind: "failures", reason, count: need.count };
+    }
+  }
+  const o = v.outcomeView;
+  if (rec(o)) {
+    const sentence = text(o.sentence, 600);
+    if (sentence !== null) {
+      const bullets = (Array.isArray(o.bullets) ? o.bullets : [])
+        .filter((b): b is string => typeof b === "string")
+        .slice(0, BULLETS_MAX)
+        .map((b) => b.slice(0, 300));
+      const chips: WorkCardChipDoc[] = [];
+      for (const c of Array.isArray(o.chips) ? o.chips.slice(0, 12) : []) {
+        const label = rec(c) ? text(c.label, 200) : null;
+        const target = rec(c) ? text(c.target, 500) : null;
+        if (rec(c) && typeof c.kind === "string" && CHIP_KINDS.includes(c.kind) && label !== null && target !== null)
+          chips.push({ kind: c.kind as WorkCardChipDoc["kind"], label, target });
+      }
+      out.outcomeView = { sentence, bullets, chips };
+    }
+  }
+  return out;
+}
+
 /**
  * Reads a work card off a document. Null when it is not one (the Task document still reads). The Owner-local bits never come
  * back out of a read: a duck's `sessionId` is "" and an artifact has no `openPath`.
@@ -323,7 +450,13 @@ export function readWorkCardDoc(v: unknown): WorkCardDoc | null {
     postId,
     title,
     askedBy: { kind: ab.kind, id: abId, name: abName },
-    duck: { duckId, name: duckName, sessionId: "" },
+    duck: {
+      duckId,
+      name: duckName,
+      sessionId: "",
+      ...(text(duck.id, 120) ? { id: text(duck.id, 120)! } : {}),
+      ...(text(duck.colourSeed, 120) ? { colourSeed: text(duck.colourSeed, 120)! } : {}),
+    },
     status: v.status as WorkCardStatusDoc,
     stepCount: v.stepCount,
     ...(step ? { currentStep: step } : {}),
@@ -338,6 +471,7 @@ export function readWorkCardDoc(v: unknown): WorkCardDoc | null {
     version: v.version,
     settled: v.settled === true,
     ...(children.length > 0 ? { children } : {}),
+    ...readCardExtras(v),
   };
 }
 

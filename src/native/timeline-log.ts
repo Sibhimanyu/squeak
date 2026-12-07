@@ -9,7 +9,7 @@ import {
   type TimelineEvent,
   type TurnOutcome,
 } from "./timeline.js";
-import type { FromRoom } from "../shared/timeline-event.js";
+import type { FromRoom, TurnOrigin } from "../shared/timeline-event.js";
 import type { MessageAuthor } from "./types.js";
 import { cachedStmt } from "./stmt-cache.js";
 
@@ -439,6 +439,8 @@ export class TimelineRecorder {
       queuedId?: string | undefined;
       room?: boolean | undefined;
       fromRoom?: FromRoom | undefined;
+      /** Where the turn came from (ADR 0016): required, the old room/fromRoom fields derive from it. */
+      origin: TurnOrigin;
       at: string;
     },
   ): void {
@@ -471,6 +473,7 @@ export class TimelineRecorder {
       text: string;
       author?: MessageAuthor | undefined;
       clientNonce?: string | undefined;
+      origin?: TurnOrigin | undefined;
       at: string;
     },
   ): void {
@@ -482,6 +485,7 @@ export class TimelineRecorder {
         text: input.text,
         ...(author ? { author } : {}),
         ...(input.clientNonce ? { clientNonce: input.clientNonce } : {}),
+        ...(input.origin ? { origin: input.origin } : {}),
         at: input.at,
       },
     ]);
@@ -505,7 +509,10 @@ export class TimelineRecorder {
     const speaks = row.kind === "assistant" || row.kind.startsWith("item/");
     let began = false;
     if (!p.openTurnId && speaks && !(row.payload as { parent_tool_use_id?: unknown } | null)?.parent_tool_use_id) {
-      this.store(sessionId, p.begin({ promptSeq: row.seq, text: "", auto: true, at: row.createdAt }));
+      this.store(
+        sessionId,
+        p.begin({ promptSeq: row.seq, text: "", auto: true, origin: { kind: "auto", by: "agent" }, at: row.createdAt }),
+      );
       began = true;
     }
     this.store(sessionId, p.message(row));

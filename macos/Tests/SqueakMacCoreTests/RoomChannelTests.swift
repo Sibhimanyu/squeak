@@ -31,9 +31,6 @@ struct RoomChannelTests {
         #expect(RoomChannel.slug("Abhishri") == "abhishri")
         #expect(RoomChannel.slug("  My  Pond-Two ") == "my-pond-two")
         #expect(RoomChannel.slug("   ") == "room")
-        #expect(RoomChannel.placeholder(name: "Abhishri") == "Message Abhishri")
-        #expect(RoomChannel.placeholder(name: "  heresay ") == "Message heresay")
-        #expect(RoomChannel.placeholder(name: "   ") == "Message the room")
         #expect(RoomChannel.emptyTitle(name: "Abhishri") == "This is the start of #abhishri")
     }
 

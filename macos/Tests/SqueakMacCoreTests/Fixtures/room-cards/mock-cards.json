@@ -1,0 +1,132 @@
+{
+  "_note": "The cards of the approved Room cards mock (ushuaia/.context/mocks/room-cards, stills 01 to 06), in the daemon's card shape. Times are around 1_800_000_000_000; the stills clock is that instant.",
+  "now": 1800000000000,
+  "cards": [
+    {
+      "id": "t-audit", "postId": "p-audit", "title": "Audit fees and access before launch",
+      "askedBy": { "kind": "person", "id": "owner", "name": "Sibhimanyu" },
+      "duck": { "duckId": "d-hazel", "name": "Hazel", "sessionId": "s-hazel", "colourSeed": "hazel7" },
+      "status": "working", "stepCount": 6, "startedAt": 1799999747000, "version": 4,
+      "routing": { "duck": "new" },
+      "now": { "verb": "reading", "code": "lib/fees.ts" },
+      "ducklings": [
+        { "name": "auth", "state": "done" }, { "name": "fees", "state": "done" },
+        { "name": "messaging", "state": "running" }, { "name": "tests", "state": "running" }
+      ],
+      "ducklingsDone": 2, "ducklingsTotal": 4
+    },
+    {
+      "id": "t-relay", "postId": "p-relay", "title": "Retry backoff for the push relay",
+      "askedBy": { "kind": "person", "id": "owner", "name": "Sibhimanyu" },
+      "duck": { "duckId": "d-bean", "name": "Bean", "sessionId": "s-bean", "colourSeed": "bean1" },
+      "status": "working", "stepCount": 3, "startedAt": 1799999961000, "version": 2,
+      "routing": { "duck": "existing", "lastWorkedAt": 1799740800000 },
+      "now": { "verb": "running", "code": "swift test --filter RelayTests" }
+    },
+    {
+      "id": "t-ask", "postId": "p-ask", "title": "Audit fees and access before launch",
+      "askedBy": { "kind": "person", "id": "owner", "name": "Sibhimanyu" },
+      "duck": { "duckId": "d-hazel", "name": "Hazel", "sessionId": "s-hazel", "colourSeed": "hazel7" },
+      "status": "asking", "stepCount": 6, "startedAt": 1799999748000, "version": 5,
+      "routing": { "duck": "new" },
+      "moment": { "kind": "question", "requestId": "r1", "text": "Where should I start?",
+        "options": ["Money first: fees and refunds", "Access and roles", "Messaging", "Everything in parallel"], "freeText": true },
+      "need": { "kind": "question", "requestId": "r1", "text": "Where should I start?",
+        "options": ["Money first: fees and refunds", "Access and roles", "Messaging", "Everything in parallel"], "recommended": 0 },
+      "ducklings": [
+        { "name": "auth", "state": "done" }, { "name": "fees", "state": "done" },
+        { "name": "messaging", "state": "running" }, { "name": "tests", "state": "running" }
+      ],
+      "ducklingsDone": 2, "ducklingsTotal": 4
+    },
+    {
+      "id": "t-ask-writing", "postId": "p-ask2", "title": "Audit fees and access before launch",
+      "askedBy": { "kind": "person", "id": "owner", "name": "Sibhimanyu" },
+      "duck": { "duckId": "d-hazel", "name": "Hazel", "sessionId": "s-hazel", "colourSeed": "hazel7" },
+      "status": "asking", "stepCount": 6, "startedAt": 1799999729000, "version": 6,
+      "routing": { "duck": "new" },
+      "moment": { "kind": "question", "requestId": "r1", "text": "Where should I start?",
+        "options": ["Money first: fees and refunds", "Access and roles", "Messaging", "Everything in parallel"], "freeText": true },
+      "need": { "kind": "question", "requestId": "r1", "text": "Where should I start?",
+        "options": ["Money first: fees and refunds", "Access and roles", "Messaging", "Everything in parallel"], "recommended": 0 }
+    },
+    {
+      "id": "t-answered", "postId": "p-ans", "title": "Audit fees and access before launch",
+      "askedBy": { "kind": "person", "id": "owner", "name": "Sibhimanyu" },
+      "duck": { "duckId": "d-hazel", "name": "Hazel", "sessionId": "s-hazel", "colourSeed": "hazel7" },
+      "status": "working", "stepCount": 7, "startedAt": 1799999720000, "version": 7,
+      "routing": { "duck": "new", "chose": "Money first: fees and refunds" },
+      "now": { "verb": "reading", "code": "lib/refunds.ts" }
+    },
+    {
+      "id": "t-approve", "postId": "p-appr", "title": "Retry backoff for the push relay",
+      "askedBy": { "kind": "person", "id": "owner", "name": "Sibhimanyu" },
+      "duck": { "duckId": "d-bean", "name": "Bean", "sessionId": "s-bean", "colourSeed": "bean1" },
+      "status": "asking", "stepCount": 4, "startedAt": 1799999884000, "version": 3,
+      "routing": { "duck": "existing", "lastWorkedAt": 1799740800000 },
+      "moment": { "kind": "approval", "requestId": "r2", "text": "Bean wants to run a command", "command": "npx wrangler deploy --env staging" },
+      "need": { "kind": "approval", "requestId": "r2", "command": "npx wrangler deploy --env staging",
+        "why": "Deploys the relay to staging so the backoff can be tried against the real queue." }
+    },
+    {
+      "id": "t-done-1", "postId": "p-d1", "title": "Architecture review",
+      "askedBy": { "kind": "person", "id": "owner", "name": "Sibhimanyu" },
+      "duck": { "duckId": "d-hazel", "name": "Hazel", "sessionId": "s-hazel", "colourSeed": "hazel7" },
+      "status": "done", "stepCount": 12, "startedAt": 1799998000000, "endedAt": 1799998360000, "durationMs": 360000, "settled": true, "version": 9,
+      "outcomeView": {
+        "sentence": "Architecture review done: 5 urgent fixes, mostly money and access",
+        "bullets": [
+          "Refunds round down per line, so a basket can overcharge by a cent",
+          "The pay link accepts an expired token for 24 hours",
+          "Admins can edit their own role without a second approver",
+          "Two more, smaller: retry limits and the receipt email"
+        ],
+        "chips": [
+          { "kind": "report", "label": "Report", "target": "reports/architecture.md" },
+          { "kind": "pr", "label": "PR #153", "target": "https://github.com/x/y/pull/153" },
+          { "kind": "steps", "label": "12 steps · 6m" }
+        ]
+      }
+    },
+    {
+      "id": "t-done-2", "postId": "p-d2", "title": "Fee table",
+      "askedBy": { "kind": "person", "id": "owner", "name": "Sibhimanyu" },
+      "duck": { "duckId": "d-hazel", "name": "Hazel", "sessionId": "s-hazel", "colourSeed": "hazel7" },
+      "status": "done", "stepCount": 7, "startedAt": 1799990000000, "endedAt": 1799990180000, "durationMs": 180000, "settled": true, "version": 3,
+      "outcomeView": {
+        "sentence": "Fee table now matches the price sheet; one rounding bug fixed",
+        "bullets": ["Rounding fixed in one place"],
+        "chips": [
+          { "kind": "file", "label": "lib/fees.ts", "target": "lib/fees.ts" },
+          { "kind": "pr", "label": "PR #151", "target": "https://github.com/x/y/pull/151" },
+          { "kind": "steps", "label": "7 steps · 3m" }
+        ]
+      }
+    },
+    {
+      "id": "t-done-3", "postId": "p-d3", "title": "Scope",
+      "askedBy": { "kind": "person", "id": "owner", "name": "Sibhimanyu" },
+      "duck": { "duckId": "d-hazel", "name": "Hazel", "sessionId": "s-hazel", "colourSeed": "hazel7" },
+      "status": "done", "stepCount": 4, "startedAt": 1799980000000, "endedAt": 1799980060000, "durationMs": 60000, "settled": true, "version": 3,
+      "outcomeView": {
+        "sentence": "Scope agreed: money and access first, messaging later",
+        "bullets": ["Order set with Sibhimanyu"],
+        "chips": [{ "kind": "steps", "label": "4 steps · 1m" }]
+      }
+    },
+    {
+      "id": "t-done-4", "postId": "p-d4", "title": "Footer",
+      "askedBy": { "kind": "person", "id": "owner", "name": "Sibhimanyu" },
+      "duck": { "duckId": "d-bean", "name": "Bean", "sessionId": "s-bean", "colourSeed": "bean1" },
+      "status": "done", "stepCount": 9, "startedAt": 1799970000000, "endedAt": 1799970240000, "durationMs": 240000, "settled": true, "version": 3,
+      "outcomeView": {
+        "sentence": "Footer no longer clips on 13-inch screens",
+        "bullets": ["Safe-area inset replaces the fixed sheet height", "Snapshot test added"],
+        "chips": [
+          { "kind": "pr", "label": "PR #149", "target": "https://github.com/x/y/pull/149" },
+          { "kind": "steps", "label": "9 steps · 4m" }
+        ]
+      }
+    }
+  ]
+}

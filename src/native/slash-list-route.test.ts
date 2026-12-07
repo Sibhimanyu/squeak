@@ -77,7 +77,7 @@ describe("GET /native/sessions/:id/commands", () => {
       expect(before).toContain("foo");
       const first = JSON.parse((await t.call("GET", `/native/sessions/${s.id}/commands`)).body).commands[0];
       expect(first).toEqual(SQUEAK_SLASH_BUILTINS[0]);
-      await t.host.send(s.id, "hello");
+      await t.host.send(s.id, "hello", { origin: { kind: "outside" } });
       expect(await names()).toEqual(before);
     } finally {
       await t.server.stop();

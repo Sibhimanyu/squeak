@@ -1,0 +1,27 @@
+{
+  "mentionables": {
+    "ducks": [
+      {
+        "id": "duck-1",
+        "name": "Pip",
+        "colourSeed": "seed-pip",
+        "open": true
+      }
+    ],
+    "members": []
+  },
+  "ponds": {
+    "ponds": [
+      {
+        "id": "pond-app",
+        "name": "app",
+        "lastActiveAt": 1800000000000
+      },
+      {
+        "id": "pond-site",
+        "name": "site",
+        "lastActiveAt": 1800000000000
+      }
+    ]
+  }
+}

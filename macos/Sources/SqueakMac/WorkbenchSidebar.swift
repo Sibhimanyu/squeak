@@ -388,8 +388,6 @@ struct WorkbenchSidebar: View {
             FoldRow(
                 title: name, depth: 0, glyph: String(name.prefix(1)).uppercased(), icon: PondIcons.shared.icon(projectId: entry?.projectId, name: name),
                 unread: ReadGate.anyUnread(workspaces.flatMap(\.chats)) { model.isUnread($0) },
-                // The yellow badge is the Dashboard's "For you" list, from the same function.
-                unreadCount: model.forYou(pond: key).count,
                 adding: native.map { model.native.makingWorkspaceIn == $0.id } ?? false,
                 // The count shows only when the rows are folded away or there are none to show.
                 count: (projectFolded || listed == 0) ? PondRowCount.of(ducksMode: model.ducksMode, counts: model.ducksMode ? pondsModel.directory?.pond(id: key)?.duckCounts : nil, treeChats: sections.chatCount(of: key), listed: listed) : nil,
@@ -404,7 +402,7 @@ struct WorkbenchSidebar: View {
                 onDisclose: { streamFold ? toggleOpenPond(key) : toggleFold(key) },
                 folded: projectFolded,
                 badge: pondsModel.chrome(key: key).badge,
-                roomMark: RoomUnreadStore.shared.mark(projectId: entry?.projectId),
+                attentionMark: AttentionStore.shared.pondMark(projectId: entry?.projectId),
                 pondId: pondRecord?.id, projectId: entry?.projectId
             ) { openHome(key) }
             // Ducks mode: the row's number is the host's open count (the directory's `duckCounts`, from the same roster function).
@@ -651,8 +649,6 @@ private struct FoldRow: View {
     var selected = false
     var running = false
     var unread = false
-    /// How many chats in the pond are unread (the new layout's count badge).
-    var unreadCount = 0
     /// A stream's waves state (depth 1), derived from its chats; `.idle` when not given.
     var streamState: StreamGlyphState = .idle
     var adding = false
@@ -685,8 +681,8 @@ private struct FoldRow: View {
     var folded = false
     /// A small quiet label after a pond's name ("Remote": ducks on someone else's Mac).
     var badge: String?
-    /// 19.7: the Room's unread count (an "@" first when you were mentioned); nil at zero or with the flag off.
-    var roomMark: RoomReadRules.PondMark?
+    /// The Pond row's one mark, as Attention decided it (waiting, then unread, then working, then error); nil: none.
+    var attentionMark: PondMark?
     /// The pond behind a project row: its icon sits on the pond's tint.
     var pondId: String?
     /// The pond's project: its icon sits on the tile.
@@ -697,22 +693,6 @@ private struct FoldRow: View {
     @State private var hovering = false
     @FocusState private var focused: Bool
     private static let clicks = DoubleClickDetector()
-
-    /// The count's slot, 24pt wide for the glyphs so a row never changes size: needs-you badge wins, then the working
-    /// glyph, then the error mark; idle (or no rollup) is the count.
-    private var newMarkSet: PondRowMarks { PondRowMarks.of(needsYou: max(needs, rollup?.needsYou ?? 0), unread: unreadCount) }
-    private var hasNewMarks: Bool { newMarkSet.needsYou || newMarkSet.badge != nil }
-
-    /// The amber triangle when something waits on you, and a duck-yellow badge with the unread count.
-    @ViewBuilder private var newMarks: some View {
-        let m = newMarkSet
-        if m.needsYou { StatusMark(kind: .waiting(count: nil), color: Theme.warning, size: 16).help("Waiting on you") }
-        if let text = m.badgeText {
-            Text(verbatim: text).font(.system(size: 11, weight: .bold)).monospacedDigit().foregroundStyle(Color(nsColor: NSColor(hex: Tokens.duckOutline)))
-                .padding(.horizontal, 6).frame(minWidth: 18, minHeight: 18).background(Theme.duck, in: Capsule())
-                .help("\(text) unread").accessibilityLabel("\(text) unread")
-        }
-    }
 
     /// The pond's waiting or failed mark as a control: hover says which chats and why; a click goes to them (one chat opens, several
     /// open the pond's Needs-you list). With nothing to open (a count from another Mac) it is only the mark.
@@ -727,28 +707,25 @@ private struct FoldRow: View {
         }
     }
 
-    /// The Room's unread count: the unread token on a hairline pill, never the failure red; "@3" when you were mentioned.
-    private func roomUnread(_ m: RoomReadRules.PondMark) -> some View {
-        Text(verbatim: m.text).font(.system(size: 12, weight: m.mention ? .bold : .semibold)).monospacedDigit().foregroundStyle(Theme.done)
-            .padding(.horizontal, 6).frame(minWidth: 18, minHeight: 18)
-            .overlay(Capsule().strokeBorder(Theme.done, lineWidth: 1))
-            .fixedSize().help(m.spoken).accessibilityLabel(m.spoken)
-    }
-
+    /// The Pond row's one mark, 24pt wide where the glyphs sit so a row never changes size. Attention picked it (waiting, then unread,
+    /// then working, then error); this only draws it. An open Pond shows its chats, and the working one moves: the Pond itself does not
+    /// repeat a working or failed mark then.
     @ViewBuilder private var pondMark: some View {
-        let own = rollup ?? StatusRollup(state: needs > 0 ? .waiting : .idle, needsYou: needs)
-        // An open pond shows its chats, and the working one moves: the pond itself does not repeat it.
-        let r = StatusRollup(state: own.state.asRollup(childrenVisible: !folded), working: own.working, needsYou: own.needsYou)
-        switch PondRowMark.of(r, count: count) {
-        case .needsYou(let n):
-            markButton(StatusMark(kind: .waiting(count: nil), color: Theme.warning, size: 16), fallback: "\(needs > 0 ? needs : n) waiting on you")
-        case .working:
+        switch attentionMark {
+        case .waiting(let n)?:
+            markButton(StatusMark(kind: .waiting(count: nil), color: Theme.warning, size: 16), fallback: PondMark.waiting(n).spoken)
+        case .unread?:
+            if let mark = attentionMark, let text = mark.badgeText {
+                Text(verbatim: text).font(.system(size: 11, weight: .bold)).monospacedDigit().foregroundStyle(Color(nsColor: NSColor(hex: Tokens.duckOutline)))
+                    .padding(.horizontal, 6).frame(minWidth: 18, minHeight: 18).background(Theme.duck, in: Capsule())
+                    .fixedSize().help(mark.spoken).accessibilityLabel(mark.spoken)
+            }
+        case .working? where folded || count != nil:
             // 15 pt tall compact mark centred in a 24 pt slot: its visible pixels (about 23 pt) stay inside the slot, clear of the name.
             WorkingGlyph(slot: 24, alignment: .center, grid: .compact).padding(.leading, 6)
-        case .error:
+        case .error? where folded || count != nil:
             markButton(StatusMark(kind: .failed, color: Theme.negative, size: 13), fallback: "A chat failed")
-        case .count, nil:
-            // The one number on a Pond row is the yellow "For you" badge; a grey count would mean something else.
+        default:
             EmptyView()
         }
     }
@@ -825,10 +802,7 @@ private struct FoldRow: View {
                     .foregroundStyle(depth == 0 || selected || unread ? Theme.ink : Theme.muted).lineLimit(1)
                     .truncationMode(.tail)
                 if depth == 0, let badge { Text(verbatim: badge).font(Typo.meta).foregroundStyle(Theme.subtle).lineLimit(1).fixedSize() }
-                if depth == 0, let roomMark { roomUnread(roomMark) }
-                // An open pond shows its chats, each with its own mark: the rollup would only repeat them.
-                if depth == 0 { newMarks }
-                if depth == 0, folded || count != nil, !hasNewMarks { pondMark }
+                if depth == 0 { pondMark }
                 if hostBadge { HostMarker(size: 12) }
                 if pinned { Lucide(.pin, size: 11, color: Theme.subtle).accessibilityLabel("Pinned") }
                 Spacer(minLength: 0)

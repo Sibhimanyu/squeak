@@ -38,29 +38,38 @@ function rig() {
   });
   const host = new EventEmitter();
   tasks.attach(host as any);
+  tasks.workShell.attach(host as any);
   startWorkUnits({ store, room, tasks });
   const view = new RoomView({ store, room, tasks });
   const pid = project.id;
   let n = 0;
-  /** A chat turn started outside the Room: it makes a Task and its card. */
+  let seq = 0;
+  /** A chat turn started outside the Room: WorkState opens a Task for it, and its card. */
   const outsideTurn = (text: string): RoomTask => {
     vi.advanceTimersByTime(5);
     host.emit("event", {
       type: "timeline",
       sessionId: session.id,
-      event: { type: "turn.started", turnId: `u${++n}`, promptMessageId: "m", text, at: new Date().toISOString() },
+      event: {
+        type: "turn.started",
+        seq: ++seq,
+        turnId: `u${++n}`,
+        promptMessageId: "m",
+        text,
+        origin: { kind: "outside" },
+        at: new Date().toISOString(),
+      },
     });
     return store.roomTaskRows(pid).map((r) => JSON.parse(r.data) as RoomTask)[0]!;
   };
-  const settle = (t: RoomTask): void => {
+  /** The turn ends: the Task is done. */
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the call sites name the Task they settle
+  const settle = (_t: RoomTask): void => {
     vi.advanceTimersByTime(5);
-    const next = { ...t, state: "done" as const, updatedAt: Date.now() };
-    store.saveRoomTask({
-      id: t.id,
-      projectId: pid,
-      messageId: t.messageId,
-      data: JSON.stringify(next),
-      updatedAt: next.updatedAt,
+    host.emit("event", {
+      type: "timeline",
+      sessionId: session.id,
+      event: { type: "turn.ended", seq: ++seq, turnId: `u${n}`, outcome: "done", at: new Date().toISOString() },
     });
   };
   const person = (text: string) => room.personPost(pid, text);
@@ -108,9 +117,7 @@ describe("a settled card 3 days old is in the Room for every reader", () => {
   it("away: it landed after the person last read the Room", () => {
     const { r, task } = threeDaysOld();
     const away = ownerAway({ store: r.store, view: r.view }, r.pid, task.createdAt - 1);
-    expect(away.items).toContainEqual(
-      expect.objectContaining({ kind: "landed", cardId: task.id, postId: task.messageId }),
-    );
+    expect(away.items).toContainEqual(expect.objectContaining({ kind: "landed", cardId: task.id }));
   });
 });
 

@@ -1,7 +1,8 @@
 // The person's actions on a Task (go, new, drop, allow, deny, reroute, approve, continue) and everything that hands a Task to
 // a Duck: the place, the role, the attachments, the first turn's link back to the Room (05.5, moved out of room-tasks.ts).
 // It owns no state: the Task store is the `TaskBook`, the start line, the routing and the turns are RoomTasks' own
-// collaborators, and what a Task may do and become is room-task-lifecycle.ts.
+// collaborators, and what a Task may do and become is WorkState's moves. It writes no Task: every change is a fact sent to
+// WorkState (`TaskWrites`), whose effects it runs.
 
 import { flag } from "../squeak/flags.js";
 import { logger } from "../utils/logger.js";
@@ -10,19 +11,12 @@ import { AttachmentError } from "./room-attachments.js";
 import { briefingOf, planFirstOn } from "./room-task-briefing.js";
 import type { TaskBook } from "./room-task-book.js";
 import type { TaskActor, TaskDecisions } from "./room-task-decide.js";
-import {
-  apply,
-  claimRefusal,
-  isSplit,
-  refusal,
-  whoMay,
-  type TaskAction,
-  type TaskEffect,
-} from "./room-task-lifecycle.js";
+import { claimRefusal, isSplit, refusal, whoMay, type TaskAction } from "./work-state/moves.js";
+import type { WorkEffect } from "./work-state/index.js";
 import type { TaskLine } from "./room-task-line.js";
 import type { TaskRouter } from "./room-task-routing.js";
 import { ref } from "./room-task-text.js";
-import type { TaskTurns } from "./room-task-turns.js";
+import type { TaskWrites } from "./room-task-writes.js";
 import { TASK_CHAT_MODE, TaskError, type RoomTask, type RoomTasksOptions, type TaskPlace } from "./room-task-types.js";
 import type { Decider } from "./decider.js";
 import type { DuckRow } from "./store.js";
@@ -35,7 +29,7 @@ export interface TaskActDeps {
   book: TaskBook;
   line: TaskLine;
   router: TaskRouter;
-  turns: TaskTurns;
+  writes: TaskWrites;
   decisions: TaskDecisions;
 }
 
@@ -51,7 +45,7 @@ export class TaskActions {
   private readonly book: TaskBook;
   private readonly line: TaskLine;
   private readonly router: TaskRouter;
-  private readonly turns: TaskTurns;
+  private readonly writes: TaskWrites;
   private readonly decisions: TaskDecisions;
 
   constructor(deps: TaskActDeps) {
@@ -62,18 +56,18 @@ export class TaskActions {
       book: this.book,
       line: this.line,
       router: this.router,
-      turns: this.turns,
+      writes: this.writes,
     } = deps);
   }
 
-  /** Runs what a move asks once the Task is saved. */
-  private run(projectId: string, effects: TaskEffect[]): void {
+  /** Runs what a move asks once WorkState has it. */
+  private run(projectId: string, effects: WorkEffect[], taskId: string): void {
     for (const e of effects) {
       if (e.type === "start-waiting") this.line.startWaiting(projectId);
       else if (e.type === "start-soon") queueMicrotask(() => this.line.startSoon(projectId));
       else if (e.type === "tell") {
         void this.o
-          .send(e.sessionId, e.text)
+          .send(e.sessionId, e.text, { origin: { kind: "task", taskId } })
           .catch((error) => logger.warn("task drop notice failed", { error: String(error) }));
       }
     }
@@ -168,8 +162,9 @@ export class TaskActions {
     this.book.busy.add(taskId);
     try {
       if (action === "go" || action === "allow" || action === "new") {
-        // Taking a suggestion up makes it a Task; the person's trim is what the Duck is sent.
-        apply(task, { type: "take-up" });
+        // Taking a suggestion up makes it a Task (persisted with the hand-over, `takeUp`); the person's trim is what the Duck is sent.
+        delete task.proposed;
+        delete task.approval;
         if (body.messageIds !== undefined) this.trim(task, body.messageIds);
         // A role the person named for the Duck this starts (never checked here: an unknown one starts with none).
         if (typeof body.role === "string" && body.role.trim()) task.role = body.role.trim();
@@ -184,14 +179,13 @@ export class TaskActions {
           const routing = this.book.routings.get(task.id);
           if (routing) await routing;
           const fresh = this.book.get(taskId)?.task ?? task;
-          const effects = apply(fresh, {
+          const effects = this.writes.move(fresh, {
             type: "approve",
             line: this.book.hasDestination(fresh) && !this.book.rules(projectId).askBeforeStarting,
           });
-          const approved = this.book.save(projectId, fresh);
           // After this call lets go of the Task, or the line would find it busy.
-          this.run(projectId, effects);
-          return approved;
+          this.run(projectId, effects, fresh.id);
+          return fresh;
         }
         case "continue":
           return this.continueStopped(projectId, task);
@@ -204,24 +198,23 @@ export class TaskActions {
         case "plan-mode": {
           const first = body.planFirst === true;
           task.planMode = { first, by: "person", reason: first ? "you chose plan-first" : "you chose to run straight" };
-          return this.book.save(projectId, task);
+          return this.writes.spec(task);
         }
         case "unsplit":
           return this.unsplit(projectId, task);
         case "drop": {
           // Spec 30: dropping a split parent drops the sub-Tasks no Duck has started; started ones stay.
           if (isSplit(task)) this.dropUnstarted(projectId, task);
-          const effects = apply(task, { type: "drop" });
-          const dropped = this.book.save(projectId, task);
+          const effects = this.writes.move(task, { type: "drop" });
           // A dropped working Task frees its Duck, and the Duck is told (it stops at its next turn).
-          this.run(projectId, effects);
-          return dropped;
+          this.run(projectId, effects, task.id);
+          return task;
         }
         case "deny": {
           const noClaim = claimRefusal(task);
           if (noClaim) throw noClaim;
-          apply(task, { type: "deny" });
-          return this.book.save(projectId, task);
+          this.writes.move(task, { type: "deny" });
+          return task;
         }
         case "allow": {
           const noClaim = claimRefusal(task);
@@ -238,8 +231,8 @@ export class TaskActions {
             duck,
             override ?? this.placeFor(projectId, task, duck, claimer),
           );
-          apply(done, { type: "claim-allowed" });
-          return this.book.save(projectId, done);
+          this.writes.move(done, { type: "claim-allowed" });
+          return done;
         }
         case "go": {
           let duck: DuckRow | null = null;
@@ -267,10 +260,7 @@ export class TaskActions {
           }
           if (!duck) throw new TaskError("There is no thread to send this to; start a new one.", 409);
           const cur = duck.currentSessionId ? this.o.store.getSession(duck.currentSessionId) : null;
-          return this.book.save(
-            projectId,
-            await this.handTo(projectId, task, duck, pinned ? place : this.placeFor(projectId, task, duck, cur)),
-          );
+          return await this.handTo(projectId, task, duck, pinned ? place : this.placeFor(projectId, task, duck, cur));
         }
         default: {
           const project = this.o.store.getProject(projectId);
@@ -285,7 +275,7 @@ export class TaskActions {
           const cur = duck.currentSessionId ? this.o.store.getSession(duck.currentSessionId) : null;
           // "New": always a session of its own, in the chosen place, even for a duck that works elsewhere.
           const place = override ?? this.placeFor(projectId, task, duck, cur, true);
-          return this.book.save(projectId, await this.startFor(projectId, task, duck, place, cur));
+          return await this.startFor(projectId, task, duck, place, cur);
         }
       }
     } finally {
@@ -325,9 +315,8 @@ export class TaskActions {
       if (!found || found.task.state === "dropped") continue;
       const child = found.task;
       if (child.state === "waiting" && !child.handedTo && !this.book.busy.has(id)) {
-        const effects = apply(child, { type: "drop" });
-        this.book.save(projectId, child);
-        this.run(projectId, effects);
+        const effects = this.writes.move(child, { type: "drop" });
+        this.run(projectId, effects, child.id);
         dropped++;
       } else kept.push(id);
     }
@@ -348,7 +337,7 @@ export class TaskActions {
       .filter(Boolean)
       .join("; ");
     task.split = { children: kept, at: task.split?.at ?? this.book.now(), undone: true, ...(note ? { note } : {}) };
-    const saved = this.book.save(projectId, task);
+    const saved = this.writes.spec(task);
     this.router.route(projectId, task.id, true, !task.approval);
     return saved;
   }
@@ -396,7 +385,7 @@ export class TaskActions {
       !this.book.rules(projectId).askBeforeStarting
     )
       task.inLine = true;
-    const saved = this.book.save(projectId, task);
+    const saved = this.writes.routed(task);
     if (saved.inLine) this.line.startSoon(projectId);
     return saved;
   }
@@ -447,13 +436,13 @@ export class TaskActions {
     const prior = task.plan?.priorMode ?? TASK_CHAT_MODE;
     try {
       await this.o.setMode?.(to.sessionId, prior);
-      await this.o.send(to.sessionId, "Plan approved. Go ahead.");
+      await this.o.send(to.sessionId, "Plan approved. Go ahead.", { origin: { kind: "task", taskId: task.id } });
     } catch (error) {
       await this.o.setMode?.(to.sessionId, "plan").catch(() => undefined);
       throw new TaskError(error instanceof Error ? error.message : "Could not send it.", 409);
     }
-    apply(task, { type: "approve-plan", now: this.book.now() });
-    return this.book.save(projectId, task);
+    this.writes.move(task, { type: "approve-plan", now: this.book.now() });
+    return task;
   }
 
   /**
@@ -467,12 +456,13 @@ export class TaskActions {
       await this.o.send(
         to.sessionId,
         `[Room] The task "${task.title}" was stopped${by ? ` by ${by}` : ""}. Continue it where you left off.`,
+        { origin: { kind: "task", taskId: task.id } },
       );
     } catch (error) {
       throw new TaskError(error instanceof Error ? error.message : "Could not send it.", 409);
     }
-    apply(task, { type: "continue", now: this.book.now() });
-    return this.book.save(projectId, task);
+    this.writes.move(task, { type: "continue", now: this.book.now() });
+    return task;
   }
 
   /**
@@ -480,8 +470,7 @@ export class TaskActions {
    * the turn's end leaves the Task held, not blocked); a waiting one is simply kept out of the line.
    */
   private async pause(projectId: string, task: RoomTask): Promise<RoomTask> {
-    const effects = apply(task, { type: "pause", at: this.book.now() });
-    const saved = this.book.save(projectId, task);
+    const effects = this.writes.move(task, { type: "pause", at: this.book.now() });
     for (const e of effects) {
       if (e.type !== "interrupt" || !this.o.interrupt) continue;
       try {
@@ -490,7 +479,7 @@ export class TaskActions {
         logger.warn("task pause interrupt failed", { error: String(error) });
       }
     }
-    return saved;
+    return task;
   }
 
   /**
@@ -501,22 +490,22 @@ export class TaskActions {
   private async resume(projectId: string, task: RoomTask): Promise<RoomTask> {
     const to = task.handedTo;
     if (!to) {
-      const effects = apply(task, { type: "resume", now: this.book.now() });
-      const saved = this.book.save(projectId, task);
-      this.run(projectId, effects);
-      return saved;
+      const effects = this.writes.move(task, { type: "resume", now: this.book.now() });
+      this.run(projectId, effects, task.id);
+      return task;
     }
     const again = task.state === "blocked";
     try {
       await this.o.send(
         to.sessionId,
         `[Room] The task "${task.title}" was ${again ? "blocked" : "paused"}. ${again ? "Try it again" : "Continue it where you left off"}.`,
+        { origin: { kind: "task", taskId: task.id } },
       );
     } catch (error) {
       throw new TaskError(error instanceof Error ? error.message : "Could not send it.", 409);
     }
-    apply(task, { type: "resume", now: this.book.now() });
-    return this.book.save(projectId, task);
+    this.writes.move(task, { type: "resume", now: this.book.now() });
+    return task;
   }
 
   /**
@@ -563,29 +552,33 @@ export class TaskActions {
     const s = live;
     // 21.14: a plan-first Task holds its Duck in plan mode until a person approves the plan.
     const holds = planFirstOn(task) && !!this.o.setMode;
-    apply(task, {
-      type: "hand",
-      to: { sessionId: s.id, duckId: duck.id, title: this.o.room.duckName(s), newThread: false },
-    });
-    task.updatedAt = this.book.now();
     // A task handed to a Closed Duck opens it.
     this.o.room.setOpenById(duck.id, true);
     try {
       const fromRoom = this.fromRoomFor(task, duck);
       if (holds) await this.o.setMode!(s.id, "plan");
-      await this.o.send(
-        s.id,
-        this.briefingOf(projectId, task, duck) + this.attachLines(projectId, task, s.cwd),
-        ...(fromRoom ? [{ fromRoom }] : []),
-      );
+      await this.o.send(s.id, this.briefingOf(projectId, task, duck) + this.attachLines(projectId, task, s.cwd), {
+        origin: { kind: "task", taskId: task.id },
+        ...(fromRoom ? { fromRoom } : {}),
+      });
     } catch (error) {
-      apply(task, { type: "hand-failed" });
       throw new TaskError(error instanceof Error ? error.message : "Could not send it.", 409);
     }
-    if (holds) apply(task, { type: "plan-proposed", priorMode: s.permissionMode });
-    this.book.save(projectId, task);
+    // The send went: now the Duck has it. (Its first turn carried the Task's origin, so WorkState bound it already.)
+    this.takeUp(task);
+    this.writes.move(task, {
+      type: "hand",
+      to: { sessionId: s.id, duckId: duck.id, title: this.o.room.duckName(s), newThread: false },
+    });
+    if (holds) this.writes.move(task, { type: "plan-proposed", priorMode: s.permissionMode });
     this.pickedUp(task);
-    return this.turns.reconcileTask(projectId, task);
+    return task;
+  }
+
+  /** The person took the Task up (Go, New, Allow): its trim and role, then it is no longer a suggestion. */
+  private takeUp(task: RoomTask): void {
+    this.writes.spec(task);
+    this.writes.move(task, { type: "take-up" });
   }
 
   private hasAttachments(task: RoomTask): boolean {
@@ -644,6 +637,7 @@ export class TaskActions {
           ...(fromRoom ? { fromRoom } : {}),
           ...(holds ? { permissionMode: "plan" } : {}),
           text: this.briefingOf(projectId, task, duck),
+          taskId: task.id,
           title: task.title,
           ...(this.hasAttachments(task) ? { attach: (cwd: string) => this.attachLines(projectId, task, cwd) } : {}),
         });
@@ -653,6 +647,7 @@ export class TaskActions {
           this.briefingOf(projectId, task, duck),
           task.title,
           this.hasAttachments(task) ? (cwd) => this.attachLines(projectId, task, cwd) : undefined,
+          task.id,
         );
         this.o.store.attachSessionToDuck(duck.id, child.id);
       }
@@ -664,15 +659,15 @@ export class TaskActions {
     // A new thread is a turn: a Closed Duck given the task opens (it emits when the flag changes).
     this.o.room.setOpenById(duck.id, true);
     this.o.room.emitDuck(duck.id);
-    apply(task, {
+    this.takeUp(task);
+    this.writes.move(task, {
       type: "hand",
       to: { sessionId: child.id, duckId: duck.id, title: child.title ?? task.title, newThread: true },
       ...(place ? { place } : {}),
       ...(holds ? { plan: { priorMode: TASK_CHAT_MODE } } : {}),
     });
-    this.book.save(projectId, task);
     this.pickedUp(task);
-    return this.turns.reconcileTask(projectId, task);
+    return task;
   }
 
   /** The person's trim: keep only these messages of the Task's discussion, in their order. */

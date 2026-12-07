@@ -151,6 +151,15 @@ describe("GET and POST /native/projects/:id/room/ducks/:sessionId/thread", () =>
     expect((await r.call("POST", r.url(), { text: "x", extra: 1 })).status).toBe(400);
   });
 
+  it("POST stamps the turn as a thread reply from that Duck, never a Task or outside send", async () => {
+    const r = await rig();
+    await r.call("POST", r.url(), { text: "Hi" });
+    const turn = r.host
+      .timelinePage(r.session.id, { turns: 10 })
+      .events.find((e) => e.type === "turn.started") as unknown as Record<string, unknown>;
+    expect(turn.origin).toEqual({ kind: "thread", duckId: r.duck.id });
+  });
+
   it("formats a quote itself: a Markdown excerpt with its author, and the thread shows quote and own words apart", async () => {
     const r = await rig();
     const post = r.room.personPost(r.project.id, "Tests are red\non CI");

@@ -20,7 +20,7 @@ function oldDatabase(file: string): void {
   rawDbForTests(s).exec("DROP TABLE idempotency_keys");
   rawDbForTests(s).exec(`DELETE FROM host_migrations WHERE name='${BACKUP}'`);
   const version = rawDbForTests(s).pragma("user_version", { simple: true }) as number;
-  rawDbForTests(s).pragma(`user_version = ${version - 10}`);
+  rawDbForTests(s).pragma(`user_version = ${version - 13}`);
   s.close();
   fs.rmSync(`${file}.${BACKUP}`, { force: true });
 }

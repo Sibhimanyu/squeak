@@ -59,11 +59,11 @@ describe("PendingInput through the host", () => {
     const store = new NativeStore(":memory:");
     const { host } = boot(store, true);
     const s = await host.create({ ...spec, text: "go" });
-    await host.send(s.id, "queued one");
+    await host.send(s.id, "queued one", { origin: { kind: "outside" } });
     await tick(5);
-    await host.send(s.id, "steer one", { mode: "steer" });
+    await host.send(s.id, "steer one", { origin: { kind: "outside" }, mode: "steer" });
     await tick(5);
-    await host.send(s.id, "queued two");
+    await host.send(s.id, "queued two", { origin: { kind: "outside" } });
     expect(host.pendingItems(s.id).map((p) => [p.text, p.state])).toEqual([
       ["queued one", "queued"],
       ["steer one", "steering"],
@@ -75,7 +75,7 @@ describe("PendingInput through the host", () => {
     const store = new NativeStore(":memory:");
     const { host, events } = boot(store, false);
     const s = await host.create({ ...spec, text: "go" });
-    await host.send(s.id, "later", { clientNonce: "n1" });
+    await host.send(s.id, "later", { origin: { kind: "outside" }, clientNonce: "n1" });
     const q = host.queue(s.id)[0]!;
     expect(host.timelinePage(s.id, { since: 0 }).events.some((e) => e.type === "prompt.queued")).toBe(true);
     expect(kinds(events)).toEqual(["queue", "pending:add"]);
@@ -88,7 +88,7 @@ describe("PendingInput through the host", () => {
     const store = new NativeStore(":memory:");
     const { host, runners } = boot(store, true);
     const s = await host.create({ ...spec, text: "go" });
-    await host.send(s.id, "later");
+    await host.send(s.id, "later", { origin: { kind: "outside" } });
     const q = host.queue(s.id)[0]!;
     await host.steerQueued(s.id, q.id);
     expect(host.queue(s.id)).toEqual([]);
@@ -106,7 +106,7 @@ describe("PendingInput through the host", () => {
     const store = new NativeStore(":memory:");
     const { host } = boot(store, true);
     const s = await host.create({ ...spec, text: "go" });
-    await host.send(s.id, "nudge", { mode: "steer" });
+    await host.send(s.id, "nudge", { origin: { kind: "outside" }, mode: "steer" });
     const card = host.pendingItems(s.id)[0]!;
     expect(() => host.removeQueued(s.id, card.id)).toThrow(/already steering/);
     expect(() => host.removeQueued(s.id, "nope")).toThrow(/no such queued/);
@@ -116,11 +116,11 @@ describe("PendingInput through the host", () => {
     const store = new NativeStore(":memory:");
     const first = boot(store, true);
     const s = await first.host.create({ ...spec, text: "go" });
-    await first.host.send(s.id, "kept");
-    await first.host.send(s.id, "parked");
+    await first.host.send(s.id, "kept", { origin: { kind: "outside" } });
+    await first.host.send(s.id, "parked", { origin: { kind: "outside" } });
     const parked = first.host.queue(s.id)[1]!;
     first.host.editQueued(s.id, parked.id, { held: true });
-    await first.host.send(s.id, "nudge", { mode: "steer" });
+    await first.host.send(s.id, "nudge", { origin: { kind: "outside" }, mode: "steer" });
     expect(first.host.pendingItems(s.id).map((p) => p.state)).toEqual(["queued", "queued", "steering"]);
     const second = boot(store, true);
     const after = second.host.pendingItems(s.id);
@@ -134,8 +134,8 @@ describe("PendingInput through the host", () => {
     const store = new NativeStore(":memory:");
     const { host, runners } = boot(store, false);
     const s = await host.create({ ...spec, text: "go" });
-    await host.send(s.id, "queued");
-    await host.send(s.id, "change course", { mode: "steer" });
+    await host.send(s.id, "queued", { origin: { kind: "outside" } });
+    await host.send(s.id, "change course", { origin: { kind: "outside" }, mode: "steer" });
     expect(
       host
         .pendingItems(s.id)
@@ -153,7 +153,7 @@ describe("PendingInput through the host", () => {
     const store = new NativeStore(":memory:");
     const { host, runners } = boot(store, false);
     const s = await host.create({ ...spec, text: "go" });
-    await host.send(s.id, "change course", { mode: "steer" });
+    await host.send(s.id, "change course", { origin: { kind: "outside" }, mode: "steer" });
     runners[0]!.hooks.onExit(new Error("boom"));
     await tick(20);
     const items = host.pendingItems(s.id);

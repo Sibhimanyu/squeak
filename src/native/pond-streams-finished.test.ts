@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { PondStreams } from "./pond-streams.js";
 import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
-import { storeWorkReader, type DuckView, type WorkReader } from "./stream-ducks.js";
+import { createWorkState, memoryWorkStore, type DuckView, type WorkReader } from "./work-state/index.js";
 import { rawDbForTests } from "./store-test-support.js";
 import { composeForTest } from "../test-support/compose.js";
 
@@ -49,6 +49,7 @@ function fakeWork(
   });
   return {
     duck: (id) => view(id),
+    task: () => null,
     ducksOf: () => Object.keys(states).map(view),
     watch: () => () => undefined,
     set: (id, v) => void (states[id] = { ...states[id], ...v }),
@@ -135,7 +136,7 @@ describe("a Stream's duckList is its count and its ids", () => {
     const idle = r.duckIn("Idle", ws.id);
     const closed = Array.from({ length: 5 }, (_, i) => r.duckIn(`Gone${i}`, ws.id, "closed"));
     work.set(working.d.id, { working: true, changedAt: 3 });
-    work.set(asking.d.id, { need: { kind: "question" }, changedAt: 2 });
+    work.set(asking.d.id, { need: { kind: "question", requestId: "r", text: "?", options: [] }, changedAt: 2 });
     const view = r.streams.streamsOf(r.project.id).find((v) => v.id === ws.id)!;
     expect(view.duckList).toHaveLength(8);
     expect(view.openDucks).toBe(3);
@@ -184,13 +185,60 @@ describe("a Stream's duckList is its count and its ids", () => {
     expect(old.finishedCount).toBeUndefined();
   });
 
-  it("works with the temporary roster adapter (no reader injected): a closed Duck is closed", () => {
+  it("with no reader given every Duck reads open; a closed Duck is closed", () => {
     const r = rig();
     const { ws } = r.stream("s", { commitAt: Date.now() });
     const d = r.duckIn("Pip", ws.id, "closed");
     const view = r.streams.streamsOf(r.project.id).find((v) => v.id === ws.id)!;
     expect(view.duckList.map((x) => [x.id, x.state])).toEqual([[d.d.id, "closed"]]);
-    expect(storeWorkReader({ store: r.store }).ducksOf(r.project.id).length).toBeGreaterThan(0);
+  });
+
+  it("draws a working Duck from a real WorkState: a turn started is working, a turn ended is open", () => {
+    const base = rig();
+    const { ws } = base.stream("s", { commitAt: Date.now() });
+    const busy = base.duckIn("Busy", ws.id);
+    const calm = base.duckIn("Calm", ws.id);
+    const work = createWorkState({
+      store: memoryWorkStore({
+        ducks: {
+          [busy.s.id]: { pond: base.project.id, duckId: busy.d.id },
+          [calm.s.id]: { pond: base.project.id, duckId: calm.d.id },
+        },
+      }),
+    });
+    const at = Date.now();
+    work.apply({
+      t: "turn.started",
+      session: busy.s.id,
+      seq: 1,
+      turnId: "t1",
+      origin: { kind: "outside" },
+      text: "go",
+      at,
+    });
+    work.apply({
+      t: "turn.started",
+      session: calm.s.id,
+      seq: 1,
+      turnId: "t2",
+      origin: { kind: "outside" },
+      text: "go",
+      at,
+    });
+    work.apply({ t: "turn.ended", session: calm.s.id, seq: 2, turnId: "t2", outcome: "done", at: at + 1 });
+    const streams = new PondStreams({
+      store: base.store,
+      placement: base.graph.placement,
+      workspaces: base.graph.workspaces,
+      work,
+    });
+    const states = Object.fromEntries(
+      streams
+        .streamsOf(base.project.id)
+        .find((v) => v.id === ws.id)!
+        .duckList!.map((x) => [x.id, x.state]),
+    );
+    expect(states).toEqual({ [busy.d.id]: "working", [calm.d.id]: "open" });
   });
 });
 

@@ -8,7 +8,7 @@
 // clock is `post.at`, never wall time.
 
 import type { RoomTask } from "./room-task-types.js";
-import { apply, newTask } from "./room-task-lifecycle.js";
+import { apply, newTask } from "./work-state/moves.js";
 import { taskTitle } from "./room-task-text.js";
 import { firstSentence } from "./room-turns.js";
 import { cardTitle } from "./room-work-card.js";

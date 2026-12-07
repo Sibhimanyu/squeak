@@ -55,7 +55,6 @@ public enum RoomPart: Sendable, Equatable {
     case text(String, Tone)
     /// "7 files \u{00B7} 4m 20s": opens the duck's tab.
     case chip(sessionId: String, text: String)
-    case ducklings(RoomDucklings)
     case ask(RoomAskCard)
     case offer(RoomOffer)
 }
@@ -195,17 +194,6 @@ public enum RoomItem: Sendable, Equatable, Identifiable {
     }
 }
 
-/// One line at the bottom per working duck.
-public struct RoomWorkingLine: Sendable, Equatable, Identifiable {
-    public var id: String { sessionId }
-    public var sessionId: String
-    public var name: String
-    public var agent: String?
-    /// "updating the layout builder \u{00B7} 3 of 5"; nil when the host says neither.
-    public var detail: String?
-    public var spoken: String { "\(name) is working" + (detail.map { ", " + $0 } ?? "") }
-}
-
 public enum RoomMessages {
     public static let groupGap: Int64 = 5 * 60 * 1000
 
@@ -246,7 +234,12 @@ public enum RoomMessages {
         }
         let cardPosts = Set(shownJobs.compactMap { $0.card?.postId })
         // A Duck's question shows in the Room whether it is waiting on it or ended its turn on it (a question card in the chat).
-        for th in feed.threads where th.state == .waiting || th.ask != nil {
+        // One card per Task: a Duck whose card is already asking shows its question there, never in a second message beside it.
+        let askingDucks = Set(shownJobs.compactMap { job -> String? in
+            guard let card = job.card, card.status == .asking, !card.duck.sessionId.isEmpty else { return nil }
+            return card.duck.sessionId
+        })
+        for th in feed.threads where (th.state == .waiting || th.ask != nil) && !askingDucks.contains(th.sessionId) {
             let at = th.turnStartedAt ?? th.workingOnAt ?? th.lastAt ?? 0
             let a = author(th.sessionId, th.title, th.agent)
             let part: RoomPart = th.ask.map { _ in askPart(th) } ?? .text(th.workingOn ?? "Waiting on you", .attention)
@@ -382,10 +375,6 @@ public enum RoomMessages {
         return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
     }
 
-    /// "handed 2 pieces to ducklings".
-    public static func ducklingsLine(_ d: RoomDucklings) -> String {
-        "handed \(d.count) \(d.count == 1 ? "piece" : "pieces") to ducklings"
-    }
 
     static func shorten(_ s: String, _ n: Int) -> String {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -481,20 +470,6 @@ public enum RoomMessages {
         }
         close()
         return out
-    }
-
-    // MARK: Working
-
-    /// One line per working duck, oldest turn first (the start does not change while a turn runs, so a line never jumps).
-    public static func working(feed: RoomFeed) -> [RoomWorkingLine] {
-        feed.threads.filter { $0.state == .working }
-            .sorted { (($0.turnStartedAt ?? 0), $0.duckName, $0.sessionId) < (($1.turnStartedAt ?? 0), $1.duckName, $1.sessionId) }
-            .map { t in
-                var bits: [String] = []
-                if let w = t.workingOn, !w.isEmpty { bits.append(w) }
-                if let p = t.progress { bits.append("\(p.current) of \(p.total)") }
-                return RoomWorkingLine(sessionId: t.sessionId, name: t.duckName, agent: t.agent, detail: bits.isEmpty ? nil : bits.joined(separator: " \u{00B7} "))
-            }
     }
 }
 

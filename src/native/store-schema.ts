@@ -358,6 +358,30 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
     );
     if (!have.has("last_setup")) db.exec("ALTER TABLE project_settings ADD COLUMN last_setup TEXT");
   },
+  // WorkState (design 7): one row per Task and per Duck, JSON `data` the work-state module owns. A Duck row's id is
+  // `duck:<session>` (a Duck with two chats keeps one row per chat). Additive; native.db is copied first
+  // (`backup-before-work-state`) all the same, as the design asks.
+  `
+  CREATE TABLE IF NOT EXISTS work_state (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL, pond_id TEXT NOT NULL, session_id TEXT,
+    data TEXT NOT NULL, version INTEGER NOT NULL, changed_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS work_state_pond ON work_state(pond_id, kind);
+  `,
+  // WorkState's per-chat cursor: the last timeline seq folded. Restart replays the timeline past it. Copy first
+  // (`backup-before-work-cursor`).
+  `
+  CREATE TABLE IF NOT EXISTS work_cursor (
+    session_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, data TEXT
+  );
+  `,
+  // Attention (design 4, 7): the person's place in a scope (`pond:<id>`, `thread:<duckId>`, `chat:<sessionId>`), a
+  // forward-only seq. Copy first (`backup-before-attention-marker`); `attention-markers-1` copies today's once_flags markers.
+  `
+  CREATE TABLE IF NOT EXISTS attention_marker (
+    scope TEXT PRIMARY KEY, read_up_to INTEGER, notified_up_to INTEGER
+  );
+  `,
 ];
 
 /**
@@ -376,6 +400,9 @@ const BACKUP_BEFORE: ReadonlyMap<number, string> = new Map([
   [migrationIndexOf("ADD COLUMN by_name"), "backup-before-memory-entries"],
   [migrationIndexOf("ADD COLUMN author_kind"), "backup-before-chat-item-author"],
   [migrationIndexOf("ADD COLUMN card TEXT"), "backup-before-room-post-card"],
+  [migrationIndexOf("CREATE TABLE IF NOT EXISTS work_state"), "backup-before-work-state"],
+  [migrationIndexOf("CREATE TABLE IF NOT EXISTS work_cursor"), "backup-before-work-cursor"],
+  [migrationIndexOf("CREATE TABLE IF NOT EXISTS attention_marker"), "backup-before-attention-marker"],
 ]);
 
 /** True once a one-time host migration has been recorded. */

@@ -602,7 +602,7 @@ describe("the host's allow rules do not cover a member's turn", () => {
   it("never auto-allows while a guest turn runs, and does again after", async () => {
     const h = await boot(false);
     const s = h.store.createSession({ cwd: "/w", agent: "claude", model: "m", permissionMode: "default" });
-    await h.host.send(s.id, "go");
+    await h.host.send(s.id, "go", { origin: { kind: "outside" } });
     const hooks = h.hooks[0]!;
     h.store.addRule(s.id, { kind: "tool", value: "Read" });
     expect(hooks.tryAutoAllow?.("tool", { toolName: "Read", input: {} })).toBe(true);

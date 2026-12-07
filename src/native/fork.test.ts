@@ -60,7 +60,7 @@ function setup() {
 
 async function sendTurn(ctx: ReturnType<typeof setup>, sid: string, text: string): Promise<Delivery> {
   const delivery = ctx.nextDelivery();
-  expect(await ctx.host.send(sid, text)).toEqual({ queued: false });
+  expect(await ctx.host.send(sid, text, { origin: { kind: "outside" } })).toEqual({ queued: false });
   return delivery;
 }
 

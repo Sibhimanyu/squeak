@@ -54,10 +54,10 @@ const task = (over: Partial<RoomTask>): RoomTask => ({
 });
 
 describe("room moments", () => {
-  it("a Duck's needs post asks a person", () => {
+  it("a Duck's needs post asks no one: only a real Need (the Task's view) needs a person", () => {
     const r = rig();
     r.room.agentPost(r.duck, { kind: "needs", text: "Which database should I use?" });
-    expect(r.moments().asks).toMatchObject([{ duck: "Maple", text: "Which database should I use?" }]);
+    expect(r.moments().asks).toEqual([]);
   });
 
   it("a Duck @mentioning a person asks that person, but a Duck @mentioning a Duck does not", () => {
@@ -96,11 +96,12 @@ describe("room moments", () => {
 
   it("only looks at posts after the cursor", () => {
     const r = rig();
+    r.room.personPost(r.pid, "hello team");
     r.room.agentPost(r.duck, { kind: "needs", text: "old question" });
     const since = r.store.latestRoomSeq(r.pid);
     expect(r.moments(since).asks).toEqual([]);
-    r.room.agentPost(r.duck, { kind: "needs", text: "new question" });
-    expect(r.moments(since).asks).toMatchObject([{ text: "new question" }]);
+    r.room.agentPost(r.duck, { kind: "message", text: "@Sam new question" });
+    expect(r.moments(since).asks).toMatchObject([{ text: "@Sam new question" }]);
   });
 
   it("a blocked Task and a Member's Task waiting for approval are moments", () => {

@@ -10,7 +10,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Room } from "./room.js";
 import { RoomTasks, type RoomTask, type RoomTaskItem } from "./room-tasks.js";
-import { buildSplitCard, buildWorkCard } from "./room-work-card.js";
+import {
+  buildSplitCard,
+  buildWorkCard,
+  taskViewOfRow,
+  type OpenRequestFact,
+  type WorkCard,
+  type WorkCardInput,
+} from "./room-work-card.js";
+import type { TaskView } from "./work-state/types.js";
 import { NativeStore } from "./store.js";
 import { rawDbForTests } from "./store-test-support.js";
 import { TimelineLog } from "./timeline-log.js";
@@ -126,6 +134,13 @@ function rig() {
   return { store, project, tasks, host, ducks, kids, parent, start, step, patch, card, posts, responded, post };
 }
 
+/** A card input as the tests write it: the open request (if any) and a view made from the Task row, unless one is given. */
+type CardIn = Omit<WorkCardInput, "view"> & { view?: TaskView; request?: OpenRequestFact | null };
+const build = (i: CardIn): WorkCard => {
+  const { request, view, ...rest } = i;
+  return buildWorkCard({ ...rest, view: view ?? taskViewOfRow(i.task, "pond", request) });
+};
+
 describe("a split parent's work card", () => {
   it("shows one compact line per sub-Task in creation order; sub-Tasks have no card of their own", () => {
     const r = rig();
@@ -226,8 +241,8 @@ describe("buildSplitCard", () => {
       createdAt: 1,
       updatedAt: 1,
     });
-    const card = (task: RoomTask, over: Partial<Parameters<typeof buildWorkCard>[0]> = {}) =>
-      buildWorkCard({
+    const card = (task: RoomTask, over: Partial<CardIn> = {}) =>
+      build({
         task,
         askedBy: { kind: "person", id: "owner", name: "Sam" },
         duck: { duckId: "d", name: "D", sessionId: "s" },

@@ -40,6 +40,7 @@ import { instructionFilesNote } from "./instruction-files.js";
 import { check as checkVoice, renderCard, limitStopLine, RULE, startedLine } from "./room-voice.js";
 import { flag } from "../squeak/flags.js";
 import { TASK_FOLDER_TOOLS, TASK_FOLDER_TOOL_NAMES, TaskFolderError, wrapTaskFile } from "./room-task-folder.js";
+import type { TurnOrigin } from "../shared/timeline-event.js";
 import { readRoomCard, ROOM_CARD_LIMITS, ROOM_CARD_STATUSES, type RoomCard } from "../shared/pond-documents.js";
 import type { DiffCommentRow, NativeStore } from "./store.js";
 import { NO_CHANGES, NO_STREAMS } from "./version-history.js";
@@ -86,6 +87,8 @@ export interface AgentToolDeps {
     workspaceId: string | null;
     title: string | null;
     text: string;
+    /** Where the first message came from (ADR 0016): a chat started by another chat is a hand-off from it. */
+    origin: TurnOrigin;
     effort?: string | null;
     duckId?: string;
     role?: string;
@@ -1796,6 +1799,7 @@ export class AgentTools {
       workspaceId: s.workspaceId,
       title,
       text: `[Started by the Squeak chat "${s.title ?? "Untitled"}" (${s.id}).]\n\n${message}`,
+      origin: { kind: "handoff", fromSessionId: s.id },
       ...(role ? { role } : {}),
     });
     this.deps.post(s.id, "squeak/agent-started", { text: `Started "${title}"`, chatId: child.id, agent });

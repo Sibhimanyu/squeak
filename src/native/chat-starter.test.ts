@@ -410,6 +410,7 @@ describe("22.4: every daemon start path asks the one answer", () => {
       duck,
       text: "Fix the bug",
       title: "Fix",
+      taskId: "t1",
     });
     expect({ agent: hatched.agent, model: hatched.model }).toEqual(newestClaude());
     expect(hatched.cwd).toBe(h.folderPond.rootPath);

@@ -1,5 +1,6 @@
 // Plan-first Tasks (spec 21.14, flag `planFirst`): the decider's heuristic, the briefing, the hold, the approve and
 // mode-switch acts. Flag off, a Task behaves exactly as before. Tests use an in-memory store and temp dirs only.
+import { reconcile } from "./work-test-support.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -104,7 +105,7 @@ describe("plan-first Tasks", () => {
     const t = await r.make(BIG);
     await r.tasks.act(r.pid, t.id, { action: "go", sessionId: s.id });
     r.finishTurn(s, "u1", BIG);
-    const held = r.tasks.reconcileTask(r.pid, r.tasks.get(t.id)!.task);
+    const held = reconcile(r.tasks, r.store, r.tasks.get(t.id)!.task);
     expect(held.state).toBe("working");
     expect(held.plan?.state).toBe("proposed");
     r.sent.length = 0;

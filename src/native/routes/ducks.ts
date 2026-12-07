@@ -108,7 +108,7 @@ export function registerDuckRoutes(routes: NativeRoutes, d: DuckRouteDeps): void
       const moved = await placement.move(
         current.id,
         want,
-        (spec) => starter.create(spec),
+        (spec) => starter.create({ ...spec, origin: { kind: "handoff", fromSessionId: current.id } }),
         b.message as string | undefined,
       );
       return json({ sessionId: (moved.session ?? current).id });

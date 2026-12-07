@@ -1746,7 +1746,7 @@ const MATRIX_PONDS: Array<[string, string[], string[]]> = [
       "404",
     ],
     [
-      "200 keys:postThreads,posts,latestSeq,threads,turns,counts,tasks,shelf",
+      "200 keys:postThreads,posts,latestSeq,threads,turns,counts,tasks,shelf,attention",
       '400 {"error":"text must be text"}',
       '404 {"error":"not found"}',
       '404 {"error":"not found"}',
@@ -1765,7 +1765,7 @@ const MATRIX_PONDS: Array<[string, string[], string[]]> = [
       "404",
     ],
     [
-      "200 keys:postThreads,posts,latestSeq,threads,turns,counts,tasks,shelf",
+      "200 keys:postThreads,posts,latestSeq,threads,turns,counts,tasks,shelf,attention",
       '400 {"error":"text must be text"}',
       '404 {"error":"not found"}',
       '404 {"error":"not found"}',
@@ -1784,7 +1784,7 @@ const MATRIX_PONDS: Array<[string, string[], string[]]> = [
       "404",
     ],
     [
-      "200 keys:pond,latestSeq,asks,blocked,approvals",
+      "200 keys:pond,latestSeq,asks,needs,blocked,approvals",
       '404 {"error":"not found"}',
       '404 {"error":"not found"}',
       '404 {"error":"not found"}',
@@ -2109,6 +2109,7 @@ describe("NativeServer projects, streams, Room and Tasks routes, bodies and head
     expect(page.status).toBe(200);
     expect(Object.keys(page.body).sort()).toMatchInlineSnapshot(`
       [
+        "attention",
         "counts",
         "latestSeq",
         "postThreads",

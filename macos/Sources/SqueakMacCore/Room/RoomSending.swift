@@ -47,20 +47,18 @@ public enum RoomJump {
         public var count: Int
     }
 
-    /// Always present while the feed is scrolled off the bottom; absent at the bottom. The count is what arrived since the
-    /// person left the bottom: "3 new messages", "1 new message", else "Jump to latest".
-    public static func plan(atBottom: Bool, unseen: Int) -> Plan? {
-        guard !atBottom else { return nil }
-        let n = max(0, unseen)
+    /// The pill shows while the feed is scrolled off the bottom AND something newer than what the person has seen has arrived
+    /// (`AttentionView.jumpPillVisible`). The count is the daemon's unread: "3 new messages", "1 new message", else "Jump to latest".
+    public static func plan(atBottom: Bool, view: AttentionView?, latestSeq: Int? = nil) -> Plan? {
+        let latest = max(latestSeq ?? 0, view?.latestSeq ?? 0)
+        guard AttentionView.jumpPillVisible(atBottom: atBottom, latestSeq: latest, seenSeq: view?.readUpTo ?? latest) else { return nil }
+        let n = max(0, view?.unread ?? 0)
         switch n {
         case 0: return Plan(label: RoomCopy.jumpToLatest, count: 0)
         case 1: return Plan(label: "1 new message", count: 1)
         default: return Plan(label: "\(n) new messages", count: n)
         }
     }
-
-    /// Messages that arrived between two draws (never negative: a shrinking feed adds nothing).
-    public static func arrived(old: Int, new: Int) -> Int { max(0, new - old) }
 }
 
 /// The unread divider's colours (hex): `done` is the unread token, so line and "3 new" both use it. WCAG 2: text at least

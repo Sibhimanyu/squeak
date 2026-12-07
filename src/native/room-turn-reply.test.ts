@@ -66,7 +66,11 @@ async function rig(
       members: () => 1,
       // A message to a working Duck waits in its queue (the graph's own delivery steers it instead).
       deliver: async (id, text, o) =>
-        void (await graphHost().send(id, text, { room: true, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) })),
+        void (await graphHost().send(id, text, {
+          origin: o?.fromRoom ? { kind: "mention", postId: o.fromRoom.postId } : { kind: "outside" },
+          room: true,
+          ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}),
+        })),
     },
     tasks: {
       newThread: async () => {
@@ -117,7 +121,7 @@ async function rig(
 }
 
 describe("a message to a Duck from the Room", () => {
-  it("is the person's own Room message with the mention, wakes the Duck as a Room turn, and is answered in the Room", async () => {
+  it("is the person's own Room message with the mention, wakes the Duck as a Room turn, and Squeak writes no answer for it", async () => {
     const r = await rig();
     const res = await r.call("POST", `/native/projects/${r.project.id}/room`, {
       text: "@Pickle are finished with the work given to you?",
@@ -131,17 +135,10 @@ describe("a message to a Duck from the Room", () => {
     // (2) woke Pickle, and the turn is the Room's
     expect(r.runners[0]!.sent.at(-1)).toContain("@Pickle are finished with the work given to you?");
     expect(r.turns().at(-1)).toMatchObject({ room: true });
-    // (3) the reply is posted to the Room from Pickle, on its behalf, 2-3 sentences
+    // (3) the reply stays in the Duck's chat: Squeak writes nothing into the Room on its behalf
     await r.answer("Not finished. Two fixes remain.\n\nDetails in my chat.");
-    const reply = r.roomPosts().find((p) => p.id.startsWith(FINISH_ID_PREFIX))!;
-    expect(reply).toMatchObject({
-      authorKind: "agent",
-      authorName: "Pickle",
-      sessionId: r.k.id,
-      kind: "message",
-      level: "room",
-      text: "I am not finished. Two fixes remain.",
-    });
+    expect(r.roomPosts().filter((p) => p.authorKind === "agent")).toHaveLength(0);
+    expect(r.roomPosts().some((p) => p.id.startsWith(FINISH_ID_PREFIX))).toBe(false);
     // the Duck's own chat still holds the whole turn
     expect(JSON.stringify(r.store.messagesBefore(r.k.id, null, 50))).toContain("Details in my chat.");
   });
@@ -152,7 +149,8 @@ describe("a message to a Duck from the Room", () => {
     await tick(10);
     expect(r.turns().at(-1)).toMatchObject({ room: true });
     await r.answer("One fix left.");
-    expect(r.roomPosts().filter((p) => p.id.startsWith(FINISH_ID_PREFIX))).toHaveLength(1);
+    expect(r.roomPosts().filter((p) => p.id.startsWith(FINISH_ID_PREFIX))).toHaveLength(0);
+    expect(r.roomPosts().filter((p) => p.authorKind === "agent")).toHaveLength(0);
   });
 
   it("writes nothing more when the Duck posted to the Room itself during the turn", async () => {
@@ -160,6 +158,7 @@ describe("a message to a Duck from the Room", () => {
     const r = await rig({ write: async () => (asked.push("w"), "Squeak wrote this.") });
     await r.call("POST", `/native/projects/${r.project.id}/room`, { text: "@Pickle are you done?" });
     await tick(10);
+    const askedBefore = asked.length;
     await r.answer("Done.", () => {
       r.store.addRoomPost({
         projectId: r.project.id,
@@ -174,21 +173,22 @@ describe("a message to a Duck from the Room", () => {
         at: Date.now(),
       } as never);
     });
-    expect(asked).toEqual([]);
+    // a mention's reply is no Task outcome: the writer is not asked for it
+    expect(asked.length).toBe(askedBefore);
     expect(r.roomPosts().filter((p) => p.id.startsWith(FINISH_ID_PREFIX))).toHaveLength(0);
     expect(r.roomPosts().filter((p) => p.authorKind === "agent" && p.kind === "message")).toHaveLength(1);
   });
 });
 
 describe("an @mention that asks for work", () => {
-  it("is a Task and its answer is written once, not twice", async () => {
+  it("is a Task and Squeak writes no Room answer for it", async () => {
     const r = await rig(undefined, false);
     await r.call("POST", `/native/projects/${r.project.id}/room`, { text: "@Pickle fix the spacing in the bar" });
     await tick(30);
     expect(r.turns().at(-1)).toMatchObject({ room: true });
     await r.answer("Spacing fixed.");
-    expect(r.roomPosts().filter((p) => p.id.startsWith(FINISH_ID_PREFIX))).toHaveLength(1);
-    expect(r.roomPosts().some((p) => p.id.startsWith(`${FINISH_ID_PREFIX}t:`))).toBe(false);
+    expect(r.roomPosts().some((p) => p.id.startsWith(FINISH_ID_PREFIX))).toBe(false);
+    expect(r.roomPosts().filter((p) => p.authorKind === "agent")).toHaveLength(0);
   });
 });
 
@@ -222,7 +222,7 @@ describe("a mention carries a fromRoom link into the Duck's chat (16.1b)", () =>
   const started = (r: Awaited<ReturnType<typeof rig>>) =>
     r.host.timelinePage(r.k.id, { since: 0 }).events.filter((e) => e.type === "turn.started");
 
-  it("delivers one message whose turn.started names the post, and the reply still goes to the Room", async () => {
+  it("delivers one message whose turn.started names the post, and no Squeak-written reply is posted", async () => {
     const r = await rig();
     const res = await r.call("POST", `/native/projects/${r.project.id}/room`, {
       text: "@Pickle what does the clock say?",
@@ -240,7 +240,7 @@ describe("a mention carries a fromRoom link into the Duck's chat (16.1b)", () =>
     };
     expect(served.events.find((e) => e.type === "turn.started" && e.fromRoom)?.fromRoom).toEqual({ postId: post.id });
     await r.answer("It is noon.");
-    expect(r.roomPosts().some((p) => p.id.startsWith(FINISH_ID_PREFIX) && p.authorName === "Pickle")).toBe(true);
+    expect(r.roomPosts().some((p) => p.id.startsWith(FINISH_ID_PREFIX))).toBe(false);
   });
 
   it("a mention that waits in the queue keeps its link when the turn starts", async () => {

@@ -152,6 +152,7 @@ export interface StartCliqMirrorDeps {
   feed: RoomMirrorOptions["feed"];
   postById: RoomMirrorOptions["postById"];
   avatarUrl?: RoomMirrorOptions["avatarUrl"];
+  taskCards?: RoomMirrorOptions["taskCards"];
   adapter?: MirrorAdapter;
   fetch?: typeof fetch;
 }
@@ -215,6 +216,7 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
     accounts: { accountOf: (p, org, user) => link.service?.accountOf(p, org, user) ?? null },
     postById: d.postById,
     ...(d.avatarUrl ? { avatarUrl: d.avatarUrl } : {}),
+    ...(d.taskCards ? { taskCards: d.taskCards } : {}),
   });
   const service = new CliqMirrorService({ store: d.store, mirror, ownerId: d.env.ownerId });
   link.service = service;

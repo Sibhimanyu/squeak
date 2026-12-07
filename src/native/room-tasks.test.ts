@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON replies are read loosely in tests */
+import { reconcile } from "./work-test-support.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -249,7 +250,7 @@ describe("actions", () => {
     const status = () => r.tasks.get(task.id)!.task;
     expect(status().state).toBe("working");
     r.turn(s, "u1", "fix the layout builder spacing", 0);
-    r.tasks.reconcileTask(r.pid, status());
+    reconcile(r.tasks, r.store, status());
     expect(status()).toMatchObject({ state: "working", handedTo: { turnId: `${s.id}:u1` } });
     r.log.append(s.id, {
       type: "reply.done",
@@ -259,7 +260,7 @@ describe("actions", () => {
       at: iso(0),
     });
     r.log.append(s.id, { type: "turn.ended", turnId: "u1", outcome: "done", at: iso(0) } as any);
-    r.tasks.reconcileTask(r.pid, status());
+    reconcile(r.tasks, r.store, status());
     expect(status()).toMatchObject({ state: "done", result: "Spacing is fixed." });
 
     const f = rig();
@@ -267,7 +268,7 @@ describe("actions", () => {
     const j = f.tasks.fromMessage(f.pid, f.say("fix the uploader retry").id);
     await f.tasks.act(f.pid, j.id, { action: "go" });
     f.turn(t, "x", "fix the uploader retry", 0, { minAgo: 0, outcome: "failed" });
-    f.tasks.reconcileTask(f.pid, f.tasks.get(j.id)!.task);
+    reconcile(f.tasks, f.store, f.tasks.get(j.id)!.task);
     expect(f.tasks.get(j.id)!.task.state).toBe("blocked");
   });
 
@@ -598,7 +599,7 @@ describe("tasks", () => {
     const t = r.tasks.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
     await r.tasks.act(r.pid, t.id, { action: "go" });
     r.turn(s, "u1", "fix the layout builder spacing", 0, { minAgo: 0, outcome: "failed" });
-    r.tasks.reconcileTask(r.pid, r.tasks.get(t.id)!.task);
+    reconcile(r.tasks, r.store, r.tasks.get(t.id)!.task);
     expect(r.tasks.get(t.id)!.task.state).toBe("blocked");
     expect((await r.tasks.act(r.pid, t.id, { action: "drop" })).state).toBe("dropped");
     await expect(r.tasks.act(r.pid, t.id, { action: "drop" })).rejects.toThrow(/already dropped/);
@@ -613,7 +614,7 @@ describe("tasks", () => {
     r.sent.length = 0;
     r.tasks.noteStopped(s.id, "Sibhi");
     r.turn(s, "u1", "fix the layout builder spacing", 0, { minAgo: 0, outcome: "stopped" });
-    const held = r.tasks.reconcileTask(r.pid, r.tasks.get(t.id)!.task);
+    const held = reconcile(r.tasks, r.store, r.tasks.get(t.id)!.task);
     expect(held.state).not.toBe("blocked");
     expect(held.handedTo?.sessionId).toBe(s.id);
     expect(held.stopped?.by).toBe("Sibhi");
@@ -645,7 +646,7 @@ describe("tasks", () => {
     await r.tasks.act(r.pid, t.id, { action: "go" });
     r.tasks.noteStopped(s.id, "Sibhi");
     r.turn(s, "u1", "fix the layout builder spacing", 0, { minAgo: 0, reply: "Fixed.", outcome: "done" });
-    const done = r.tasks.reconcileTask(r.pid, r.tasks.get(t.id)!.task);
+    const done = reconcile(r.tasks, r.store, r.tasks.get(t.id)!.task);
     expect(done.state).toBe("done");
     expect(done.stopped).toBeUndefined();
 
@@ -655,7 +656,7 @@ describe("tasks", () => {
     const t2 = q.tasks.fromMessage(q.pid, q.say("fix the other thing in the app").id);
     await q.tasks.act(q.pid, t2.id, { action: "go" });
     q.turn(s2, "u1", "fix the other thing in the app", 0, { minAgo: 0, outcome: "stopped" });
-    expect(q.tasks.reconcileTask(q.pid, q.tasks.get(t2.id)!.task).state).toBe("blocked");
+    expect(reconcile(q.tasks, q.store, q.tasks.get(t2.id)!.task).state).toBe("blocked");
   });
 
   it("a working Task whose turn never shows up is blocked once its chat is idle, not working for good", async () => {
@@ -666,14 +667,23 @@ describe("tasks", () => {
     await r.tasks.act(r.pid, t.id, { action: "go" });
     expect(r.tasks.get(t.id)!.task.state).toBe("working");
     // too soon: the turn may still be on its way
+    const tick = () => r.tasks.workShell.apply({ t: "tick", at });
     at += 60_000;
+    tick();
     expect(r.tasks.list(r.pid)[0]!.state).toBe("working");
-    // a chat still working keeps it, however long
-    r.store.setStatus(s.id, "working");
+    // a Duckling still running keeps it, however long
+    r.tasks.workShell.apply({
+      t: "ducklings",
+      session: s.id,
+      items: [{ id: "d1", name: "Scout", status: "running" }],
+      at,
+    });
     at += 600_000;
+    tick();
     expect(r.tasks.list(r.pid)[0]!.state).toBe("working");
-    // the chat stopped and no turn ever matched: not working any more
-    r.store.setStatus(s.id, "idle", true);
+    // nothing runs and no turn ever came: not working any more
+    r.tasks.workShell.apply({ t: "ducklings", session: s.id, items: [], at });
+    tick();
     expect(r.tasks.list(r.pid)[0]!.state).toBe("blocked");
     expect(r.tasks.get(t.id)!.task.state).toBe("blocked");
   });
@@ -735,7 +745,7 @@ describe("start at once, with limits", () => {
   }
   const finish = (r: ReturnType<typeof rig>, s: SessionRow, text: string, taskId: string) => {
     r.turn(s, `t-${s.id}`, text, 0, { minAgo: 0, reply: "Finished." });
-    r.tasks.reconcileTask(r.pid, r.tasks.get(taskId)!.task);
+    reconcile(r.tasks, r.store, r.tasks.get(taskId)!.task);
     r.tasks.startWaiting();
   };
   const state = (r: ReturnType<typeof rig>, id: string) => r.tasks.get(id)!.task.state;

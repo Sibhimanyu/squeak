@@ -74,6 +74,7 @@ async function rig() {
   await tasks.act(project.id, t.id, { action: "go" });
   return {
     store,
+    host,
     room,
     tasks,
     project,
@@ -152,10 +153,10 @@ describe("GET .../room/away", () => {
     const first = h.room.personPost(h.project.id, "morning");
     expect((await h.call("PUT", `${h.base}/read`, { readUpTo: first.seq })).status).toBe(200);
     expect((await h.call("GET", `${h.base}/away`)).body.items.map((i: { kind: string }) => i.kind)).toEqual([]);
-    h.store.createRequest(h.tasks.get(h.taskId)!.task.handedTo!.sessionId, "tool", {
-      toolName: "Bash",
-      input: { command: "swift test" },
-    });
+    const sessionId = h.tasks.get(h.taskId)!.task.handedTo!.sessionId;
+    const request = h.store.createRequest(sessionId, "tool", { toolName: "Bash", input: { command: "swift test" } });
+    // The request reaches WorkState the way it does for real: as the host's event (WorkState is where a Need lives).
+    h.host.emit("event", { type: "request", sessionId, request } as never);
     const bad = await h.call("GET", `${h.base}/away?since=soon`);
     expect(bad.status).toBe(400);
     const away = await h.call("GET", `${h.base}/away?since=0`);

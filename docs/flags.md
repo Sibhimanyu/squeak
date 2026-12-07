@@ -54,7 +54,7 @@ updates, questions and hand-offs post as replies on the Task's card (not main-Ro
 `post_to_room` with `kind: message` takes `headline`, `status`, `points[]`, `forYou` and `details` instead of prose;
 prose-only and over-long fields are refused with a rewrite reason. Other kinds are unchanged.
 It is also the off switch for Room v3 work cards for outside work: with it off, a turn started outside the Room
-(Create, a Duck tab's composer) makes no Task and posts nothing (`RoomTasks.fromOutside`, `docs/ponds.md` Work cards).
+(Create, a Duck tab's composer) makes no Task and posts nothing (WorkState's origin rule for `outside` turns, ADR 0016).
 
 `handoverNote` / `SQUEAK_HANDOVER_NOTE` is on by default (spec 21, slice 21.16). Set `SQUEAK_HANDOVER_NOTE` to `off`, `0`, `false` or `no` (or `flags.json` to false) to turn it off. With it on, a
 Duck about to compact its chat or hand its Task on writes one short note (what is decided, what is still open) into the

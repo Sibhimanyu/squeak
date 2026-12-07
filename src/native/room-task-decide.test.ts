@@ -1,5 +1,6 @@
 // Room v3: what a person decides on a work card (answer, allow, deny, ship, changes, retry), by the Owner and by a Member.
 // Temp in-memory store and a temp dir only; the host's `respond` and the merge are fakes. No live host, no network.
+import { reconcile as reconcileTask } from "./work-test-support.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -76,7 +77,7 @@ function rig() {
     log.append(s.id, { type: "turn.ended", turnId, outcome, at } as never);
     clock.at += 60_000;
   };
-  const reconcile = (id: string, t = tasks): RoomTask => t.reconcileTask(project.id, t.get(id)!.task);
+  const reconcile = (id: string, t = tasks): RoomTask => reconcileTask(t, store, t.get(id)!.task);
   const question = (s: SessionRow) =>
     store.createRequest(s.id, "question", {
       input: {

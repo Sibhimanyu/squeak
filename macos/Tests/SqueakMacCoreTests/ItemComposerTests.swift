@@ -65,13 +65,11 @@ struct ItemComposerTests {
         #expect(ItemComposerTargeting.choices(pondId: "p1", ducks: ducks).map(\.id) == ["new", "old", "closed"])
     }
 
-    // MARK: Target line, two hosts
+    // MARK: Target line
 
-    @Test func targetLineDockedAndFloatingNeverNamesTheAgent() {
+    @Test func targetLineNeverNamesTheAgent() {
         let target = ItemComposerTarget.duck(duck("a", "Poppy"))
         #expect(target.line(host: .docked) == "To Poppy")
-        #expect(target.line(host: .floating) == "To Poppy \u{00B7} StuTalk")
-        #expect(target.lineParts(host: .floating).muted == "StuTalk")
         #expect(target.lineParts(host: .docked).muted == nil)
         #expect(ItemComposerTarget.newDuck(pondId: "p1", pondName: "StuTalk").line(host: .docked) == "New Duck in StuTalk")
     }

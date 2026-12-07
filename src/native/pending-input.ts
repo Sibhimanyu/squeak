@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { TimelineRecorder } from "./timeline-log.js";
+import type { TurnOrigin } from "../shared/timeline-event.js";
 import type { NativeStore } from "./store.js";
 import type { MessageAuthor, PendingItem, QueueRow } from "./types.js";
 
@@ -66,11 +67,18 @@ export class PendingInput {
   }
 
   /** A message that waits its turn. */
-  enqueue(id: string, text: string, author?: MessageAuthor, clientNonce?: string, room?: boolean): QueueRow {
+  enqueue(
+    id: string,
+    text: string,
+    author?: MessageAuthor,
+    clientNonce?: string,
+    room?: boolean,
+    origin?: TurnOrigin,
+  ): QueueRow {
     const { store, timeline } = this.deps;
     const row = store.enqueue(id, text, author, clientNonce, room);
     timeline.ensure(id, () => store.messagesBefore(id, null, 2000), this.deps.busy(id));
-    timeline.queued(id, { queuedId: row.id, text, author, clientNonce, at: row.createdAt });
+    timeline.queued(id, { queuedId: row.id, text, author, clientNonce, origin, at: row.createdAt });
     this.queueChanged(id);
     this.pending(id, "add", row.id, { item: queuedItem(row) });
     return row;

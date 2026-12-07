@@ -52,6 +52,8 @@ interface State {
   /** Tasks announced as blocked / waiting for approval and still so, `pondId:taskId`. */
   blocked: string[];
   approvals: string[];
+  /** Real Needs (a question or an approval) announced and still open, `pondId:requestId`. */
+  needs: string[];
   handles: Record<string, { pondId: string; pondName: string; taskId: string; title: string }>;
 }
 
@@ -149,6 +151,20 @@ export class RoomMomentNotifier {
 
     for (const ask of moments.asks) cards.push({ kind: "ask", text: renderAskCard(name, ask), buttons: [] });
 
+    const needsNow = new Set((moments.needs ?? []).map((n) => `${pond.id}:${n.requestId}`));
+    this.state.needs = this.state.needs.filter((k) => !k.startsWith(`${pond.id}:`) || needsNow.has(k));
+    for (const need of moments.needs ?? []) {
+      const key = `${pond.id}:${need.requestId}`;
+      if (this.state.needs.includes(key)) continue;
+      this.state.needs.push(key);
+      if ((this.deps.now ?? Date.now)() - need.updatedAt > BLOCKED_FRESH_MS) continue;
+      cards.push({
+        kind: "ask",
+        text: renderAskCard(name, { duck: need.duck ?? "A Duck", text: need.text }),
+        buttons: [],
+      });
+    }
+
     const blockedNow = new Set(moments.blocked.map((t) => `${pond.id}:${t.id}`));
     this.state.blocked = this.state.blocked.filter((k) => !k.startsWith(`${pond.id}:`) || blockedNow.has(k));
     for (const task of moments.blocked) {
@@ -226,7 +242,7 @@ export class RoomMomentNotifier {
       this.deps.file,
       z.custom<Partial<State>>((v) => typeof v === "object" && v !== null),
     );
-    if (!raw) return { next: 1, cursors: {}, blocked: [], approvals: [], handles: {} };
+    if (!raw) return { next: 1, cursors: {}, blocked: [], approvals: [], needs: [], handles: {} };
     try {
       const strings = (v: unknown): string[] =>
         Array.isArray(v) ? v.filter((k): k is string => typeof k === "string") : [];
@@ -235,10 +251,11 @@ export class RoomMomentNotifier {
         cursors: raw.cursors && typeof raw.cursors === "object" ? raw.cursors : {},
         blocked: strings(raw.blocked),
         approvals: strings(raw.approvals),
+        needs: strings(raw.needs),
         handles: raw.handles && typeof raw.handles === "object" ? raw.handles : {},
       };
     } catch {
-      return { next: 1, cursors: {}, blocked: [], approvals: [], handles: {} };
+      return { next: 1, cursors: {}, blocked: [], approvals: [], needs: [], handles: {} };
     }
   }
 

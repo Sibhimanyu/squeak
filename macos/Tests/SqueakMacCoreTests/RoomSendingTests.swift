@@ -38,17 +38,6 @@ import Testing
         #expect(RoomSending.minFontSize >= 12)
     }
 
-    @Test func jumpPlanTable() {
-        #expect(RoomJump.plan(atBottom: true, unseen: 0) == nil)
-        #expect(RoomJump.plan(atBottom: true, unseen: 5) == nil)
-        #expect(RoomJump.plan(atBottom: false, unseen: 0) == .init(label: "Jump to latest", count: 0))
-        #expect(RoomJump.plan(atBottom: false, unseen: -2) == .init(label: "Jump to latest", count: 0))
-        #expect(RoomJump.plan(atBottom: false, unseen: 1) == .init(label: "1 new message", count: 1))
-        #expect(RoomJump.plan(atBottom: false, unseen: 3) == .init(label: "3 new messages", count: 3))
-        #expect(RoomJump.arrived(old: 4, new: 7) == 3)
-        #expect(RoomJump.arrived(old: 7, new: 4) == 0)
-    }
-
     @Test func unreadDividerKeepsItsContrastInLightAndDark() {
         for dark in [false, true] {
             let c = PondTint.RGB(hex: RoomUnreadStyle.hex(dark: dark))

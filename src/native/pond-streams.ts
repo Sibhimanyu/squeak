@@ -17,7 +17,8 @@ import { branchMergeState, type BranchState } from "./disk-cleanup.js";
 import type { OpenedStream, OpenStreamRequest, Placement } from "./placement.js";
 import { repoStates as sharedRepoStates, type RepoStates } from "./repo-state.js";
 import { PlacementError } from "./placement.js";
-import { openDuckCount, orderDucks, storeWorkReader, streamDuckWires, type WorkReader } from "./stream-ducks.js";
+import { noWorkReader, openDuckCount, orderDucks, streamDuckWires } from "./stream-ducks.js";
+import type { WorkReader } from "./work-state/index.js";
 import {
   autoCleanVerdict,
   cleanVerdict,
@@ -155,7 +156,7 @@ export interface PondStreamsOptions {
   placement: Placement;
   /** Sets a working copy made outside Squeak up the first time a Duck joins it (11.6b); absent sets none up. */
   workspaces?: Pick<WorkspaceManager, "setUpAdopted"> & Partial<Pick<WorkspaceManager, "archiveWorkspace">>;
-  /** Where Duck state comes from (open, working, needs you, closed). work-state's reader; default: the TEMPORARY roster adapter in `stream-ducks.ts`. */
+  /** Where Duck state comes from (open, working, needs you, closed). work-state's reader; default: a reader that knows no Duck (all open). */
   work?: WorkReader;
   now?: () => number;
   /** Runs git in a folder and returns stdout (throws on failure). Default: the shared git helper. */
@@ -261,7 +262,7 @@ export class PondStreams {
     this.runGit = o.runGit ?? defaultRunGit;
     this.ttlMs = o.ttlMs ?? 30_000;
     this.pullRequestReader = o.pullRequest;
-    this.work = o.work ?? storeWorkReader({ store: o.store, now: this.now });
+    this.work = o.work ?? noWorkReader;
     this.states = o.repoStates ?? sharedRepoStates;
   }
 

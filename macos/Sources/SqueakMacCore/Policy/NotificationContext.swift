@@ -297,16 +297,18 @@ public struct PendingNotificationOpen: Sendable, Equatable {
     public var anchor: NotificationAnchor?
     /// False only for a plain open of a chat (no notification behind it).
     public var fromNotification: Bool
+    /// The Task the notification was about (its Pond, Task and kind), when the poster knew it: the quick-send popup opens on its card.
+    public var work: NotificationWorkRef?
 
-    public init(key: SessionKey, anchor: NotificationAnchor? = nil, fromNotification: Bool = true) {
-        self.key = key; self.anchor = anchor; self.fromNotification = fromNotification
+    public init(key: SessionKey, anchor: NotificationAnchor? = nil, fromNotification: Bool = true, work: NotificationWorkRef? = nil) {
+        self.key = key; self.anchor = anchor; self.fromNotification = fromNotification; self.work = work
     }
 }
 
 public extension NotificationRouting {
     /// Same rules as `sessionToOpen` (a dismissal or a malformed id opens nothing), keeping the event.
-    static func openRequest(dismissed: Bool, session: String?, anchor: NotificationAnchor?) -> PendingNotificationOpen? {
-        sessionToOpen(dismissed: dismissed, session: session).map { PendingNotificationOpen(key: $0, anchor: anchor) }
+    static func openRequest(dismissed: Bool, session: String?, anchor: NotificationAnchor?, work: NotificationWorkRef? = nil) -> PendingNotificationOpen? {
+        sessionToOpen(dismissed: dismissed, session: session).map { PendingNotificationOpen(key: $0, anchor: anchor, work: work) }
     }
 }
 

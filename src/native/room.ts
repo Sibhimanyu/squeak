@@ -1,3 +1,4 @@
+import type { WorkReader } from "./work-state/index.js";
 import { readEmoji, readRoomCard, type RoomCard } from "../shared/pond-documents.js";
 import { ASK_DEFAULT_URGENCY, type AskFormat, type AskUrgency } from "../shared/pond-wire.js";
 import { EventEmitter } from "node:events";
@@ -18,7 +19,7 @@ import path from "node:path";
 
 import { logger } from "../utils/logger.js";
 import { DuckPresence } from "./duck-presence.js";
-import type { DirectMessage, HostEvent } from "./host.js";
+import type { HostEvent } from "./host.js";
 import type { FileClash } from "./file-locks.js";
 import type { DuckRow, DuckState, NativeStore, RoomAuthorKind, RoomLevel, RoomPostKind, RoomPostRow } from "./store.js";
 import { pondOf } from "./pond-of.js";
@@ -472,6 +473,8 @@ export interface RoomOptions {
   summaryWriters?: SummaryWriterPort[];
   /** A chat's Ducklings now (the host's `helpersOf`). Absent: none run (tests with no host). */
   helpers?: (sessionId: string) => DuckHelpers | null;
+  /** What work is in (WorkState's reads): the one working rule. Absent, or a Duck it does not know yet: the chat's own status. */
+  work?: () => Pick<WorkReader, "duck"> | undefined;
   /** The pond's open Member access requests (the Owner's Mac; a Member's own asks, `mine`, are ignored). */
   accessRequests?: (projectId: string) => OpenAccessRequest[];
   /** The Stream and known pull request of a chat, recorded on its Room-level done post (`postStreamRef`). Absent: none. */
@@ -522,6 +525,7 @@ export class Room extends EventEmitter {
       this.store.recordImpliedDuckStreams();
       this.store.backfillPostThreads();
       this.store.backfillAuthorKinds();
+      this.store.hideThreadHiRows();
       this.duckEveryPondChat();
     } catch (error) {
       logger.warn("duck migration failed", { error: String(error) });
@@ -834,33 +838,6 @@ export class Room extends EventEmitter {
   /** A turn that belongs to a thread began in this chat. */
   enterThread(sessionId: string, threadId: string): void {
     this.conversation.enterThread(sessionId, threadId);
-  }
-
-  /**
-   * 21.3 (flag `roomPostThreads`): a person's direct message to a Duck that holds a Task also shows in that Task's
-   * thread, credited to its sender, and the Duck's answer joins the thread. It wakes nobody (the Duck already has it).
-   */
-  mirrorDirect(
-    sessionId: string,
-    threadId: string,
-    author: { id: string; name: string },
-    text: string,
-  ): RoomPostRow | null {
-    if (!flag("roomPostThreads") || !text.trim()) return null;
-    const s = this.store.getSession(sessionId);
-    const pond = s ? pondOf(this.store, s, { lenient: true }) : null;
-    if (!pond) return null;
-    const row = this.post({
-      projectId: pond.id,
-      author: { kind: "person", id: author.id, name: author.name },
-      kind: "message",
-      level: "room",
-      text,
-      threadOf: threadId,
-      noWake: true,
-    });
-    this.conversation.enterThread(sessionId, threadId);
-    return row;
   }
 
   /** The chat's turn ended. */
@@ -1549,7 +1526,7 @@ export class Room extends EventEmitter {
   ): Array<{ session: SessionRow; state: RoomThread["state"]; at: number }> {
     const cutoff = this.now() - windowMs;
     return this.sessionsOf(projectId)
-      .map((s) => ({ session: s, state: threadState(s, this.now()), at: Date.parse(s.updatedAt) }))
+      .map((s) => ({ session: s, state: this.threadStateOf(s), at: Date.parse(s.updatedAt) }))
       .filter((x) => Number.isFinite(x.at) && x.at >= cutoff)
       .sort((a, b) => b.at - a.at || a.session.id.localeCompare(b.session.id));
   }
@@ -1575,7 +1552,7 @@ export class Room extends EventEmitter {
         if (session.archivedAt) continue;
         const at = Date.parse(session.updatedAt);
         if (!Number.isFinite(at) || at < cutoff) continue;
-        out.push({ duck, session, state: threadState(session, this.now()), at });
+        out.push({ duck, session, state: this.threadStateOf(session), at });
       } else if (this.store.duckSessionIds(duck.id).length === 0) {
         out.push({ duck, session: null, state: "idle", at: Date.parse(duck.createdAt) || 0 });
       }
@@ -1691,13 +1668,32 @@ export class Room extends EventEmitter {
     return text ? { lastSummary: text.length > 160 ? `${text.slice(0, 159)}…` : text } : {};
   }
 
+  /** The state of a chat's thread, by the one rule (and WorkState's working rule). */
+  private threadStateOf(s: SessionRow): RoomThread["state"] {
+    const { activity } = this.classifyChat(s, null);
+    return activity === "needs_you" ? "waiting" : activity;
+  }
+
   /** One chat by the one rule; Ducklings that keep the Duck working count only while `keepWorking`. */
   private classifyChat(s: SessionRow, helpers: DuckHelpers | null): ChatClassification {
     const running = helpers?.keepWorking ? Math.max(1, helpers.running) : 0;
-    return classify(
+    const c = classify(
       { status: s.status, errorSeenAt: s.errorSeenAt, updatedAt: s.updatedAt, ducklingsRunning: running },
       { nowMs: this.now() },
     );
+    return this.byWorkState(s, c);
+  }
+
+  /**
+   * The one working rule (ADR 0016): a Duck is working while any of its chats has a turn open or a Duckling runs, as
+   * WorkState folds it. It decides working against idle for every surface; a need (a question, an error) still wins.
+   */
+  private byWorkState(s: SessionRow, c: ChatClassification): ChatClassification {
+    const duckId = this.store.duckBySession(s.id)?.id;
+    const view = duckId ? this.options.work?.()?.duck(duckId) : null;
+    if (!view || c.needsYou) return c;
+    const ducklingsRunning = view.ducklings.filter((d) => d.status === "running").length;
+    return { ...c, busy: view.working || c.busy, activity: view.working ? "working" : "idle", ducklingsRunning };
   }
 
   /**
@@ -2072,23 +2068,12 @@ function activityOf(c: ChatClassification | null): DuckActivity {
   }
 }
 
-function threadState(s: SessionRow, nowMs: number, helpers: DuckHelpers | null = null): RoomThread["state"] {
-  const running = helpers?.keepWorking ? Math.max(1, helpers.running) : 0;
-  const { activity } = classify(
-    { status: s.status, errorSeenAt: s.errorSeenAt, updatedAt: s.updatedAt, ducklingsRunning: running },
-    { nowMs },
-  );
-  return activity === "needs_you" ? "waiting" : activity;
-}
-
 /** The slice of the host Squeak's own posts listen to. */
 export interface HostEvents {
   on(event: "event", listener: (e: HostEvent) => void): unknown;
   off(event: "event", listener: (e: HostEvent) => void): unknown;
   on(event: "file-clash", listener: (c: FileClash) => void): unknown;
   off(event: "file-clash", listener: (c: FileClash) => void): unknown;
-  on(event: "direct", listener: (m: DirectMessage) => void): unknown;
-  off(event: "direct", listener: (m: DirectMessage) => void): unknown;
 }
 
 /** A line Squeak says about the Pond itself (joined, left, removed, renamed): kept in the feed, and Members read it too. */

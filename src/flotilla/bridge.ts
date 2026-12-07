@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { NO_PROJECT_HERE } from "../native/chat-starter.js";
 import type { HostEvent } from "../native/host.js";
+import type { TurnOrigin } from "../shared/timeline-event.js";
 import { CanvasError, isCanvasDir, packCanvasBundle } from "../native/canvases.js";
 import type {
   MessageRow,
@@ -45,7 +46,7 @@ export interface HostPort {
   send(
     id: string,
     text: string,
-    options: { mode: "queue" | "steer"; author?: { id: string; name: string } },
+    options: { mode: "queue" | "steer"; origin: TurnOrigin; author?: { id: string; name: string } },
   ): Promise<{ queued: boolean }>;
   respond(requestId: string, resolution: Resolution): void;
   /**
@@ -1115,7 +1116,11 @@ export class FlotillaBridge {
     this.sent.set(sessionId, list.slice(-20));
     this.host.note(sessionId, `${byName} sent the next message.`, by);
     this.host.setGuestTurn(sessionId, true);
-    await this.host.send(sessionId, text, { mode, author: { id: by, name: byName } });
+    await this.host.send(sessionId, text, {
+      mode,
+      origin: { kind: "outside", by: { id: by, name: byName } },
+      author: { id: by, name: byName },
+    });
   }
 
   // what the host routes call
@@ -1131,7 +1136,12 @@ export class FlotillaBridge {
     if (local) {
       const me = this.service.me;
       this.host.note(local.sessionId, `${me.name} sent the next message.`, me.id);
-      const queued = (await this.host.send(local.sessionId, text, { mode })).queued;
+      const queued = (
+        await this.host.send(local.sessionId, text, {
+          mode,
+          origin: { kind: "outside", by: { id: me.id, name: me.name } },
+        })
+      ).queued;
       return queued
         ? { ok: true, queued: true, state: "queued", line: "Queued. It runs after what it's doing now." }
         : { ok: true, queued: false, state: "sent", line: "Sent." };

@@ -48,6 +48,10 @@
       ],
       "startedAt": 1700000001000,
       "decisions": [],
+      "now": {
+        "verb": "running",
+        "code": "swift test"
+      },
       "version": 1,
       "settled": false
     }
@@ -173,6 +177,15 @@
         "freeText": true
       },
       "decisions": [],
+      "need": {
+        "kind": "question",
+        "requestId": "req-q",
+        "text": "Merge now or wait for #214?",
+        "options": [
+          "Merge now",
+          "Wait for #214"
+        ]
+      },
       "version": 1,
       "settled": false
     }
@@ -235,6 +248,12 @@
         "command": "scripts/notarise.sh 0.2.55"
       },
       "decisions": [],
+      "need": {
+        "kind": "approval",
+        "requestId": "req-a",
+        "command": "scripts/notarise.sh 0.2.55",
+        "why": "Run a command"
+      },
       "version": 1,
       "settled": false
     }
@@ -329,8 +348,19 @@
       "decisions": [],
       "outcome": "Done",
       "outcomeText": "The footer fits at every width.",
+      "outcomeView": {
+        "sentence": "",
+        "bullets": [],
+        "chips": [
+          {
+            "kind": "steps",
+            "label": "4 steps",
+            "target": "result-open-pr"
+          }
+        ]
+      },
       "version": 1,
-      "settled": false
+      "settled": true
     }
   },
   {
@@ -429,6 +459,17 @@
       ],
       "outcome": "PR #214 merged",
       "outcomeText": "Merged and released.",
+      "outcomeView": {
+        "sentence": "",
+        "bullets": [],
+        "chips": [
+          {
+            "kind": "steps",
+            "label": "4 steps",
+            "target": "result-merged"
+          }
+        ]
+      },
       "version": 1,
       "settled": true
     }
@@ -490,6 +531,11 @@
       },
       "decisions": [],
       "outcome": "Failed: Publishing the appcast",
+      "need": {
+        "kind": "failures",
+        "reason": "Publishing the appcast",
+        "count": 3
+      },
       "version": 1,
       "settled": false
     }
@@ -552,6 +598,12 @@
         "taskId": "k2"
       },
       "decisions": [],
+      "need": {
+        "kind": "approval",
+        "requestId": "req-split",
+        "command": "swift test",
+        "why": "Run a command"
+      },
       "version": 1,
       "children": [
         {

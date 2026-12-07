@@ -394,7 +394,7 @@ private struct ChatTranscriptPane: View {
                     if atBottom { return }
                     if TranscriptPin.followsEnd(atBottom: false, lastIsUserMessage: user) { jumpToken += 1 } else { newBelow = TranscriptPin.marksNewBelow(atBottom: false, lastIsUserMessage: user) }
                 }
-                .onChange(of: session.key, initial: true) { _, k in PerfSignpost.begin(.chatFirstPaint); model.noteBottom(k, atBottom: atBottom) }
+                .onChange(of: session.key, initial: true) { _, k in PerfSignpost.begin(.chatFirstPaint); model.reportChatBottom(k, atBottom: atBottom) }
                 .onChange(of: atBottom) { _, now in
                     guard now else { return }
                     newBelow = false
@@ -451,7 +451,7 @@ private struct ChatTranscriptPane: View {
 
     private func followChanged(_ following: Bool) {
         atBottom = following
-        model.noteBottom(session.key, atBottom: following)
+        model.reportChatBottom(session.key, atBottom: following)
         if following { reachedBottom = true }
     }
 
@@ -641,9 +641,12 @@ private struct ChatTranscriptPane: View {
     /// "New" pill when something arrived meanwhile.
     private static let jumpGap: CGFloat = 16
 
+    /// The button shows while the end of the chat is out of view (`atBottom` is `AtBottom`'s answer, the transcript's scroll geometry).
+    private var jumpShown: Bool { !atBottom && !rows.isEmpty }
+
     private func jumpButton() -> some View {
         ZStack {
-            if TranscriptPin.jumpButtonVisible(atBottom: atBottom, rowCount: rows.count) {
+            if jumpShown {
                 Button {
                     newBelow = false
                     jumpToken += 1
@@ -667,7 +670,7 @@ private struct ChatTranscriptPane: View {
             }
         }
         // Only the button's appearing and going is animated (by whether it shows), not the container or the follow state.
-        .animation(Motion.standard, value: TranscriptPin.jumpButtonVisible(atBottom: atBottom, rowCount: rows.count))
+        .animation(Motion.standard, value: jumpShown)
         // Sits its own height plus a gap above the bar's real top edge (the overlay's top), whatever the bar holds.
         .alignmentGuide(.top) { $0[.bottom] + Self.jumpGap }
     }
