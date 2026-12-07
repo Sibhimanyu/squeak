@@ -3,18 +3,6 @@ import Foundation
 /// 05.18 stage B: the rules `PondRoomModel` followed inline that need no host, so they are tested. The model keeps the
 /// state and the host calls; these decide.
 
-/// Read/unread bookkeeping for one pond's Room.
-public enum RoomVisit {
-    /// Where "read up to" is remembered per pond on this Mac.
-    public static func seenKey(projectId: String) -> String { "squeak.room.seenAt.\(projectId)" }
-
-    /// What to remember on leaving the Room (its newest thing), or nil when it is not newer than what is stored.
-    public static func markToWrite(newest: Int64?, stored: Int64?) -> Int64? {
-        guard let newest, newest > (stored ?? 0) else { return nil }
-        return newest
-    }
-}
-
 /// What may be posted to the Room.
 public enum RoomPostRules {
     public static func clean(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }

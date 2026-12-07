@@ -369,9 +369,16 @@ public struct WorkCardPresentation: Sendable, Equatable {
         }
     }
 
-    /// Settled: drawn from the daemon's `settled` field. Only a card from a daemon that does not send it falls back to the old
-    /// rule (an outcome and nothing left to decide).
-    public static func isSettled(_ c: WorkCard) -> Bool { c.settled ?? (c.outcome != nil && !hasOpenMoment(c)) }
+    /// Settled: drawn from the daemon's `settled` field. A card without it follows WorkState's own rule from the card's status: done
+    /// and failed are over, except a failed card that waits on a person (the three-failures Need), which never is.
+    public static func isSettled(_ c: WorkCard) -> Bool {
+        if let s = c.settled { return s }
+        switch c.status {
+        case .done: return true
+        case .failed: if case .failures? = c.need { return false } else { return true }
+        case .working, .waiting, .asking: return false
+        }
+    }
 
     /// "Fix the footer cutoff \u{00B7} PR #214 merged".
     public static func foldLine(_ c: WorkCard) -> String {

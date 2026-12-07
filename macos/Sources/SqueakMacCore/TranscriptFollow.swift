@@ -58,11 +58,11 @@ public struct TranscriptFollow: Equatable, Sendable {
             if let held { return .restore(distanceFromBottom: held) }
             return .none
         case .userScrolled(let d):
-            following = d <= Self.reattachDistance
+            following = AtBottom.isAtBottom(distanceFromBottom: d, tolerance: Self.reattachDistance)
             if held != nil { held = max(0, d) }
             return .none
         case .userScrollEnded(let d):
-            following = d <= Self.reattachDistance
+            following = AtBottom.isAtBottom(distanceFromBottom: d, tolerance: Self.reattachDistance)
             if held != nil { held = max(0, d) }
             // The reader let go within reach of the end: settle on it (never while they are still moving).
             return following && d > 0.5 ? .scrollToBottom : .none

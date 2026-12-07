@@ -401,23 +401,31 @@ struct WorkCardFoldTests {
              outcome: "PR #1 merged", started: 1, ended: ended)
     }
 
-    @Test func settledMeansOutcomeAndNoOpenMoment() {
+    /// With no `settled` field a card follows WorkState's rule from its status: done and failed are over, a card that waits on a person
+    /// never is (a PR still open does not hold a done card).
+    @Test func settledFollowsTheCardsStatusWhenTheFieldIsAbsent() {
         #expect(WorkCardPresentation.isSettled(landed("a", ended: 5)))
         #expect(!WorkCardPresentation.isSettled(card(status: .working)))
         #expect(!WorkCardPresentation.isSettled(card(status: .asking, moment: question(), outcome: "x")))
         let openPR = card(status: .done, moment: .result(pr: .init(number: 2, url: "", state: .open), diffstat: nil, tests: nil, release: nil, summary: nil, shipped: nil), outcome: "Done")
-        #expect(!WorkCardPresentation.isSettled(openPR))
+        #expect(WorkCardPresentation.isSettled(openPR))
         let failed = card(status: .failed, moment: .failure(title: "t", detail: "d", log: nil, retryFrom: nil), outcome: "Failed: t")
-        #expect(!WorkCardPresentation.isSettled(failed))
+        #expect(WorkCardPresentation.isSettled(failed))
+        // The three-failures rule asks the person: not over.
+        var asking = failed
+        asking.need = .failures(reason: "Publishing the appcast", count: 3)
+        #expect(!WorkCardPresentation.isSettled(asking))
     }
 
     /// The daemon decides "settled" and sends it: the Mac draws the field, whatever its own rule would say. Only a card with
-    /// no field (an older daemon) falls back to the old rule.
+    /// no field falls back to WorkState's rule from its status.
     @Test func settledIsDrawnFromTheFieldAndFallsBackOnlyWhenAbsent() throws {
         var openPR = card(status: .done, moment: .result(pr: .init(number: 2, url: "", state: .open), diffstat: nil, tests: nil, release: nil, summary: nil, shipped: nil), outcome: "Done")
-        #expect(!WorkCardPresentation.isSettled(openPR))  // absent: the old rule says it is still open
+        #expect(WorkCardPresentation.isSettled(openPR))  // absent: a done card is over, whatever its PR says
+        openPR.settled = false
+        #expect(!WorkCardPresentation.isSettled(openPR))  // the field wins over the status rule
         openPR.settled = true
-        #expect(WorkCardPresentation.isSettled(openPR))  // the field wins over the old rule
+        #expect(WorkCardPresentation.isSettled(openPR))
         var merged = landed("a", ended: 5)
         merged.settled = false
         #expect(!WorkCardPresentation.isSettled(merged))  // and the other way round

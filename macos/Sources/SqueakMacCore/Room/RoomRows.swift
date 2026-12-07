@@ -254,7 +254,7 @@ public enum RoomRowPlan {
 
     /// "Anya, Today 15:02: the words". An empty text reads the sender and time only.
     public static func voiceOverLabel(name: String, at: Int64, text: String, now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current, mentionsYou: Bool = false) -> String {
-        let head = "\(name), \(fullTime(at, now: now, calendar: calendar, locale: locale))" + (mentionsYou ? ", \(RoomReadRules.mentionsYouWords)" : "")
+        let head = "\(name), \(fullTime(at, now: now, calendar: calendar, locale: locale))" + (mentionsYou ? ", \(RoomMentionYou.mentionsYouWords)" : "")
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return body.isEmpty ? head : "\(head): \(body)"
     }
@@ -273,42 +273,39 @@ public enum RoomRowPlan {
     }
 }
 
-/// "3 new" in the duck's yellow, once, before the first thing from someone else you have not seen. `seenAt` is when the Room was
-/// last left (ms); nil (never opened) shows no divider. A group that straddles it is split there; the first part keeps its id.
+/// "3 new" in the duck's yellow, once, before the first message from someone else that came in while the person was away. The
+/// place is Attention's (`AttentionView.divider`: the seq the divider sits after) and the count is the daemon's unread count
+/// when the divider was fixed (`AttentionStore.dividerCount`); the Mac measures no time and counts nothing. A group that straddles
+/// the divider is split there; the first part keeps its id.
 public enum RoomUnread {
-    /// `through`: the newest thing there was when this visit began. Anything newer arrived while the person was looking at the
-    /// Room, so it is read as it arrives and never earns a divider mid-visit; nil counts everything after `seenAt`.
-    public static func unseen(_ item: RoomItem, since seenAt: Int64, through: Int64? = nil) -> Int {
-        let isNew: (Int64) -> Bool = { at in at > seenAt && at <= (through ?? .max) }
-        return switch item {
-        case .group(let g): g.author.kind == .me ? 0 : g.messages.filter { isNew($0.at) }.count
-        case .system(let s): isNew(s.at) ? 1 : 0
-        case .work(let w): isNew(w.at) ? 1 : 0
-        case .day, .unread: 0
-        }
+    /// A message is after the divider when it is a Pond feed post past `divider` and not the person's own.
+    private static func isNew(_ m: RoomMessage, mine: Bool, after divider: Int) -> Bool {
+        guard !mine, let seq = m.seq else { return false }
+        return seq > divider
     }
 
-    public static func insert(into items: [RoomItem], seenAt: Int64?, through: Int64? = nil) -> [RoomItem] {
-        guard let seenAt, seenAt > 0 else { return items }
-        guard let first = items.firstIndex(where: { unseen($0, since: seenAt, through: through) > 0 }) else { return items }
+    private static func firstNew(_ item: RoomItem, after divider: Int) -> Bool {
+        guard case .group(let g) = item else { return false }
+        return g.messages.contains { isNew($0, mine: g.author.kind == .me, after: divider) }
+    }
+
+    /// `divider`: the seq Attention fixed (nil: none, the items come back as they were); `count`: the number to say.
+    public static func insert(into items: [RoomItem], after divider: Int?, count: Int) -> [RoomItem] {
+        guard let divider, count > 0, let first = items.firstIndex(where: { firstNew($0, after: divider) }) else { return items }
         var out = Array(items[..<first])
         var rest = Array(items[first...])
-        if case .group(let g) = rest[0], let cut = g.messages.firstIndex(where: { $0.at > seenAt && $0.at <= (through ?? .max) }), cut > 0 {
+        if case .group(let g) = rest[0], let cut = g.messages.firstIndex(where: { isNew($0, mine: g.author.kind == .me, after: divider) }), cut > 0 {
             var before = g; before.messages = Array(g.messages[..<cut])
             var after = g; after.messages = Array(g.messages[cut...])
             out.append(.group(before))
             rest[0] = .group(after)
         }
-        let count = rest.reduce(0) { $0 + unseen($1, since: seenAt, through: through) }
         out.append(.unread(count: count))
         return out + rest
     }
 
     /// "3 new".
     public static func label(_ count: Int) -> String { "\(count) new" }
-
-    /// The time the Room is read up to: the newest thing in it (ms), what to remember when it is left.
-    public static func seenUpTo(_ items: [RoomItem]) -> Int64? { items.compactMap(\.at).max() }
 }
 
 public struct RoomReply: Equatable, Sendable {

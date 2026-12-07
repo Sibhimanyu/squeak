@@ -195,17 +195,6 @@ public enum RoomItem: Sendable, Equatable, Identifiable {
     }
 }
 
-/// One line at the bottom per working duck.
-public struct RoomWorkingLine: Sendable, Equatable, Identifiable {
-    public var id: String { sessionId }
-    public var sessionId: String
-    public var name: String
-    public var agent: String?
-    /// "updating the layout builder \u{00B7} 3 of 5"; nil when the host says neither.
-    public var detail: String?
-    public var spoken: String { "\(name) is working" + (detail.map { ", " + $0 } ?? "") }
-}
-
 public enum RoomMessages {
     public static let groupGap: Int64 = 5 * 60 * 1000
 
@@ -481,20 +470,6 @@ public enum RoomMessages {
         }
         close()
         return out
-    }
-
-    // MARK: Working
-
-    /// One line per working duck, oldest turn first (the start does not change while a turn runs, so a line never jumps).
-    public static func working(feed: RoomFeed) -> [RoomWorkingLine] {
-        feed.threads.filter { $0.state == .working }
-            .sorted { (($0.turnStartedAt ?? 0), $0.duckName, $0.sessionId) < (($1.turnStartedAt ?? 0), $1.duckName, $1.sessionId) }
-            .map { t in
-                var bits: [String] = []
-                if let w = t.workingOn, !w.isEmpty { bits.append(w) }
-                if let p = t.progress { bits.append("\(p.current) of \(p.total)") }
-                return RoomWorkingLine(sessionId: t.sessionId, name: t.duckName, agent: t.agent, detail: bits.isEmpty ? nil : bits.joined(separator: " \u{00B7} "))
-            }
     }
 }
 

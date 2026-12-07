@@ -698,27 +698,3 @@ extension RoomStatusLineView {
         comment(card, text); draft = ""; sent = true
     }
 }
-
-// MARK: Working
-
-/// "Pip is working . updating the layout builder . 3 of 5": no bubble.
-struct RoomWorkingRow: View {
-    let line: RoomWorkingLine
-    let open: (String) -> Void
-
-    var body: some View {
-        HStack(spacing: CGFloat(RoomRowPlan.gutterGap)) {
-            Button { open(line.sessionId) } label: { DuckAvatar(sessionId: line.sessionId, agent: line.agent) }.buttonStyle(.squeakPlain).help("Open \(line.name)'s chat").accessibilityLabel("Open \(line.name)'s chat")
-            // One working signal: the animated glyph. The avatar beside it is static identity, and the text starts in the text column.
-            HStack(spacing: 8) {
-                WorkingGlyph(slot: TideGlyph.Grid.mark.size.width, alignment: .leading, grid: .mark)
-                (Text(verbatim: line.name).fontWeight(.semibold).foregroundStyle(Theme.ink)
-                    + Text(verbatim: " is working" + (line.detail.map { " \u{00B7} " + $0 } ?? "")).foregroundStyle(Theme.muted))
-                    .font(.system(size: 13)).lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .roomSideInsets()
-        .accessibilityElement(children: .ignore).accessibilityLabel(line.spoken)
-    }
-}

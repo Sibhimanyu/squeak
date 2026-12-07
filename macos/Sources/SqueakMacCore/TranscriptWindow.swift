@@ -86,7 +86,4 @@ public enum TranscriptPin {
 
     /// A new row arrived out of view: the jump button says "New".
     public static func marksNewBelow(atBottom: Bool, lastIsUserMessage: Bool) -> Bool { !followsEnd(atBottom: atBottom, lastIsUserMessage: lastIsUserMessage) }
-
-    /// The jump-to-newest button shows only while the end is out of view.
-    public static func jumpButtonVisible(atBottom: Bool, rowCount: Int) -> Bool { !atBottom && rowCount > 0 }
 }

@@ -120,54 +120,6 @@ import Testing
     }
     private let kit = RoomMessageAuthor.duck(nil, sessionId: "s1", fallbackName: "Kit", agent: nil)
 
-    @Test func whatArrivesWhileLookingAtTheRoomNeverEarnsADivider() {
-        let items: [RoomItem] = [group("a", kit, at: [10]), group("c", kit, at: [30]), group("d", kit, at: [40, 50])]
-        // The visit began when 30 was the newest: 40 and 50 arrived under the person's eyes.
-        let out = RoomUnread.insert(into: items, seenAt: 15, through: 30)
-        #expect(out.map(\.id) == ["g:a0", "unread", "g:c0", "g:d0"])
-        #expect(out[1] == .unread(count: 1))
-        #expect(RoomUnread.insert(into: items, seenAt: 35, through: 30) == items)
-    }
-
-    @Test func theDividerSitsBeforeTheFirstUnseenThingFromSomeoneElse() {
-        let items: [RoomItem] = [group("a", kit, at: [10]), group("b", .me, at: [20]), group("c", kit, at: [30, 31]), group("d", kit, at: [40])]
-        let out = RoomUnread.insert(into: items, seenAt: 15)
-        #expect(out.map(\.id) == ["g:a0", "g:b0", "unread", "g:c0", "g:d0"])
-        #expect(out[2] == .unread(count: 3))
-        #expect(RoomUnread.label(3) == "3 new")
-    }
-
-    @Test func myOwnNewMessagesAreNeverUnread() {
-        let items: [RoomItem] = [group("a", kit, at: [10]), group("b", .me, at: [20])]
-        #expect(RoomUnread.insert(into: items, seenAt: 15) == items)
-    }
-
-    @Test func noSeenTimeOrNothingNewShowsNoDivider() {
-        let items: [RoomItem] = [group("a", kit, at: [10])]
-        #expect(RoomUnread.insert(into: items, seenAt: nil) == items)
-        #expect(RoomUnread.insert(into: items, seenAt: 10) == items)
-        #expect(RoomUnread.insert(into: items, seenAt: 50) == items)
-    }
-
-    @Test func aGroupThatStraddlesTheSeenTimeSplitsThereAndTheFirstPartKeepsItsId() {
-        let items: [RoomItem] = [group("a", kit, at: [10, 20, 30])]
-        let out = RoomUnread.insert(into: items, seenAt: 15)
-        #expect(out.map(\.id) == ["g:a0", "unread", "g:a1"])
-        #expect(out[1] == .unread(count: 2))
-    }
-
-    @Test func aTaskOrNoteAfterTheSeenTimeCountsAsOne() {
-        let card = RoomItem.system(RoomSystemLine(id: "task:1", at: 30, text: "T", jobId: nil, buttons: []))
-        let out = RoomUnread.insert(into: [group("a", kit, at: [10]), card], seenAt: 15)
-        #expect(out.map(\.id) == ["g:a0", "unread", "task:1"])
-        #expect(out[1] == .unread(count: 1))
-    }
-
-    @Test func theRoomIsReadUpToItsNewestThing() {
-        #expect(RoomUnread.seenUpTo([.day(id: "d", label: "Today"), group("a", kit, at: [10, 40])]) == 40)
-        #expect(RoomUnread.seenUpTo([]) == nil)
-    }
-
     // MARK: Tap opens the chat at the turn
 
     @Test func aDucksMessageOpensItsChatAtTheTurnItCameFrom() {

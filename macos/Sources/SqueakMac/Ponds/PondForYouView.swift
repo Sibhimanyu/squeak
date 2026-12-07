@@ -2,32 +2,6 @@ import SqueakIcons
 import SqueakMacCore
 import SwiftUI
 
-// DESIGN.md 8.12, "For you": the first card on a Pond's Dashboard, and the same list the sidebar's yellow badge counts.
-
-extension AppModel {
-    /// What waits on the person in a Pond. One function for the sidebar badge and the Dashboard card (`PondForYou`).
-    func forYou(pond key: String) -> PondForYou {
-        let chats = pondProject(key).workspaces.flatMap(\.chats)
-        var ducks: [RosterDuck] = []
-        if let native = PondsModel.shared.native(key: key) {
-            // The roster alone: the Room's threads only add an agent and progress, never a name, a chat or whether it waits, so
-            // a post in any Room does not re-run the sidebar.
-            ducks = RoomRoster.roster(RoomRosterStore.shared.model(for: native.id).list).open
-        }
-        func sid(_ s: HostSession) -> String { NativeAdapter.nativeId(s) ?? s.key.hostSessionId }
-        func duck(for s: HostSession) -> RosterDuck? { ducks.first { $0.sessionId == sid(s) || (s.duckId != nil && $0.id == s.duckId) } }
-        var input: [ForYouChat] = ducks.filter { $0.waitsOnPerson && $0.sessionId != nil }.map {
-            ForYouChat(sessionId: $0.sessionId!, duckName: $0.name, title: "", unread: false, waiting: true)
-        }
-        // Only a chat that is a listed Duck can be for you: a chat the roster does not list is not a Duck of this Pond.
-        input += chats.sorted { ($0.lastActivityAt ?? .distantPast) > ($1.lastActivityAt ?? .distantPast) }.compactMap { s in
-            guard let d = duck(for: s) else { return nil }
-            return ForYouChat(sessionId: sid(s), duckName: d.name, title: s.title, unread: isUnread(s), waiting: d.waitsOnPerson)
-        }
-        return PondForYou.build(input)
-    }
-}
-
 extension AppModel {
     /// The Duck's name for a chat, from the host's roster; nil when the chat has no Duck identity (callers then fall back).
     func duckName(of s: HostSession) -> String? {
