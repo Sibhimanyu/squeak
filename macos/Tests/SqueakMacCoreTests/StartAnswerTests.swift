@@ -153,26 +153,31 @@ import Testing
         #expect(PondStartDoor.open(.init(pond: pond, projectId: "proj", name: "New", isPlainFolder: true, hasMain: false)).context.defaults == defaults)
     }
 
-    /// The daemon's defaults fill in only when the person has chosen no model: a picked model (or preset) stands, and a default
-    /// the loaded list does not carry is ignored.
+    /// The Pond's remembered setup is the default for a new Duck, all of it; with none, Balanced stands (the Pond's last model is not
+    /// a second selector), unless the Pond's own default is Codex. What the person chose in the form is never overridden.
     @Test func daemonDefaultsNeverOverrideThePersonsChoice() {
-        let models = [DaemonChatModel(id: "opus", agent: "claude", label: "Opus", levels: []),
-                      DaemonChatModel(id: "sonnet", agent: "claude", label: "Sonnet", levels: []),
+        let models = [DaemonChatModel(id: "opus", agent: "claude", label: "Opus", levels: ["low", "medium", "high"], defaultLevel: "medium"),
+                      DaemonChatModel(id: "sonnet", agent: "claude", label: "Sonnet", levels: ["low", "medium", "high"], defaultLevel: "medium"),
+                      DaemonChatModel(id: "haiku", agent: "claude", label: "Haiku", levels: []),
                       DaemonChatModel(id: "gpt", agent: "codex", label: "GPT", levels: [])]
-        let d = PondStartAnswer.Defaults(agent: "claude", model: "sonnet")
+        let remembered = RememberedSetup(preset: "custom", agent: "claude", modelId: "sonnet", level: "high", code: "haiku", run: nil, planFirst: true)
+        let d = PondStartAnswer.Defaults(agent: "claude", model: "sonnet", setup: remembered)
         var fresh = NativeNewChatForm(); fresh.setModels(models)
-        #expect(fresh.modelId == "opus" && !fresh.modelPicked)
+        #expect(fresh.modelId == "opus" && fresh.choice == .preset(.balanced) && !fresh.choiceMade)
         fresh.applyDaemonDefaults(d)
-        #expect(fresh.modelId == "sonnet")
-        var picked = NativeNewChatForm(); picked.setModels(models); picked.pick(modelId: "opus")
+        #expect(fresh.modelId == "sonnet" && fresh.effort == "high" && fresh.splitCode == "haiku" && fresh.planFirst && fresh.choice == .custom)
+        var picked = NativeNewChatForm(); picked.setModels(models); picked.choose(.preset(.save))
         picked.applyDaemonDefaults(d)
-        #expect(picked.modelId == "opus")
+        #expect(picked.modelId == "sonnet" && picked.choice == .preset(.save) && picked.splitCode == "haiku" && !picked.planFirst)
+        var noSetup = NativeNewChatForm(); noSetup.setModels(models)
+        noSetup.applyDaemonDefaults(.init(agent: "claude", model: "sonnet"))
+        #expect(noSetup.modelId == "opus" && noSetup.choice == .preset(.balanced))
         var unknown = NativeNewChatForm(); unknown.setModels(models)
-        unknown.applyDaemonDefaults(.init(agent: "claude", model: "gone"))
+        unknown.applyDaemonDefaults(.init(agent: "claude", model: "gone", setup: RememberedSetup(preset: "custom", agent: "claude", modelId: "gone")))
         #expect(unknown.modelId == "opus")
         var codex = NativeNewChatForm(); codex.setModels(models)
         codex.applyDaemonDefaults(.init(agent: "codex", model: "gpt"))
-        #expect(codex.agent == .codex && codex.modelId == "gpt")
+        #expect(codex.agent == .codex && codex.modelId == "gpt" && codex.choice == .codex)
         var none = NativeNewChatForm(); none.setModels(models)
         none.applyDaemonDefaults(nil)
         #expect(none.modelId == "opus")

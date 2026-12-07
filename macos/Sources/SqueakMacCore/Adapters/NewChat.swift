@@ -133,13 +133,8 @@ public struct NewChatForm: Sendable, Equatable {
     public private(set) var agent: NewChatAgent = .claude
     private var agentChosen = false
     public var text = ""
-    /// The daemon's models (empty until loaded or when the daemon lists none) and the chosen setup.
-    public private(set) var models: [DaemonChatModel] = []
-    public private(set) var setup = ChatSetup()
-    private let store: ChatChoiceStore?
 
-    public init(workspaces: [NewChatWorkspace] = [], preselect: String? = nil, store: ChatChoiceStore? = nil) {
-        self.store = store
+    public init(workspaces: [NewChatWorkspace] = [], preselect: String? = nil) {
         self.workspaces = workspaces.sorted { ($0.lastActivityAt ?? .distantPast) > ($1.lastActivityAt ?? .distantPast) }
         if let preselect, self.workspaces.contains(where: { $0.id == preselect }) { select(preselect) }
         else if let first = self.workspaces.first { select(first.id) }
@@ -147,11 +142,9 @@ public struct NewChatForm: Sendable, Equatable {
 
     public mutating func setWorkspaces(_ list: [NewChatWorkspace]) {
         let keep = workspaceId, keepAgent = agentChosen ? agent : nil, keepQuery = query, keepText = text
-        let keepModels = models, keepSetup = setup
-        self = NewChatForm(workspaces: list, preselect: keep, store: store)
+        self = NewChatForm(workspaces: list, preselect: keep)
         query = keepQuery
         text = keepText
-        models = keepModels; setup = keepSetup
         if let keepAgent { agent = keepAgent; agentChosen = true }
     }
 
@@ -176,56 +169,6 @@ public struct NewChatForm: Sendable, Equatable {
 
     public mutating func choose(agent: NewChatAgent) {
         self.agent = agent; agentChosen = true
-        restoreSetup()
-    }
-
-    // MARK: Setup (presets, model, thinking, split)
-
-    public mutating func setModels(_ list: [DaemonChatModel]) {
-        models = list
-        restoreSetup()
-    }
-
-    private mutating func restoreSetup() {
-        setup = models.isEmpty ? ChatSetup() : (store?.restore(agent: agent, models: models) ?? ChatPresets.setup(for: .best, agent: agent, models: models) ?? ChatSetup())
-    }
-
-    public var agentModels: [DaemonChatModel] { ChatPresets.models(models, agent) }
-    public var chosenModel: DaemonChatModel? { agentModels.first { $0.id == setup.modelId } }
-    /// The three shared presets for a Claude thread; none for Codex, which keeps the plain model picker.
-    public var presets: [ChatPreset] { agent == .claude ? [ChatPreset.best, .balanced, .save].filter { presetSetup($0) != nil } : [] }
-    public var preset: ChatPreset { [ChatPreset.best, .balanced, .save].first { presetSetup($0) == setup } ?? .custom }
-    public func presetTitle(_ preset: ChatPreset) -> String { store?.preferences.title(for: preset) ?? preset.title }
-    public func presetSetup(_ preset: ChatPreset) -> ChatSetup? { store?.preferences.setup(for: preset, agent: agent, models: models) ?? ChatPresets.setup(for: preset, agent: agent, models: models) }
-    public var summary: String { ChatPresets.summary(of: setup, agent: agent, models: models) }
-    public var canSplit: Bool { agent == .claude && !models.isEmpty }
-
-    public mutating func apply(preset: ChatPreset) {
-        guard let s = presetSetup(preset) else { return }
-        setup = s
-        remember()
-    }
-
-    public mutating func pick(modelId: String) {
-        guard let m = agentModels.first(where: { $0.id == modelId }) else { return }
-        setup.modelId = m.id
-        if let l = setup.level, m.levels.contains(l) {} else { setup.level = m.levels.isEmpty ? nil : (m.defaultLevel ?? m.levels.first) }
-        remember()
-    }
-
-    public mutating func pick(level: String) { setup.level = level; remember() }
-    public mutating func pick(code: String?) { setup.code = code; remember() }
-    public mutating func pick(run: String?) { setup.run = run; remember() }
-    /// Plan first needs a split to hold; with none it stays off.
-    public mutating func set(planFirst: Bool) { setup.planFirst = planFirst && canSplit; remember() }
-
-    private func remember() { store?.save(setup, preset: preset, agent: agent) }
-
-    /// What startChat sends: nil keys when default, a split only for Claude.
-    public var request: (model: String?, thinking: String?, split: WorkSplit?) {
-        let s = ChatPresets.sanitised(setup, agent: agent, models: models)
-        let split = canSplit && !s.split.isEmpty ? s.split : nil
-        return (s.modelId, s.level, split)
     }
 
     public var trimmedText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }

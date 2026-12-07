@@ -171,60 +171,10 @@ public enum ChatPresets {
         }
     }
 
-    /// The presets to show: all three for Claude when the list backs them, none for Codex.
-    public static func available(agent: NewChatAgent, models: [DaemonChatModel]) -> [ChatPreset] {
-        [ChatPreset.best, .balanced, .save].filter { setup(for: $0, agent: agent, models: models) != nil }
-    }
-
-    /// The preset a setting is, or `custom` once edited away.
-    public static func preset(of setup: ChatSetup, agent: NewChatAgent, models: [DaemonChatModel]) -> ChatPreset {
-        for c in [ChatPreset.best, .balanced, .save] where Self.setup(for: c, agent: agent, models: models) == setup { return c }
-        return .custom
-    }
-
     /// "Opus 5.5 · 1M" is "Opus 5.5".
     public static func shortName(_ label: String) -> String { label.components(separatedBy: " · ").first ?? label }
 
     public static func workerName(_ id: String) -> String { ChatWorker.all.first { $0.id == id }?.label ?? id }
-
-    /// "Opus 5.5 plans · Sonnet codes · asks before changes".
-    public static func summary(of setup: ChatSetup, agent: NewChatAgent, models all: [DaemonChatModel]) -> String {
-        let chat = models(all, agent).first { $0.id == setup.modelId }
-        let name = chat.map { shortName($0.label) } ?? (agent == .claude ? "Claude" : "Codex")
-        var parts: [String] = []
-        if setup.code != nil || setup.run != nil {
-            parts.append("\(name) plans")
-            if let c = setup.code { parts.append("\(workerName(c)) codes") }
-            if let r = setup.run { parts.append("\(workerName(r)) runs tests") }
-        } else {
-            parts.append(name)
-            if let chat, !chat.levels.isEmpty, let l = setup.level {
-                parts.append("\(l == "xhigh" ? "extra high" : l) thinking")
-            }
-        }
-        if setup.planFirst { parts.append("asks before changes") }
-        return parts.joined(separator: " · ")
-    }
-
-    /// One line saying what a setup does, from the resolved setup and the model list only:
-    /// "Opus 5.5 leads · Sonnet codes · Haiku runs commands · medium effort · asks before changes".
-    public static func description(of setup: ChatSetup, agent: NewChatAgent, models all: [DaemonChatModel]) -> String {
-        let chat = models(all, agent).first { $0.id == setup.modelId }
-        let name = chat.map { shortName($0.label) } ?? (agent == .claude ? "Claude" : "Codex")
-        var parts = ["\(name) leads"]
-        if let c = setup.code { parts.append("\(workerName(c)) codes") }
-        if let r = setup.run { parts.append("\(workerName(r)) runs commands") }
-        if let l = setup.level { parts.append("\(l == "xhigh" ? "extra high" : l) effort") }
-        if setup.planFirst { parts.append("asks before changes") }
-        return parts.joined(separator: " · ")
-    }
-
-    /// The preset pill: its title and, when a helper codes (else runs), who: "Balanced · Sonnet codes".
-    public static func pillLabel(title: String, setup: ChatSetup) -> String {
-        if let c = setup.code { return "\(title) · \(workerName(c)) codes" }
-        if let r = setup.run { return "\(title) · \(workerName(r)) runs commands" }
-        return title
-    }
 
     /// The start with the model and level the daemon lists, so a stale pick is never sent.
     public static func sanitised(_ setup: ChatSetup, agent: NewChatAgent, models all: [DaemonChatModel]) -> ChatSetup {
@@ -245,37 +195,5 @@ public enum ChatPresets {
             if s.code == nil && s.run == nil { s.planFirst = false }
         }
         return s
-    }
-}
-
-/// The last choice per agent, kept across launches. A preset is stored by name and worked out again
-/// from the daemon's current models; a custom setup is stored whole.
-public struct ChatChoiceStore: Equatable, @unchecked Sendable {
-    private let defaults: UserDefaults
-    private let key = "squeak.mac.newchat.choice"
-
-    public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
-    public var preferences: ChatPresetPreferences { ChatPresetPreferences(defaults: defaults) }
-
-    private struct Saved: Codable { var preset: ChatPreset; var setup: ChatSetup? }
-
-    private func all() -> [String: Saved] {
-        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([String: Saved].self, from: $0) } ?? [:]
-    }
-
-    public func save(_ setup: ChatSetup, preset: ChatPreset, agent: NewChatAgent) {
-        var saved = all()
-        saved[agent.rawValue] = Saved(preset: preset, setup: preset == .custom ? setup : nil)
-        defaults.set(try? JSONEncoder().encode(saved), forKey: key)
-    }
-
-    public func restore(agent: NewChatAgent, models: [DaemonChatModel]) -> ChatSetup {
-        let list = ChatPresets.models(models, agent)
-        let fallback = ChatPresets.setup(for: .best, agent: agent, models: models)
-            ?? ChatSetup(modelId: list.first?.id, level: list.first?.defaultLevel ?? list.first?.levels.first)
-        guard let saved = all()[agent.rawValue] else { return fallback }
-        if saved.preset != .custom { return preferences.setup(for: saved.preset, agent: agent, models: models) ?? fallback }
-        guard let setup = saved.setup, list.contains(where: { $0.id == setup.modelId }) else { return fallback }
-        return ChatPresets.sanitised(setup, agent: agent, models: models)
     }
 }
