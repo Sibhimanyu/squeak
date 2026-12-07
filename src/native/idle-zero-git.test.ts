@@ -151,7 +151,8 @@ describe("an idle repository costs no git process", () => {
     const before = spawns();
     await streams.refreshIfStale(project.id);
     // That one folder only: its diff, then its Dashboard facts (ahead/behind, dirty files, the tip for its pull request).
-    expect(spawns() - before).toBe(4);
+    // Plus one: the reflog read that says whether a branch at its base ever held work of its own (merged by history).
+    expect(spawns() - before).toBe(5);
     expect(streams.streamsOf(project.id).find((s) => s.branch === "sq/a")).toMatchObject({ added: 1, removed: 0 });
 
     git(copy, "commit", "-q", "-m", "n"); // a commit: HEAD's ref moved

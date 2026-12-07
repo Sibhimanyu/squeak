@@ -176,6 +176,29 @@ export interface PondBoardRowWire {
   updatedAt: number;
 }
 
+/** What one Duck of a Stream is doing: working, waiting on a person, open and idle, or Closed (`ducks.state`). */
+export type StreamDuckState = "working" | "needs_you" | "open" | "closed";
+
+/** One Duck of a Stream with its state, so a surface draws the count, the avatars and the click from one list. */
+export interface StreamDuckWire {
+  id: string;
+  name: string;
+  colourSeed: string;
+  state: StreamDuckState;
+  /** Host-written: "Working", "Needs you", "Idle 4m", "Closed 3d ago". */
+  statusLine: string | null;
+  /** Epoch ms. */
+  lastActiveAt: number | null;
+  currentSessionId: string | null;
+  /** The Duck's current task one-liner (work-state's `now`); null when it has none. */
+  now: string | null;
+  /** The Task it holds; null when none. */
+  taskId: string | null;
+}
+
+/** Active: a Duck is open, work is uncommitted, or unmerged commits are recent (or it is Main). Everything else is Finished. */
+export type StreamPhase = "active" | "finished";
+
 /**
  * One Stream of a Pond as `/state.pondStreams[pondId]` carries it (spec 11): Main first (id "main"), then Streams by
  * activity. `ducks` are Duck ids (a Duck in several Streams is in each); the surface draws, it groups nothing itself.
@@ -205,6 +228,19 @@ export interface PondStreamWire {
   pr?: StreamPrWire;
   /** Main's entry only (the payload is an array, so a Pond-level count rides on Main): how many merged, clean, chat-free copies `POST /native/ponds/<id>/streams/clean-landed` would remove. */
   landedLeftovers?: number;
+  /** EVERY Duck of the Stream: open ones (working, needs_you, open) newest first, then Closed ones newest first. `ducks` has the same ids in the same order. Optional: an older daemon omits it. */
+  duckList?: StreamDuckWire[];
+  /** `duckList` not Closed / Closed. */
+  openDucks?: number;
+  closedDucks?: number;
+  /** Main is always "active". */
+  phase?: StreamPhase;
+  /** Why it is Active or Finished (`stream-lifecycle.ts`); absent while Git has not been read. */
+  phaseReason?: "main" | "open-duck" | "uncommitted" | "recent-unmerged" | "merged" | "stale" | "no-commits";
+  /** Finished AND the folder exists AND no running Duck AND a clean tree: what "Clean up" would remove. */
+  canCleanUp?: boolean;
+  /** Main's entry only: how many Streams are in phase finished (what `POST /native/ponds/<id>/streams/clean-finished` works on). */
+  finishedCount?: number;
 }
 
 /** A Stream's pull request as `PondStreamWire.pr` carries it. */

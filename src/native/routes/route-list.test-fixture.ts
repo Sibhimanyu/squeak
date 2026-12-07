@@ -71,6 +71,7 @@ export const NATIVE_ROUTES: ListedRoute[] = [
   router("POST /native/projects/clone"),
   router("DELETE /native/projects/:id"),
   router("GET /native/pond-streams"),
+  router("POST /native/ponds/:id/streams/clean-finished"),
   router("POST /native/ponds/:id/streams/clean-landed"),
   router("GET /native/projects/:id/changes"),
   router("GET /native/projects/:id/threads"),

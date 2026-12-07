@@ -33,6 +33,7 @@ import { PondFiles } from "./pond-files.js";
 import { PondNotebook } from "./pond-notebook.js";
 import { PondStreams, type PondStreamsOptions } from "./pond-streams.js";
 import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
+import { storeWorkReader } from "./stream-ducks.js";
 import { postStreamRef } from "./post-stream-ref.js";
 import { ProjectPrefs, type IconEncoder } from "./project-prefs.js";
 import { RememberedSetups } from "./remembered-setups.js";
@@ -245,10 +246,16 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     store,
     placement,
     workspaces,
+    work: storeWorkReader({ store }), // TEMPORARY: work-state's WorkReader replaces it
     ...(deps.watchStreams ? { watch: true } : {}),
     ...overrides.pondStreams,
   });
-  const pondStreams = new PondStreamsSnapshot({ store, streams: defaultStreams });
+  // Auto-clean of merged Finished Streams runs only in the live host (the one that also watches Git), on the snapshot's timer.
+  const pondStreams = new PondStreamsSnapshot({
+    store,
+    streams: defaultStreams,
+    ...(deps.watchStreams ? { autoClean: true } : {}),
+  });
 
   // ---- the Room ----
   const room: Room = new Room({
