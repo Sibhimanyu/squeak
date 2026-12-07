@@ -162,18 +162,18 @@ describe("the 'Hi' incident, replayed", () => {
     // AFTER: composing over the untouched rows runs the migration, as a restart does.
     const store = polluted();
     const after = seen(store);
-    expect([...store.absorbedPostIds(ids)].sort()).toEqual(["fb:task:59e41038", "ot:4400e903:t417979"]);
+    expect([...store.absorbedPostIds(ids)].sort()).toEqual(["fb:task:59e41038", "mirror-655", "ot:4400e903:t417979"]);
     expect(JSON.parse(store.roomTaskRow(fx.roomTask.id)!.data).hidden).toBe(true);
     expect(after.served).not.toContain("ot:4400e903:t417979");
     expect(after.served).not.toContain("fb:task:59e41038");
     expect(after.unread).toBe(0);
     const scope = `pond:${after.pond.id}` as const;
     expect(after.g.attention.read([scope])[scope]).toMatchObject({ needsYou: 0, mark: null });
-    // 655 is a reply under the hidden anchor: a thread post (the page serves it, the Mac draws replies only under their
-    // root), so it is never a main-feed row and never counted. The migration does not absorb it itself (reported).
+    // 655 is a reply under the hidden anchor: the migration absorbs it with its root, so no thread view draws an orphan.
     const reply = store.roomPostById("mirror-655")!;
     expect(reply.threadOf).toBe("ot:4400e903:t417979");
-    expect(store.absorbedPostIds(["mirror-655"]).has("mirror-655")).toBe(false);
+    expect(store.absorbedPostIds(["mirror-655"]).has("mirror-655")).toBe(true);
+    expect(after.served).not.toContain("mirror-655");
     // nothing is deleted: the rows are history; a second run changes nothing
     for (const id of ids) expect(store.roomPostById(id)).not.toBeNull();
     expect(store.hideThreadHiRows()).toBe(0);

@@ -32,6 +32,7 @@ describe("clean-thread-hi-1", () => {
     post("root", { text: "a plan", authorKind: "agent", authorId: "x", authorName: "Duck" });
     post("reply", { threadOf: "root", at: 2_000 });
     post("ot:chat:t1", { text: "Hi", at: 2_500 });
+    post("under-echo", { threadOf: "ot:chat:t1", at: 2_600 });
     post("ot:chat:t9", { text: "Real outside work", at: 9_000_000 });
     post("fb:task:1", { authorKind: "agent", authorId: "x", authorName: "Duck", text: "Done." });
     post("fb:trace:keep", { authorKind: "agent", authorId: "x", authorName: "Duck", text: "trace" });
@@ -47,12 +48,13 @@ describe("clean-thread-hi-1", () => {
         updatedAt: 1,
       });
     }
-    expect(s.hideThreadHiRows()).toBe(3);
-    const hidden = s.absorbedPostIds(["ot:chat:t1", "ot:chat:t9", "fb:task:1", "fb:trace:keep", "reply"]);
-    expect([...hidden].sort()).toEqual(["fb:task:1", "ot:chat:t1"]);
+    expect(s.hideThreadHiRows()).toBe(4);
+    const hidden = s.absorbedPostIds(["ot:chat:t1", "ot:chat:t9", "fb:task:1", "fb:trace:keep", "reply", "under-echo"]);
+    expect([...hidden].sort()).toEqual(["fb:task:1", "ot:chat:t1", "under-echo"]);
     const data = (id: string) => JSON.parse(s.roomTaskRow(id)!.data) as { hidden?: true };
     expect(data("task:echo").hidden).toBe(true);
     expect(data("task:real").hidden).toBeUndefined();
+    expect(s.roomPostById("under-echo")).not.toBeNull();
     expect(s.roomPostById("ot:chat:t1")).not.toBeNull();
     expect(s.roomPostById("fb:task:1")).not.toBeNull();
     expect(s.hideThreadHiRows()).toBe(0);

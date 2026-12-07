@@ -1979,7 +1979,8 @@ export class NativeStore {
   /**
    * Once (`clean-thread-hi-1`, after a copy of `native.db`): hides what Squeak wrote on a Duck's behalf and the rows an
    * unmarked thread reply once made: every `fb:` finish post (not the `fb:trace:` cards), and every `ot:` post that is the
-   * echo of a thread reply (a thread post by a person with the same text a moment apart) with its Task. Posts are linked
+   * echo of a thread reply (a thread post by a person with the same text a moment apart) with its Task, and every reply
+   * posted under a root it hid. Posts are linked
    * as absorbed (the feed, the unread count and the moments no longer serve them); the Task is marked `hidden`. Nothing is
    * removed. Idempotent; returns how many rows were hidden, or null when the backup failed (the next start tries again).
    */
@@ -2014,6 +2015,14 @@ export class NativeStore {
           hidden += 1;
         }
       }
+      // a reply posted under a root this step hid would be an orphan in a thread view: it goes with its root
+      hidden += this.db
+        .prepare(
+          `INSERT OR IGNORE INTO room_post_absorbed (post_id, task_id)
+             SELECT r.id, 'hidden:reply' FROM room_posts r WHERE r.thread_of IN (
+               SELECT post_id FROM room_post_absorbed WHERE task_id IN ('hidden:fb','hidden:ot'))`,
+        )
+        .run().changes;
       this.recordMigration(key);
     })();
     return hidden;
