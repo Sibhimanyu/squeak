@@ -183,7 +183,7 @@ beforeAll(async () => {
     routines: false,
     commandsHome: dir,
     github,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     host: {
       runnerFactory: () =>
         ({

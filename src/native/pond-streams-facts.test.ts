@@ -28,7 +28,7 @@ function rig(opts: { pullRequest?: (folder: string, workspaceId?: string) => Pro
   sh(root, "add", ".");
   sh(root, "commit", "-q", "-m", "init");
   const store = new NativeStore(":memory:");
-  const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(base, "ws") });
+  const workspaces = new WorkspaceManager({ store, squeakRoot: path.join(base, "ws") });
   const project = store.createProject({ name: "demo", rootPath: root, defaultBranch: "main" });
   let t = 1_000_000;
   const advance = (ms: number): void => void (t += ms);

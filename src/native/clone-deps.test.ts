@@ -40,7 +40,7 @@ function manager(base: string, clone: ConstructorParameters<typeof WorkspaceMana
   const store = new NativeStore(":memory:");
   const mgr = new WorkspaceManager({
     store,
-    workspacesRoot: path.join(base, "ws"),
+    squeakRoot: path.join(base, "ws"),
     gitUser: "t",
     clone: { platform: "darwin", canClone: () => true, ...clone },
   });

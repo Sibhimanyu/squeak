@@ -112,7 +112,7 @@ async function start(opts: { gh?: boolean | "missing"; ghTimeoutMs?: number } = 
       },
     },
     workspaces: {
-      workspacesRoot: path.join(dir, "ws"),
+      squeakRoot: path.join(dir, "ws"),
       gitUser: "Test User",
       killGraceMs: 500,
       setupTimeoutMs: 5000,
@@ -310,7 +310,7 @@ describe("setup script", () => {
     const h = await start();
     const slow = new WorkspaceManager({
       store: h.store,
-      workspacesRoot: path.join(h.dir, "ws2"),
+      squeakRoot: path.join(h.dir, "ws2"),
       setupTimeoutMs: 150,
       killGraceMs: 100,
     });
@@ -751,6 +751,12 @@ describe("workspace sources over the routes", () => {
     expect(base.body.error).toMatch(/no branch no-such-branch/);
     expect((await call(h, "POST", "/native/projects/clone", {})).status).toBe(400);
     expect((await call(h, "POST", "/native/projects/clone", { url: "/etc" })).status).toBe(400);
+    // A Pond from scratch: the daemon makes its folder, in the layout, whatever the caller thinks the name should be.
+    expect((await call(h, "POST", "/native/projects", { blank: true })).status).toBe(400);
+    const blank = await call(h, "POST", "/native/projects", { blank: true, name: "Fresh Start" });
+    expect(blank.status).toBe(201);
+    expect(blank.body.project).toMatchObject({ name: "Fresh Start", kind: "folder" });
+    expect(blank.body.project.rootPath).toBe(path.join(h.mgr.folders.squeakRoot, "fresh-start", "main"));
   });
 });
 

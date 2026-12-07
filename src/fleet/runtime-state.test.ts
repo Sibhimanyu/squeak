@@ -280,7 +280,7 @@ describe("/state pondStreams (11.3a)", () => {
       workspaceId: null,
     });
     const duck = store.duckForSession(s.id, project.id)!;
-    const placement = new Placement({ store, workspaces: new WorkspaceManager({ store, workspacesRoot: dir }) });
+    const placement = new Placement({ store, workspaces: new WorkspaceManager({ store, squeakRoot: dir }) });
     // A TTL of 0 so every read is fresh, as the next read sees a membership write.
     const snapshot = new PondStreamsSnapshot({
       store,

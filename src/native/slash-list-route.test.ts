@@ -32,7 +32,7 @@ async function setup() {
     tokenPath,
     routines: false,
     commandsHome: home,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     host: {
       runnerFactory: () =>
         ({ canSteer: false, send: async (t: string) => void sent.push(t), close: async () => {} }) as never,

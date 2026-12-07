@@ -44,7 +44,7 @@ async function start(github?: GitHubAdapter) {
     dir,
     tokenPath,
     routines: false,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     ...(github ? { github } : {}),
     host: {
       runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({

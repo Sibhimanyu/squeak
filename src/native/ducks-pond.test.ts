@@ -44,7 +44,7 @@ function rig(mode: "routing" | "folder" | "git" = "routing") {
     dir,
     tokenPath,
     routines: false,
-    workspaces: { workspacesRoot: path.join(dir, "ws"), gitUser: "t" },
+    workspaces: { squeakRoot: path.join(dir, "ws"), gitUser: "t" },
     room: { ownerName: () => "Sam" },
     tasks: {
       settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }), // these tests tap Go

@@ -61,6 +61,16 @@ export function registerProjectRoutes(routes: NativeRoutes, d: ProjectRouteDeps)
   });
   routes.route("POST", "/native/projects", async (c) => {
     const body = await c.body();
+    // `{ blank: true, name }`: a Pond from scratch. The daemon makes its folder (`~/squeak/<slug>/main`), never the caller.
+    if (body.blank === true) {
+      const name = optionalName(body.name);
+      if (name === undefined) throw new HttpError(400, "name is required");
+      try {
+        return json({ project: workspaces.createBlankPond(name) }, 201);
+      } catch (error) {
+        throw new HttpError(400, error instanceof Error ? error.message : "Squeak couldn't make that pond.");
+      }
+    }
     const rootPath = str(body.rootPath);
     if (!rootPath) throw new HttpError(400, "rootPath is required");
     return json({ project: workspaces.addProject(rootPath, optionalName(body.name)) }, 201);

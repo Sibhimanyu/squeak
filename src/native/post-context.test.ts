@@ -142,7 +142,7 @@ describe("POST /native/projects/:id/room with a context", () => {
       dir,
       tokenPath,
       heartbeatMs: 40,
-      workspaces: { workspacesRoot: path.join(dir, "ws") },
+      workspaces: { squeakRoot: path.join(dir, "ws") },
     });
     const port = await server.start();
     open.push(async () => {

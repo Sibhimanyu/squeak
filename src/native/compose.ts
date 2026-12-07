@@ -89,7 +89,7 @@ export interface NativeOverrides {
   titleCall?: TitleModelCall;
   /** Agent runners, idle clocks and the like (`runnerFactory`, `idleMs`, `projectsDir`, ...). */
   host?: Partial<HostOptions>;
-  /** Paths and the git identity (`workspacesRoot`, `gitUser`, ...). */
+  /** Paths and the git identity (`squeakRoot`, `gitUser`, ...). */
   workspaces?: Partial<WorkspaceManagerOptions>;
   /** Clock and attachment paths of the Room; `deliver`, `members` etc. only when a test stands in for what they reach. */
   room?: Partial<RoomOptions>;

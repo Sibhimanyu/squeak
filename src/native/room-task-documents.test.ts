@@ -37,7 +37,7 @@ async function rig(flagOn: boolean) {
           close: async () => {},
         }) as never,
     },
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
   });
   await srv.start();
   open.push(async () => {

@@ -24,7 +24,7 @@ describe("GET /native/pond-streams (11.3a)", () => {
       dir,
       tokenPath,
       routines: false,
-      workspaces: { workspacesRoot: path.join(dir, "ws"), gitUser: "t" },
+      workspaces: { squeakRoot: path.join(dir, "ws"), gitUser: "t" },
       pondStreams: {
         runGit: async () => {
           throw new Error("no git");

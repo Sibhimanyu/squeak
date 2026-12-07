@@ -90,7 +90,7 @@ describe("a new Pond's first minutes", () => {
           close: async () => {},
         }),
       },
-      workspaces: { workspacesRoot: path.join(dir, "ws") },
+      workspaces: { squeakRoot: path.join(dir, "ws") },
     });
     const { host, workspaces, server } = graph;
     store = graph.store;

@@ -27,6 +27,7 @@ import {
   recordMigration,
 } from "./store-schema.js";
 import { flag } from "../squeak/flags.js";
+import { countPathRows, rewritePathRows, type PathMove, type PathRewriteCount } from "./store-path-rewrite.js";
 import { cachedStmt } from "./stmt-cache.js";
 import type { RoomPostKind } from "../shared/room-documents.js";
 
@@ -621,6 +622,16 @@ export class NativeStore {
   /** Drops keys written before `before` (ms). */
   idempotencyPurge(before: number): void {
     this.db.prepare("DELETE FROM idempotency_keys WHERE created_at < ?").run(before);
+  }
+
+  /** Rows per path column that moving a folder `move.from` to `move.to` would rewrite (reads only; folder-migration.ts). */
+  countPathRows(move: PathMove): PathRewriteCount[] {
+    return countPathRows(this.db, move);
+  }
+
+  /** Moves every stored path under each `move.from` to `move.to`, all in one transaction (folder-migration.ts). */
+  rewritePaths(moves: PathMove[]): PathRewriteCount[] {
+    return this.db.transaction(() => moves.flatMap((m) => rewritePathRows(this.db, m)))();
   }
 
   /** Runs `fn` as one SQLite transaction (it rolls back when `fn` throws). */
