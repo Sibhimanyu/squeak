@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.50.1
+
+**Smoother tops, popovers that fit, and compacting that reports back.**
+
+- The Pond's colour fades smoothly from the top of the window on pinned tabs and the Stage, with no band under the tab strip.
+- Popovers are always tall enough for what's inside and stay on screen. They all have the sidebar menu's soft rounded corners.
+- Compacting a Duck chat always says how it went: "Compacting…", then "Compacted · 412k → 38k tokens", or "Couldn't compact" with the reason.
+
 ## 2.50.0
 
 **Talk to a Duck in a thread; open its full chat in a tab.**
