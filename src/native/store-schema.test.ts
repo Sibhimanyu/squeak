@@ -97,6 +97,7 @@ describe("native.db schema", () => {
       "backup-before-room-post-card",
       "backup-before-work-state",
       "backup-before-work-cursor",
+      "backup-before-attention-marker",
     ]) {
       expect(store.migrationDone(name)).toBe(true);
     }
@@ -116,12 +117,13 @@ describe("native.db schema", () => {
       // a start's own copies are never pruned (the first is the pre-batch restore point).
       const copies = fs.readdirSync(path.dirname(file)).filter((f) => f.startsWith("native.db.backup-before-"));
       const made = [
-        [MIGRATIONS.length - 11, "native.db.backup-before-idempotency-keys"],
-        [MIGRATIONS.length - 10, "native.db.backup-before-memory-entries"],
-        [MIGRATIONS.length - 8, "native.db.backup-before-chat-item-author"],
-        [MIGRATIONS.length - 7, "native.db.backup-before-room-post-card"],
-        [MIGRATIONS.length - 2, "native.db.backup-before-work-state"],
-        [MIGRATIONS.length - 1, "native.db.backup-before-work-cursor"],
+        [MIGRATIONS.length - 12, "native.db.backup-before-idempotency-keys"],
+        [MIGRATIONS.length - 11, "native.db.backup-before-memory-entries"],
+        [MIGRATIONS.length - 9, "native.db.backup-before-chat-item-author"],
+        [MIGRATIONS.length - 8, "native.db.backup-before-room-post-card"],
+        [MIGRATIONS.length - 3, "native.db.backup-before-work-state"],
+        [MIGRATIONS.length - 2, "native.db.backup-before-work-cursor"],
+        [MIGRATIONS.length - 1, "native.db.backup-before-attention-marker"],
       ]
         .filter(([i]) => (i as number) >= back)
         .map(([, n]) => n as string);
