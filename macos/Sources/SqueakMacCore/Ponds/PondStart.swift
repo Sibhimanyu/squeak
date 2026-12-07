@@ -17,7 +17,16 @@ public struct PondStartAnswer: Sendable, Equatable, Decodable {
     public struct Defaults: Sendable, Equatable, Decodable {
         public var agent: String
         public var model: String
-        public init(agent: String, model: String) { self.agent = agent; self.model = model }
+        /// The setup the Pond last started a Duck with (preset, Custom or Codex): the daemon works the default out, the Mac draws it.
+        public var setup: RememberedSetup?
+        public init(agent: String, model: String, setup: RememberedSetup? = nil) { self.agent = agent; self.model = model; self.setup = setup }
+        enum CodingKeys: String, CodingKey { case agent, model, setup }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            agent = try c.decode(String.self, forKey: .agent)
+            model = try c.decode(String.self, forKey: .model)
+            setup = try? c.decodeIfPresent(RememberedSetup.self, forKey: .setup)
+        }
     }
 
     public var may: Bool

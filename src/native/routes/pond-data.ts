@@ -6,6 +6,7 @@ import type { ChatStarter } from "../chat-starter.js";
 import type { Planner } from "../planner.js";
 import type { MemorySeen } from "../memory-seen.js";
 import { NotebookError, type PondNotebook } from "../pond-notebook.js";
+import { parsePondSetup, PondSetupError, pondSetupOf, rememberPondSetup } from "../pond-setup.js";
 import type { PondBoard } from "../pond-board.js";
 import type { NativeStore } from "../store.js";
 import type { NativeRoutes } from "./http-adapter.js";
@@ -29,6 +30,27 @@ export function registerPondDataRoutes(routes: NativeRoutes, d: PondDataRouteDep
     const id = c.params.id!;
     if (!store.getProject(id)) throw new HttpError(404, "no such project");
     return json(d.starter.roles(id));
+  });
+
+  // The model setup the Pond last started a Duck with (the one model control): new Ducks default to it. `{ setup: null }`
+  // until one was chosen; a PUT with `{ setup: null }` forgets it.
+  routes.route("GET", "/native/projects/:id/model-setup", (c) => {
+    const id = c.params.id!;
+    if (!store.getProject(id)) throw new HttpError(404, "no such project");
+    return json({ setup: pondSetupOf(store, id) });
+  });
+  routes.route("PUT", "/native/projects/:id/model-setup", async (c) => {
+    const id = c.params.id!;
+    if (!store.getProject(id)) throw new HttpError(404, "no such project");
+    const body = await c.body();
+    try {
+      const setup = body.setup === null ? null : parsePondSetup(body.setup);
+      rememberPondSetup(store, id, setup);
+      return json({ setup });
+    } catch (error) {
+      if (error instanceof PondSetupError) throw new HttpError(400, error.message);
+      throw error;
+    }
   });
 
   // The pond's shared Notebook: the owner reads and edits it (a duck adds through the remember tool).

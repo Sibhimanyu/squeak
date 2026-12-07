@@ -1037,6 +1037,22 @@ export class NativeStore {
       prompts,
     };
   }
+  /** The setup the Pond last started a Duck with (`pond-setup.ts`), as stored JSON; null when none. */
+  getPondSetupJson(projectId: string): string | null {
+    const r = this.db.prepare("SELECT last_setup FROM project_settings WHERE project_id=?").get(projectId) as
+      | { last_setup: string | null }
+      | undefined;
+    return r?.last_setup ?? null;
+  }
+  /** Remembers (or with null forgets) the Pond's setup. Touches only its own column, so a settings save never loses it. */
+  savePondSetupJson(projectId: string, json: string | null): void {
+    this.db
+      .prepare(
+        `INSERT INTO project_settings (project_id,last_setup) VALUES (?,?)
+         ON CONFLICT(project_id) DO UPDATE SET last_setup=excluded.last_setup`,
+      )
+      .run(projectId, json);
+  }
   saveProjectSettings(s: ProjectSettingsRow): void {
     this.db
       .prepare(

@@ -49,6 +49,18 @@ extension NativeHostClient {
         catch NativeHostError.http(404, _) { return DuckRoleList() }
     }
 
+    /// The setup this Pond last started a Duck with; nil until one was chosen, or when the host predates the route (404).
+    public func modelSetup(projectId: String) async throws -> RememberedSetup? {
+        do { return try await decode(RememberedSetupBody.self, try await call(NativeRoutes.modelSetupGet, projectId)).setup }
+        catch NativeHostError.http(404, _) { return nil }
+    }
+
+    /// Remembers the setup a Duck was just started with, for the next one in this Pond. Best effort: the caller ignores a failure.
+    public func rememberModelSetup(projectId: String, _ setup: RememberedSetup?) async throws {
+        _ = try await call(NativeRoutes.modelSetupSet, projectId, body: .object(["setup": setup.flatMap { s in
+            (try? JSONEncoder().encode(s)).flatMap { try? JSONDecoder().decode(NativeJSON.self, from: $0) } } ?? .null]))
+    }
+
     /// The two start-request fields a role adds; nothing is sent without a role.
     public static func addRole(_ body: inout [String: NativeJSON], role: String?, modelPicked: Bool) {
         guard let role, !role.isEmpty else { return }

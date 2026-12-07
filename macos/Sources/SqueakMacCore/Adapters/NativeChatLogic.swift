@@ -383,18 +383,19 @@ public struct NativeNewChatForm: Equatable, Sendable {
     public private(set) var modelId: String?
     public private(set) var effort: String?
     /// A new thread begins in Skip approvals (the person can pick another; nothing remembers the last pick).
-    public var mode: ComposerMode = .skipApprovals
+    public var mode: ComposerMode = .skipApprovals { didSet { reconcileChoice() } }
     public var text = ""
     public private(set) var models: [DaemonChatModel] = []
     /// Split the work (Claude only): which models write code and run commands; nil is the thread's own model.
-    public var splitOn = false
-    public var splitCode: String? = "sonnet"
-    public var splitRun: String? = "haiku"
+    public var splitCode: String? { didSet { reconcileChoice() } }
+    public var splitRun: String? { didSet { reconcileChoice() } }
     /// The shared presets as this Mac resolved them (edits over the built-in defaults), and their names.
     public private(set) var presetSetups: [ChatPreset: ChatSetup] = [:]
     public private(set) var presetNames: [ChatPreset: String] = [:]
-    /// A preset was picked in this form, so "Custom" can say it was edited away from.
-    public internal(set) var presetPicked = false
+    /// What the one model control says it is (`ModelControl`): a preset, Codex or Custom. Balanced until the person or the Pond chose.
+    public internal(set) var choice: ModelChoice = .preset(.balanced)
+    /// The person, or the Pond's remembered setup, chose: the daemon's model default then never overrides it.
+    public internal(set) var choiceMade = false
     /// Duck roles (22.8, `DuckRoles.swift`): the Pond's list, the one chosen by name, and the model it set on the chip.
     public internal(set) var roles: [DuckRole] = []
     public internal(set) var roleName: String?
@@ -430,9 +431,14 @@ public struct NativeNewChatForm: Equatable, Sendable {
     public mutating func setModels(_ list: [DaemonChatModel]) {
         models = list
         reconcileModel()
+        applyDefaultChoice()
     }
 
-    public mutating func choose(agent a: NewChatAgent) { agent = a; modelPicked = false; modelId = nil; effort = nil; presetPicked = false; reconcileModel() }
+    public mutating func choose(agent a: NewChatAgent) {
+        agent = a; modelPicked = false; modelId = nil; effort = nil; splitCode = nil; splitRun = nil; choiceMade = false
+        reconcileModel()
+        applyDefaultChoice()
+    }
 
     /// Takes the presets from the Mac's copy of the daemon's document (`ChatPresetPreferences`), checked against the models.
     public mutating func loadPresets(_ prefs: ChatPresetPreferences) {
@@ -441,6 +447,7 @@ public struct NativeNewChatForm: Equatable, Sendable {
             presetNames[p] = prefs.title(for: p)
             if let s = prefs.setup(for: p, agent: .claude, models: models) { presetSetups[p] = s }
         }
+        applyDefaultChoice()
     }
 
     /// The person picked this model (the picker, or a preset). A model the form fell back to (`reconcileModel`) is not one.
@@ -450,6 +457,7 @@ public struct NativeNewChatForm: Equatable, Sendable {
         guard agentModels.contains(where: { $0.id == id }) else { return }
         modelPicked = true
         setModel(id)
+        reconcileChoice()
     }
 
     private mutating func setModel(_ id: String) {
@@ -458,17 +466,34 @@ public struct NativeNewChatForm: Equatable, Sendable {
         if let e = effort, m.levels.contains(e) {} else { effort = m.levels.isEmpty ? nil : (m.defaultLevel ?? m.levels.first) }
     }
 
-    /// The daemon's agent and model for a Pond with no chat to take them from. Applied only while the person has chosen no model of
-    /// their own (nothing picked, no preset applied) and the model is in the loaded list; otherwise their choice stands.
-    public mutating func applyDaemonDefaults(_ d: PondStartAnswer.Defaults?) {
-        guard let d, !modelPicked else { return }
-        let want = NewChatAgent(rawValue: d.agent) ?? agent
-        guard models.contains(where: { $0.agent == want.rawValue && $0.id == d.model }) else { return }
-        if want != agent { choose(agent: want) }
-        setModel(d.model)
+    /// Sets the whole setup at once (a preset, the Pond's remembered one, a Custom edit) without calling it a pick of a model:
+    /// the model, its level, who codes, who runs and plan first. Never changes the agent: `choose(agent:)` first for that.
+    mutating func apply(setup s: ChatSetup, as c: ModelChoice) {
+        if let id = s.modelId { setModel(id) }
+        if let l = s.level, chosenModel?.levels.contains(l) == true { effort = l }
+        splitCode = agent == .claude ? s.code : nil
+        splitRun = agent == .claude ? s.run : nil
+        set(planFirst: agent == .claude && s.planFirst)
+        choice = c
     }
 
-    public mutating func pick(effort e: String) { effort = e }
+    /// What the daemon says a new Duck in this Pond starts with. The setup the Pond last chose wins (a preset, Custom or Codex, all of
+    /// it); with none, Balanced stands, unless the Pond's own default is Codex. Never overrides what the person has chosen here.
+    public mutating func applyDaemonDefaults(_ d: PondStartAnswer.Defaults?) {
+        guard let d, !modelPicked, !choiceMade else { return }
+        if let remembered = d.setup, remembered.resolved(models: models) != nil { applyRemembered(remembered); return }
+        guard d.agent == NewChatAgent.codex.rawValue, models.contains(where: { $0.agent == d.agent && $0.id == d.model }) else { return }
+        choose(agent: .codex)
+        setModel(d.model)
+        choice = .codex
+    }
+
+    public mutating func pick(effort e: String) {
+        // A level the model does not list is not one: the Custom row only offers the model's own.
+        guard chosenModel?.levels.contains(e) == true else { return }
+        effort = e
+        reconcileChoice()
+    }
 
     private mutating func reconcileModel() {
         if let id = modelId, agentModels.contains(where: { $0.id == id }) { return }
