@@ -20,20 +20,26 @@ export const STREAMS_DIR = "streams";
 export const LEGACY_REPOS_DIR = "repos";
 export const LEGACY_WORKSPACES_DIR = "workspaces";
 
-/** What the layout needs to know about the Ponds that exist (NativeStore satisfies it). */
+/** The part of a Pond's row the layout reads. */
+export type PondRef = Pick<ProjectRow, "id" | "name" | "rootPath">;
+
+/** What the layout needs to know about the Ponds that exist (NativeStore satisfies it; so does a read-only view of native.db). */
 export interface PondFolderStore {
-  listProjects(): ProjectRow[];
-  listWorkspaces(projectId: string): WorkspaceRow[];
+  listProjects(): PondRef[];
+  listWorkspaces(projectId: string): Array<Pick<WorkspaceRow, "path">>;
 }
 
-/** The path with its deepest existing ancestor resolved (`/var` -> `/private/var`), so paths compare the way git prints them. */
+/**
+ * The path with its deepest existing ancestor resolved (`/var` -> `/private/var`, and the case the disk spells it in:
+ * a row that says `~/Squeak/StuTalk` is `~/squeak/StuTalk`), so paths compare the way git prints them.
+ */
 export function realOrResolved(p: string): string {
   const resolved = path.resolve(p);
   const tail: string[] = [];
   let cur = resolved;
   for (;;) {
     try {
-      return path.join(fs.realpathSync(cur), ...tail);
+      return path.join(fs.realpathSync.native(cur), ...tail);
     } catch {
       const up = path.dirname(cur);
       if (up === cur) return resolved;
@@ -120,28 +126,33 @@ export class PondFolders {
    * Streams already is, else a fresh slug of its name that nothing else uses. `ignoreOwnRoot`: the Pond's loose folder
    * does not make its own name taken (migration moves it into the container it names).
    */
-  containerOf(project: ProjectRow, options: { ignoreOwnRoot?: boolean } = {}): string {
+  containerOf(project: PondRef, options: { ignoreOwnRoot?: boolean; alsoTaken?: ReadonlySet<string> } = {}): string {
     const own = this.containerOfPath(project.rootPath);
     if (own && path.basename(project.rootPath) === MAIN_DIR) return own;
     for (const ws of this.store.listWorkspaces(project.id)) {
       const c = this.containerOfPath(ws.path);
       if (c && this.isStreamFolder(ws.path)) return c;
     }
-    const slug = uniqueSlug(pondSlug(project.name), (s) => this.taken(s, project, options.ignoreOwnRoot === true));
+    // `alsoTaken`: containers (lower-cased names) already promised to other Ponds in the same plan, so two Ponds with
+    // one display name never share a folder.
+    const slug = uniqueSlug(
+      pondSlug(project.name),
+      (s) => options.alsoTaken?.has(s.toLowerCase()) === true || this.taken(s, project, options.ignoreOwnRoot === true),
+    );
     return path.join(this.squeakRoot, slug);
   }
 
   /** Where this Pond's main checkout belongs (its container's `main`), whether or not it is there yet. */
-  mainPathOf(project: ProjectRow): string {
+  mainPathOf(project: PondRef): string {
     return this.mainPathIn(this.containerOf(project, { ignoreOwnRoot: true }));
   }
 
-  streamsDirOf(project: ProjectRow): string {
+  streamsDirOf(project: PondRef): string {
     return this.streamsDirIn(this.containerOf(project));
   }
 
   /** The folder of the Stream called `name` (a slug) in this Pond. */
-  streamPathOf(project: ProjectRow, name: string): string {
+  streamPathOf(project: PondRef, name: string): string {
     return path.join(this.streamsDirOf(project), name);
   }
 
@@ -156,7 +167,7 @@ export class PondFolders {
   }
 
   /** The containers other Ponds already claim (lower-cased: the disk ignores case). */
-  private claimed(except: ProjectRow | null): Set<string> {
+  private claimed(except: PondRef | null): Set<string> {
     const out = new Set<string>();
     for (const p of this.store.listProjects()) {
       if (p.id === except?.id) continue;
@@ -166,7 +177,7 @@ export class PondFolders {
     return out;
   }
 
-  private explicitContainer(project: ProjectRow): string | null {
+  private explicitContainer(project: PondRef): string | null {
     if (path.basename(project.rootPath) === MAIN_DIR) {
       const c = this.containerOfPath(project.rootPath);
       if (c) return c;
@@ -177,7 +188,7 @@ export class PondFolders {
     return null;
   }
 
-  private taken(slug: string, project: ProjectRow | null, ignoreOwnRoot: boolean): boolean {
+  private taken(slug: string, project: PondRef | null, ignoreOwnRoot: boolean): boolean {
     const lower = slug.toLowerCase();
     if (lower === LEGACY_REPOS_DIR || lower === LEGACY_WORKSPACES_DIR) return true;
     if (this.claimed(project).has(lower)) return true;
@@ -191,7 +202,7 @@ export class PondFolders {
    * The folder is this Pond's own container even though no row says so (every Stream was cleaned up, or a row was
    * dropped): its `main` is the Pond's checkout, or a Stream folder in it is a worktree of the Pond's repository.
    */
-  private ownedBy(dir: string, project: ProjectRow): boolean {
+  private ownedBy(dir: string, project: PondRef): boolean {
     if (sameFolder(path.join(dir, MAIN_DIR), project.rootPath)) return true;
     const worktrees = path.join(realOrResolved(project.rootPath), ".git", "worktrees") + path.sep;
     let entries: fs.Dirent[];
