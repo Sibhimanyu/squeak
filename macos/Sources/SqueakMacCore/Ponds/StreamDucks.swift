@@ -24,16 +24,16 @@ public struct StreamDuckRow: Equatable, Sendable, Identifiable {
     public var chatTitle: String?
     /// The chat a click opens (`AppModel.select`); nil for a Duck whose chat runs on another Mac: the row is shown and inert.
     public var key: SessionKey?
-    /// What the Duck is doing right now (a plain step label), when the caller knows one.
-    public var step: String?
+    /// The Duck's current task one-liner, as the daemon sends it (`now`); nil when it has none.
+    public var now: String?
     public var lastActiveAt: Date?
 
-    /// The host's line when it sent one; else "Working" or the step, "Needs you", "Closed", "Idle \u{00B7} 4m".
+    /// The host's line when it sent one; else "Working", "Needs you", "Closed", "Idle \u{00B7} 4m".
     public func statusText(now: Date = Date()) -> String {
         if isClosed { return statusLine ?? "Closed" }
         switch status {
         case .needsYou: return statusLine ?? "Needs you"
-        case .working: return step ?? statusLine ?? "Working"
+        case .working: return statusLine ?? "Working"
         case .idle:
             if let statusLine { return statusLine }
             let age = RelativeAge.short(lastActiveAt, now: now)
@@ -51,13 +51,11 @@ public struct StreamDuckSections: Equatable, Sendable {
 }
 
 public enum StreamDucks {
-    /// The last row of every Stream's list.
-    public static let newDuckTitle = "New Duck in this Stream"
     public static func closedTitle(_ count: Int) -> String { "Closed \u{00B7} \(count)" }
 
     /// The Stream's Ducks as the daemon lists them (open newest first, then closed newest first; the order is kept). A Duck in
-    /// several Streams is listed under each. `steps` maps a Duck id to what it is doing now (optional, from the Room's threads).
-    public static func sections(stream: PondStream, sessions: [HostSession], steps: [String: String] = [:]) -> StreamDuckSections {
+    /// several Streams is listed under each.
+    public static func sections(stream: PondStream, sessions: [HostSession]) -> StreamDuckSections {
         let live = sessions.filter { $0.archivedAt == nil }
         var seen = Set<String>()
         var out = StreamDuckSections()
@@ -67,7 +65,7 @@ public enum StreamDucks {
             let mark: StreamGlyphState = status == .needsYou ? .waiting : (status == .working ? .working : .idle)
             let row = StreamDuckRow(
                 id: wire.id, name: wire.name, colourSeed: wire.colourSeed, status: status, isClosed: wire.isClosed, mark: mark, statusLine: wire.statusLine,
-                chatTitle: chat?.title, key: chat?.key, step: status == .working ? steps[wire.id] : nil,
+                chatTitle: chat?.title, key: chat?.key, now: wire.now,
                 lastActiveAt: wire.lastActiveAt.map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? chat?.lastActivityAt)
             if wire.isClosed { out.closed.append(row) } else { out.open.append(row) }
         }

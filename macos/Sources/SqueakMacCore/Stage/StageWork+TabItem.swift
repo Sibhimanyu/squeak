@@ -37,6 +37,7 @@ extension StageWork {
             case .tasks, .people: nil
             default: .tool(tool)
             }
+        case .stream: nil
         }
     }
 }

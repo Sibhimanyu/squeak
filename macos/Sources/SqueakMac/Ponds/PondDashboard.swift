@@ -571,15 +571,15 @@ struct PondHomeView: View {
             VStack(spacing: 0) {
                 ForEach(Array(groups.active.enumerated()), id: \.element.id) { i, row in
                     if i > 0 { Divider().overlay(Theme.line) }
-                    streamRow(row, wire: p.wire.first { $0.id == row.id })
+                    streamRow(row)
                 }
-                if !groups.finished.isEmpty { finishedGroup(groups.finished, wire: p.wire) }
+                if !groups.finished.isEmpty { finishedGroup(groups.finished) }
             }
         }
     }
 
     /// "Finished \u{00B7} 3" folded under the active Streams; Clean up asks first, then shows what happened.
-    private func finishedGroup(_ rows: [PondStreamRailRow], wire: [PondStream]) -> some View {
+    private func finishedGroup(_ rows: [PondStreamRailRow]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Divider().overlay(Theme.line)
             HStack(spacing: 6) {
@@ -607,7 +607,7 @@ struct PondHomeView: View {
             if finishedOpen {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
                     if i > 0 { Divider().overlay(Theme.line) }
-                    streamRow(row, wire: wire.first { $0.id == row.id })
+                    streamRow(row)
                 }
             }
         }
@@ -630,7 +630,7 @@ struct PondHomeView: View {
         }
     }
 
-    @ViewBuilder private func streamRow(_ row: PondStreamRailRow, wire: PondStream?) -> some View {
+    @ViewBuilder private func streamRow(_ row: PondStreamRailRow) -> some View {
         let content = HStack(alignment: .top, spacing: 10) {
             Lucide(.gitBranch, size: 13, color: Theme.subtle).padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
@@ -652,8 +652,7 @@ struct PondHomeView: View {
         if row.isClickable, let projectId = native?.id {
             // The one routing decision the sidebar's Stream row uses too (`StreamRouting`).
             Button {
-                model.openStreamDestination(StreamRouting.destination(pondId: projectId, streamId: row.id, isPlainFolder: false), stream: wire,
-                                            pondKey: key, from: "dashboardStreamDucks", start: .dashboard)
+                model.openStreamDestination(StreamRouting.destination(pondId: projectId, streamId: row.id, isPlainFolder: false), pondKey: key)
             } label: { content }
                 .buttonStyle(.squeakPlain)
                 .help("Open \(row.title)").accessibilityLabel("\(row.title), Stream")

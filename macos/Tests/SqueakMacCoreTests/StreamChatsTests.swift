@@ -36,12 +36,12 @@ import Testing
         #expect(out.open.map(\.mark) == [.idle, .waiting, .working])
     }
 
-    @Test func statusTextIsTheHostsLineElseTheStepNeedsYouOrIdleAge() {
+    @Test func statusTextIsTheHostsLineElseWorkingNeedsYouOrIdleAge() {
         let now = Date(timeIntervalSince1970: 1000)
         var idle = a; idle.lastActiveAt = (1000 - 240) * 1000
         var hostSaid = b; hostSaid.statusLine = "Working on tests"
-        let out = StreamDucks.sections(stream: stream([idle, b, c]), sessions: [], steps: ["b": "Editing PresenceDot.swift", "a": "ignored while idle"])
-        #expect(out.open.map { $0.statusText(now: now) } == ["Idle \u{00B7} 4m", "Editing PresenceDot.swift", "Needs you"])
+        let out = StreamDucks.sections(stream: stream([idle, b, c]), sessions: [])
+        #expect(out.open.map { $0.statusText(now: now) } == ["Idle \u{00B7} 4m", "Working", "Needs you"])
         #expect(StreamDucks.sections(stream: stream([hostSaid]), sessions: []).open[0].statusText() == "Working on tests")
         var closed = a; closed.state = .closed; closed.statusLine = "Closed 3d ago"
         #expect(StreamDucks.sections(stream: stream([closed]), sessions: []).closed[0].statusText() == "Closed 3d ago")
@@ -66,7 +66,6 @@ import Testing
         let sessions = [chat("1", duck: "a", at: 1)]
         #expect(StreamDucks.sections(stream: PondStream(id: "x", duckList: [a]), sessions: sessions).open.count == 1)
         #expect(StreamDucks.sections(stream: PondStream(id: "y", duckList: [a, b, a]), sessions: sessions).open.count == 2)
-        #expect(StreamDucks.newDuckTitle == "New Duck in this Stream")
     }
 
     @Test func pondsStartFoldedAndToggleOpen() {
@@ -87,7 +86,7 @@ import Testing
     }
 
     @Test func aPlainFolderStillOpensItsRoom() {
-        #expect(StreamDuckChoice.decide(StreamDuckSections(), isPlainFolder: true) == .room)
+        #expect(StreamRouting.destination(pondId: "p", streamId: "w", isPlainFolder: true) == .room)
     }
 }
 

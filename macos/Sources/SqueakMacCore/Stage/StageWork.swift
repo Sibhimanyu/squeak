@@ -39,13 +39,15 @@ public enum StageWork: Sendable, Equatable {
     case file(root: String, path: String)
     /// A rail tool expanded to full view.
     case tool(RailTool)
+    /// A Stream's page (Pond / Stream): `project` is the Pond's native project id, `name` the breadcrumb's last part.
+    case stream(project: String, id: String, name: String)
 
     public var kind: StageKind {
         switch self {
         case .artifact: .artifact
         case .changes: .changes
         case .file: .file
-        case .tool: .tool
+        case .tool, .stream: .tool
         }
     }
 
@@ -57,6 +59,7 @@ public enum StageWork: Sendable, Equatable {
             "changes:" + (stream.map { "stream:" + $0.workspaceId } ?? session) + "\u{1F}" + (path ?? "*")
         case .file(let root, let path): "file:" + root + "\u{1F}" + path
         case .tool(let tool): "tool:" + tool.rawValue
+        case .stream(let project, let id, _): "stream:" + project + "\u{1F}" + id
         }
     }
 

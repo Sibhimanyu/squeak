@@ -12,7 +12,7 @@ struct StreamSidebarRows: View {
     /// The classic tree's workspaces for this Pond: used only to find the chats a Stream row opens.
     let workspaces: [SidebarWorkspace]
     let pins: Set<String>
-    /// The Pond's folder has no Git (`NativeProject.isPlainFolder`): a click opens its Room (`StreamDuckChoice`).
+    /// The Pond's folder has no Git (`NativeProject.isPlainFolder`): a click opens its Room (`StreamRouting`).
     var isPlainFolder = false
     let onOpen: (SidebarWorkspace) -> Void
     let onTogglePin: (String) -> Void
@@ -29,7 +29,7 @@ struct StreamSidebarRows: View {
         let rows = StreamClick.pinnedFirst(SidebarStreams.rows(mine), in: workspaces, pins: pins)
         let pinned = StreamClick.pinnedIds(rows, in: workspaces, pins: pins)
         let groups = StreamPhases.split(rows)
-        ForEach(groups.active) { row in streamRow(row, mine: mine, pinned: pinned) }
+        ForEach(groups.active) { row in streamRow(row, pinned: pinned) }
         if !groups.finished.isEmpty && !isPlainFolder {
             let finishedKey = "finished|" + (projectId ?? "")
             let finishedOpen = SidebarOpenSet.isOpen(finishedKey, in: openStreamsRaw)
@@ -40,15 +40,15 @@ struct StreamSidebarRows: View {
                     Button(FinishedStreams.confirmButton, role: .destructive) { cleanUp() }
                     Button("Cancel", role: .cancel) {}
                 } message: { Text(FinishedStreams.confirmMessage) }
-            if finishedOpen { ForEach(groups.finished) { row in streamRow(row, mine: mine, pinned: pinned) } }
+            if finishedOpen { ForEach(groups.finished) { row in streamRow(row, pinned: pinned) } }
         }
     }
 
     /// A Stream row: name, age and the open Ducks' avatars. It does not unfold into Duck rows; a click goes to the Stream's destination.
-    @ViewBuilder private func streamRow(_ row: StreamRow, mine: [PondStream], pinned: Set<String>) -> some View {
+    @ViewBuilder private func streamRow(_ row: StreamRow, pinned: Set<String>) -> some View {
         StreamRowView(row: row, pinned: pinned.contains(row.id), workspace: StreamClick.workspace(for: row, in: workspaces),
                       nativeWorkspace: model.git.workspaces.first { $0.id == row.id },
-                      onClick: { click(row, stream: mine.first { $0.id == row.id }) }, onTogglePin: { onTogglePin($0) })
+                      onClick: { click(row) }, onTogglePin: { onTogglePin($0) })
     }
 
     private func cleanUp() {
@@ -62,10 +62,10 @@ struct StreamSidebarRows: View {
     }
 
     /// A click on a Stream goes through the one routing decision the Dashboard's Streams card uses too (`StreamRouting`).
-    private func click(_ row: StreamRow, stream: PondStream?) {
+    private func click(_ row: StreamRow) {
         guard StreamClick.isClickable(row), let projectId else { return }
-        model.openStreamDestination(StreamRouting.destination(pondId: projectId, streamId: row.id, isPlainFolder: isPlainFolder), stream: stream,
-                                    pondKey: pondsModel.key(forProject: projectId), from: "streamDucks")
+        model.openStreamDestination(StreamRouting.destination(pondId: projectId, streamId: row.id, isPlainFolder: isPlainFolder),
+                                    pondKey: pondsModel.key(forProject: projectId))
     }
 }
 
