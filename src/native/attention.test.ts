@@ -348,7 +348,7 @@ describe("PUT /native/attention/screen", () => {
     const { store, host, room, attention, server } = composeForTest({
       dir,
       tokenPath,
-      workspaces: { workspacesRoot: path.join(dir, "ws") },
+      workspaces: { squeakRoot: path.join(dir, "ws") },
     });
     const port = await server.start();
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "attention-pond-"));
