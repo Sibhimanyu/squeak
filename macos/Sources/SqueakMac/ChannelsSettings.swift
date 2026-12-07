@@ -252,6 +252,7 @@ struct CliqSettings: View {
             cliqOwner(m: $m)
             botLogo
             twoWaySection
+            CliqMirrorSettings()
         }
         .toggleStyle(.switch)
         .padding(.horizontal, 24)

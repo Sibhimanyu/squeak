@@ -116,6 +116,8 @@ export interface NativeOverrides {
   routines?: boolean;
   /** The Pond policy's verdict on writing straight to a Duck (`FlotillaService.duckMayMessage`); a test stands one in. */
   mayMessageDuck?: (projectId: string) => true | string;
+  /** The Room mirror's inbound (`main.ts` sets it when a Pond is bound to Cliq). */
+  mirrorInbound?: NativeServerOptions["mirrorInbound"];
   /** A stand-in for Flotilla's routes (the relay client side), when a test does not build the real service. */
   flotillaMount?: NativeServerOptions["flotilla"];
 }
@@ -537,6 +539,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     restoreWoken,
     flotilla: overrides.flotillaMount ?? flotilla,
     mayMessageDuck: overrides.mayMessageDuck ?? ponds.mayMessage,
+    ...(overrides.mirrorInbound ? { mirrorInbound: overrides.mirrorInbound } : {}),
     ...(overrides.github ? { github: overrides.github } : {}),
     ...(overrides.history ? { history: overrides.history } : {}),
     ...(overrides.cleanup ? { cleanup: overrides.cleanup } : {}),

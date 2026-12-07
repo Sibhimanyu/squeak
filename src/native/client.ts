@@ -60,6 +60,11 @@ export class NativeHostClient {
       : {};
   }
 
+  /** Hands the Room mirror what a Cliq relay record carried (a mirrored chat's message, or a bridge result). */
+  async mirrorInbound(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.call("POST", "/native/mirror/inbound", body);
+  }
+
   /** Each Pond's unread and @mention counts for `/state.deskGlance.rooms` (19.7); empty when the host has it off. */
   async roomUnread(): Promise<Record<string, { unread: number; mentions: number }>> {
     const body = await this.call("GET", "/native/room/unread");

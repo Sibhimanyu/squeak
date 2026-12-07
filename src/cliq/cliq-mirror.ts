@@ -1,0 +1,247 @@
+import { logger } from "../utils/logger.js";
+import { DEFAULT_POLICY } from "../shared/pond-policy.js";
+import {
+  MIRROR_ID_PREFIX,
+  RoomMirror,
+  type MirrorInboundResult,
+  type RoomMirrorOptions,
+} from "../mirror/room-mirror.js";
+import type { MirrorAdapter } from "../mirror/mirror-types.js";
+import type { MirrorStore } from "../mirror/mirror-store.js";
+import {
+  BridgeError,
+  CliqBridge,
+  DirectResponseTransport,
+  RelayResultTransport,
+  ResultWaiter,
+  botNameFrom,
+  incomingUrlFrom,
+  parseBridgeResult,
+  type BridgeTransport,
+} from "./cliq-bridge.js";
+import { CliqMirrorAdapter, cliqTarget, parseCliqTarget } from "./cliq-mirror-adapter.js";
+
+export const CLIQ_PLATFORM = "cliq";
+/** A channel message older than this when it reaches the Mac is not posted into the Room. */
+const MAX_AGE_MS = 10 * 60_000;
+const MAX_CLOCK_SKEW_MS = 2 * 60_000;
+
+/** One message of a mirrored channel, as the Participation handler's record carried it to the Mac. */
+export interface CliqRoomMessage {
+  chatId: string;
+  messageId: string;
+  replyToId?: string | null;
+  orgId: string;
+  userId: string;
+  name: string;
+  text: string;
+  sentAt?: number | null;
+}
+
+export type CliqRoomResult = MirrorInboundResult | { ok: false; reason: "ignored"; message: string };
+
+export interface CliqMirrorServiceOptions {
+  store: MirrorStore;
+  mirror: Pick<RoomMirror, "receive">;
+  /** The Zoho user id (zuid) of the Owner: the only person heard from Cliq in this step (SQUEAK_CLIQ_OWNER_ID). */
+  ownerId: string;
+  now?: () => number;
+}
+
+/**
+ * Cliq's inbound side of the Room mirror: finds the Pond by the channel's chat id, drops what is not a person's new
+ * message, and hands the rest to the mirror. Owner-only: `accountOf` knows one account, the Owner.
+ */
+export class CliqMirrorService {
+  private readonly now: () => number;
+  private readonly unlinkedLogged = new Set<string>();
+
+  constructor(private readonly o: CliqMirrorServiceOptions) {
+    this.now = o.now ?? Date.now;
+  }
+
+  /** The pond a Cliq chat is bound to, or null. */
+  pondOfChat(chatId: string): string | null {
+    for (const b of this.o.store.listBindings(CLIQ_PLATFORM)) {
+      if (!b.enabled) continue;
+      try {
+        if (parseCliqTarget(b.target).chatId === chatId) return b.pondId;
+      } catch {
+        // a binding written by hand with no chat id: it can post, not hear
+      }
+    }
+    return null;
+  }
+
+  /** The mirror's account lookup: the Owner's Zoho user id is the one account; anyone else is not linked. */
+  accountOf(_platform: string, _orgId: string, userId: string): string | null {
+    if (userId === this.o.ownerId) return "owner";
+    if (!this.unlinkedLogged.has(userId)) {
+      this.unlinkedLogged.add(userId);
+      logger.info("cliq mirror: a message from someone who is not the owner was not posted", {});
+    }
+    return null;
+  }
+
+  receive(m: CliqRoomMessage): CliqRoomResult {
+    const ignored = (message: string): CliqRoomResult => ({ ok: false, reason: "ignored", message });
+    if (!m.userId || !m.messageId || !m.chatId || m.text.trim() === "") return ignored("not a person's message");
+    if (m.sentAt) {
+      const age = this.now() - m.sentAt;
+      if (age > MAX_AGE_MS || age < -MAX_CLOCK_SKEW_MS) return ignored("too old");
+    }
+    const pondId = this.pondOfChat(m.chatId);
+    if (!pondId) return ignored("this channel is not mirrored");
+    // A message Squeak posted itself, should Cliq ever report it back: its id is one we stored when sending.
+    const known = this.o.store.postIdOf(CLIQ_PLATFORM, pondId, m.messageId);
+    if (known && !known.startsWith(MIRROR_ID_PREFIX)) return ignored("our own message");
+    return this.o.mirror.receive({
+      platform: CLIQ_PLATFORM,
+      pondId,
+      externalMessageId: m.messageId,
+      externalUser: { orgId: m.orgId, userId: m.userId, name: m.name || "Cliq" },
+      text: m.text,
+      ...(m.replyToId ? { replyToExternalId: m.replyToId } : {}),
+    });
+  }
+}
+
+export interface CliqMirrorEnv {
+  webhookUrl: string;
+  secret: string;
+  ownerId: string;
+  /** A public https picture for Duck lines that carry none. */
+  image?: string | undefined;
+  /** `relay`: read command results from the relay instead of the webhook's HTTP answer. */
+  resultVia?: "response" | "relay" | undefined;
+}
+
+export interface CliqMirrorParts {
+  bridge: CliqBridge;
+  adapter: CliqMirrorAdapter;
+  waiter: ResultWaiter;
+  botName: string;
+}
+
+/** The bridge and adapter for a Mac's Cliq settings. Never touches the network until a command runs. */
+export function buildCliqMirrorParts(
+  env: CliqMirrorEnv,
+  deps: { fetch?: typeof fetch; sleep?: (ms: number) => Promise<void>; transport?: BridgeTransport } = {},
+): CliqMirrorParts {
+  const url = incomingUrlFrom(env.webhookUrl);
+  const waiter = new ResultWaiter();
+  const transport =
+    deps.transport ??
+    (env.resultVia === "relay"
+      ? new RelayResultTransport(url, waiter, deps.fetch)
+      : new DirectResponseTransport(url, deps.fetch));
+  const bridge = new CliqBridge({ secret: env.secret, transport });
+  const adapter = new CliqMirrorAdapter({
+    bridge,
+    ...(env.image ? { defaultImage: env.image } : {}),
+    ...(deps.sleep ? { sleep: deps.sleep } : {}),
+  });
+  return { bridge, adapter, waiter, botName: botNameFrom(env.webhookUrl) };
+}
+
+export interface StartCliqMirrorDeps {
+  env: CliqMirrorEnv;
+  store: MirrorStore;
+  /** The Room and what the mirror's feed rule reads, from the host's graph. */
+  room: RoomMirrorOptions["room"];
+  feed: RoomMirrorOptions["feed"];
+  postById: RoomMirrorOptions["postById"];
+  avatarUrl?: RoomMirrorOptions["avatarUrl"];
+  adapter?: MirrorAdapter;
+  fetch?: typeof fetch;
+}
+
+export interface RunningCliqMirror {
+  service: CliqMirrorService;
+  waiter: ResultWaiter;
+  stop(): void;
+}
+
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+
+/** The host's side of `POST /native/mirror/inbound`: what the daemon forwarded from a signed relay record. */
+export function handleMirrorInbound(
+  running: RunningCliqMirror,
+  body: Record<string, unknown>,
+): Record<string, unknown> {
+  // The daemon asking whether a mirror is running at all (Room in Cliq setup): any answer says yes.
+  if (body.kind === "status") return { ok: true, running: true };
+  if (body.kind === "result") {
+    try {
+      running.waiter.deliver(str(body.cmdId), parseBridgeResult(str(body.body)));
+      return { ok: true };
+    } catch {
+      return { ok: false, reason: "ignored" };
+    }
+  }
+  const sentAt = typeof body.sentAt === "number" ? body.sentAt : null;
+  const result = running.service.receive({
+    chatId: str(body.chatId),
+    messageId: str(body.messageId),
+    replyToId: str(body.replyToId) || null,
+    orgId: str(body.orgId),
+    userId: str(body.userId),
+    name: str(body.name),
+    text: str(body.text),
+    sentAt,
+  });
+  return result.ok ? { ok: true, duplicate: result.duplicate } : { ok: false, reason: result.reason };
+}
+
+/**
+ * Starts the Cliq mirror when Cliq's two-way settings are present (the caller checks). A Pond is mirrored only once it
+ * is bound (`squeak cliq-mirror bind`, or Room in Cliq in the Mac app); the mirror reads bindings per post, so linking a
+ * Pond needs no host restart. An install with no Cliq settings never gets here.
+ */
+export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | null {
+  const parts = buildCliqMirrorParts(d.env, d.fetch ? { fetch: d.fetch } : {});
+  // The mirror asks `accounts` and the service asks the mirror: one reference closes the loop.
+  const link: { service: CliqMirrorService | null } = { service: null };
+  const mirror = new RoomMirror({
+    room: d.room,
+    feed: d.feed,
+    store: d.store,
+    adapters: [d.adapter ?? parts.adapter],
+    // Owner-only: the Owner is the one Member heard from Cliq, with the policy a Pond starts with.
+    members: {
+      memberOf: (_pond, account) => (account === "owner" ? { memberId: "owner", role: "owner" } : null),
+      policyOf: () => DEFAULT_POLICY,
+    },
+    accounts: { accountOf: (p, org, user) => link.service?.accountOf(p, org, user) ?? null },
+    postById: d.postById,
+    ...(d.avatarUrl ? { avatarUrl: d.avatarUrl } : {}),
+  });
+  const service = new CliqMirrorService({ store: d.store, mirror, ownerId: d.env.ownerId });
+  link.service = service;
+  const stop = mirror.start();
+  logger.info("cliq room mirror on", { bound: d.store.listBindings(CLIQ_PLATFORM).length });
+  return { service, waiter: parts.waiter, stop };
+}
+
+/**
+ * `squeak cliq-mirror bind <pondId>`: makes the Pond's private channel through the bridge and records the binding.
+
+ */
+export async function bindCliqMirror(
+  pondId: string,
+  pondName: string,
+  d: { bridge: Pick<CliqBridge, "run">; store: MirrorStore },
+): Promise<{ unique: string; chatId: string }> {
+  const created = await d.bridge.run("create-channel", {
+    name: `Squeak ${pondName}`.slice(0, 50),
+    description: `The Room of ${pondName}, mirrored by Squeak.`,
+  });
+  if (!created.chatId || !created.uniqueName) throw new BridgeError("Cliq did not say which channel it made");
+  d.store.setBinding({
+    pondId,
+    platform: CLIQ_PLATFORM,
+    target: cliqTarget(created.uniqueName, created.chatId),
+    enabled: true,
+  });
+  return { unique: created.uniqueName, chatId: created.chatId };
+}

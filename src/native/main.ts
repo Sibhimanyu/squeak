@@ -16,6 +16,7 @@ import { flotillaEnabled } from "../flotilla/index.js";
 import { agentSdkPresent, prefetchAgentSdk } from "./agent-sdk.js";
 import { backfillSummaries } from "./room-handoff-summary.js";
 import { composeNative } from "./compose.js";
+import { startRoomMirrors } from "../squeak/room-mirrors.js";
 import { startLoopMonitor } from "./loop-monitor.js";
 
 /** `squeak host`: Squeak's own session host. `native.db` (not `squeak.db`, which the daemon's bridge already owns). */
@@ -44,14 +45,22 @@ export async function runHost(supportDir: string): Promise<void> {
   const port = Number.parseInt(process.env.SQUEAK_HOST_PORT ?? "", 10) || DEFAULT_HOST_PORT;
   // The one graph, built in `compose.ts` the same way the tests build it. Ponds: on for everyone (local ponds need no
   // cloud); SQUEAK_FLOTILLA=off constructs nothing from src/flotilla.
-  const graph = composeNative({
-    store,
-    supportDir,
-    port,
-    tokenPath: defaultHookInstallPaths(supportDir).tokenPath,
-    watchStreams: true,
-    ...(flotillaEnabled() ? { flotilla: {} } : {}),
-  });
+  // The Room mirror's inbound, answered once the mirror is up (only when a Pond is bound to Cliq).
+  const mirrorLink: { inbound: ((body: Record<string, unknown>) => Record<string, unknown>) | null } = {
+    inbound: null,
+  };
+  const graph = composeNative(
+    {
+      store,
+      supportDir,
+      port,
+      tokenPath: defaultHookInstallPaths(supportDir).tokenPath,
+      watchStreams: true,
+      ...(flotillaEnabled() ? { flotilla: {} } : {}),
+    },
+    { mirrorInbound: (body) => mirrorLink.inbound?.(body) ?? null },
+  );
+  startRoomMirrors({ store, room: graph.room, link: mirrorLink });
   const { host, workspaces } = graph;
   // The one-time move of Pond folders into `~/squeak/<pond>/main` and `/streams` (flag `pondFolderMigration`, off until the
   // owner approves it). First pass before anything listens or watches, so no client or watcher holds an old path; a Pond

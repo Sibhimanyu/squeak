@@ -24,6 +24,10 @@ export interface RoomRouteDeps extends Omit<DuckThreadRouteDeps, "room" | "store
   view: RoomView;
   /** The names of the pond's members as the last directory read held them (none before the first read). */
   memberNames(projectId: string): string[];
+  /** The Room mirror's inbound: its answer, or null when no mirror is running. */
+  mirrorInbound?(
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown> | null> | Record<string, unknown> | null;
 }
 
 export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void {
@@ -49,6 +53,14 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
         people: d.memberNames(id),
       }),
     );
+  });
+
+  // The Room mirror (src/mirror, src/cliq/cliq-mirror.ts): the daemon forwards what Cliq's relay records carried. The
+  // mirror decides who may speak; this only passes the body on. 404 when no Pond is bound, so nothing is reachable.
+  routes.route("POST", "/native/mirror/inbound", async (c) => {
+    const answer = await d.mirrorInbound?.(await c.body());
+    if (!answer) throw new HttpError(404, "no mirror is running");
+    return json(answer);
   });
 
   // 19.7 (flag `roomPostThreads`): the person's own place in each Pond's Room, for the sidebar's count and the mention notice.

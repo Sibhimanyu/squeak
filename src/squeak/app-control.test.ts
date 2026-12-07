@@ -358,6 +358,10 @@ const CONTROL_ROUTES: Array<[string, string]> = [
   ["GET", "/control/cliq/handlers"],
   ["POST", "/control/cliq/handlers/regenerate"],
   ["POST", "/control/cliq/handlers/retry"],
+  ["GET", "/control/cliq/mirror"],
+  ["POST", "/control/cliq/mirror/check"],
+  ["POST", "/control/cliq/mirror/bind"],
+  ["POST", "/control/cliq/mirror/unbind"],
   ["GET", "/control/flags"],
   ["GET", "/control/hooks"],
   ["GET", "/control/channels"],
@@ -632,6 +636,21 @@ describe("the Cliq handlers routes", () => {
     });
     expect((await post(h, "/control/cliq/handlers/retry")).body).toMatchObject({ blocks: [], relayReady: false });
     expect(fs.existsSync(env) ? fs.readFileSync(env, "utf8") : "").not.toContain("SQUEAK_CLIQ_RELAY");
+  });
+});
+
+describe("the Room in Cliq routes", () => {
+  it("serve the guided steps, refuse a Pond that is not here, and need the token", async () => {
+    const h = await make();
+    const view = (await get(h, "/control/cliq/mirror")).body as { steps: Array<{ id: string; done: boolean }> };
+    expect(view.steps.map((s) => s.id)).toEqual(["webhook", "participation", "connection", "handlers", "pond"]);
+    expect(view.steps.every((s) => !s.done)).toBe(true);
+    expect((await post(h, "/control/cliq/mirror/bind", { pondId: "nope" })).body).toMatchObject({ ok: false });
+    expect((await post(h, "/control/cliq/mirror/unbind", { pondId: "nope" })).body).toEqual({
+      ok: false,
+      reason: "That Pond is not linked.",
+    });
+    expect((await post(h, "/control/cliq/mirror/check")).body).toMatchObject({ ok: false });
   });
 });
 
