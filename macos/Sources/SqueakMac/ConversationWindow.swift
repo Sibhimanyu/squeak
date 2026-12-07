@@ -228,7 +228,7 @@ struct ConversationView: View {
                     Color.clear.onAppear { columnHeight = g.size.height }.onChange(of: g.size.height) { _, h in columnHeight = h }
                 })
                 // Every column draws the same wash from the window's very top (`pondWashGround`), so they read as one surface.
-                .environment(\.pondWashKey, paneOpen ? model.screen.washPond : nil)
+                .environment(\.pondWashKey, model.screen.columnWashPond)
                 // Thin strips at the edges that have no zone, while a panel is being dragged.
                 .overlay(alignment: .trailing) {
                     if chatOpen, dock.dragging != nil, !showsInspector { DockEdgeStrip(zone: .right) }

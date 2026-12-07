@@ -11,6 +11,8 @@ public enum CentreEvent: Equatable, Sendable {
     case selectItem(TabItem)
     case escape
     case startNewDuck
+    /// The Stage opened over the Pond's page (a rail tool, a card, a file): it leaves the New duck page, which would hide it.
+    case showStage
 }
 
 extension PondCentre {
@@ -31,6 +33,7 @@ extension PondCentre {
         case .selectItem(let t): next.selectItem(t)
         case .escape: next.escape()
         case .startNewDuck: next.startNewDuck()
+        case .showStage: next.leaveNewDuck()
         }
         let e = next.effects(from: self)
         return Step(next: next, effects: e, opensPond: e.closeNewDuck)

@@ -39,6 +39,8 @@ struct WorkbenchCentre: View {
                 PondSharedHeader(key: bar.workspace.pond, projectId: bar.workspace.project.id, member: bar.member,
                                  leadingInset: CGFloat(PondPageChrome.headerInset(sidebarClearance: Double(sidebarClearance))),
                                  workspace: bar.workspace, strip: bar.strip)
+                    // Always above the page below it for hit-testing: no page (the New duck page's scroll view included) can cover a tab.
+                    .zIndex(1)
             }
             ZStack {
                 workbench.workbenchLayer(hidden: pondPage != nil || layer)
