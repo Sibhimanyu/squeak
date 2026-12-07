@@ -125,8 +125,8 @@ public struct StageBarPlan: Sendable, Equatable {
     }
 
     private static func liveStep(_ card: WorkCardPresentation?) -> String? {
-        for case .liveStep(let step) in card?.sections ?? [] { return step }
-        return nil
+        guard let now = card?.now else { return nil }
+        return [now.verb, now.code].compactMap { $0 }.joined(separator: " ")
     }
 
     /// The first non-empty line with its spaces folded, clipped to `replyLimit` with an ellipsis; nil when nothing is left.

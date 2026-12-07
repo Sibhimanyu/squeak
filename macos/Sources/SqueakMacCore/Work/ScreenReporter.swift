@@ -12,6 +12,12 @@ extension NativeHostClient: AttentionScreenPort {
         let data = try await call("PUT", "/native/attention/screen", body: body, timeout: 10, headers: [AttentionConnection.header: conn])
         return AttentionScreenReply.decode(data)
     }
+
+    /// `POST /native/attention/unread {scope}`: the daemon moves `readUpTo` back before the newest counted item and answers the view.
+    public func markUnread(scope: AttentionScope) async throws -> [AttentionScope: AttentionView] {
+        let data = try await call("POST", "/native/attention/unread", body: .object(["scope": .string(scope.description)]), timeout: 10)
+        return AttentionScreenReply.decode(data)
+    }
 }
 
 /// Tells the daemon what is on screen: the one place the Mac reports reading. A scope appears (`appear`), its scroll settles

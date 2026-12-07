@@ -38,11 +38,6 @@ public enum RoomChannel {
     }
 
     public static func hashName(_ name: String) -> String { "#" + slug(name) }
-    /// "Message heresay": the composer's placeholder is the pond's own name.
-    public static func placeholder(name: String) -> String {
-        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return "Message \(n.isEmpty ? "the room" : n)"
-    }
     public static func connectingPlaceholder(name: String) -> String { "Connecting to \(hashName(name))\u{2026}" }
     /// The target picker's label while the message goes to the whole room.
     public static let everyone = "Everyone in the room"

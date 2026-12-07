@@ -1265,6 +1265,13 @@ final class AppModel {
         repoEventsTask = Task { [weak self] in
             for await event in host.repoEvents() {
                 guard !Task.isCancelled, let self else { return }
+                // The one always-on stream also carries WorkState and Attention (the sidebar's marks need no Room open).
+                switch event {
+                case .snapshot(let s): WorkStore.shared.apply(snapshot: s); AttentionStore.shared.apply(snapshot: s)
+                case .attention(let f): AttentionStore.shared.apply(f)
+                case .changed, .connected: break
+                }
+                guard event.isGit else { continue }
                 self.repoSignal &+= 1
                 if case .changed(let projectId, _) = event {
                     let pond = PondChangesStore.shared.model(for: projectId)

@@ -489,6 +489,14 @@ struct PondRoomView: View {
             let unfolded = RoomUnread.insert(into: built, after: divider?.after, count: divider?.count ?? 0)
             let items = RoomWorkMessages.group(RoomWorkFold.apply(to: unfolded, seenAt: nil))
             let mainColumn = VStack(spacing: 0) {
+                // "heresay  Room \u{00B7} 3 Ducks    2 working  1 needs you": the daemon's counts, nothing counted here.
+                if !showsHeader {
+                    column {
+                        RoomCountsHeader(header: RoomCardsChrome.header(
+                            pond: channelName, ducks: RoomChannel.hintDuckNames(room.feed.threads).count,
+                            counts: AttentionStore.shared.header(pond: projectId)))
+                    }
+                }
                 conversation(room, items)
                 if let key, !member { GitHubLineView(key: key, room: room) }
                 if let line = room.ownerOffline {
@@ -597,6 +605,7 @@ struct PondRoomView: View {
                 RoomThreads.summary(replies: RoomThreads.replies(to: id, in: posts), hostCount: hostCount, name: { RoomThreads.authorName($0, me: me, ducks: ducks) })
             },
             lastReply: { RoomChannel.lastReplyAt(to: $0, in: posts) },
+            replier: { id in RoomThreads.replies(to: id, in: posts).first { $0.author.kind == .agent }?.sessionId },
             open: { id in Task { await room.openThread(id, host: model.nativeHost) } },
             react: { id, e in Task { await room.react(postId: id, emoji: e, host: model.nativeHost) } })
     }
