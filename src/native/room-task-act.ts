@@ -575,11 +575,10 @@ export class TaskActions {
     try {
       const fromRoom = this.fromRoomFor(task, duck);
       if (holds) await this.o.setMode!(s.id, "plan");
-      await this.o.send(
-        s.id,
-        this.briefingOf(projectId, task, duck) + this.attachLines(projectId, task, s.cwd),
-        { origin: { kind: "task", taskId: task.id }, ...(fromRoom ? { fromRoom } : {}) },
-      );
+      await this.o.send(s.id, this.briefingOf(projectId, task, duck) + this.attachLines(projectId, task, s.cwd), {
+        origin: { kind: "task", taskId: task.id },
+        ...(fromRoom ? { fromRoom } : {}),
+      });
     } catch (error) {
       apply(task, { type: "hand-failed" });
       throw new TaskError(error instanceof Error ? error.message : "Could not send it.", 409);

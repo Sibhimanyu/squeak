@@ -509,7 +509,10 @@ export class TimelineRecorder {
     const speaks = row.kind === "assistant" || row.kind.startsWith("item/");
     let began = false;
     if (!p.openTurnId && speaks && !(row.payload as { parent_tool_use_id?: unknown } | null)?.parent_tool_use_id) {
-      this.store(sessionId, p.begin({ promptSeq: row.seq, text: "", auto: true, origin: { kind: "auto", by: "agent" }, at: row.createdAt }));
+      this.store(
+        sessionId,
+        p.begin({ promptSeq: row.seq, text: "", auto: true, origin: { kind: "auto", by: "agent" }, at: row.createdAt }),
+      );
       began = true;
     }
     this.store(sessionId, p.message(row));
