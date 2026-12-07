@@ -86,8 +86,8 @@ public enum StageRailHighlight {
         let kind = StageKind(railTool: tool)
         // A list (`.tool(.changes)`) stands in for its kind until the Stage has an item of it.
         if case .tool(let shown) = work { return kind == .tool ? shown == tool : StageKind(railTool: shown) == kind }
-        // A Stream's page lights no tool icon.
-        if case .stream = work { return false }
+        // A Stream's page lights the Streams icon only.
+        if case .stream = work { return tool == .streams }
         return work.kind == kind
     }
 }
