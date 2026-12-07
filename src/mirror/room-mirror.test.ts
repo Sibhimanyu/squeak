@@ -162,6 +162,40 @@ describe("RoomMirror outbound", () => {
     expect(t.adapter.posts).toHaveLength(1);
   });
 
+  it("never edits a Duck line that later gains a card, and posts nothing new", async () => {
+    const t = setup();
+    const row = t.add({ text: "a line" });
+    t.emit(row);
+    await t.mirror.idle();
+    t.emit(t.cardOf(row, "a line, summarised"), "post-updated");
+    await t.mirror.idle();
+    expect(t.adapter.edits).toHaveLength(0);
+    expect(t.adapter.posts).toHaveLength(1);
+    expect(t.adapter.posts[0]!.msg.sender.kind).toBe("duck");
+  });
+
+  it("keeps a line a line even when its id was never found", async () => {
+    const a = new FakeAdapter({ edit: true, customSender: true });
+    a.nextId = null;
+    const t = setup({ adapter: a });
+    const row = t.add({ text: "a line" });
+    t.emit(row);
+    await t.mirror.idle();
+    t.emit(t.cardOf(row, "summarised"), "post-updated");
+    await t.mirror.idle();
+    expect(a.posts).toHaveLength(1);
+    expect(a.edits).toHaveLength(0);
+  });
+
+  it("treats an update of a never-sent post as its first send", async () => {
+    const t = setup();
+    const row = t.cardOf(t.add({ text: "x" }), "x");
+    t.emit(row, "post-updated");
+    await t.mirror.idle();
+    expect(t.adapter.posts).toHaveLength(1);
+    expect(t.mstore.kindOf("cliq", t.project.id, row.id)).toBe("card");
+  });
+
   it("posts a card as Squeak with the Duck's name first, then edits it in place", async () => {
     const t = setup();
     const row = t.cardOf(t.add({ text: "working" }), "working");
@@ -347,6 +381,20 @@ describe("RoomMirror inbound", () => {
 });
 
 describe("MirrorStore", () => {
+  it("adds the kind column to a table made without it", () => {
+    const db = new Database(":memory:");
+    db.exec(
+      `CREATE TABLE mirror_message (platform TEXT NOT NULL, pond_id TEXT NOT NULL, post_id TEXT NOT NULL, external_id TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (platform, pond_id, post_id))`,
+    );
+    db.prepare(
+      `INSERT INTO mirror_message (platform, pond_id, post_id, external_id) VALUES ('cliq','p','a','e')`,
+    ).run();
+    const m = new MirrorStore(db);
+    new MirrorStore(db);
+    expect(m.kindOf("cliq", "p", "a")).toBe("line");
+    expect(m.externalIdOf("cliq", "p", "a")).toBe("e");
+  });
+
   it("keeps one binding per pond and platform and maps both ways", () => {
     const t = setup();
     t.mstore.setBinding({ pondId: "p", platform: "cliq", target: "a", enabled: true });
@@ -364,6 +412,7 @@ describe("MirrorStore", () => {
     t.db.prepare(`UPDATE mirror_message SET created_at = datetime('now', '-31 days') WHERE post_id = 'old'`).run();
     t.mstore.setMessage("cliq", "p", "new", "e1");
     expect(t.mstore.externalIdOf("cliq", "p", "old")).toBeNull();
+    expect(t.mstore.kindOf("cliq", "p", "old")).toBeNull();
     expect(t.mstore.externalIdOf("cliq", "p", "new")).toBe("e1");
   });
 });

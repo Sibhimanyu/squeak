@@ -1,5 +1,8 @@
 import type { SharedDb } from "../fleet/fleet-store.js";
 
+/** `line`: a chat line, sent once with its own sender, never edited. `card`: a milestone card, edited in place. */
+export type MirrorKind = "line" | "card";
+
 export interface MirrorBinding {
   pondId: string;
   platform: string;
@@ -47,11 +50,19 @@ export class MirrorStore {
         pond_id TEXT NOT NULL,
         post_id TEXT NOT NULL,
         external_id TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'line',
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         PRIMARY KEY (platform, pond_id, post_id)
       );
       CREATE INDEX IF NOT EXISTS mirror_message_external ON mirror_message (platform, pond_id, external_id);
     `);
+    // A table made before `kind` existed: add it once. Its rows were chat lines.
+    const cols = this.db
+      .prepare(`SELECT COUNT(*) AS n FROM pragma_table_info('mirror_message') WHERE name = 'kind'`)
+      .get() as {
+      n: number;
+    };
+    if (cols.n === 0) this.db.exec(`ALTER TABLE mirror_message ADD COLUMN kind TEXT NOT NULL DEFAULT 'line'`);
   }
 
   setBinding(b: MirrorBinding): void {
@@ -84,23 +95,36 @@ export class MirrorStore {
     this.db.prepare(`DELETE FROM mirror_binding WHERE pond_id = ? AND platform = ?`).run(pondId, platform);
   }
 
-  setMessage(platform: string, pondId: string, postId: string, externalId: string): void {
+  /**
+   * Records that a post was sent, and what kind it was sent as: decided once, at the first send, and kept. An empty
+   * `externalId` (the platform gave none and none was found) records the kind without an id and never erases a known id.
+   */
+  setMessage(platform: string, pondId: string, postId: string, externalId: string, kind: MirrorKind = "line"): void {
     this.db
       .prepare(
-        `INSERT INTO mirror_message (platform, pond_id, post_id, external_id) VALUES (?, ?, ?, ?)
-         ON CONFLICT(platform, pond_id, post_id) DO UPDATE SET external_id = excluded.external_id`,
+        `INSERT INTO mirror_message (platform, pond_id, post_id, external_id, kind) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(platform, pond_id, post_id) DO UPDATE SET
+           external_id = CASE WHEN excluded.external_id <> '' THEN excluded.external_id ELSE mirror_message.external_id END`,
       )
-      .run(platform, pondId, postId, externalId);
+      .run(platform, pondId, postId, externalId, kind);
     this.db
       .prepare(`DELETE FROM mirror_message WHERE created_at < datetime('now', ?)`)
       .run(`-${MIRROR_KEEP_DAYS} days`);
+  }
+
+  /** The kind a post was first sent as, or null when it was never sent. */
+  kindOf(platform: string, pondId: string, postId: string): MirrorKind | null {
+    const row = this.db
+      .prepare(`SELECT kind FROM mirror_message WHERE platform = ? AND pond_id = ? AND post_id = ?`)
+      .get(platform, pondId, postId) as { kind: MirrorKind } | undefined;
+    return row?.kind ?? null;
   }
 
   externalIdOf(platform: string, pondId: string, postId: string): string | null {
     const row = this.db
       .prepare(`SELECT external_id FROM mirror_message WHERE platform = ? AND pond_id = ? AND post_id = ?`)
       .get(platform, pondId, postId) as { external_id: string } | undefined;
-    return row?.external_id ?? null;
+    return row?.external_id || null;
   }
 
   postIdOf(platform: string, pondId: string, externalId: string): string | null {

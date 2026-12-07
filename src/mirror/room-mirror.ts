@@ -5,7 +5,7 @@ import { mentions, type NewRoomPost } from "../native/room.js";
 import { isPondLine } from "../native/room.js";
 import { readerRows, type FeedRuleDeps } from "../native/room-view.js";
 import type { RoomPostRow } from "../native/store.js";
-import { MirrorStore } from "./mirror-store.js";
+import { MirrorStore, type MirrorKind } from "./mirror-store.js";
 import type { MirrorAdapter, MirrorMessage, MirrorSender } from "./mirror-types.js";
 
 /**
@@ -71,7 +71,7 @@ export type MirrorInboundResult =
   | { ok: true; postId: string; duplicate: boolean }
   | { ok: false; reason: "not-bound" | "not-linked" | "not-member" | "refused" | "rejected"; message: string };
 
-type Op = { kind: "post" | "edit"; postId: string; msg: MirrorMessage };
+type Op = { kind: "post" | "edit"; as: MirrorKind; postId: string; msg: MirrorMessage };
 interface Lane {
   pending: Op[];
   running: Promise<void> | null;
@@ -139,14 +139,18 @@ export class RoomMirror {
   private outbound(row: RoomPostRow, updated: boolean): void {
     const bindings = this.o.store.enabledBindings(row.projectId);
     if (bindings.length === 0 || !this.mirrorable(row)) return;
-    const card = isUpdatableCard(row);
-    // A chat line is sent once: an edit would drop its custom sender, so a later update of it is ignored.
-    if (updated && !card) return;
+    // The kind is decided once, at the first send: a Duck line that gains a card later (a summary) stays a line.
+    const stored = (platform: string) => this.o.store.kindOf(platform, row.projectId, row.id);
     const who = this.senderOf(row);
     for (const b of bindings) {
       const adapter = this.byPlatform.get(b.platform);
       if (!adapter) continue;
       const lane = `${b.platform}\u0000${b.pondId}`;
+      const sent = stored(b.platform);
+      // A line is sent once: an edit would drop its custom sender. Its update is ignored, and so is a replayed post.
+      if (sent === "line" || (sent && !updated)) continue;
+      const as: MirrorKind = sent ?? (isUpdatableCard(row) ? "card" : "line");
+      const card = as === "card";
       let sender = who;
       let text = row.text;
       if (card) {
@@ -158,14 +162,15 @@ export class RoomMirror {
       }
       const msg: MirrorMessage = { pondId: row.projectId, postId: row.id, text, sender };
       const known = this.o.store.externalIdOf(b.platform, b.pondId, row.id);
-      if (!updated) {
-        if (!known) this.enqueue(lane, adapter, b.target, { kind: "post", postId: row.id, msg });
+      // No mapping yet (even for an update): this is the first send.
+      if (!sent) {
+        this.enqueue(lane, adapter, b.target, { kind: "post", as, postId: row.id, msg });
         continue;
       }
       if (this.sentText.get(`${lane}\u0000${row.id}`) === text) continue;
       // Editable with a known id: edit. Otherwise the new state is a new line.
       const kind = adapter.capabilities.edit && known ? "edit" : "post";
-      this.enqueue(lane, adapter, b.target, { kind, postId: row.id, msg });
+      this.enqueue(lane, adapter, b.target, { kind, as, postId: row.id, msg });
     }
   }
 
@@ -229,7 +234,8 @@ export class RoomMirror {
   private async postAndRemember(adapter: MirrorAdapter, target: string, op: Op): Promise<void> {
     let id = await adapter.post(target, op.msg);
     if (!id && adapter.resolveId) id = await adapter.resolveId(target, op.msg).catch(() => null);
-    if (id) this.o.store.setMessage(adapter.platform, op.msg.pondId, op.postId, id);
+    // Even with no id the kind is kept, so a later update of this post is not taken for a first send.
+    this.o.store.setMessage(adapter.platform, op.msg.pondId, op.postId, id ?? "", op.as);
   }
 
   private remember(k: string, text: string): void {
