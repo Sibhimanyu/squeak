@@ -778,7 +778,7 @@ async function start(): Promise<Harness> {
     dir,
     tokenPath,
     heartbeatMs: 40,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     // A shared pond: these tests read the Room's status lines (solo ponds drop them).
     room: { members: () => 1 },
     host: {

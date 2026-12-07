@@ -39,14 +39,14 @@ function setup(opts: { gh?: string | null } = {}) {
   git(repo, "fetch", "-q", "origin");
   const store = new NativeStore(":memory:");
   const wsRoot = path.join(base, "ws");
-  const mgr = new WorkspaceManager({ store, workspacesRoot: wsRoot, gitUser: "t" });
+  const mgr = new WorkspaceManager({ store, squeakRoot: wsRoot, gitUser: "t" });
   const project = store.createProject({ name: "demo", rootPath: repo, defaultBranch: "trunk" });
   const trashDir = path.join(base, "trash");
   fs.mkdirSync(trashDir);
   const trashed: string[] = [];
   const cleanup = new DiskCleanup({
     store,
-    workspacesRoot: wsRoot,
+    folders: mgr.folders,
     ghBin: opts.gh === undefined ? null : opts.gh,
     trash: async (folder) => {
       trashed.push(folder);
@@ -55,7 +55,7 @@ function setup(opts: { gh?: string | null } = {}) {
     duTimeoutMs: 20_000,
   });
   const worktree = (name: string, branch = `u/${name}`) => {
-    const p = path.join(wsRoot, "demo", name);
+    const p = path.join(wsRoot, "demo", "streams", name);
     fs.mkdirSync(path.dirname(p), { recursive: true });
     git(repo, "worktree", "add", "-q", "-b", branch, p, "origin/trunk");
     return p;
@@ -78,11 +78,11 @@ describe("DiskCleanup scan", () => {
     const live = t.worktree("live");
     t.store.createWorkspace({ projectId: t.project.id, name: "live", path: live, branch: "u/live" });
     // a non-git, user-looking folder under the pond folder
-    const stray = path.join(t.wsRoot, "demo", "notes");
+    const stray = path.join(t.wsRoot, "demo", "streams", "notes");
     fs.mkdirSync(stray);
     fs.writeFileSync(path.join(stray, "x.txt"), "x");
     // a folder under an unknown pond folder that is no worktree: left alone
-    fs.mkdirSync(path.join(t.wsRoot, "mine", "docs"), { recursive: true });
+    fs.mkdirSync(path.join(t.wsRoot, "mine", "streams", "docs"), { recursive: true });
 
     const scan = await t.cleanup.scan();
     const kinds = (k: string) => scan.items.filter((i) => i.kind === k);
@@ -169,9 +169,17 @@ describe("DiskCleanup clean", () => {
 
   it("moves a folder git does not own to the Trash, never deletes it", async () => {
     const t = setup();
-    const stray = path.join(t.wsRoot, "demo", "notes");
+    const stray = path.join(t.wsRoot, "demo", "streams", "notes");
     fs.mkdirSync(stray, { recursive: true });
     fs.writeFileSync(path.join(stray, "x.txt"), "x");
+    // The pond's container is known by its Streams' rows (here an archived one), so the stray folder is its own.
+    t.store.createWorkspace({
+      projectId: t.project.id,
+      name: "kept",
+      path: path.join(t.wsRoot, "demo", "streams", "kept"),
+      branch: "x",
+      state: "archived",
+    });
     const scan = await t.cleanup.scan();
     const id = scan.items[0]!.id;
     const refused = await t.cleanup.clean([{ id }]);
@@ -292,7 +300,7 @@ describe("DiskCleanup clean", () => {
       fs.writeFileSync(bin, `#!/bin/sh\necho '${json}'\nexit ${code}\n`, { mode: 0o755 });
       return bin;
     };
-    const make = (ghBin: string | null) => new DiskCleanup({ store: t.store, workspacesRoot: t.wsRoot, ghBin });
+    const make = (ghBin: string | null) => new DiskCleanup({ store: t.store, folders: t.mgr.folders, ghBin });
     expect((await make(null).branchDeletable(row)).deletable).toBe(false);
     expect((await make(fake("[]")).branchDeletable(row)).deletable).toBe(false);
     expect((await make(fake("x", 1)).branchDeletable(row)).deletable).toBe(false);

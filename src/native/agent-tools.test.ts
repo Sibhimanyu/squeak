@@ -60,7 +60,7 @@ async function start(): Promise<Harness> {
         close: async () => {},
       }),
     },
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
   });
   const port = await server.start();
   open.push(async () => {

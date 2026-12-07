@@ -55,7 +55,7 @@ async function start() {
         close: async () => {},
       }),
     },
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
   });
   const port = await server.start();
   const token = fs.readFileSync(tokenPath, "utf8").trim();
@@ -291,7 +291,7 @@ describe("Duck roles (22.7): a start takes a role", () => {
     const { store, workspaces, host, starter } = composeForTest({
       dir,
       routines: false,
-      workspaces: { workspacesRoot: path.join(dir, "ws") },
+      workspaces: { squeakRoot: path.join(dir, "ws") },
     });
     const pond = workspaces.addProject(folder);
     const created: CreateSpec[] = [];

@@ -6,7 +6,7 @@ import XCTest
 @testable import SqueakMacCore
 
 /// Offscreen stills of the one popover style (DESIGN.md "Toolbar popouts", "The one popover style"): the real `PopoverChrome`,
-/// `PopoutHeaderRow`, `PopoverRow` and `StreamDucksPopover`, at `PopoutSize.desired`, drawn in an NSWindow that is never ordered
+/// `PopoutHeaderRow` and `PopoverRow`, at `PopoutSize.desired`, drawn in an NSWindow that is never ordered
 /// front and read back with `cacheDisplay`. The content is sample rows (the live lists need a daemon). Nothing reaches a screen.
 ///
 /// Skipped unless SQUEAK_POPOUT_SNAPSHOTS=1. PNGs go to SQUEAK_ZOOM_SHOTS_DIR (default: .context/stage/shots in the worktree).
@@ -77,8 +77,5 @@ final class PopoutSnapshotTests: XCTestCase {
                 PopoverRow(action: {}) { Text(verbatim: "Invite") }
             }.padding(6)
         }, size: PopoutSize.desired(.people), as: "popout-people")
-        let ducks: [StreamDuckRow] = []
-        try write(StreamDucksPopover(ducks: ducks, title: "Main", onOpen: { _ in }, onNewDuck: {}).modifier(PopoverSurface()),
-                  size: CGSize(width: 300, height: 80), as: "popout-streams-menu")
     }
 }

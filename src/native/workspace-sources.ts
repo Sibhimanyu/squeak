@@ -3,7 +3,6 @@ import { withSystemProxyEnv } from "../squeak/system-proxy.js";
 import { checkedOutAt } from "../fleet/git-state.js";
 import { defaultGit } from "../utils/git.js";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import { resolveGhBinary } from "./binaries.js";
@@ -72,8 +71,6 @@ export interface WorkspaceSourcesOptions {
   run?: Runner;
   /** null = gh not installed; default resolves it. */
   ghBin?: string | null;
-  /** Where clones go by default: `~/squeak/repos`. */
-  reposRoot?: string;
 }
 
 const BRANCH = /^(?!-)(?!.*\.\.)[\w./-]{1,200}$/;
@@ -107,11 +104,9 @@ export function repoName(url: string): string {
 
 export class WorkspaceSources {
   private readonly run: Runner;
-  readonly reposRoot: string;
 
   constructor(private readonly options: WorkspaceSourcesOptions) {
     this.run = options.run ?? defaultRun;
-    this.reposRoot = options.reposRoot ?? path.join(os.homedir(), "squeak", "repos");
   }
 
   private gh(): string {
@@ -273,13 +268,18 @@ export class WorkspaceSources {
     }
   }
 
-  /** Clones a repository into `<parent>/<name>` (default ~/squeak/repos) and adds it as a project (`name`: its display name). */
+  /**
+   * Clones a repository and adds it as a project (`name`: its display name). With no `parentDir` it becomes a Pond of
+   * its own in Squeak's layout: `~/squeak/<slug>/main`. With one, it goes to `<parentDir>/<repo>` and stays there
+   * ("add existing": its Streams still go to `~/squeak/<slug>/streams`).
+   */
   async clone(input: string, parentDir?: string, name?: string): Promise<ProjectRow> {
     if (name !== undefined) WorkspaceManager.checkProjectName(name);
     const url = cloneUrl(input);
     if (!url) throw new WorkspaceError("Give a GitHub owner/repo, an https URL or an ssh address.");
-    const parent = parentDir ? path.resolve(parentDir) : this.reposRoot;
-    if (parentDir && !path.isAbsolute(parentDir)) throw new WorkspaceError("The folder must be a full path.");
+    if (!parentDir) return this.cloneIntoPond(url, name);
+    const parent = path.resolve(parentDir);
+    if (!path.isAbsolute(parentDir)) throw new WorkspaceError("The folder must be a full path.");
     fs.mkdirSync(parent, { recursive: true });
     const dest = path.join(parent, repoName(url));
     if (fs.existsSync(dest)) {
@@ -298,6 +298,26 @@ export class WorkspaceSources {
       throw new WorkspaceError(`git clone failed${line ? `: ${line.slice(0, 200)}` : "."}`);
     }
     return this.options.workspaces.addProject(dest, name);
+  }
+
+  private async cloneIntoPond(url: string, name: string | undefined): Promise<ProjectRow> {
+    const { workspaces } = this.options;
+    const display = name ?? repoName(url);
+    const { container, main } = workspaces.folders.newPond(display);
+    fs.mkdirSync(container, { recursive: true });
+    const r = await this.run("git", ["clone", "--", url, main], container, 15 * 60_000);
+    if (r.code !== 0) {
+      // The container is new (`newPond` never reuses a folder), so it goes whole.
+      fs.rmSync(container, { recursive: true, force: true });
+      const line =
+        r.stderr
+          .split("\n")
+          .filter((l) => l.trim())
+          .pop()
+          ?.trim() ?? "";
+      throw new WorkspaceError(`git clone failed${line ? `: ${line.slice(0, 200)}` : "."}`);
+    }
+    return workspaces.addProject(main, display);
   }
 }
 

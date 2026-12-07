@@ -174,7 +174,7 @@ describe("the notification-choices routes", () => {
       dir,
       tokenPath,
       heartbeatMs: 40,
-      workspaces: { workspacesRoot: path.join(dir, "ws") },
+      workspaces: { squeakRoot: path.join(dir, "ws") },
     });
     const port = await srv.start();
     try {

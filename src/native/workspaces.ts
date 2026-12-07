@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { cloneFiles, cloneFolders, planClones, startsWithNpmCi, type CloneOptions } from "./clone-deps.js";
+import { PondFolders } from "./pond-folders.js";
 import { resolveSettings, type ResolvedSettings } from "./project-settings.js";
 import { repoStates } from "./repo-state.js";
 import { freePortBlock, LogBuffer, nextPortBlock, runScript, scriptEnv, type RunningScript } from "./scripts.js";
@@ -61,8 +62,8 @@ function tryGitAsync(cwd: string, args: string[]): Promise<string | null> {
 
 export interface WorkspaceManagerOptions {
   store: NativeStore;
-  /** Default `~/squeak/workspaces`. */
-  workspacesRoot?: string;
+  /** Where Ponds live: default `~/squeak` (`<pond>/main`, `<pond>/streams/<stream>`; see pond-folders.ts). */
+  squeakRoot?: string;
   /** Branch prefix; default the repo's `user.name`, else the account name. */
   gitUser?: string;
   /** A setup script that runs longer than this is stopped and the setup fails. Default 15 minutes. */
@@ -101,7 +102,8 @@ const RUN_TAIL = 16 * 1024;
  */
 export class WorkspaceManager extends EventEmitter {
   private readonly store: NativeStore;
-  readonly workspacesRoot: string;
+  /** The one owner of the folder layout. */
+  readonly folders: PondFolders;
   private readonly gitUser: string | undefined;
   private readonly setupTimeoutMs: number;
   private readonly killGraceMs: number;
@@ -115,7 +117,10 @@ export class WorkspaceManager extends EventEmitter {
   constructor(options: WorkspaceManagerOptions) {
     super();
     this.store = options.store;
-    this.workspacesRoot = options.workspacesRoot ?? path.join(os.homedir(), "squeak", "workspaces");
+    this.folders = new PondFolders(
+      options.store,
+      options.squeakRoot !== undefined ? { squeakRoot: options.squeakRoot } : {},
+    );
     this.gitUser = options.gitUser;
     this.setupTimeoutMs = options.setupTimeoutMs ?? 15 * 60_000;
     this.killGraceMs = options.killGraceMs ?? 3000;
@@ -281,6 +286,11 @@ export class WorkspaceManager extends EventEmitter {
     return archived;
   }
 
+  /** A setup or run script is running in this Stream right now (folder migration waits for it). */
+  scriptRunning(workspaceId: string): boolean {
+    return this.setups.has(workspaceId) || this.runs.has(workspaceId);
+  }
+
   /** Stops every run script and any setup still going (the host is shutting down). */
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
@@ -297,11 +307,6 @@ export class WorkspaceManager extends EventEmitter {
       throw new WorkspaceError("A name is 1 to 60 characters, on one line.");
     }
     return name;
-  }
-
-  /** The folder segment a project's workspaces live under: its name, with path separators made safe. */
-  private folderOf(project: ProjectRow): string {
-    return project.name.replace(/[/\\:]/g, "-").replace(/^\.+$/, "-");
   }
 
   /**
@@ -337,7 +342,7 @@ export class WorkspaceManager extends EventEmitter {
   private nameTaken(project: ProjectRow, name: string): boolean {
     return (
       this.store.listWorkspaces(project.id).some((w) => w.name === name) ||
-      fs.existsSync(path.join(this.workspacesRoot, this.folderOf(project), name))
+      fs.existsSync(this.folders.streamPathOf(project, name))
     );
   }
 
@@ -381,11 +386,28 @@ export class WorkspaceManager extends EventEmitter {
       return existing;
     }
     return this.store.createProject({
-      name: name === undefined ? path.basename(root) : WorkspaceManager.checkProjectName(name),
+      name: name === undefined ? this.defaultName(root) : WorkspaceManager.checkProjectName(name),
       rootPath: root,
       defaultBranch: isGit ? detect() : "main",
       kind: isGit ? "git" : "folder",
     });
+  }
+
+  /** A folder's own name; for a Pond's `main` checkout (`~/squeak/<pond>/main`) the container's, which is the Pond. */
+  private defaultName(root: string): string {
+    const container = path.basename(root) === "main" ? this.folders.containerOfPath(root) : null;
+    return path.basename(container ?? root);
+  }
+
+  /**
+   * A Pond made from scratch: an empty `main` folder in its own container (`~/squeak/<slug>/main`; the slug is made
+   * from `name`, -2, -3 when taken), added like any folder. Nothing is written when the name is refused.
+   */
+  createBlankPond(name: string): ProjectRow {
+    const display = WorkspaceManager.checkProjectName(name);
+    const { main } = this.folders.newPond(display);
+    fs.mkdirSync(main, { recursive: true });
+    return this.addProject(main, display);
   }
 
   /** The branch a new workspace named `name` would get (`<prefix><name>`). */
@@ -440,7 +462,7 @@ export class WorkspaceManager extends EventEmitter {
       name = made.name;
       title = made.title;
     }
-    const workspacePath = path.join(this.workspacesRoot, this.folderOf(project), name);
+    const workspacePath = this.folders.streamPathOf(project, name);
     const branch = typedBranch ?? plan?.branch ?? `${resolved.effective.branchPrefix}${name}`;
     const hasOrigin = tryGit(project.rootPath, [
       "rev-parse",

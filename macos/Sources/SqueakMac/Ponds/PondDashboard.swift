@@ -34,9 +34,8 @@ struct PondHomeView: View {
     @Environment(AppModel.self) private var model
     @State private var closedOpen = false
     @State private var askReasonOpen = false
-    /// The Stream whose Ducks popover is open (a Streams rail row).
-    @State private var streamOpen: String?
-    /// The merged-leftovers clean-up: the confirm dialog, the run, and what it answered (shown a few seconds).
+    /// The Finished group's fold, and its clean-up: the confirm dialog, the run, and what it answered (shown a few seconds).
+    @State private var finishedOpen = false
     @State private var confirmClean = false
     @State private var cleaning = false
     @State private var cleanResult: StreamCleanResult?
@@ -96,7 +95,7 @@ struct PondHomeView: View {
         let list = roster?.list ?? []
         let working = PondWorkingNow.build(rows: ducks.open, threads: threads, roster: list, streams: wire)
         let done = PondRecentlyDone.build(posts, roster: list, streams: wire)
-        let streams = PondStreamsRail.rows(wire, roster: list)
+        let streams = PondStreamsRail.rows(wire)
         let people = PondPeopleRail.build(pond.flatMap { ponds.people[$0.id] })
         let blocks = PondDashboardBlocks.of(
             needsYou: needs.count, working: working.count, done: done.count, streams: streams.count, people: people.count, closed: ducks.closed.count)
@@ -563,50 +562,66 @@ struct PondHomeView: View {
         }
     }
 
-    /// Each Stream is one button: its Ducks open in a popover anchored to the row. The row's second line is the daemon's ahead, PR
-    /// and uncommitted fields (`PondStreamRailRow.detailParts`); the end of the card offers to clean up merged leftovers.
+    /// Each active Stream is one button: its Ducks open in a popover anchored to the row. The row's second line is the daemon's
+    /// ahead, PR and uncommitted fields (`PondStreamRailRow.detailParts`). Finished Streams fold into one group under them, with
+    /// the Clean up that removes their folders (and keeps their branches).
     private func streamsCard(_ p: Page) -> some View {
-        card("Streams", count: p.streams.count, icon: .waves) {
+        let groups = StreamPhases.split(p.streams)
+        return card("Streams", count: groups.active.count, icon: .waves) {
             VStack(spacing: 0) {
-                ForEach(Array(p.streams.enumerated()), id: \.element.id) { i, row in
+                ForEach(Array(groups.active.enumerated()), id: \.element.id) { i, row in
                     if i > 0 { Divider().overlay(Theme.line) }
-                    streamRow(row, wire: p.wire.first { $0.id == row.id })
+                    streamRow(row)
                 }
-                if let leftovers = StreamLeftovers.of(p.wire) { leftoversRow(leftovers) }
+                if !groups.finished.isEmpty { finishedGroup(groups.finished) }
             }
         }
     }
 
-    /// "3 merged leftovers · Clean up": quiet, and only while the daemon counts any. Clean up asks first, then shows what happened.
-    private func leftoversRow(_ leftovers: StreamLeftovers) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    /// "Finished \u{00B7} 3" folded under the active Streams; Clean up asks first, then shows what happened.
+    private func finishedGroup(_ rows: [PondStreamRailRow]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             Divider().overlay(Theme.line)
             HStack(spacing: 6) {
-                Text(verbatim: leftovers.line).font(Typo.meta).foregroundStyle(Theme.muted)
-                Text(verbatim: "\u{00B7}").font(Typo.meta).foregroundStyle(Theme.subtle)
-                Button(StreamLeftovers.button) { confirmClean = true }
+                Button { withAnimation(Motion.standard) { finishedOpen.toggle() } } label: {
+                    HStack(spacing: 6) {
+                        Lucide(.chevronRight, size: 12, color: Theme.subtle).rotationEffect(.degrees(finishedOpen ? 90 : 0))
+                        Text(verbatim: FinishedStreams.title(rows.count)).font(Typo.meta).foregroundStyle(Theme.muted)
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.squeakPlain)
+                .accessibilityLabel(FinishedStreams.title(rows.count)).accessibilityValue(finishedOpen ? "Expanded" : "Collapsed")
+                Button(FinishedStreams.button) { confirmClean = true }
                     .buttonStyle(.borderless).font(Typo.meta.weight(.semibold)).disabled(cleaning)
-                    .help("Remove the merged copies nobody is using")
-                Spacer(minLength: 0)
+                    .help("Removes the folders of finished Streams and keeps their branches")
             }
-            .padding(.top, 8)
+            .padding(.vertical, 9)
             if let result = cleanResult {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(Array(result.lines.enumerated()), id: \.offset) { _, line in Text(verbatim: line).font(Typo.meta).foregroundStyle(Theme.muted) }
                 }
+                .padding(.bottom, 8)
+            }
+            if finishedOpen {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
+                    if i > 0 { Divider().overlay(Theme.line) }
+                    streamRow(row)
+                }
             }
         }
-        .confirmationDialog(leftovers.confirmTitle, isPresented: $confirmClean, titleVisibility: .visible) {
-            Button(StreamLeftovers.confirmButton, role: .destructive) { cleanUp() }
+        .confirmationDialog(FinishedStreams.confirmTitle(rows.count), isPresented: $confirmClean, titleVisibility: .visible) {
+            Button(FinishedStreams.confirmButton, role: .destructive) { cleanUp() }
             Button("Cancel", role: .cancel) {}
-        } message: { Text(StreamLeftovers.confirmMessage) }
+        } message: { Text(FinishedStreams.confirmMessage) }
     }
 
     private func cleanUp() {
         guard let projectId = native?.id, !cleaning else { return }
         cleaning = true
         Task {
-            let result = try? await model.nativeHost.cleanLandedStreams(pondId: projectId)
+            let result = try? await model.nativeHost.cleanFinishedStreams(pondId: projectId)
             await model.refreshPondStreams()
             cleaning = false
             cleanResult = result ?? StreamCleanResult(skipped: [.init(branch: "Clean up", reason: "Squeak could not reach the Pond. Try again.")])
@@ -615,7 +630,7 @@ struct PondHomeView: View {
         }
     }
 
-    @ViewBuilder private func streamRow(_ row: PondStreamRailRow, wire: PondStream?) -> some View {
+    @ViewBuilder private func streamRow(_ row: PondStreamRailRow) -> some View {
         let content = HStack(alignment: .top, spacing: 10) {
             Lucide(.gitBranch, size: 13, color: Theme.subtle).padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
@@ -634,33 +649,16 @@ struct PondHomeView: View {
             .accessibilityHidden(true)
         }
         .padding(.vertical, 9).contentShape(Rectangle())
-        if row.isClickable, let wire {
-            Button { streamOpen = row.id } label: { content }
+        if row.isClickable, let projectId = native?.id {
+            // The one routing decision the sidebar's Stream row uses too (`StreamRouting`).
+            Button {
+                model.openStreamDestination(StreamRouting.destination(pondId: projectId, streamId: row.id, isPlainFolder: false), pondKey: key)
+            } label: { content }
                 .buttonStyle(.squeakPlain)
-                .help("Ducks on \(row.title)").accessibilityLabel("\(row.title), Ducks on this Stream")
-                .squeakPopover(isPresented: Binding(get: { streamOpen == row.id }, set: { if !$0, streamOpen == row.id { streamOpen = nil } }), arrowEdge: .leading) {
-                    StreamDucksPopover(
-                        ducks: StreamDucks.rows(stream: wire, sessions: model.sessions, roster: roster?.list ?? [], steps: currentSteps()),
-                        title: row.title, onOpen: { duck in streamOpen = nil; if let k = duck.key { model.openDuck(k, from: "dashboardStreamDucks") } },
-                        onNewDuck: { streamOpen = nil; newDuck(in: row) })
-                }
+                .help("Open \(row.title)").accessibilityLabel("\(row.title), Stream")
         } else {
-            content.opacity(0.7)
+            content
         }
-    }
-
-    /// What each working Duck is doing now, by Duck id, from the Room's threads.
-    private func currentSteps() -> [String: String] {
-        var out: [String: String] = [:]
-        for t in room?.feed.threads ?? [] { if let d = t.duckId, let step = t.workingOn { out[d] = step } }
-        return out
-    }
-
-    /// "New Duck in this Stream": the one front door with the Stream named (the same flow as the sidebar's row).
-    private func newDuck(in row: PondStreamRailRow) {
-        guard let projectId = native?.id else { return }
-        if row.isMain || row.id == PondStream.mainId { model.openStart(pondKey: key, from: .dashboard) }
-        else { model.openNewThread(projectId: projectId, workspaceId: row.id) }
     }
 
     private func peopleCard(_ p: Page) -> some View {

@@ -225,8 +225,7 @@ export class NativeServer {
     this.starter = options.starter;
     this.tasks = options.tasks;
     this.view = options.view;
-    this.cleanup =
-      options.cleanup ?? new DiskCleanup({ store: options.store, workspacesRoot: workspaces.workspacesRoot });
+    this.cleanup = options.cleanup ?? new DiskCleanup({ store: options.store, folders: workspaces.folders });
     this.agentSettings = options.agentSettings;
     this.prefs = options.prefs;
     this.git = options.git;

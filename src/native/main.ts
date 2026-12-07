@@ -1,4 +1,6 @@
-import { initFlags } from "../squeak/flags.js";
+import { flag, initFlags } from "../squeak/flags.js";
+import { startFolderMigration } from "./folder-migration.js";
+import { SetUpCopies } from "./set-up-copies.js";
 import path from "node:path";
 
 import { reapOrphanedAgents, setAgentLedger } from "./agent-procs.js";
@@ -60,6 +62,24 @@ export async function runHost(supportDir: string): Promise<void> {
   );
   startRoomMirrors({ store, room: graph.room, link: mirrorLink });
   const { host, workspaces } = graph;
+  // The one-time move of Pond folders into `~/squeak/<pond>/main` and `/streams` (flag `pondFolderMigration`, off until the
+  // owner approves it). First pass before anything listens or watches, so no client or watcher holds an old path; a Pond
+  // that is busy is tried again every 15 minutes (a watcher opened since then keeps the old path until the next start).
+  let hostStarted = false;
+  const folderMigration = startFolderMigration(
+    {
+      store,
+      folders: workspaces.folders,
+      rowsStale: () => !hostStarted,
+      setUpCopies: new SetUpCopies(supportDir),
+      scriptRunning: (id) => workspaces.scriptRunning(id),
+      sessionActive: (id) => host.runnerBusy(id),
+      standDown: (id) => (hostStarted ? host.standDown(id) : Promise.resolve()), // no agent exists before the host starts
+    },
+    { enabled: flag("pondFolderMigration") },
+  );
+  await folderMigration.runNow();
+  hostStarted = true;
   const running = await graph.run();
   logger.info("squeak host listening", { port });
   // One-time, capped, in the background: old Duck-to-Duck posts get a summary line (resumes at the next start if capped).
@@ -103,6 +123,7 @@ export async function runHost(supportDir: string): Promise<void> {
   setTimeout(() => host.startTurnFilesBackfill(), 3_000).unref();
   const stopLoopMonitor = startLoopMonitor({ warn: (message, data) => logger.warn(message, data) });
   const shutdown = (): void => {
+    folderMigration.stop();
     stopLoopMonitor();
     host.repoStates.close();
     void (async () => {

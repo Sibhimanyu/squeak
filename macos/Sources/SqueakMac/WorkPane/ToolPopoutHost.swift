@@ -57,6 +57,7 @@ private struct ToolPopoutContent: View {
         switch tool {
         case .changes: RailChanges.total(RailChangesSource.sections(scope: scope, model: model))
         case .artifacts: model.pondWorkspace.map { artifacts.model(for: $0.project.id).items.count }
+        case .streams: model.pondWorkspace.map { StreamsToolPlan(StreamLookup.streams(in: model.pondStreams, projectId: $0.project.id)).activeCount }
         default: nil
         }
     }

@@ -53,7 +53,7 @@ async function boot(
         };
       },
     },
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     ...(on ? { flotillaMount: { handle: (ctx) => routes!.handle(ctx) } } : {}),
   });
   const service = new FlotillaService({

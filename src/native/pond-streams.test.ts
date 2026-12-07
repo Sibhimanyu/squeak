@@ -15,7 +15,7 @@ import { rawDbForTests } from "./store-test-support.js";
 function rig() {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pond-streams-")));
   const store = new NativeStore(":memory:");
-  const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(base, "ws") });
+  const workspaces = new WorkspaceManager({ store, squeakRoot: path.join(base, "ws") });
   const project = store.createProject({ name: "demo", rootPath: path.join(base, "demo"), defaultBranch: "main" });
   const placement = new Placement({ store, workspaces });
   const streams = new PondStreams({ store, placement });
@@ -126,7 +126,7 @@ describe("Streams Git knows about", () => {
     sh(root, "add", ".");
     sh(root, "commit", "-q", "-m", "init");
     const store = new NativeStore(":memory:");
-    const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(base, "ws") });
+    const workspaces = new WorkspaceManager({ store, squeakRoot: path.join(base, "ws") });
     const project = store.createProject({ name: "demo", rootPath: root, defaultBranch: "main" });
     const placement = new Placement({ store, workspaces });
     const calls: string[][] = [];
@@ -228,7 +228,7 @@ describe("a working copy made outside Squeak sets itself up once (11.6b)", () =>
     const support = supportDir ?? path.join(base, "support");
     const workspaces = new WorkspaceManager({
       store,
-      workspacesRoot: path.join(base, "ws"),
+      squeakRoot: path.join(base, "ws"),
       setUpCopies: new SetUpCopies(support),
     });
     const asked: string[][] = [];
@@ -336,7 +336,7 @@ describe("live Streams (11.3b)", () => {
     sh(root, "add", ".");
     sh(root, "commit", "-q", "-m", "init");
     const store = new NativeStore(":memory:");
-    const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(base, "ws") });
+    const workspaces = new WorkspaceManager({ store, squeakRoot: path.join(base, "ws") });
     const project = store.createProject({ name: "demo", rootPath: root, defaultBranch: "main" });
     const placement = new Placement({ store, workspaces });
     const streams = new PondStreams({ store, placement, ...extra });

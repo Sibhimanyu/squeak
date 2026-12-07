@@ -181,6 +181,15 @@ export const FLAGS = [
     stage: "off-switch",
     parse: "off-word-extended",
   },
+  {
+    name: "pondFolderMigration",
+    env: "SQUEAK_POND_FOLDER_MIGRATION",
+    default: false,
+    description:
+      "Beta, off until the owner approves it: the session host moves Pond folders into Squeak's layout (~/squeak/<pond>/main and ~/squeak/<pond>/streams/<stream>) once, from ~/squeak/repos, ~/squeak/workspaces and loose ~/squeak/<Name>, after a copy of native.db, skipping a Pond with a chat working and retrying later (docs/ponds.md, Folders). Off, nothing moves; new Ponds and Streams use the new layout either way.",
+    stage: "beta",
+    parse: "on-word",
+  },
 ] as const satisfies readonly FlagDefinition[];
 
 export type FlagName = (typeof FLAGS)[number]["name"];

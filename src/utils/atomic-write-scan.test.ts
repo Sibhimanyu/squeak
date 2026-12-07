@@ -11,6 +11,7 @@ const EXCLUDED: Record<string, string> = {
   "native/agent-sdk.ts": "moves a whole downloaded install folder into place",
   "native/store-schema.ts": "VACUUM INTO copy of native.db, renamed into place",
   "native/disk-cleanup.ts": "moves a whole folder to the trash destination",
+  "native/folder-migration.ts": "moves whole Pond folders (main checkouts) into the pond-folders layout",
   "remote/web-account.ts": "the account avatar is binary photo bytes (moved out of remote-bridge.ts in 04.11b)",
   "native/room-task-folder.ts": "Task folder files are plain text written 0600 with O_EXCL, not JSON (19.16)",
 };

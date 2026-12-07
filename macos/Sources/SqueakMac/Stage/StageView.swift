@@ -176,6 +176,8 @@ struct StageView: View {
                 ) {
                     model.openInFigcraft(render, app: figcraft.openApp)
                 }
+            } else if case .stream(_, let streamId, _) = work {
+                StreamPageView(workspace: workspace, streamId: streamId) { stage.dismiss(app: model) }
             } else if let item = work.tabItem {
                 PondItemPage(item: item, workspace: workspace, composer: false, onClose: { stage.close(app: model) })
             } else {

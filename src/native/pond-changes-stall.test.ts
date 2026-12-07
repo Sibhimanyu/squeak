@@ -32,7 +32,7 @@ describe("a slow Pond changes read cannot stall other routes", () => {
       dir,
       tokenPath,
       routines: false,
-      workspaces: { workspacesRoot: path.join(dir, "ws"), gitUser: "t" },
+      workspaces: { squeakRoot: path.join(dir, "ws"), gitUser: "t" },
       pondChanges: (room) => new PondChangesReader({ store, room, runGit }),
     });
     open.push(async () => {

@@ -147,6 +147,9 @@ private let cases: [Case] = [
     Case(name: "sendSteerNow", reply: "{}", expect: "POST /native/sessions/s1/pending/i1/send-now t=20 body={}") { try await $0.sendSteerNow(id: "s1", itemId: "i1") },
     // Projects, ponds, settings
     Case(name: "projects", reply: #"{"projects":[]}"#, expect: "GET /native/projects t=8 body=-") { _ = try await $0.projects() },
+    Case(name: "cleanStream", reply: #"{"removed":[],"skipped":[]}"#, expect: "POST /native/ponds/p1/streams/git:a%2Fb/clean t=120 body={}") {
+        _ = try await $0.cleanStream(pondId: "p1", streamId: "git:a/b")
+    },
     Case(name: "roles", reply: #"{"roles":[]}"#, expect: "GET /native/projects/p1/roles t=8 body=-") { _ = try await $0.roles(projectId: "p1") },
     Case(name: "modelSetup", reply: #"{"setup":null}"#, expect: "GET /native/projects/p1/model-setup t=8 body=-") { _ = try await $0.modelSetup(projectId: "p1") },
     Case(name: "rememberModelSetup", reply: "{}", expect: #"PUT /native/projects/p1/model-setup t=8 body={"setup":null}"#) { try await $0.rememberModelSetup(projectId: "p1", nil) },
@@ -172,6 +175,7 @@ private let cases: [Case] = [
     Case(name: "removeProjectIcon", reply: "{}", expect: "DELETE /native/projects/k/icon t=8 body=-") { try await $0.removeProjectIcon(key: "k") },
     Case(name: "addProject", reply: project, expect: #"POST /native/projects t=30 body={"name":"N","rootPath":"/r"}"#) { _ = try await $0.addProject(rootPath: "/r", name: " N ") },
     Case(name: "addProject unnamed", reply: project, expect: #"POST /native/projects t=30 body={"rootPath":"/r"}"#) { _ = try await $0.addProject(rootPath: "/r", name: "  ") },
+    Case(name: "createBlankPond", reply: project, expect: #"POST /native/projects t=30 body={"blank":true,"name":"Orchard"}"#) { _ = try await $0.createBlankPond(name: " Orchard ") },
     Case(name: "cloneProject", reply: project, expect: #"POST /native/projects/clone t=900 body={"name":"N","url":"o/r"}"#) { _ = try await $0.cloneProject(url: "o/r", name: "N") },
     // Workspaces and pickers
     Case(name: "workspaces", reply: #"{"workspaces":[]}"#, expect: "GET /native/projects/p1/workspaces t=8 body=-") { _ = try await $0.workspaces(projectId: "p1") },

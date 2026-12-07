@@ -24,6 +24,21 @@ export class SetUpCopies {
     return this.read().includes(path.resolve(folder));
   }
 
+  /** A folder (and what is under it) moved: its record follows, so the working copy is not set up a second time. */
+  rewritePrefix(from: string, to: string): number {
+    const all = this.read();
+    const a = path.resolve(from);
+    const b = path.resolve(to);
+    let n = 0;
+    const next = all.map((p) => {
+      if (p !== a && !p.startsWith(`${a}${path.sep}`)) return p;
+      n += 1;
+      return b + p.slice(a.length);
+    });
+    if (n > 0) writeJsonAtomic(this.file, [...new Set(next)], { mode: 0o600 });
+    return n;
+  }
+
   add(folder: string): void {
     const all = this.read();
     const key = path.resolve(folder);

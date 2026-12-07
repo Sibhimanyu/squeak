@@ -32,7 +32,7 @@ async function start(endPond: () => Promise<void>) {
         close: async () => {},
       }),
     },
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     flotillaMount: {
       handle: async () => false,
       projectRemovalBlock: () =>
