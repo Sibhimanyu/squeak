@@ -77,8 +77,7 @@ function fixture() {
     conductorDbPath,
     nativeDbPath: path.join(root, "native.db"),
     conductorWorkspacesRoot: wsRoot,
-    squeakReposRoot: path.join(root, "squeak/repos"),
-    squeakWorkspacesRoot: path.join(root, "squeak/workspaces"),
+    squeakRoot: path.join(root, "squeak"),
     claudeProjectsDir,
     exec: quiet,
   };
@@ -95,7 +94,7 @@ describe("moveFromConductor", () => {
     expect(r.claudeCopies).toHaveLength(2);
     expect(r.skippedWorkspaces).toEqual([f.gone]);
     expect(fs.existsSync(f.repo)).toBe(true);
-    expect(fs.existsSync(f.options.squeakReposRoot)).toBe(false);
+    expect(fs.existsSync(f.options.squeakRoot)).toBe(false);
     expect(fs.existsSync(f.options.nativeDbPath)).toBe(false);
     expect(formatMoveReport(r)).toContain("Dry run");
   });
@@ -117,9 +116,9 @@ describe("moveFromConductor", () => {
 
     const r = await moveFromConductor(f.options);
     expect(r.needsImport).toBe(false);
-    const newRepo = path.join(f.options.squeakReposRoot, "site");
-    const newSto = path.join(f.options.squeakWorkspacesRoot, "site/stockholm");
-    const newOslo = path.join(f.options.squeakWorkspacesRoot, "site/oslo");
+    const newRepo = path.join(f.options.squeakRoot, "site/main");
+    const newSto = path.join(f.options.squeakRoot, "site/streams/stockholm");
+    const newOslo = path.join(f.options.squeakRoot, "site/streams/oslo");
     expect(fs.existsSync(f.repo)).toBe(false);
     expect(fs.existsSync(newOslo)).toBe(true);
     const list = git(newRepo, "worktree", "list");
@@ -149,14 +148,25 @@ describe("moveFromConductor", () => {
     );
     db.close();
     expect(formatMoveReport(r)).toContain("git worktree list");
+    // The old layout is never written to.
+    expect(fs.existsSync(path.join(f.options.squeakRoot, "repos"))).toBe(false);
+    expect(fs.existsSync(path.join(f.options.squeakRoot, "workspaces"))).toBe(false);
   });
 
-  it("refuses when a target exists, changing nothing", async () => {
+  it("a Pond folder name already in use gets a number; the folder there is left alone", async () => {
     const f = fixture();
-    fs.mkdirSync(path.join(f.options.squeakWorkspacesRoot, "site/oslo"), { recursive: true });
-    await expect(moveFromConductor(f.options)).rejects.toThrow(/already exists/);
-    expect(fs.existsSync(f.repo)).toBe(true);
-    expect(fs.existsSync(f.options.nativeDbPath)).toBe(false);
+    const theirs = path.join(f.options.squeakRoot, "site", "streams", "oslo");
+    fs.mkdirSync(theirs, { recursive: true });
+    fs.writeFileSync(path.join(theirs, "keep.txt"), "mine\n");
+    const dry = await moveFromConductor({ ...f.options, dryRun: true });
+    expect(dry.folderMoves.map((m) => m.to)).toEqual([
+      path.join(f.options.squeakRoot, "site-2", "main"),
+      path.join(f.options.squeakRoot, "site-2", "streams", "stockholm"),
+      path.join(f.options.squeakRoot, "site-2", "streams", "oslo"),
+    ]);
+    await moveFromConductor(f.options);
+    expect(fs.readFileSync(path.join(theirs, "keep.txt"), "utf8")).toBe("mine\n");
+    expect(git(path.join(f.options.squeakRoot, "site-2", "streams", "oslo"), "status", "--short")).toBe("");
   });
 
   it("refuses when lsof reports a process", async () => {

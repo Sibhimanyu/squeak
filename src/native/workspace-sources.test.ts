@@ -36,7 +36,7 @@ function setup(gh: Record<string, unknown> = {}) {
   const root = path.join(dir, "proj");
   git(dir, "clone", "-q", origin, root);
   const store = new NativeStore(":memory:");
-  const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws"), gitUser: "t" });
+  const workspaces = new WorkspaceManager({ store, squeakRoot: path.join(dir, "ws"), gitUser: "t" });
   const project = workspaces.addProject(root);
   const calls: string[][] = [];
   const run: Runner = (file, args, cwd, timeoutMs) => {
@@ -56,7 +56,7 @@ function setup(gh: Record<string, unknown> = {}) {
       ),
     );
   };
-  const sources = new WorkspaceSources({ store, workspaces, run, ghBin: "gh", reposRoot: path.join(dir, "repos") });
+  const sources = new WorkspaceSources({ store, workspaces, run, ghBin: "gh" });
   return { dir, store, workspaces, project, sources, calls, root };
 }
 
@@ -111,13 +111,12 @@ describe("workspace sources", () => {
     expect(store.branchRenamePending(made.workspace.id)).toBe(false);
   });
 
-  it("clones into the repos folder and adds the project; an existing clone is just added", async () => {
+  it("clones into its own Pond folder (<slug>/main); a given folder keeps the clone there and an existing clone is just added", async () => {
     const { dir, sources, root } = setup();
     // The fake runner clones from the local project instead of the network.
     const local = new WorkspaceSources({
       store: sources["options"].store,
       workspaces: sources["options"].workspaces,
-      reposRoot: path.join(dir, "repos"),
       run: (file, args, cwd) => {
         const dest = args[args.length - 1]!;
         execFileSync("git", ["clone", "-q", root, dest], { cwd });
@@ -125,8 +124,16 @@ describe("workspace sources", () => {
       },
     });
     const p = await local.clone("owner/proj");
-    expect(p.rootPath).toBe(fs.realpathSync(path.join(dir, "repos", "proj")));
-    expect((await local.clone("https://github.com/owner/proj.git")).id).toBe(p.id);
+    expect(p.name).toBe("proj");
+    expect(p.rootPath).toBe(fs.realpathSync(path.join(dir, "ws", "proj", "main")));
+    // The same repository again is a second Pond; its folder name takes -2.
+    const again = await local.clone("https://github.com/owner/proj.git");
+    expect(again.id).not.toBe(p.id);
+    expect(again.rootPath).toBe(fs.realpathSync(path.join(dir, "ws", "proj-2", "main")));
+    // A folder the person names keeps the clone where it is; asking again adds the same one.
+    const kept = await local.clone("owner/proj", path.join(dir, "elsewhere"), "Kept");
+    expect(kept.rootPath).toBe(fs.realpathSync(path.join(dir, "elsewhere", "proj")));
+    expect((await local.clone("owner/proj", path.join(dir, "elsewhere"))).id).toBe(kept.id);
     await expect(local.clone("/etc")).rejects.toThrow(/owner\/repo/);
   });
 });
@@ -205,15 +212,14 @@ describe("typed names", () => {
     expect(workspaces.addProject(third).name).toBe("third");
     // A slash in a name never becomes a path.
     const slashed = workspaces.createWorkspace(workspaces.addProject(other, "unused").id);
-    expect(slashed.path.startsWith(workspaces.workspacesRoot)).toBe(true);
+    expect(slashed.path.startsWith(workspaces.folders.squeakRoot)).toBe(true);
   });
 
   it("clone keeps the typed name too", async () => {
-    const { dir, sources, root } = setup();
+    const { sources, root } = setup();
     const local = new WorkspaceSources({
       store: sources["options"].store,
       workspaces: sources["options"].workspaces,
-      reposRoot: path.join(dir, "repos"),
       run: (_f, args, cwd) => {
         execFileSync("git", ["clone", "-q", root, args[args.length - 1]!], { cwd });
         return Promise.resolve({ code: 0, stdout: "", stderr: "" });

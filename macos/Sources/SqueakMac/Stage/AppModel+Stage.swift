@@ -61,6 +61,7 @@ extension AppModel {
     /// A rail tool's Expand: the item picked in its popout, or the tool's own full view, in the Stage; a tool the Stage has no view
     /// for stays a pin.
     func expandToStage(tool: RailTool, picked: TabItem?) {
+        if tool == .streams, openStreamsExpand() { return }
         if let pond = screen.workspacePond, openStage(.railExpand(tool, picked: picked), pond: pond) { return }
         pinPondItem(picked ?? .tool(tool))
     }

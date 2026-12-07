@@ -149,7 +149,8 @@ public enum PondRecentlyDone {
 
 // MARK: Streams rail
 
-public struct PondStreamRailRow: Sendable, Equatable, Identifiable {
+public struct PondStreamRailRow: Sendable, Equatable, Identifiable, StreamPhased {
+    public var phase: StreamPhase
     public var id: String
     public var title: String
     public var isMain: Bool
@@ -191,39 +192,23 @@ public struct PondStreamRailRow: Sendable, Equatable, Identifiable {
 }
 
 public enum PondStreamsRail {
-    public static let avatarCap = 3
+    public static let avatarCap = StreamRow.avatarCap
 
-    /// The daemon's Streams in the daemon's order (Main first, then newest activity).
-    public static func rows(_ streams: [PondStream], roster: [PondDuck]) -> [PondStreamRailRow] {
+    /// The daemon's Streams in the daemon's order (Main first, then newest activity). Avatars are the open Ducks of `duckList`.
+    public static func rows(_ streams: [PondStream]) -> [PondStreamRailRow] {
         let wire = Dictionary(streams.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return SidebarStreams.rows(streams, ducks: roster).map { r in
+        return SidebarStreams.rows(streams).map { r in
             let branch = r.branch.trimmingCharacters(in: .whitespaces)
             return PondStreamRailRow(
-                id: r.id, title: r.title, isMain: r.isMain, branch: branch.isEmpty || branch == r.title ? nil : branch,
-                added: r.added, removed: r.removed, avatars: Array(r.avatars.prefix(avatarCap)), moreAvatars: max(r.avatars.count - avatarCap, 0),
+                phase: r.phase, id: r.id, title: r.title, isMain: r.isMain, branch: branch.isEmpty || branch == r.title ? nil : branch,
+                added: r.added, removed: r.removed, avatars: r.shownAvatars, moreAvatars: r.moreAvatars,
                 lastActiveAt: wire[r.id]?.lastActiveAt, aheadOfBase: wire[r.id]?.aheadOfBase, pr: wire[r.id]?.pr,
                 dirtyFiles: wire[r.id]?.dirtyFiles ?? 0, isClickable: StreamClick.isClickable(r))
         }
     }
 }
 
-/// The quiet row at the end of the Streams rail: "3 merged leftovers \u{00B7} Clean up". Only while the daemon counts any
-/// (`PondStream.landedLeftovers`, which rides on Main's entry); the removal itself is the daemon's.
-public struct StreamLeftovers: Sendable, Equatable {
-    public var count: Int
-    public var line: String { "\(count) merged \(count == 1 ? "leftover" : "leftovers")" }
-    public static let button = "Clean up"
-    public var confirmTitle: String { "Remove \(count) merged \(count == 1 ? "copy" : "copies")?" }
-    public static let confirmMessage = "Only clean copies with no chat are removed; their work is already on origin/main."
-    public static let confirmButton = "Remove"
-
-    public static func of(_ streams: [PondStream]) -> StreamLeftovers? {
-        let n = streams.reduce(0) { $0 + $1.landedLeftovers }
-        return n > 0 ? StreamLeftovers(count: n) : nil
-    }
-}
-
-/// What `POST /native/ponds/<id>/streams/clean-landed` answered: the branches removed and the ones left, each with why.
+/// What `POST /native/ponds/<id>/streams/clean-finished` answered: the branches whose folders were removed and the ones left, each with why.
 public struct StreamCleanResult: Sendable, Equatable, Decodable {
     public struct Skipped: Sendable, Equatable, Decodable {
         public var branch: String
@@ -241,11 +226,11 @@ public struct StreamCleanResult: Sendable, Equatable, Decodable {
         skipped = (c.lenient([Failable<Skipped>].self, .skipped) ?? []).compactMap(\.value)
     }
 
-    /// One short line, then each skipped copy and why: "Removed 2 merged copies." / "Nothing was removed." plus "feat-x: a chat is running in it".
+    /// One short line, then each skipped Stream and why: "Removed 2 folders." / "Nothing was removed." plus "feat-x: a chat is running in it".
     public var lines: [String] {
         var out: [String] = []
         if removed.isEmpty { out.append(skipped.isEmpty ? "Nothing to remove." : "Nothing was removed.") }
-        else { out.append("Removed \(removed.count) merged \(removed.count == 1 ? "copy" : "copies").") }
+        else { out.append("Removed \(removed.count) \(removed.count == 1 ? "folder" : "folders").") }
         for s in skipped { out.append("\(s.branch): \(s.reason)") }
         return out
     }

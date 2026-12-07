@@ -31,7 +31,7 @@ async function rig() {
     dir,
     tokenPath,
     heartbeatMs: 40,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     room: { ownerName: () => "Sam" },
     tasks: {
       send: async (_id, text) => void sent.push(text),

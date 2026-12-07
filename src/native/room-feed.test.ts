@@ -276,7 +276,7 @@ describe("open at turn", () => {
     } = composeForTest({
       dir,
       tokenPath,
-      workspaces: { workspacesRoot: path.join(dir, "ws") },
+      workspaces: { squeakRoot: path.join(dir, "ws") },
     });
     const port = await srv.start();
     open.push(async () => {

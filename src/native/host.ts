@@ -1025,6 +1025,11 @@ export class SessionHost extends EventEmitter {
     return { stalled: false };
   }
 
+  /** The chat's agent process is mid-turn or running background work, whatever its row says (folder migration waits). */
+  runnerBusy(id: string): boolean {
+    return this.runners.get(id)?.activity?.().busy === true;
+  }
+
   /** "Keep waiting" on a stalled chat (01.10b): restart its stall clock now. False for an unknown session. */
   keepWaiting(id: string): boolean {
     if (!this.store.getSession(id)) return false;

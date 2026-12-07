@@ -48,7 +48,7 @@ async function start() {
     dir,
     tokenPath,
     routines: false,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     host: {
       runnerFactory: (s: SessionRow, h: RunnerHooks): Runner => ({
         canSteer: false,

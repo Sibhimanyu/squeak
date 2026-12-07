@@ -42,7 +42,7 @@ function rig(kind: "git" | "folder" = "git", maxFiles?: number) {
     dir,
     tokenPath,
     routines: false,
-    workspaces: { workspacesRoot: path.join(dir, "ws"), gitUser: "t" },
+    workspaces: { squeakRoot: path.join(dir, "ws"), gitUser: "t" },
     ...(maxFiles ? { pondChanges: (room) => new PondChangesReader({ store, room, maxFiles }) } : {}),
   });
   open.push(async () => {

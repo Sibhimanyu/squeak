@@ -312,7 +312,7 @@ describe("tools and routes", () => {
       tokenPath,
       heartbeatMs: 40,
       // gitUser given: settings never spawn a sync, load-sensitive `git config` for the branch prefix.
-      workspaces: { workspacesRoot: path.join(dir, "ws"), gitUser: "tester" },
+      workspaces: { squeakRoot: path.join(dir, "ws"), gitUser: "tester" },
     });
     const port = await srv.start();
     open.push(async () => {

@@ -70,13 +70,32 @@ extension NativeHostClient {
         try await decode(StreamCleanResult.self, try await call(NativeRoutes.streamsCleanLanded, pondId, body: .object([:]), timeout: 120))
     }
 
+    /// `POST /native/ponds/<id>/streams/clean-finished` (the native project id): removes the worktree folders of the Streams the
+    /// daemon calls finished and keeps their branches. Answers the branches it removed and the ones it skipped, with why.
+    public func cleanFinishedStreams(pondId: String) async throws -> StreamCleanResult {
+        try await decode(StreamCleanResult.self, try await call(NativeRoutes.streamsCleanFinished, pondId, body: .object([:]), timeout: 120))
+    }
+
+    /// `POST /native/ponds/<id>/streams/<streamId>/clean` (the Stream page's Clean up): removes that one Stream's working copy
+    /// only when the host, judging again now, allows it; keeps its branch. Answers what it removed or why it left it.
+    public func cleanStream(pondId: String, streamId: String) async throws -> StreamCleanResult {
+        try await decode(StreamCleanResult.self, try await call(NativeRoutes.streamClean, pondId, streamId, body: .object([:]), timeout: 120))
+    }
+
     public func addProject(rootPath: String, name: String? = nil) async throws -> NativeProject {
         var body: [String: NativeJSON] = ["rootPath": .string(rootPath)]
         if let n = Self.typed(name) { body["name"] = .string(n) }
         return try await decode(OneProject.self, try await call(NativeRoutes.projectAdd, body: .object(body), timeout: 30)).project
     }
 
-    /// Clones `owner/repo`, an https URL or an ssh address into ~/squeak/repos and adds it as a project.
+    /// `POST /native/projects {blank: true, name}`: a Pond from scratch. The daemon makes its folder (~/squeak/<pond>/main) and
+    /// answers the project with that path; this Mac creates nothing on disk.
+    public func createBlankPond(name: String) async throws -> NativeProject {
+        let body: [String: NativeJSON] = ["blank": .bool(true), "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines))]
+        return try await decode(OneProject.self, try await call(NativeRoutes.projectAdd, body: .object(body), timeout: 30)).project
+    }
+
+    /// Clones `owner/repo`, an https URL or an ssh address into the daemon's folder layout (~/squeak/<name>/main) and adds it as a project.
     public func cloneProject(url: String, name: String? = nil) async throws -> NativeProject {
         var body: [String: NativeJSON] = ["url": .string(url)]
         if let n = Self.typed(name) { body["name"] = .string(n) }

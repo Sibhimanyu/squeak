@@ -100,7 +100,7 @@ describe("the unread routes", () => {
     } = composeForTest({
       dir,
       tokenPath,
-      workspaces: { workspacesRoot: path.join(dir, "ws") },
+      workspaces: { squeakRoot: path.join(dir, "ws") },
     });
     const port = await srv.start();
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "room-unread-pond-"));

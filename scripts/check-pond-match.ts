@@ -35,7 +35,7 @@ const ponds: PhonePond[] = projects.map((p) => ({
   projectOnly: true,
 }));
 const finder = new MainRepoFinder();
-const base = path.join(os.homedir(), "squeak", "workspaces") + path.sep;
+const base = path.join(os.homedir(), "squeak") + path.sep;
 let under = 0;
 let unmatched = 0;
 let withPond = 0;
@@ -52,7 +52,7 @@ for (const s of sessions) {
 }
 console.log(
   `sessions ${sessions.length}, with a pond ${withPond}, without ${sessions.length - withPond}; ` +
-    `under ~/squeak/workspaces: ${under}, left without a pond: ${unmatched}`,
+    `under ~/squeak: ${under}, left without a pond: ${unmatched}`,
 );
 for (const s of sessions) {
   if (!matchPond(ponds, s, finder))

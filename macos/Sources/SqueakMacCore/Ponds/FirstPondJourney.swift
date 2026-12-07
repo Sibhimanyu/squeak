@@ -21,11 +21,10 @@ public enum FirstPondJourney {
     // MARK: New pond choices
 
     /// The line under a choice on the New pond page: where the pond lives, and that publishing can wait.
-    public static func choiceNote(_ kind: NewPondKind, blankPath: String?) -> String? {
+    public static func choiceNote(_ kind: NewPondKind) -> String? {
         switch kind {
         case .blank:
-            return (blankPath.map { "Makes the folder \($0)." } ?? "Makes a folder in ~/Squeak with that name.")
-                + " It stays on this Mac; put it on GitHub later from the pond\u{2019}s \u{22EF} menu."
+            return "Makes a folder for it in ~/squeak. It stays on this Mac; put it on GitHub later from the pond\u{2019}s \u{22EF} menu."
         case .folder: return "Your files stay where they are. Git is not needed."
         case .clone: return nil
         }

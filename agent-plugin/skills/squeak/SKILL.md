@@ -9,7 +9,7 @@ Squeak runs this chat on the person's Mac and shows it on their Mac, phone, Tele
 
 ## Where you are
 
-- Squeak's words: a **pond** is a project, a **stream** is a git worktree on its own git branch under `~/squeak/workspaces/<pond>/<name>`, a **thread** is a Squeak session (this chat is one), and a **duckling** is a helper you start yourself for short internal work. Other threads may work in other streams of the same pond; never touch those folders.
+- Squeak's words: a **pond** is a project, a **stream** is a git worktree on its own git branch under `~/squeak/<pond>/streams/<name>`, a **thread** is a Squeak session (this chat is one), and a **duckling** is a helper you start yourself for short internal work. Other threads may work in other streams of the same pond; never touch those folders.
 - The stream's branch merges into a **target branch** (the project's default unless changed). `stream_changes` and the Create PR action measure against it. Switch it with `set_merge_branch`, and only when the person wants the work based elsewhere.
 - `.context/` in the stream is gitignored scratch space for notes and handoffs between chats.
 - `SQUEAK_PORT` (when set) is the first of ten ports reserved for this stream's scripts. Use it for dev servers so streams don't collide.

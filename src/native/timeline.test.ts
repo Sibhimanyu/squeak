@@ -456,7 +456,7 @@ async function start(): Promise<Harness> {
     dir,
     tokenPath,
     heartbeatMs: 50,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     host: {
       runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => {
         hooks.push(h);

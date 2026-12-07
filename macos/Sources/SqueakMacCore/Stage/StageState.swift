@@ -200,6 +200,8 @@ public struct StageState: Sendable, Equatable {
     /// A list of Changes, Files or Artifacts is the placeholder for its kind, not a work of kind `.tool`: it is not remembered.
     private mutating func remember(_ work: StageWork) {
         if case .tool(let tool) = work, StageKind(railTool: tool) != .tool { return }
+        // A Stream's page is a page of its own, never what a toolbar icon switches back to.
+        if case .stream = work { return }
         lastWorkByKind[work.kind] = work
     }
 }

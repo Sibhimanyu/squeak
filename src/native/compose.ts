@@ -32,10 +32,11 @@ import { ducksOwnBranch, Placement, PlacementError } from "./placement.js";
 import { PondBoard } from "./pond-board.js";
 import { PondFiles } from "./pond-files.js";
 import { PondNotebook } from "./pond-notebook.js";
-import { PondStreams, type PondStreamsOptions } from "./pond-streams.js";
+import { PondStreams, streamPrOf, type PondStreamsOptions } from "./pond-streams.js";
 import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
 import { createAttention, sqliteMarkers, type Attention } from "./attention.js";
 import { feedAttention, storeReads } from "./attention-ports.js";
+import { storeWorkReader } from "./stream-ducks.js";
 import { postStreamRef } from "./post-stream-ref.js";
 import { ProjectPrefs, type IconEncoder } from "./project-prefs.js";
 import { RememberedSetups } from "./remembered-setups.js";
@@ -94,7 +95,7 @@ export interface NativeOverrides {
   titleCall?: TitleModelCall;
   /** Agent runners, idle clocks and the like (`runnerFactory`, `idleMs`, `projectsDir`, ...). */
   host?: Partial<HostOptions>;
-  /** Paths and the git identity (`workspacesRoot`, `gitUser`, ...). */
+  /** Paths and the git identity (`squeakRoot`, `gitUser`, ...). */
   workspaces?: Partial<WorkspaceManagerOptions>;
   /** Clock and attachment paths of the Room; `deliver`, `members` etc. only when a test stands in for what they reach. */
   room?: Partial<RoomOptions>;
@@ -262,10 +263,16 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     store,
     placement,
     workspaces,
+    work: storeWorkReader({ store }), // TEMPORARY: work-state's WorkReader replaces it
     ...(deps.watchStreams ? { watch: true } : {}),
     ...overrides.pondStreams,
   });
-  const pondStreams = new PondStreamsSnapshot({ store, streams: defaultStreams });
+  // Auto-clean of merged Finished Streams runs only in the live host (the one that also watches Git), on the snapshot's timer.
+  const pondStreams = new PondStreamsSnapshot({
+    store,
+    streams: defaultStreams,
+    ...(deps.watchStreams ? { autoClean: true } : {}),
+  });
 
   // ---- the Room ----
   const room: Room = new Room({
@@ -319,7 +326,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
   // The Pond Dashboard's per-Stream pull request comes from the same cache the git routes read.
   defaultStreams.setPullRequestReader(async (folder, workspaceId) => {
     const pr = await git.pullRequestOf(folder, workspaceId);
-    return pr ? { number: pr.number, state: pr.state, checks: pr.checks } : null;
+    return pr ? streamPrOf(pr) : null;
   });
 
   // ---- moving a Duck back into the Pond (the Mac's banner, the agent tool and a woken chat all use it) ----

@@ -22,7 +22,7 @@ async function rig(mayMessageDuck?: (projectId: string) => true | string) {
   const g = composeForTest({
     dir,
     tokenPath,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     host: {
       runnerFactory: (s: SessionRow, h: RunnerHooks): Runner => {
         hooks.set(s.id, h);

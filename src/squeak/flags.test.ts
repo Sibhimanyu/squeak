@@ -40,6 +40,7 @@ const legacy: Record<FlagName, (raw: string | undefined) => boolean> = {
   planFirst: (raw) => !/^(?:off|0|false|no)$/i.test((raw ?? "").trim()),
   notificationChoices: (raw) => !/^(?:off|0|false|no)$/i.test((raw ?? "").trim()),
   taskFolder: (raw) => !/^(?:off|0|false|no)$/i.test((raw ?? "").trim()),
+  pondFolderMigration: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
 };
 
 describe("flag registry matches the old parsing", () => {

@@ -59,7 +59,7 @@ async function start() {
       }),
     },
     // gitUser given: settings spawn no sync `git config` on the event loop shared with the server.
-    workspaces: { workspacesRoot: path.join(dir, "ws"), gitUser: "tester" },
+    workspaces: { squeakRoot: path.join(dir, "ws"), gitUser: "tester" },
     git: {
       send: async (id, text) => {
         sent.push(`${id}:${text}`);

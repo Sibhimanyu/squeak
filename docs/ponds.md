@@ -54,6 +54,43 @@ Pond keeps its **id and key**, so sharing it again is the same Pond: the relay's
 (only other members' pointers are kept as a week-long `deleted` tombstone) and `POST /ponds/<id>/share` recreates the row.
 Other signed-in devices of the Owner read it as ended ("<name> was deleted") until the Pond goes back on their account.
 
+## Folders
+
+`src/native/pond-folders.ts` (`PondFolders`) is the one owner of where a Pond lives on disk; `WorkspaceManager.folders` hands it out
+and nothing else builds a Pond or Stream path.
+
+```
+~/squeak/<pond-slug>/main/               the Pond's main checkout
+~/squeak/<pond-slug>/streams/<stream>/   each Stream (a git worktree)
+```
+
+- One container per Pond; Streams sit beside `main`, never inside it, so build and test tools in `main` never crawl into worktrees.
+- Slugs are made from display names (`slugify`, `uniqueSlug`, `stream-names.ts`). A slug taken on disk (the disk ignores case) or
+  claimed by another Pond gets `-2`, `-3`. `repos` and `workspaces` are never a Pond's slug. A Pond keeps its container once one of
+  its Streams or its `main` is in it, so a rename of the Pond moves nothing.
+- Clone, from scratch (`createBlankPond`, `{ blank: true, name }`) and a clone with no folder named all land as `<slug>/main`.
+- **Add existing folder keeps the folder where it is** (nothing is moved or copied; the Pond may sit anywhere). Its Streams still go to
+  `~/squeak/<pond-slug>/streams/<stream>`, so a Pond's Streams are always found in one place whatever the main's folder is. The
+  container then holds only `streams/`. Disk clean-up lists that Pond's Streams there like any other.
+- Streams of a Pond added from `~/conductor` and the like are made the same way; only the main folder stays out.
+
+**Migration `pond-folders-v1`** (`src/native/folder-migration.ts`, session host, flag `pondFolderMigration`, Beta, **off by default**
+until the owner approves it, `docs/flags.md`). One host-migrations key; the first pass runs before the host listens, then every 15 minutes
+until nothing is left. Per Pond whose main is under `~/squeak/repos/` or loose under `~/squeak/`: `git worktree move` each live Stream of
+`~/squeak/workspaces/<Pond>/<stream>` into `<slug>/streams/`, move the main to `<slug>/main` (a loose folder goes through a holding
+folder so the container can take its name), `git worktree repair`, copy Claude's history of every moved folder under the new folder's
+name (the old copy stays), then rewrite every stored path by prefix in one transaction per Pond (`store-path-rewrite.ts`: `projects.root_path`,
+`workspaces.path`, `sessions.cwd`, `shown_artifacts.path`, `diff_comments.workspace_key` (`cwd:<path>`), `room_posts.canvases` (JSON), plus
+`set-up-copies.json`; a test fails when a new path-like column is not covered). Chats of a moved Pond have their idle agent closed, so
+the next message resumes in the new folder. Rules: `native.db` is copied first (`backup-before-pond-folders-v1`); nothing outside
+`~/squeak` is ever moved (an add-existing or Conductor Pond only has its Streams under `~/squeak/workspaces` moved); a Pond with a chat
+working or waiting (`isBusyStatus`, or a runner mid-turn), a running setup or run script, or a target that already holds something is
+skipped and tried again; a half-done run is resumed from a journal in `~/squeak/.pond-folders-journal`, an item already at its target is
+only recorded; a failed move or row rewrite puts the folders back; an archived row whose folder is gone is left as it is; nothing is
+deleted (emptied per-Pond folders under `~/squeak/workspaces` are removed, anything else stays) and `README.md` in `~/squeak/repos` and
+`~/squeak/workspaces` says where things went. The key is recorded only when no Pond is left. `runFolderMigration(deps, { dryRun: true })`
+returns the plan (moves, row counts per column, Claude history copies, skips) and touches nothing; `formatMigrationPlan` prints it.
+
 ## Who can do what
 
 A Pond can use any folder. Members see the Ducks that are not Private. By default,
@@ -474,7 +511,7 @@ Per project, keyed by a native project's id (or a Conductor repository's name, w
 
 ## Creation pages
 
-- **Project display name.** `POST /native/projects` (`{ rootPath, name? }`) and `POST /native/projects/clone` (`{ url, parentDir?, name? }`) take an optional `name`: trimmed, 1-60 characters, one line (else 400). It is the display name only; the folder stays. An already-added folder is returned as it is, never renamed. A `/`, `\` or `:` in a name becomes `-` in the workspaces folder path.
+- **Project display name.** `POST /native/projects` (`{ rootPath, name? }`) and `POST /native/projects/clone` (`{ url, parentDir?, name? }`) take an optional `name`: trimmed, 1-60 characters, one line (else 400). It is the display name only; an added folder stays where it is. An already-added folder is returned as it is, never renamed. `POST /native/projects` also takes `{ blank: true, name }`: a Pond from scratch, whose empty folder the daemon makes (`~/squeak/<slug>/main`, 400 without a name); `POST /native/projects/clone` without `parentDir` clones into `~/squeak/<slug>/main` (a `parentDir` keeps the clone there). The folder rules are in "Folders" below.
 - **Typed branch.** `POST /native/projects/<id>/workspaces` (`{ from?, branch? }`) and `POST /native/sessions` with `projectId` + `newWorkspace` (`{ branch? }`): for a new branch from the default, from a `base`, or for an `issue`, `branch` is the exact branch name (no prefix added), checked with `git check-ref-format --branch`, refused when a local branch has it or when its folder (a lowercase slug of it, `/` becoming `-`) is taken by a workspace or on disk (400 with the reason). The first message then does not rename it. Absent keeps the bird name. Ignored for `from: branch` and `pr`, which keep their own branch's name.
 - **Pickers** (token-gated GETs). `/native/projects/<id>/branches[?fetch=1]` answers `{ branches: [{ name, remote, current, checkedOut, lastCommitAt }] }`, newest first, local and `origin/*` merged; `fetch=1` runs `git fetch --prune` (20 s). `/pulls` and `/issues` answer `{ items: [{ number, title, author, updatedAt, branch? (pulls), fork? (true), url }], available, reason? }` from `gh pr|issue list --limit 50` in the repo root (15 s, cached 60 s per project and kind); no gh, not signed in, or no GitHub remote is `available: false` with a plain `reason`, not an error. Code: `RepoPickers` in `src/native/workspace-sources.ts`.
 - **Split the work.** `POST /native/sessions` takes `split: { code?, run?, planFirst? }` (the `checkWorkSplit` shape of `src/fleet/work-split.ts`) with a first `text`: Claude only (Codex, a bad worker or no text is 400). `splitBrief` is put in front of the first message for the agent only; the chat shows `text`. Kept in host memory until that first turn starts, so a host restart before it (a long setup script) drops the brief.

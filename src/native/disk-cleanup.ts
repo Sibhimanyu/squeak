@@ -7,6 +7,13 @@ import path from "node:path";
 import { defaultGit } from "../utils/git.js";
 import { resolveGhBinary } from "./binaries.js";
 import { repoStates } from "./repo-state.js";
+import {
+  LEGACY_REPOS_DIR,
+  LEGACY_WORKSPACES_DIR,
+  STREAMS_DIR,
+  realOrResolved,
+  type PondFolders,
+} from "./pond-folders.js";
 import type { NativeStore } from "./store.js";
 import type { ProjectRow, WorkspaceRow } from "./types.js";
 
@@ -14,8 +21,8 @@ import type { ProjectRow, WorkspaceRow } from "./types.js";
  * Disk clean-up: finds what Squeak left on disk (folders no stream owns, worktrees git still lists, archived streams'
  * folders, merged branches) and removes exactly what the person selects. Nothing is ever `rm -rf`ed: a folder goes
  * through `git worktree remove` (clean ones only) or to the Trash, a branch through `git branch -d`.
- * Nothing under `<workspaces root>` or a pond's own worktree list is the only thing it will touch; a pond's repo
- * folder itself never.
+ * Nothing under `<squeak root>/<pond>/streams` (or the old `~/squeak/workspaces`) or a pond's own worktree list is
+ * the only thing it will touch; a pond's repo folder itself never.
  */
 
 export type CleanupKind = "untracked-folder" | "stale-worktree" | "archived-folder" | "merged-branch" | "live-stream";
@@ -89,7 +96,8 @@ export class CleanupError extends Error {
 
 export interface DiskCleanupOptions {
   store: NativeStore;
-  workspacesRoot: string;
+  /** Where Streams live (`<pond>/streams/<stream>`); also the old `~/squeak/workspaces` until a Pond is migrated. */
+  folders: PondFolders;
   /** Path to `gh`, null = not installed; default resolves it. */
   ghBin?: string | null;
   /** Moves a folder to the Trash. Default: `~/.Trash`, else Finder. Tests pass their own. */
@@ -133,14 +141,6 @@ async function refTip(repo: string, ref: string): Promise<string | null> {
 async function git(cwd: string, args: string[], timeoutMs = 20_000): Promise<string | null> {
   const r = await runGit(["-C", cwd, ...args], timeoutMs);
   return r.code === 0 ? r.stdout.trim() : null;
-}
-
-function realOrResolved(p: string): string {
-  try {
-    return fs.realpathSync(p);
-  } catch {
-    return path.resolve(p);
-  }
 }
 
 function inside(parent: string, child: string): boolean {
@@ -363,7 +363,10 @@ export class DiskCleanup {
    */
   async scan(options: { pondId?: string | null; includeLive?: boolean } = {}): Promise<CleanupScan> {
     const store = this.options.store;
-    const root = realOrResolved(this.options.workspacesRoot);
+    const { folders } = this.options;
+    const legacy = realOrResolved(folders.legacyWorkspacesRoot);
+    /** A Stream folder of the new layout, or anything under the old workspaces folder. */
+    const inLayout = (real: string): boolean => folders.isStreamFolder(real) || inside(legacy, real);
     const allProjects = store.listProjects();
     // A plain-folder pond has no repo of its own (its folder may sit inside someone else's): never asked git.
     const projects = (options.pondId ? allProjects.filter((p) => p.id === options.pondId) : allProjects).filter(
@@ -372,6 +375,7 @@ export class DiskCleanup {
     const rows = allProjects.flatMap((p) => store.listWorkspaces(p.id));
     const rowByPath = new Map(rows.map((w) => [realOrResolved(w.path), w]));
     const folderToProject = new Map(allProjects.map((p) => [pondFolder(p), p]));
+    const containerToProject = new Map(allProjects.map((p) => [realOrResolved(folders.containerOf(p)), p]));
 
     type Raw = Omit<CleanupItem, "sizeBytes" | "modifiedAt" | "unsavedWork" | "unsavedReason" | "preselected"> & {
       folder: string | null;
@@ -424,22 +428,27 @@ export class DiskCleanup {
         label: path.basename(real),
       });
     };
-    if (fs.existsSync(root)) {
-      for (const pondDir of safeDirs(root)) {
-        const project = folderToProject.get(path.basename(pondDir)) ?? null;
-        if (options.pondId && project?.id !== options.pondId) continue;
-        for (const child of safeDirs(pondDir)) {
-          const real = realOrResolved(child);
-          const reg = registered.get(real);
-          // Under no known pond, only something that is itself a worktree (a `.git` file) counts.
-          if (!project && !fs.existsSync(path.join(child, ".git"))) continue;
-          addFolder(child, project ?? null, Boolean(reg));
-        }
+    const walk = (pondDir: string, project: ProjectRow | null): void => {
+      if (options.pondId && project?.id !== options.pondId) return;
+      for (const child of safeDirs(pondDir)) {
+        const real = realOrResolved(child);
+        const reg = registered.get(real);
+        // Under no known pond, only something that is itself a worktree (a `.git` file) counts.
+        if (!project && !fs.existsSync(path.join(child, ".git"))) continue;
+        addFolder(child, project, Boolean(reg));
       }
+    };
+    // The layout: `<squeak root>/<pond>/streams/*`. A container no Pond owns (removed from Squeak) still counts.
+    for (const container of safeDirs(folders.squeakRoot)) {
+      const name = path.basename(container);
+      if (name === LEGACY_REPOS_DIR || name === LEGACY_WORKSPACES_DIR) continue;
+      walk(path.join(container, STREAMS_DIR), containerToProject.get(realOrResolved(container)) ?? null);
     }
-    // Registered worktrees inside the root that no folder walk reached (a pond whose name changed).
+    // The old layout (`~/squeak/workspaces/<pond>/*`), until every Pond is migrated.
+    for (const pondDir of safeDirs(legacy)) walk(pondDir, folderToProject.get(path.basename(pondDir)) ?? null);
+    // Registered worktrees inside the layout that no folder walk reached (a pond whose name changed).
     for (const [real, { project }] of registered) {
-      if (!inside(root, real) || !fs.existsSync(real)) continue;
+      if (!inLayout(real) || !fs.existsSync(real)) continue;
       if (wanted(project)) addFolder(real, project, true);
     }
 
@@ -451,7 +460,7 @@ export class DiskCleanup {
       const isArchived = ws.state === "archived";
       if (!isArchived && !options.includeLive) continue;
       if (!fs.existsSync(ws.path) || seenPaths.has(real)) continue;
-      if (!inside(root, real) && !registered.has(real)) continue;
+      if (!inLayout(real) && !registered.has(real)) continue;
       seenPaths.add(real);
       raws.push({
         id: idOf(isArchived ? "archived-folder" : "live-stream", project?.id ?? null, real),
@@ -553,8 +562,8 @@ export class DiskCleanup {
   private async allowedFolder(item: CleanupItem, project: ProjectRow | null): Promise<string> {
     if (!item.path) throw new CleanupError("No folder.");
     const real = realOrResolved(item.path);
-    const root = realOrResolved(this.options.workspacesRoot);
-    const isRoot = inside(root, real) && path.dirname(real) !== root;
+    const legacy = realOrResolved(this.options.folders.legacyWorkspacesRoot);
+    const isRoot = this.options.folders.isStreamFolder(real) || (inside(legacy, real) && path.dirname(real) !== legacy);
     for (const p of this.options.store.listProjects()) {
       if (real === realOrResolved(p.rootPath))
         throw new CleanupError("That is a pond's own folder; it is never removed.");

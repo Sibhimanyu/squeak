@@ -244,7 +244,9 @@ struct PondSettingsView: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     label("Stream folders go to", nil)
-                    Text(verbatim: "~/squeak/workspaces/\(p.name)/").font(Typo.code).foregroundStyle(Theme.ink)
+                    Text(verbatim: StreamFolders.streamsFolder(rootPath: p.rootPath, pondName: p.name,
+                                                               streams: StreamLookup.streams(in: model.pondStreams, projectId: p.id), home: NSHomeDirectory()))
+                        .font(Typo.code).foregroundStyle(Theme.ink)
                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     Text("Fixed by Squeak for now.").font(Typo.meta).foregroundStyle(Theme.subtle)
                 }

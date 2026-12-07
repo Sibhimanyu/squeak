@@ -118,6 +118,10 @@ private func publicMethods(_ text: String) -> [String] {
         #expect(r.path("a/b", "t 1") == "/native/sessions/a%2Fb/ducklings/t%201")
         #expect(NativeRoutes.sessionList.path() == "/native/sessions")
         #expect(NativeRoutes.workspaceAction.path("w 1", "create-pr") == "/native/workspaces/w%201/actions/create-pr")
+        // The Stream page's Clean up names the Pond and the Stream (a git-only Stream's id carries its branch, slashes and all).
+        #expect(NativeRoutes.streamClean.method == "POST" && NativeRoutes.streamClean.clients == ["cleanStream"])
+        #expect(NativeRoutes.streamClean.path("p1", "git:sq/fix") == "/native/ponds/p1/streams/git:sq%2Ffix/clean")
+        #expect(NativeRoutes.all.contains(NativeRoutes.streamClean))
         for route in NativeRoutes.all {
             #expect(route.path(Array(repeating: "x", count: route.segmentCount)).contains("{") == false)
             #expect(route.pattern.hasPrefix("/native/"))

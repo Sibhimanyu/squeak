@@ -53,7 +53,7 @@ async function rig(
   } = composeForTest({
     dir,
     tokenPath,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     host: {
       runnerFactory: (_s: SessionRow, hooks) => {
         const r = new FakeRunner(hooks);
