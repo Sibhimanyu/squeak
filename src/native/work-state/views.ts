@@ -93,3 +93,29 @@ export function duckView(state: PondWork, duck: DuckRec): DuckView {
 
 /** A view without its counters: what "drawn" means for the version rule. */
 export const drawn = (v: TaskView | DuckView): string => JSON.stringify({ ...v, version: 0, changedAt: 0 });
+
+/**
+ * One Duck from all its chats: working if any chat's turn is open or a Duckling runs; the newest chat's now and need;
+ * every chat's Ducklings; the newest chat's session. A single chat is returned as is.
+ */
+export function mergeDuckViews(views: DuckView[]): DuckView | null {
+  if (views.length === 0) return null;
+  if (views.length === 1) return views[0]!;
+  const newest = [...views].sort((a, b) => b.changedAt - a.changedAt || (a.sessionId < b.sessionId ? -1 : 1));
+  const first = newest[0]!;
+  const withNow = newest.find((v) => v.now);
+  const withNeed = newest.find((v) => v.need);
+  const withTask = newest.find((v) => v.taskId);
+  return {
+    id: first.id,
+    pond: first.pond,
+    sessionId: first.sessionId,
+    working: views.some((v) => v.working),
+    ...(withNow?.now ? { now: withNow.now } : {}),
+    ducklings: views.flatMap((v) => v.ducklings),
+    ...(withNeed?.need ? { need: withNeed.need } : {}),
+    ...(withTask?.taskId ? { taskId: withTask.taskId } : {}),
+    version: Math.max(...views.map((v) => v.version)),
+    changedAt: first.changedAt,
+  };
+}

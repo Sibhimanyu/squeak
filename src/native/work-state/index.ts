@@ -16,7 +16,7 @@ import {
   type WorkStorePort,
 } from "./types.js";
 import { reduce, registerDuck } from "./reduce.js";
-import { duckView, taskView } from "./views.js";
+import { duckView, mergeDuckViews, taskView } from "./views.js";
 
 export type * from "./types.js";
 export { memoryWorkStore, type MemoryWorkStore } from "./store.js";
@@ -159,15 +159,18 @@ export function createWorkState(deps: { store: WorkStorePort; clock?: never }): 
       .map((r) => taskView(state, r))
       .sort(byRecent);
 
-  const duckById = (duckId: string): { state: PondWork; duck: DuckRec } | null => {
+  /** Every chat record of a Duck (a Duck with two chats keeps both). */
+  const duckById = (duckId: string): { state: PondWork; ducks: DuckRec[] } | null => {
     const pond =
       store.locate({ duck: duckId })?.pond ??
       [...ponds.keys()].find((p) => Object.values(ponds.get(p)!.ducks).some((d) => d.id === duckId));
     if (!pond) return null;
     const state = pondState(pond);
-    const duck = Object.values(state.ducks).find((d) => d.id === duckId);
-    return duck ? { state, duck } : null;
+    const ducks = Object.values(state.ducks).filter((d) => d.id === duckId);
+    return ducks.length > 0 ? { state, ducks } : null;
   };
+  const mergedDuck = (found: { state: PondWork; ducks: DuckRec[] }): DuckView =>
+    mergeDuckViews(found.ducks.map((d) => duckView(found.state, d)))!;
 
   return {
     apply,
@@ -194,17 +197,18 @@ export function createWorkState(deps: { store: WorkStorePort; clock?: never }): 
       }
       const found = duckById(q.duck);
       if (!found) return { tasks: [], ducks: [] };
-      return { tasks: tasksOfSession(found.state, found.duck.sessionId), ducks: [duckView(found.state, found.duck)] };
+      const tasks = found.ducks.flatMap((d) => tasksOfSession(found.state, d.sessionId)).sort(byRecent);
+      return { tasks, ducks: [mergedDuck(found)] };
     },
     duck(duckId) {
       const found = duckById(duckId);
-      return found ? duckView(found.state, found.duck) : null;
+      return found ? mergedDuck(found) : null;
     },
     ducksOf(pondId) {
       const state = pondState(pondId);
-      return Object.values(state.ducks)
-        .map((d) => duckView(state, d))
-        .sort(byRecent);
+      const byId = new Map<string, DuckView[]>();
+      for (const d of Object.values(state.ducks)) byId.set(d.id, [...(byId.get(d.id) ?? []), duckView(state, d)]);
+      return [...byId.values()].map((v) => mergeDuckViews(v)!).sort(byRecent);
     },
     watch(fn) {
       listeners.add(fn);
