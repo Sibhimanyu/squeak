@@ -98,7 +98,13 @@ describe("the work-state fixtures the Mac decodes", () => {
     p.apply({
       t: "routed",
       task: "t-working",
-      route: { duck: "existing", duckId: "duck-a", lastWorkedAt: 1_799_900_000_000, reason: "worked on the fee table", by: "decider" },
+      route: {
+        duck: "existing",
+        duckId: "duck-a",
+        lastWorkedAt: 1_799_900_000_000,
+        reason: "worked on the fee table",
+        by: "decider",
+      },
       at: p.tick(),
     });
     // needs you: a question with options
@@ -109,7 +115,13 @@ describe("the work-state fixtures the Mac decodes", () => {
       t: "request",
       session: "chat-b",
       id: "r1",
-      need: { kind: "question", requestId: "r1", text: "Round half up or to even?", options: ["Half up", "To even"], recommended: 0 },
+      need: {
+        kind: "question",
+        requestId: "r1",
+        text: "Round half up or to even?",
+        options: ["Half up", "To even"],
+        recommended: 0,
+      },
       at: p.tick(),
     });
     // needs you: an approval
@@ -159,7 +171,10 @@ describe("the work-state fixtures the Mac decodes", () => {
     expect(byId["t-working"]!.status).toMatchObject({ k: "working", ducklings: [{}, {}] });
     expect(byId["t-ask"]!.status).toMatchObject({ k: "needsYou", need: { kind: "question" } });
     expect(byId["t-approve"]!.status).toMatchObject({ k: "needsYou", need: { kind: "approval" } });
-    expect(byId["t-done"]!.status).toMatchObject({ k: "done", outcome: { bullets: ["Sticks to the bottom", "No layout shift"] } });
+    expect(byId["t-done"]!.status).toMatchObject({
+      k: "done",
+      outcome: { bullets: ["Sticks to the bottom", "No layout shift"] },
+    });
     expect(byId["t-dropped"]!.status.k).toBe("dropped");
     check("pond-work.json", {
       tasks: [...read.tasks].sort((a, b) => a.id.localeCompare(b.id)),
@@ -281,12 +296,24 @@ describe("the work-state fixtures the Mac decodes", () => {
     });
     const token = fs.readFileSync(tokenPath, "utf8").trim();
     const get = async (url: string) =>
-      (await (await fetch(`http://127.0.0.1:${port}${url}`, { headers: { "x-squeak-token": token } })).json()) as unknown;
-    const pond = store.createProject({ name: "app", rootPath: path.join(dir, "app"), defaultBranch: "main", kind: "folder" });
+      (await (
+        await fetch(`http://127.0.0.1:${port}${url}`, { headers: { "x-squeak-token": token } })
+      ).json()) as unknown;
+    const pond = store.createProject({
+      name: "app",
+      rootPath: path.join(dir, "app"),
+      defaultBranch: "main",
+      kind: "folder",
+    });
     store.createProject({ name: "site", rootPath: path.join(dir, "site"), defaultBranch: "main", kind: "folder" });
     const duck = store.createDuck({ projectId: pond.id, name: "Pip" });
-    const mentionables = JSON.stringify(await get(`/native/projects/${pond.id}/mentionables`)).replaceAll(duck.id, "duck-1");
-    const ponds = (await get("/native/quick-send/ponds")) as { ponds: { id: string; name: string; lastActiveAt: number }[] };
+    const mentionables = JSON.stringify(await get(`/native/projects/${pond.id}/mentionables`)).replaceAll(
+      duck.id,
+      "duck-1",
+    );
+    const ponds = (await get("/native/quick-send/ponds")) as {
+      ponds: { id: string; name: string; lastActiveAt: number }[];
+    };
     const stable = {
       ponds: ponds.ponds
         .map((p) => ({ ...p, id: `pond-${p.name}`, lastActiveAt: 1_800_000_000_000 }))
