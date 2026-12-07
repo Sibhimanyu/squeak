@@ -2559,12 +2559,15 @@ export class NativeStore {
 
   /**
    * 11.2a, once (`duck-streams-implied`, after a copy of `native.db`): `duck_streams` is the only Duck membership, so the
-   * memberships the old reads implied are recorded as joined: the Stream in `ducks.workspace_id`, and the working copy of
-   * the Duck's current chat when that is not archived. Same meaning whatever `ducksOwnBranch` says (the old read ignored the
-   * flag too), so no Duck gains or loses a Stream. `ducks.workspace_id` stays in the table, unread. Returns how many
-   * memberships were added, or null when the backup failed (nothing touched, the next start tries again).
+   * memberships the old reads implied are recorded as joined: the Stream in `ducks.workspace_id` ('open': we cannot tell
+   * how the Duck came to it), and the working copy of the Duck's current chat when that is not archived ('place': only the
+   * chat runs there, so it ends when the chat moves on, never a Duck's own choice). Same meaning whatever `ducksOwnBranch`
+   * says (the old read ignored the flag too), so no Duck gains or loses a Stream. `ducks.workspace_id` stays in the table,
+   * unread. Returns how many memberships were added, or null when the backup failed (nothing touched, the next start tries
+   * again). Also runs the one-time `repairPondMoveStreams` first.
    */
   recordImpliedDuckStreams(): number | null {
+    this.repairPondMoveStreams();
     const key = "duck-streams-implied";
     if (this.migrationDone(key)) return 0;
     if (!this.backupBeforeMigration(`backup-before-${key}`)) return null;
@@ -2572,22 +2575,68 @@ export class NativeStore {
     let added = 0;
     this.db.transaction(() => {
       const at = nowIso();
-      const rows = this.db
+      const column = this.db
         .prepare(
-          `SELECT d.id AS duck_id, d.workspace_id AS ws FROM ducks d WHERE d.workspace_id IS NOT NULL AND d.workspace_id<>''
-           UNION
-           SELECT d.id, s.workspace_id FROM ducks d JOIN sessions s ON s.id = d.current_session_id
-            WHERE s.archived_at IS NULL AND s.workspace_id IS NOT NULL AND s.workspace_id<>''
-           ORDER BY 1, 2`,
+          "SELECT id AS duck_id, workspace_id AS ws FROM ducks WHERE workspace_id IS NOT NULL AND workspace_id<>''",
+        )
+        .all() as { duck_id: string; ws: string }[];
+      const chats = this.db
+        .prepare(
+          `SELECT d.id AS duck_id, s.workspace_id AS ws FROM ducks d JOIN sessions s ON s.id = d.current_session_id
+            WHERE s.archived_at IS NULL AND s.workspace_id IS NOT NULL AND s.workspace_id<>''`,
         )
         .all() as { duck_id: string; ws: string }[];
       const ins = this.db.prepare(
-        "INSERT OR IGNORE INTO duck_streams (duck_id, workspace_id, joined_at) VALUES (?,?,?)",
+        "INSERT OR IGNORE INTO duck_streams (duck_id, workspace_id, joined_at, via) VALUES (?,?,?,?)",
       );
-      for (const r of rows) added += ins.run(r.duck_id, r.ws, at).changes;
+      for (const r of column) added += ins.run(r.duck_id, r.ws, at, "open").changes;
+      for (const r of chats) added += ins.run(r.duck_id, r.ws, at, "place").changes;
       this.recordMigration(key);
     })();
     return added;
+  }
+
+  /**
+   * Once (`pond-move-streams-repair`, after a copy of `native.db` when it removes anything). The retired `ducks-to-pond`
+   * migration (Mac 2.4x, 2026-11-25) joined every chat that ran in a Stream's working copy to that Stream with the default
+   * via='open', so a Stream with a long chat history showed every old Duck as its member ("luxembourg": 99, all Closed).
+   * Those joins were only where the chat had run, never a Duck's open_stream. They are recognised by their stamp: via='open',
+   * joined within a minute before the `ducks-to-pond` row in `host_migrations` (one synchronous transaction; a real
+   * open_stream is a separate moment), on a Duck that is not open and whose current chat is not placed in that Stream. A
+   * Duck that is open, or working there now, keeps its row. No `ducks-to-pond` row (a database that never ran it) removes
+   * nothing. Returns how many rows went, or null when the backup failed (the next start tries again).
+   */
+  repairPondMoveStreams(): number | null {
+    const key = "pond-move-streams-repair";
+    if (this.migrationDone(key)) return 0;
+    this.ducksTable();
+    const moved = this.db.prepare("SELECT at FROM host_migrations WHERE name='ducks-to-pond'").get() as
+      | { at: string }
+      | undefined;
+    const bad = moved
+      ? (this.db
+          .prepare(
+            `SELECT ds.duck_id, ds.workspace_id FROM duck_streams ds JOIN ducks d ON d.id = ds.duck_id
+              WHERE ds.via='open' AND d.state<>'open'
+                AND ds.joined_at <= ? AND ds.joined_at >= ?
+                AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = d.current_session_id AND s.workspace_id = ds.workspace_id)`,
+          )
+          .all(moved.at, new Date(Date.parse(moved.at) - 60_000).toISOString()) as {
+          duck_id: string;
+          workspace_id: string;
+        }[])
+      : [];
+    if (bad.length === 0) {
+      this.recordMigration(key);
+      return 0;
+    }
+    if (!this.backupBeforeMigration(`backup-before-${key}`)) return null;
+    this.db.transaction(() => {
+      const del = this.db.prepare("DELETE FROM duck_streams WHERE duck_id=? AND workspace_id=? AND via='open'");
+      for (const r of bad) del.run(r.duck_id, r.workspace_id);
+      this.recordMigration(key);
+    })();
+    return bad.length;
   }
 
   /** Old names a Duck still answers to (@mentions, hand_off), after it was renamed. */

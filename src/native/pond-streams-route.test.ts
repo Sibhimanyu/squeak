@@ -76,7 +76,7 @@ describe("GET /native/pond-streams (11.3a)", () => {
     expect(streams[ponds[0]!]!.map((s) => s.main)).toEqual([true, false, false, false, false]);
     expect(typeof streams[ponds[0]!]![1]!.ducks[0]).toBe("string");
     const bytes = Buffer.byteLength(JSON.stringify(streams));
-    // Measured 34,381 bytes (about 340 bytes per Stream, with hasRow and path) at 20 Ponds x 5 Streams.
-    expect(bytes).toBeLessThan(40_000);
+    // Measured 70,675 bytes (about 700 bytes per Stream: the Duck list with each Duck's state rides along) at 20 Ponds x 5 Streams.
+    expect(bytes).toBeLessThan(80_000);
   });
 });
