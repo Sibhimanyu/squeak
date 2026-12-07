@@ -70,6 +70,12 @@ extension NativeHostClient {
         try await decode(StreamCleanResult.self, try await call(NativeRoutes.streamsCleanLanded, pondId, body: .object([:]), timeout: 120))
     }
 
+    /// `POST /native/ponds/<id>/streams/clean-finished` (the native project id): removes the worktree folders of the Streams the
+    /// daemon calls finished and keeps their branches. Answers the branches it removed and the ones it skipped, with why.
+    public func cleanFinishedStreams(pondId: String) async throws -> StreamCleanResult {
+        try await decode(StreamCleanResult.self, try await call(NativeRoutes.streamsCleanFinished, pondId, body: .object([:]), timeout: 120))
+    }
+
     public func addProject(rootPath: String, name: String? = nil) async throws -> NativeProject {
         var body: [String: NativeJSON] = ["rootPath": .string(rootPath)]
         if let n = Self.typed(name) { body["name"] = .string(n) }

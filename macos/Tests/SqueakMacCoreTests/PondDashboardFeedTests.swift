@@ -192,7 +192,7 @@ import Testing
             PondStream(id: "w1", name: "Hong Kong", branch: "rethink-presence", ducks: ["a", "b", "c", "d"], added: 142, removed: 38, lastActiveAt: now),
             PondStream(id: "git:x", name: "x", hasRow: false),
         ]
-        let rows = PondStreamsRail.rows(streams, roster: [])
+        let rows = PondStreamsRail.rows(streams)
         #expect(rows.map(\.title) == ["Main", "Hong Kong", "x"])
         #expect(rows[1].branch == "rethink-presence" && rows[0].branch == nil)
         #expect(rows[1].avatars.count == 3 && rows[1].moreAvatars == 1)
@@ -203,33 +203,22 @@ import Testing
     @Test func theRailDrawsTheDaemonsStreamFactsAndNothingElse() {
         let streams = [PondStream(id: "w1", name: "Hong Kong", added: 142, removed: 38, lastActiveAt: now, aheadOfBase: 4, dirtyFiles: 7,
                                   pr: StreamPullRequest(number: 123, state: .open, checks: .passing))]
-        let row = PondStreamsRail.rows(streams, roster: [])[0]
+        let row = PondStreamsRail.rows(streams)[0]
         #expect(row.aheadOfBase == 4 && row.dirtyFiles == 7 && row.pr?.number == 123)
         #expect(row.detailParts(now: now) == ["\u{2191}4 ahead of main", "PR #123 open \u{00B7} checks passing", "7 files uncommitted", "+142 \u{2212}38"])
         let merged = PondStream(id: "w2", name: "w2", aheadOfBase: 0, dirtyFiles: 1, pr: StreamPullRequest(number: 9, state: .merged, checks: .passing))
-        #expect(PondStreamsRail.rows([merged], roster: [])[0].detailParts(now: now) == ["PR #9 merged", "1 file uncommitted"])
+        #expect(PondStreamsRail.rows([merged])[0].detailParts(now: now) == ["PR #9 merged", "1 file uncommitted"])
         let none = PondStream(id: "w3", name: "w3", pr: StreamPullRequest(number: 5, state: .open, checks: .none))
-        #expect(PondStreamsRail.rows([none], roster: [])[0].detailParts(now: now) == ["PR #5 open"])
+        #expect(PondStreamsRail.rows([none])[0].detailParts(now: now) == ["PR #5 open"])
         let failing = PondStream(id: "w4", name: "w4", pr: StreamPullRequest(number: 6, state: .open, checks: .failing))
-        #expect(PondStreamsRail.rows([failing], roster: [])[0].detailParts(now: now) == ["PR #6 open \u{00B7} checks failing"])
-    }
-
-    @Test func theLeftoversRowShowsOnlyWhenTheDaemonCountsSome() {
-        #expect(StreamLeftovers.of([PondStream(id: "main", isMain: true)]) == nil)
-        let main = PondStream(id: "main", isMain: true, landedLeftovers: 3)
-        let leftovers = StreamLeftovers.of([main, PondStream(id: "w", name: "w")])
-        #expect(leftovers?.count == 3 && leftovers?.line == "3 merged leftovers")
-        #expect(leftovers?.confirmTitle == "Remove 3 merged copies?")
-        #expect(StreamLeftovers.of([PondStream(id: "main", isMain: true, landedLeftovers: 1)])?.line == "1 merged leftover")
-        #expect(StreamLeftovers.of([PondStream(id: "main", isMain: true, landedLeftovers: 1)])?.confirmTitle == "Remove 1 merged copy?")
-        #expect(StreamLeftovers.confirmMessage == "Only clean copies with no chat are removed; their work is already on origin/main.")
+        #expect(PondStreamsRail.rows([failing])[0].detailParts(now: now) == ["PR #6 open \u{00B7} checks failing"])
     }
 
     @Test func theCleanUpResultSaysWhatWasRemovedAndWhyTheRestStayed() throws {
         let answer = #"{"removed":["a","b"],"skipped":[{"branch":"c","reason":"a chat is running in it"}]}"#
         let result = try JSONDecoder().decode(StreamCleanResult.self, from: Data(answer.utf8))
-        #expect(result.lines == ["Removed 2 merged copies.", "c: a chat is running in it"])
-        #expect(StreamCleanResult(removed: ["a"]).text == "Removed 1 merged copy.")
+        #expect(result.lines == ["Removed 2 folders.", "c: a chat is running in it"])
+        #expect(StreamCleanResult(removed: ["a"]).text == "Removed 1 folder.")
         #expect(StreamCleanResult().text == "Nothing to remove.")
         #expect(StreamCleanResult(skipped: [.init(branch: "x", reason: "it has uncommitted changes")]).lines == ["Nothing was removed.", "x: it has uncommitted changes"])
         let odd = try JSONDecoder().decode(StreamCleanResult.self, from: Data(#"{"removed":[1,"k"],"skipped":[{"nope":1}]}"#.utf8))
@@ -251,9 +240,9 @@ import Testing
     }
 
     @Test func aStreamWithNothingToSayFallsBackToItsLastActivity() {
-        let row = PondStreamsRail.rows([PondStream(id: "w", name: "w", lastActiveAt: now.addingTimeInterval(-7200))], roster: [])[0]
+        let row = PondStreamsRail.rows([PondStream(id: "w", name: "w", lastActiveAt: now.addingTimeInterval(-7200))])[0]
         #expect(row.detailParts(now: now) == ["Active 2h ago"])
-        #expect(PondStreamsRail.rows([PondStream(id: "w", name: "w")], roster: [])[0].detailParts(now: now).isEmpty)
+        #expect(PondStreamsRail.rows([PondStream(id: "w", name: "w")])[0].detailParts(now: now).isEmpty)
     }
 
     // MARK: People rail
@@ -280,10 +269,15 @@ import Testing
         return try String(contentsOf: dir.appendingPathComponent(file), encoding: .utf8)
     }
 
-    @Test func aStreamClickListsDucksFromTheOneCorePlanOnTheDashboardAndInTheSidebar() throws {
-        #expect(try viewSource("StreamSidebarRows.swift").contains("StreamDucks.rows(stream:"))
-        #expect(try viewSource("Ponds/PondDashboard.swift").contains("StreamDucks.rows(stream:"))
-        #expect(!(try viewSource("StreamSidebarRows.swift").contains("StreamChats.rows")))
+    @Test func aStreamClickRoutesThroughTheOneDecisionOnTheDashboardAndInTheSidebar() throws {
+        let sidebar = try viewSource("StreamSidebarRows.swift")
+        let dashboard = try viewSource("Ponds/PondDashboard.swift")
+        #expect(sidebar.contains("StreamRouting.destination(") && dashboard.contains("StreamRouting.destination("))
+        #expect(sidebar.contains("openStreamDestination(") && dashboard.contains("openStreamDestination("))
+        // No Duck expansion under a Stream row, no popout over a Dashboard row.
+        for text in [sidebar, dashboard] {
+            #expect(!text.contains("StreamDucksPopover") && !text.contains("StreamDuckRowView") && !text.contains("StreamNewDuckRow"))
+        }
     }
 
     @Test func theSidebarEndItemIsRedAndSetApartLikeTheHeaderMenusOne() throws {
