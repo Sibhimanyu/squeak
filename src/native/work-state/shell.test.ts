@@ -101,6 +101,12 @@ function saveTask(store: NativeStore, pond: string, task: RoomTask): void {
   });
 }
 
+/** A Task's `room_tasks` row (the projection). */
+function rowOf(store: NativeStore, id: string): RoomTask | undefined {
+  const row = store.roomTaskRow(id);
+  return row ? (JSON.parse(row.data) as RoomTask) : undefined;
+}
+
 const mk = (id: string, o: Partial<RoomTask> = {}): RoomTask => ({
   ...newTask({
     id,
@@ -407,6 +413,46 @@ describe("ports from a host", () => {
     expect(shell.reader.duck(duck.id)!.need).toMatchObject({ kind: "approval", requestId: req.id, command: "ls" });
     host.event({ type: "request-resolved", sessionId: chat.id, requestId: req.id });
     expect(shell.reader.duck(duck.id)!.need).toBeUndefined();
+  });
+
+  it("an outside turn's Task records who asked, and the Duck's own Room post is its outcome with no writer call", () => {
+    const store = new NativeStore(":memory:");
+    open.push(store);
+    const { project, chat } = pondWithDuck(store);
+    const { shell, host, sink } = shellOver(store);
+    const t0 = Date.now() - 60_000;
+    const iso = (ms: number) => new Date(ms).toISOString();
+    emitTimeline(
+      store,
+      host,
+      chat.id,
+      started("u1", { at: iso(t0), author: { id: "member-1", name: "Priya", initial: "P" } }),
+    );
+    const [task] = shell.work.read({ pond: project.id }).tasks;
+    expect(shell.work.task(task!.id)).toBeTruthy();
+    expect(rowOf(store, task!.id)?.askedBy).toEqual({ id: "member-1", name: "Priya" });
+    store.addRoomPost({
+      projectId: project.id,
+      authorKind: "agent",
+      authorId: "duck",
+      authorName: "Duck",
+      sessionId: chat.id,
+      toSessionId: null,
+      kind: "message",
+      level: "room",
+      text: "Fixed the fee rounding. Tests pass.",
+      at: t0 + 30_000,
+    });
+    emitTimeline(store, host, chat.id, replied("u1", "Done. Long reply here."));
+    emitTimeline(store, host, chat.id, { ...ended("u1"), at: iso(t0 + 40_000) } as TimelineBody);
+    const row = rowOf(store, task!.id)!;
+    expect(row.state).toBe("done");
+    expect(row.summary).toBe("Fixed the fee rounding. Tests pass.");
+    expect(shell.work.task(task!.id)!.status).toMatchObject({
+      k: "done",
+      outcome: { sentence: "Fixed the fee rounding. Tests pass." },
+    });
+    expect(sink.effects.some((e) => e.type === "writeOutcome")).toBe(false);
   });
 
   it("a private Duck's outside turn opens no Task (admitOutside), and roomCards off opens none", () => {

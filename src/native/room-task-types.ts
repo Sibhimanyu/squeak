@@ -94,6 +94,8 @@ export interface RoomTask {
   text: string;
   /** One line: the Task's first clause. */
   title: string;
+  /** Who asked, when no Room post says (an outside Task: the person whose turn it was). Absent: the Room post's author. */
+  askedBy?: { id: string; name: string };
   state: TaskState;
   /** Hidden from the Room by the `clean-thread-hi-1` migration (a Task a thread reply once made); kept as history. */
   hidden?: true;

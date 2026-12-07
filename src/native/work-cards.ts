@@ -272,6 +272,8 @@ export class WorkCards {
 
   /** Who asked: the author of the Room post the Task grew from. */
   private askedByOf(task: RoomTask): WorkCard["askedBy"] {
+    // an outside Task has no Room post: the person whose turn it was is on the Task
+    if (task.askedBy) return { kind: "person", id: task.askedBy.id, name: task.askedBy.name };
     const post = this.d.store.roomPostById(task.messageId);
     return post
       ? {

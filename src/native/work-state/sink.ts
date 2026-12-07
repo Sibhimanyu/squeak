@@ -21,6 +21,8 @@ export interface SinkDeps {
   react(messageId: string, who: string, emoji: string): void;
   /** The chat's title is looked at again (once per finish). */
   titleDone?: (sessionId: string) => void;
+  /** A Duck is asked to open (a Duckling of a Closed Duck reported in); the Room's presence decides. */
+  wake?: (sessionId: string, reason: "duckling") => void;
   /** The outcome writers (on-device, then Haiku); absent: the reply's first sentence stands. */
   writers?: () => FinishWriterPort[] | undefined;
   timeoutMs?: number;
@@ -94,7 +96,8 @@ export function productionSink(d: SinkDeps): EffectSink {
         return;
       }
       case "wake":
-        // Attention subscribes to the commit feed; nothing else to wake.
+        // needsYou: Attention subscribes to the commit feed, nothing else to wake. A Duckling's report opens a Closed Duck.
+        if (e.reason === "duckling" && e.session) d.wake?.(e.session, "duckling");
         return;
     }
   };

@@ -151,6 +151,8 @@ export type WorkFact =
       turnId: string;
       outcome: TurnOutcome;
       reply?: string;
+      /** Deviation: the text of the Duck's own Room post during this turn (the mapper looks it up); it is the outcome sentence. */
+      ownPost?: string;
       at: number;
       /** Deviation: flag `taskPause` (19.17), stated by the mapper; it turns the failure count on. Absent means true. */
       taskPause?: boolean;
@@ -198,7 +200,7 @@ export type WorkEffect = { task?: string; session?: string } & (
   | { type: "react" }
   | { type: "titleDone" }
   | { type: "writeOutcome"; reply: string }
-  | { type: "wake"; reason: "needsYou" }
+  | { type: "wake"; reason: "needsYou" | "duckling" }
 );
 
 export interface TaskView {
@@ -244,7 +246,7 @@ export interface TaskRec {
   /** Why a blocked Task is blocked, in plain words. */
   reason?: string;
   /** The Duck's turn finished but a Duckling still runs: the Task is done when the last one ends. */
-  pendingEnd?: { reply?: string; taskPause: boolean; at: number };
+  pendingEnd?: { reply?: string; ownPost?: string; taskPause: boolean; at: number };
   /** An outside Task anchors to its first turn, not to a Room post. */
   anchor?: { kind: "turn"; sessionId: string; turnId: string };
   pr?: PrFacts;

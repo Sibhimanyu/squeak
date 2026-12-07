@@ -108,6 +108,8 @@ export function createWorkPorts(deps: WorkPortsDeps): WorkPorts {
   const at = (iso: string): number => Date.parse(iso) || now();
   /** The last reply of each chat's turn, until the turn ends. */
   const replies = new Map<string, { turnId: string; text: string }>();
+  /** When each chat's open turn began (ms), to find the Duck's own Room post inside it. */
+  const turnStart = new Map<string, { turnId: string; at: number }>();
   /** The chats whose last Duckling snapshot had one running (so a snapshot-less status can end them). */
   const running = new Set<string>();
 
@@ -131,6 +133,7 @@ export function createWorkPorts(deps: WorkPortsDeps): WorkPorts {
     switch (event.type) {
       case "turn.started": {
         const x = event as unknown as StartedExtras;
+        turnStart.set(session, { turnId: event.turnId, at: at(event.at) });
         const duckRow = store.duckBySession(session);
         const pond = duckRow?.projectId;
         deps.apply({
@@ -151,6 +154,18 @@ export function createWorkPorts(deps: WorkPortsDeps): WorkPorts {
       case "turn.ended": {
         const r = replies.get(session);
         replies.delete(session);
+        const began = turnStart.get(session);
+        turnStart.delete(session);
+        const endedAt = at(event.at);
+        // the Duck's own Room post during the turn: the outcome (no model writer, nothing Squeak writes)
+        let ownPost = "";
+        if (began && began.turnId === event.turnId) {
+          try {
+            ownPost = store.duckRoomPosts(session, began.at, endedAt + 5_000).at(-1)?.text ?? "";
+          } catch {
+            ownPost = "";
+          }
+        }
         deps.apply({
           t: "turn.ended",
           session,
@@ -158,7 +173,8 @@ export function createWorkPorts(deps: WorkPortsDeps): WorkPorts {
           turnId: event.turnId,
           outcome: event.outcome,
           ...(r && r.turnId === event.turnId ? { reply: r.text } : event.error ? { reply: event.error } : {}),
-          at: at(event.at),
+          ...(ownPost.trim() ? { ownPost } : {}),
+          at: endedAt,
           taskPause: deps.flag("taskPause"),
         });
         return;

@@ -357,3 +357,47 @@ describe("routing", () => {
     expect(task("t1")!.routing).toEqual(route);
   });
 });
+
+describe("L4d: wake and the Duck's own post", () => {
+  it("a running Duckling that reports in emits one duckling wake for its chat; a first sighting or a still-running one does not", () => {
+    const { f } = setup();
+    expect(f.ducklings([{ id: "d1", name: "Scout", status: "running" }]).effects).toEqual([]);
+    expect(f.ducklings([{ id: "d1", name: "Scout", status: "running" }]).effects).toEqual([]);
+    const r = f.ducklings([{ id: "d1", name: "Scout", status: "done" }]);
+    expect(r.effects.filter((e) => e.type === "wake")).toEqual([{ type: "wake", reason: "duckling", session: S }]);
+    expect(f.ducklings([{ id: "d1", name: "Scout", status: "done" }]).effects).toEqual([]);
+    // one that vanishes from the list ended too
+    f.ducklings([{ id: "d2", name: "Scout", status: "running" }]);
+    expect(f.ducklings([]).effects).toContainEqual({ type: "wake", reason: "duckling", session: S });
+  });
+
+  it("the Duck's own Room post is the outcome, with no writer effect; without one the writer runs", () => {
+    const { f, task, ws } = setup();
+    f.made("t1");
+    f.hand("t1");
+    f.start({ kind: "task", taskId: "t1" }, "u1");
+    const r = f.end("u1", { reply: "Long reply. More.", ownPost: "I fixed rounding. Tests pass." });
+    expect(task("t1")!.status).toMatchObject({ k: "done", outcome: { sentence: "I fixed rounding. Tests pass." } });
+    expect(r.effects.some((e) => e.type === "writeOutcome")).toBe(false);
+    // a late writer fact changes nothing: the outcome is final
+    ws.apply({ t: "outcome", task: "t1", outcome: { sentence: "other", bullets: [], chips: [] }, at: 9999 });
+    expect(task("t1")!.status).toMatchObject({ outcome: { sentence: "I fixed rounding. Tests pass." } });
+    f.made("t2");
+    f.hand("t2");
+    f.start({ kind: "task", taskId: "t2" }, "u2");
+    const none = f.end("u2", { reply: "Done it. Yes." });
+    expect(none.effects.filter((e) => e.type === "writeOutcome")).toHaveLength(1);
+  });
+
+  it("an own post survives a Duckling still running at the turn's end", () => {
+    const { f, task } = setup();
+    f.made("t1");
+    f.hand("t1");
+    f.start({ kind: "task", taskId: "t1" }, "u1");
+    f.ducklings([{ id: "d1", name: "Scout", status: "running" }]);
+    f.end("u1", { reply: "ok", ownPost: "Own words." });
+    const r = f.ducklings([{ id: "d1", name: "Scout", status: "done" }]);
+    expect(task("t1")!.status).toMatchObject({ k: "done", outcome: { sentence: "Own words." } });
+    expect(r.effects.some((e) => e.type === "writeOutcome")).toBe(false);
+  });
+});

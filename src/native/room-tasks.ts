@@ -193,6 +193,7 @@ export class RoomTasks extends EventEmitter {
         ...(o.interrupt ? { interrupt: o.interrupt } : {}),
         react: (messageId, who, emoji) => o.room.react(messageId, who, emoji),
         ...(o.onTaskDone ? { titleDone: o.onTaskDone } : {}),
+        wake: (sessionId, reason) => o.room.presence.wake(sessionId, reason),
         writers: () => o.finishWriters,
         ...(o.finishTimeoutMs ? { timeoutMs: o.finishTimeoutMs } : {}),
         apply: (fact) => this.shell.apply(fact),

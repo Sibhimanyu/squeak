@@ -280,6 +280,8 @@ function turnStarted(s: PondWork, f: Extract<WorkFact, { t: "turn.started" }>): 
         createdAt: f.at,
         at: f.at,
       });
+      // who asked: the person whose turn it was (no `by`: the Owner, which the card falls back to)
+      if (f.origin.kind === "outside" && f.origin.by) task.askedBy = { id: f.origin.by.id, name: f.origin.by.name };
       rec = {
         task,
         origin: "outside",
@@ -339,17 +341,36 @@ function turnEnded(s: PondWork, f: Extract<WorkFact, { t: "turn.ended" }>, fx: W
   const finished = f.outcome === "done";
   if (finished && d.ducklings.some((x) => x.status === "running")) {
     // 1: done needs the turn ended AND no running Duckling
-    s.tasks[rec.task.id] = { ...rec, pendingEnd: { ...(f.reply ? { reply: f.reply } : {}), taskPause, at: f.at } };
+    s.tasks[rec.task.id] = {
+      ...rec,
+      pendingEnd: {
+        ...(f.reply ? { reply: f.reply } : {}),
+        ...(f.ownPost ? { ownPost: f.ownPost } : {}),
+        taskPause,
+        at: f.at,
+      },
+    };
     return;
   }
-  settle(s, rec, { outcome: f.outcome, ...(f.reply ? { reply: f.reply } : {}), taskPause, at: f.at }, fx);
+  settle(
+    s,
+    rec,
+    {
+      outcome: f.outcome,
+      ...(f.reply ? { reply: f.reply } : {}),
+      ...(f.ownPost ? { ownPost: f.ownPost } : {}),
+      taskPause,
+      at: f.at,
+    },
+    fx,
+  );
 }
 
 /** The Task's turn is over for good: run the `turn-ended` move and what follows it. */
 function settle(
   s: PondWork,
   rec: TaskRec,
-  e: { outcome: "done" | "stopped" | "failed"; reply?: string; taskPause: boolean; at: number },
+  e: { outcome: "done" | "stopped" | "failed"; reply?: string; ownPost?: string; taskPause: boolean; at: number },
   fx: WorkEffect[],
 ): void {
   const task: RoomTask = structuredClone(rec.task);
@@ -372,7 +393,13 @@ function settle(
     // 7: the reply's first sentence stands in until the `outcome` fact replaces it
     next.outcome = { sentence: (e.reply ? firstSentence(e.reply) : "") || task.result || "", bullets: [], chips: [] };
     delete next.outcomeFinal;
-    fx.push({ type: "writeOutcome", task: task.id, reply: e.reply ?? "" });
+    const own = e.ownPost?.trim();
+    if (own) {
+      // the Duck's own Room post during the turn is the outcome: no writer call, nothing Squeak writes
+      next.outcome = { sentence: own, bullets: [], chips: [] };
+      next.outcomeFinal = true;
+      next.task = { ...task, summary: own };
+    } else fx.push({ type: "writeOutcome", task: task.id, reply: e.reply ?? "" });
   }
   if (task.needsYou && !rec.task.needsYou) {
     fx.push({
@@ -400,12 +427,27 @@ function ducklings(s: PondWork, f: Extract<WorkFact, { t: "ducklings" }>, fx: Wo
   if (!duck) return void s.unmatched++;
   const d: DuckRec = { ...duck, ducklings: f.items.map((i) => ({ id: i.id, name: i.name, status: i.status })) };
   s.ducks[f.session] = d;
+  // a Duckling that was running and has reported in wakes a Closed Duck (it is absent from the snapshot or no longer running)
+  const stillRunning = new Set(f.items.filter((i) => i.status === "running").map((i) => i.id));
+  if (duck.ducklings.some((x) => x.status === "running" && !stillRunning.has(x.id)))
+    fx.push({ type: "wake", reason: "duckling", session: f.session });
   if (isWorking(d)) return;
   // the last Duckling ended after its turn did: the held Tasks are done now, with no turn event
   for (const rec of Object.values(s.tasks)) {
     if (rec.pendingEnd && rec.task.handedTo?.sessionId === f.session) {
       const p = rec.pendingEnd;
-      settle(s, rec, { outcome: "done", ...(p.reply ? { reply: p.reply } : {}), taskPause: p.taskPause, at: p.at }, fx);
+      settle(
+        s,
+        rec,
+        {
+          outcome: "done",
+          ...(p.reply ? { reply: p.reply } : {}),
+          ...(p.ownPost ? { ownPost: p.ownPost } : {}),
+          taskPause: p.taskPause,
+          at: p.at,
+        },
+        fx,
+      );
       fx.push({ type: "start-waiting", session: f.session });
     }
   }
