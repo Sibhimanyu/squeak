@@ -140,12 +140,8 @@ edge or a count's digits only: never a dot, a fill or body text.** It stays
 apart from the duck by shape (a triangle, an edge), never a dot. `duck` `#FFDA1A`
 and `beak` `#FF972E` stay brand-only.
 
-**One exception: the duck's light** (owner's decision, 2026-10-20). The Mac's
-Quick message pill has a soft warm glow spilling from under its bottom edge,
-`duck` at the centre shading to `beak` at the sides, heavily blurred and gone
-within ~120pt (about 40% strength at rest). It is brand light, never a state:
-it brightens and breathes only while a message sends, is still under Reduce
-Motion, and absent under Reduce Transparency.
+**The duck's light is retired** (quick-send mock, 2026-12). The Quick message popup is an opaque popover-style surface with a soft shadow: no glow,
+no blur, no ring.
 
 ### 3.2 Neutrals
 

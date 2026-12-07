@@ -165,7 +165,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// `anchor` carries only opaque ids and times (never text), so a click opens the composer on
     /// the reply this very notification was about. Each event is its own notification: an older
     /// one still in Notification Center keeps its own context.
-    func post(_ event: NotificationEvent, showName: Bool, anchor: NotificationAnchor? = nil, content text: NotificationText.Content? = nil) {
+    func post(_ event: NotificationEvent, showName: Bool, anchor: NotificationAnchor? = nil, content text: NotificationText.Content? = nil, work: NotificationWorkRef? = nil) {
         guard let center else { return }
         configure()
         let content = UNMutableNotificationContent()
@@ -181,7 +181,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
         content.sound = .default
         content.threadIdentifier = event.key.stringValue
-        content.userInfo = anchor?.userInfo(session: event.key) ?? ["session": event.key.stringValue]
+        var info = anchor?.userInfo(session: event.key) ?? ["session": event.key.stringValue]
+        // The Pond, Task and kind a click needs to open the quick-send popup on that Task's card (ids only).
+        if let work { info.merge(work.userInfo()) { _, new in new } }
+        content.userInfo = info
         let identifier = anchor.map { "\(event.key.stringValue)-\($0.eventId)" } ?? "\(event.key.stringValue)-\(event.kind.rawValue)"
         center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
     }
@@ -270,10 +273,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
         let raw = info["session"] as? String
         let anchor = NotificationAnchor.parse(info)
+        let work = NotificationWorkRef.parse(info)
         // Any action, including an already-delivered legacy Reply, only opens the composer: its typed text is never read.
         let dismissed = response.actionIdentifier == UNNotificationDismissActionIdentifier
         Task { @MainActor in
-            if let open = NotificationRouting.openRequest(dismissed: dismissed, session: raw, anchor: anchor),
+            if let open = NotificationRouting.openRequest(dismissed: dismissed, session: raw, anchor: anchor, work: work),
                let now = self.pendingOpens.deliver(open, handlerReady: self.onOpen != nil) { self.onOpen?(now) }
             completionHandler()
         }

@@ -9,6 +9,8 @@ final class QuickPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { onEscape?() }
 }
 
+/// The quick-send popup's window (double-tap Control, a clicked Squeak notification, the menu's "Quick message"): one opaque panel in the
+/// top third of the screen you are on. It sends only to a Pond's Room (`QuickSendRouting`, Core).
 @MainActor
 final class QuickComposerController {
     static let shared = QuickComposerController()
@@ -20,27 +22,29 @@ final class QuickComposerController {
     private var menuObservers: [NSObjectProtocol] = []
     private var menuTracking = false
     private var reopenTask: Task<Void, Never>?
+    private var closeTask: Task<Void, Never>?
     private var lastExplicitOpen = Date.distantPast
     /// A click that ends a menu is still on its way when tracking stops; it is not an outside click.
     private var ignoreClicksUntil = Date.distantPast
+    /// How long a confirmation waits before the popup closes.
+    static let confirmationSeconds = 1.5
 
     func toggle() {
         if let panel, panel.isVisible { hide() } else { show() }
     }
 
-    /// `target` is explicit (a chat opened on purpose): its Duck is who the message goes to, with that chat's latest reply
-    /// above the field. Without one, an open composer keeps its Duck and a closed one picks a default, compact.
+    /// `target` is an explicit chat (opened on purpose): its Pond is where the message goes.
     func show(target: SessionKey? = nil, fromPopup: Bool = false) {
         HeresayBridge.screen("Quick composer")
-        present(target: target, anchor: nil, fromNotification: false, fromPopup: fromPopup)
+        present(open: target.map { PendingNotificationOpen(key: $0, fromNotification: false) }, fromPopup: fromPopup)
     }
 
-    /// A clicked notification: its chat, and the reply this very event was about. It cancels a
-    /// pending generic reopen and is not undone by one that fires late.
+    /// A clicked notification: its Task's card, answerable here, with the composer ready to reply to that Duck. It cancels a pending
+    /// generic reopen and is not undone by one that fires late.
     func show(notification open: PendingNotificationOpen) {
         reopenTask?.cancel()
         lastExplicitOpen = Date()
-        present(target: open.key, anchor: open.anchor, fromNotification: open.fromNotification, fromPopup: false)
+        present(open: open, fromPopup: false)
     }
 
     /// The activation that follows a Spotlight/Finder/Dock reopen, and that a clicked notification also
@@ -58,33 +62,27 @@ final class QuickComposerController {
         }
     }
 
-    private func present(target: SessionKey?, anchor: NotificationAnchor?, fromNotification: Bool, fromPopup: Bool) {
-        // Any explicit open supersedes a generic reopen still waiting: a close right after it must not bring it back.
-        if target != nil { reopenTask?.cancel() }
+    private func present(open: PendingNotificationOpen?, fromPopup: Bool) {
+        if open != nil { reopenTask?.cancel() }
+        closeTask?.cancel()
         let model = AppModel.shared
         model.dismissMenuBar?()
-        let front = QuickContextProbe.front()
-        if panel?.isVisible == true {
-            // Same chat and event already showing: nothing to reset. Anything else retargets, with the draft kept.
-            if let target, target != state.target || anchor?.eventId != state.context.anchor?.eventId || !state.context.isVisible {
-                state.stashDraft()
-                state.prepare(model: model, explicit: target)
-                state.context.load(key: target, anchor: anchor, fromNotification: fromNotification, model: model)
-            }
+        let front = QuickScreenCapture.front()
+        if panel?.isVisible == true, open == nil {
+            // Already showing: nothing to reset.
         } else {
-            state.prepare(model: model, explicit: target)
-            if let target { state.context.load(key: target, anchor: anchor, fromNotification: fromNotification, model: model) }
-            offerContext(front)
+            state.prepare(model: model, explicit: open?.key, work: open?.work)
+            state.front = front
         }
         if panel == nil {
             let p = QuickPanel(
-                contentRect: NSRect(x: 0, y: 0, width: QuickComposerView.windowWidth, height: 200),
+                contentRect: NSRect(x: 0, y: 0, width: QuickSendMetrics.windowWidth, height: 200),
                 styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered, defer: false
             )
             p.isOpaque = false
             p.backgroundColor = .clear
-            // The glass draws its own depth (`DeskGlass`): a window shadow would outline the panel's square frame.
+            // The surface draws its own soft shadow: a window shadow would outline the panel's square frame.
             p.hasShadow = false
             p.isMovableByWindowBackground = true
             p.level = .floating
@@ -93,7 +91,7 @@ final class QuickComposerController {
             // Opens on the desktop you are on (or beside a full-screen app) and stays there: a Space
             // swipe closes it rather than carrying it along.
             p.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-            p.onEscape = { [weak self] in self?.hide() }
+            p.onEscape = { [weak self] in self?.escape() }
             let host = NSHostingView(rootView: QuickComposerView(close: { [weak self] in self?.hide() }, resize: { [weak self] h in self?.resize(to: h) })
                 .environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice).environment(state))
             host.sizingOptions = []
@@ -106,51 +104,57 @@ final class QuickComposerController {
         state.screenHeight = (panel.screen ?? NSScreen.main)?.visibleFrame.height ?? 900
         state.focus += 1
         panel.makeKeyAndOrderFront(nil)
-        if !wasVisible {
-            // The spring entrance runs once the panel is on screen.
-            DispatchQueue.main.async { [state] in state.presented = true }
-        }
         installDismissObservers()
         AppLog.info("quick composer shown")
     }
 
-    /// What the front app shows is offered as chips, never attached: read once per open, off the main thread.
-    private func offerContext(_ front: QuickContextProbe.Front?) {
-        state.offers = [.screenshot]
-        let epoch = state.epoch
-        Task { [state] in
-            let seen = await QuickContextProbe.seen(front)
-            guard state.epoch == epoch else { return }
-            state.offers = QuickContextOffers.make(seen)
-        }
+    /// Esc closes the Pond list first, then the popup.
+    private func escape() {
+        if state.pondPickerOpen { state.pondPickerOpen = false; state.focus += 1; return }
+        hide()
     }
 
-    /// The screenshot offer: the panel steps aside while the person frames the area with the system's capture, then returns
-    /// with the picture in the tray. Nothing is taken until the button is pressed.
-    func captureScreenshot() {
-        guard let panel, panel.isVisible else { return }
-        let epoch = state.epoch
-        panel.orderOut(nil)
-        Task { [state] in
-            let data = await QuickContextProbe.screenshot()
-            guard state.epoch == epoch else { return }
-            panel.makeKeyAndOrderFront(nil)
-            if let data { state.composer.tray.addImages([.data(data)], name: "Screenshot") }
-            state.focus += 1
-        }
-    }
-
-    /// Only hides: the text is kept for its Duck, and nothing is sent or cancelled.
+    /// Only hides: the text is kept, and nothing is sent or cancelled.
     func hide() {
         guard panel?.isVisible == true else { return }
         removeDismissObservers()
+        closeTask?.cancel()
         state.stashDraft()
-        state.presented = false
-        state.composer.sentTo = nil
         state.epoch += 1
-        state.context.clear()
+        state.sent = nil
+        state.pondPickerOpen = false
         panel?.orderOut(nil)
         AppLog.info("quick composer hidden")
+    }
+
+    /// Closes after the confirmation has been read.
+    func closeSoon() {
+        closeTask?.cancel()
+        withAnimation(.linear(duration: Self.confirmationSeconds)) { state.drainFraction = 0 }
+        closeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.confirmationSeconds))
+            guard !Task.isCancelled else { return }
+            self?.hide()
+        }
+    }
+
+    /// "Attach screen": the popup steps aside only for an area pick, then returns with the picture as a chip, or with a plain sentence
+    /// when macOS would not give one (Screen Recording off, no window behind).
+    func attachScreen(region: Bool) {
+        guard let panel, panel.isVisible, !state.capturing else { return }
+        let epoch = state.epoch
+        let front = state.front
+        state.capturing = true
+        state.attachments.clearError()
+        if region { panel.orderOut(nil) }
+        Task { [state] in
+            let result = await QuickScreenCapture.capture(front: front, region: region)
+            guard state.epoch == epoch else { return }
+            state.capturing = false
+            state.attachments.add(result)
+            if region { panel.makeKeyAndOrderFront(nil) }
+            state.focus += 1
+        }
     }
 
     // MARK: Dismissal
@@ -207,23 +211,22 @@ final class QuickComposerController {
     }
 
     private func dismissForOutsideClick() {
-        guard panel?.isVisible == true, !menuTracking, Date() >= ignoreClicksUntil else { return }
+        guard panel?.isVisible == true, !menuTracking, !state.capturing, Date() >= ignoreClicksUntil else { return }
         hide()
     }
 
-    /// On the screen the pointer is on, a little above the middle, as `center()` would but not
-    /// always on the main display.
+    /// The card's top sits about a fifth of the way down the screen the pointer is on (the mock's top third).
     private func position(_ panel: NSPanel) {
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         guard let v = screen?.visibleFrame else { return panel.center() }
         var f = panel.frame
         f.origin.x = v.midX - f.width / 2
-        f.origin.y = v.minY + (v.height - f.height) * 0.62
+        f.origin.y = v.maxY - v.height * 0.16 - f.height
         panel.setFrame(f, display: false)
     }
 
     /// Grows downward: the top edge stays where the user sees it. Never taller than its screen, and
-    /// moved back inside it, so the field and Send stay reachable however long the context is.
+    /// moved back inside it, so the field and Send stay reachable however long the card is.
     private func resize(to height: CGFloat) {
         guard let panel else { return }
         let visible = (panel.screen ?? NSScreen.main)?.visibleFrame
@@ -246,28 +249,87 @@ final class QuickComposerController {
     }
 }
 
-/// What the Quick message holds between shows: the composer's own words, tray, chips and pick (`ItemComposerModel`), the
-/// reply a notification is about, what the front app offered, and the one unsent draft that survives a relaunch.
+/// What the popup holds between shows: the words, the attachments, the Pond it goes to and what a clicked notification is about. The one
+/// unsent draft survives a relaunch.
 @MainActor @Observable
 final class QuickState {
-    /// The chat a notification (or an explicit open) is about; its Duck is who the message goes to by default.
+    struct Sent: Equatable {
+        var pondName: String
+        var tint: Color
+        var icon: NSImage?
+        var line: String?
+    }
+
+    /// The chat an explicit open (or a notification) is about; its Pond is where the message starts.
     var target: SessionKey?
     var focus = 0
-    /// Bumped on every show and hide: an async read that finishes under an older one must not touch this composer.
+    /// Bumped on every show and hide: an async read that finishes under an older one must not touch this popup.
     var epoch = 0
-    /// The panel is on screen and has sprung open (`DeskGlass`); the desktop page and captures draw it at once.
-    var presented = true
-    let composer = ItemComposerModel()
-    /// What the front app showed when the panel opened, as offers (`QuickContextOffers`); nothing is attached until clicked.
-    var offers: [QuickContextOffer] = [.screenshot]
-    /// The reply the panel shows above its field, for an explicit target or a clicked notification.
-    let context = QuickContextModel()
-    /// Height of the screen the panel is on, so long context leaves room for the field.
+    var text = ""
+    var caret = 0
+    var attachments = QuickSendAttachments()
+    var capturing = false
+    var front: QuickScreenCapture.Front?
+    /// The one sentence under the field for a send that did not go.
+    var sendError: String?
+    var sending = false
+    var sent: Sent?
+    /// 1 when the confirmation appears, drained to 0 while it waits to close.
+    var drainFraction = 1.0
     var screenHeight: CGFloat = 900
 
-    var text: String {
-        get { composer.text }
-        set { composer.text = newValue }
+    // The Pond
+    var ponds: [QuickSendInputs.Pond] = []
+    var pondId: String?
+    var pondPickerOpen = false { didSet { if pondPickerOpen { pondQuery = ""; refreshPondRows() } } }
+    var pondQuery = "" { didSet { refreshPondRows() } }
+    var pondRows: [QuickSendPondList.Row] = []
+    var pondHighlight: String?
+    /// A still draws the search words rather than a live field.
+    var pondQueryStatic = false
+    var tint: (String) -> Color = { id in PondColour.tint(PondsModel.shared.key(forProject: id)) }
+    var icon: (String, String) -> NSImage? = { id, name in PondIcons.shared.icon(projectId: id, name: name) }
+
+    // The @ list
+    var mentionables = QuickSendInputs.Mentionables()
+    var mentionRows: [QuickSendMentions.Row] = []
+    var mentionIndex = 0
+    /// Where the typed "@" sits in the surface (x, and the bottom of its line), for the list to open under.
+    var mentionAt = CGPoint(x: 18, y: 56)
+    @ObservationIgnored var mentionDismissed: NSRange?
+    @ObservationIgnored var now: () -> Date = { Date() }
+
+    // The clicked notification's Task
+    var taskRef: NotificationWorkRef?
+    var taskCard: WorkCard?
+    @ObservationIgnored var me: String?
+
+    struct TaskHeader: Equatable {
+        var duckName: String
+        var sessionId: String
+        var colourSeed: String?
+        var subtitle: String
+    }
+
+    var hasTask: Bool { taskRef != nil }
+    var taskPhase: QuickSendTask.Phase { taskRef.map { QuickSendTask.phase(taskCard, kind: $0.kind, me: me) } ?? .loading }
+    var taskNeedsYou: Bool { taskPhase == .question || taskPhase == .approval }
+    var task: TaskHeader? {
+        guard let card = taskCard else { return nil }
+        return TaskHeader(duckName: card.duck.name, sessionId: card.duck.sessionId, colourSeed: card.duck.colourSeed, subtitle: QuickSendTask.subtitle(card, phase: taskPhase))
+    }
+
+    var pondName: String { ponds.first { $0.id == pondId }?.name ?? "" }
+    var pondTint: Color { pondId.map(tint) ?? Theme.selectedStrong }
+    var pondIcon: NSImage? { pondId.flatMap { id in icon(id, pondName) } }
+    var canSend: Bool { pondId != nil && !sending && attachments.canSend(text: text) }
+    var notice: String? { sendError ?? attachments.error }
+
+    /// Room the window keeps under the surface while a list hangs below it.
+    var listOverhang: CGFloat {
+        if pondPickerOpen { return CGFloat(max(pondRows.count, 1)) * 34 + 60 }
+        if !mentionRows.isEmpty { return CGFloat(mentionRows.count) * 34 + 24 }
+        return 0
     }
 
     private var drafts = ComposerDrafts() { didSet { persistDrafts() } }
@@ -296,7 +358,7 @@ final class QuickState {
         return { await DraftFlush.reconcile(draftStore, to: entries) }
     }
 
-    /// Reads what an earlier run left; the text shows when the panel next opens.
+    /// Reads what an earlier run left; the text shows when the popup next opens.
     func restoreDrafts() {
         guard let draftStore else { return }
         Task { @MainActor in
@@ -306,25 +368,58 @@ final class QuickState {
         }
     }
 
-    /// A show: words typed before stay (or an earlier run's draft returns), who it goes to starts from the default again,
-    /// and nothing the last open attached carries over.
-    func prepare(model: AppModel, explicit: SessionKey? = nil) {
+    /// A show: words typed before stay (or an earlier run's draft returns), nothing the last open attached carries over, and a
+    /// clicked notification's Task is what the popup is about (its composer starts as "@Duck " once the card is known).
+    func prepare(model: AppModel, explicit: SessionKey? = nil, work: NotificationWorkRef? = nil) {
         epoch += 1
-        context.clear()
         target = explicit
-        composer.picked = nil
-        composer.replaceChips([])
-        offers = [.screenshot]
-        if composer.text.isEmpty { composer.text = drafts.text(for: nil) }
+        attachments = QuickSendAttachments()
+        capturing = false
+        sendError = nil
+        sending = false
+        sent = nil
+        drainFraction = 1
+        pondPickerOpen = false
+        mentionRows = []
+        mentionIndex = 0
+        mentionDismissed = nil
+        taskRef = work
+        taskCard = nil
+        me = PondsModel.shared.myName
+        if work == nil, text.isEmpty { text = drafts.text(for: nil) }
+        // A clicked notification starts a reply: the words typed before wait in the draft.
+        if work != nil { stashDraft(); text = "" }
     }
 
-    func stashDraft() { drafts.stash(composer.text, for: nil) }
+    func stashDraft() { drafts.stash(text, for: nil) }
+
+    /// Picked or dropped files become file chips (each with its size and an x); one that cannot be read says so under the field.
+    func attach(urls: [URL]) {
+        for url in urls {
+            guard let data = try? Data(contentsOf: url) else { attachments.reportUnreadable(url.lastPathComponent); continue }
+            attachments.addFile(name: url.lastPathComponent, data: data)
+        }
+    }
+
+    func refreshPondRows() {
+        pondRows = QuickSendPondList.rows(ponds, query: pondQuery, now: now())
+        if pondHighlight == nil || !pondRows.contains(where: { $0.id == pondHighlight }) { pondHighlight = pondRows.first?.id }
+    }
+
+    /// The `@word` under the caret and the rows for it.
+    func refreshMentions(ducks: [String: Work.DuckView]) {
+        guard let active = QuickSendMentions.active(in: text, caret: caret), active.range != mentionDismissed else {
+            if QuickSendMentions.active(in: text, caret: caret) == nil { mentionDismissed = nil }
+            mentionRows = []
+            return
+        }
+        mentionRows = QuickSendMentions.rows(prefix: active.query, in: mentionables, ducks: ducks, now: now())
+        mentionIndex = min(mentionIndex, max(mentionRows.count - 1, 0))
+    }
 }
 
-/// The Quick message (DESIGN.md §8.5, spec 27.8-27.10): the shared `ItemComposer` (`host: .floating`, `chromeless`) on a
-/// centred desk-glass panel. "To Poppy · StuTalk" is who it goes to across every Pond (`QuickMessageTargeting`), typing @
-/// switches it, the front app's selection, window and a screenshot are offered as chips, and one ring in the Pond's accent
-/// goes round the glass (gently moving only while dictating). Everything it decides is in SqueakMacCore; this draws it.
+/// The popup: the opaque surface (`QuickSendSurface`) with the live field, Pond list, @ list and (for a clicked notification) the
+/// Task's card. Everything it decides is in SqueakMacCore (`QuickSendFlow.swift`); this wires it to the daemon.
 struct QuickComposerView: View {
     var close: () -> Void
     var resize: (CGFloat) -> Void = { _ in }
@@ -333,139 +428,270 @@ struct QuickComposerView: View {
     @Environment(PondsModel.self) private var pondsModel
     @Environment(PondRoomStore.self) private var rooms
     @Environment(QuickState.self) private var state
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var contentHeight: CGFloat = 0
+    @State private var handle = ComposerFieldHandle()
+    @State private var dictation = DictationController()
 
-    static let width: CGFloat = 600
-    /// Room around the panel for its soft shadow.
-    static let margin: CGFloat = 48
-    static var windowWidth: CGFloat { width + margin * 2 }
+    static var width: CGFloat { QuickSendMetrics.width }
+    static var margin: CGFloat { QuickSendMetrics.margin }
+    static var windowWidth: CGFloat { QuickSendMetrics.windowWidth }
 
-    /// A Pond with a Duck list on this Mac: its directory key (the person's verdicts, its accent) and its project id (the roster).
-    private struct LocalPond { var key: String; var projectId: String; var name: String }
-
-    private var localPonds: [LocalPond] {
-        (pondsModel.directory?.ponds ?? []).filter { !$0.hidden }.compactMap { pond in
-            guard let project = pondsModel.native(key: pond.id), !project.id.isEmpty else { return nil }
-            return LocalPond(key: pond.id, projectId: project.id, name: pondsModel.name(key: pond.id))
-        }
-    }
-
-    private var roomPonds: [QuickMessagePond] { localPonds.map { QuickMessagePond(id: $0.projectId, name: $0.name) } }
-
-    private func session(of duck: PondDuck) -> HostSession? {
-        model.allSessions.first { $0.duckId == duck.id || NativeAdapter.nativeId($0) == duck.currentSessionId }
-    }
-
-    private func ducks(in ponds: [LocalPond]) -> [ItemComposerDuck] {
-        ponds.flatMap { pond in
-            RoomRosterStore.shared.model(for: pond.projectId).list.map { duck in
-                ItemComposerDuck(duck, pondId: pond.projectId, pondName: pond.name, chatTakesMessages: session(of: duck).map(ChatsRules.canSend) ?? false)
-            }
-        }
-    }
+    private var work: WorkStore { WorkStore.shared }
+    private var names: [String] { QuickSendMentions.names(state.mentionables) }
 
     var body: some View {
-        let ponds = localPonds
-        let all = ducks(in: ponds)
-        let explicit = state.target.flatMap { model.session($0)?.duckId }
-        let last = model.lastUsed.flatMap { model.session($0)?.duckId }
-        let target = QuickMessageTargeting.resolve(
-            ducks: all, ponds: ponds.map { QuickMessagePond(id: $0.projectId, name: $0.name) }, picked: state.composer.picked,
-            explicit: explicit, lastTalkedTo: last)
-        let pond = target.flatMap { t in ponds.first { $0.projectId == t.pondId } }
+        let roomModel = state.taskRef.map { rooms.model(for: $0.pondId) }
+        let card = state.taskRef.flatMap { ref in roomModel?.feed.jobs.first { $0.id == ref.taskId }?.card }
         VStack(spacing: 0) {
-            panel(target: target, pond: pond, ducks: all)
-                .deskGlass(depth: !embedded)
-                .overlay { if !embedded { ring(pondKey: pond?.key) } }
-                .deskGlassOpen(embedded || state.presented, anchor: .center)
-                .padding(.horizontal, embedded ? 0 : Self.margin)
+            QuickSendSurface(state: state, actions: actions(), taskSection: taskSection(card: card, room: roomModel)) { fieldView }
+                .padding(.horizontal, embedded ? 0 : QuickSendMetrics.margin)
                 .padding(.top, embedded ? 0 : 28)
                 .padding(.bottom, embedded ? 0 : 40)
         }
-        .frame(width: embedded ? nil : Self.windowWidth)
+        .frame(width: embedded ? nil : QuickSendMetrics.windowWidth)
         .background(GeometryReader { Color.clear.preference(key: QuickHeightKey.self, value: $0.size.height) })
         .onPreferenceChange(QuickHeightKey.self) { resize($0) }
-        // Follows the panel to another display, so the context's room is the screen it is on.
-        .background(ScreenHeightReader { if let h = $0 { state.screenHeight = h } })
-        // Each show reads every Pond's Ducks again at once, so the list is current when it opens.
-        .task(id: state.epoch) {
-            for pond in ponds { await RoomRosterStore.shared.model(for: pond.projectId).refresh(host: model.nativeHost) }
+        .task(id: state.epoch) { await load() }
+        .onChange(of: card) { _, now in cardChanged(now) }
+        .onChange(of: state.text) { refreshMentions() }
+        .onChange(of: state.caret) { refreshMentions() }
+        .onChange(of: state.pondId) { Task { await loadMentionables() } }
+        .onChange(of: state.taskPhase) { _, phase in
+            if case .acted = phase { QuickComposerController.shared.closeSoon() }
         }
-        // The line after a send fades after two seconds; the panel goes with it unless more is being written.
-        .onChange(of: state.composer.sentTo) { old, new in
-            if old != nil, new == nil, state.composer.text.isEmpty, !embedded { close() }
-        }
-    }
-
-    @ViewBuilder private func panel(target: ItemComposerTarget?, pond: LocalPond?, ducks: [ItemComposerDuck]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if state.context.isVisible, let key = state.context.key {
-                QuickContextView(
-                    context: state.context, session: model.session(key), key: key,
-                    maxHeight: QuickLayout.contextLimit(screenHeight: state.screenHeight, fieldHeight: QuickLayout.maxFieldHeight), close: close)
-                    .padding(.horizontal, 18).padding(.top, 14)
-                // A hairline between reading and writing, not a box around either.
-                Rectangle().fill(Theme.line).frame(height: 1).padding(.top, 10)
-            }
-            if let target, let pond {
-                ItemComposer(
-                    host: .floating, model: state.composer, target: target, can: pondsModel.chrome(key: pond.key).can,
-                    choices: QuickMessageTargeting.choices(ducks: ducks),
-                    progress: ItemComposerProgress.quickSent(
-                        duck: ducks.first { $0.id == state.composer.sentTo }, sentTo: state.composer.sentTo, ponds: roomPonds),
-                    pondName: pond.name, onSend: send, onSendAndOpen: send, onOpenChat: openChat,
-                    onNewDuck: { close(); NewChatController.shared.show() },
-                    chromeless: !embedded, offers: state.offers,
-                    rooms: QuickMessageTargeting.roomChoices(ponds: roomPonds, can: { id in
-                        localPonds.first { $0.projectId == id }.map { pondsModel.chrome(key: $0.key).can } ?? PondCan()
-                    }), onScreenshot: { QuickComposerController.shared.captureScreenshot() },
-                    onEscape: close, focusSignal: state.focus
-                )
-                .padding(.horizontal, 4)
-            } else {
-                Text(model.isConnected ? "There is no Pond to message yet." : "Squeak can't reach its service, so there is no one to message. Open Squeak for the fix.")
-                    .font(Typo.body).foregroundStyle(Theme.muted)
-                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading).padding(.horizontal, 20)
+        .onChange(of: state.focus) { handle.moveCaretToEnd() }
+        .onAppear {
+            // Dictation is the chat composer's: the words land in the field for review, nothing is sent.
+            dictation.onText = { words in
+                state.text = DictationState.append(words, to: state.text)
+                state.focus += 1
             }
         }
+        .onDisappear { dictation.cancel() }
     }
 
-    /// Sends the message where the daemon's verdicts say, and the panel never decides more than that.
-    private func send(_ message: ItemComposerSend) -> String? {
-        let problem = ItemComposerDelivery.send(message, model: model, rooms: rooms)
-        if problem == nil {
-            model.tips.noteComposerUse()
-            // A reply that follows within seconds shows in the floating duck's bubble (27.11).
-            if let session = message.target?.sessionId { FloatingDuckController.shared.noteQuickSend(key: session) }
-            if message.opensChat { close() }
+    // MARK: Field
+
+    @ViewBuilder private var fieldView: some View {
+        if dictation.state.showsMeter {
+            DictationBar(dictation: dictation).frame(minHeight: 34).padding(.horizontal, 4)
+        } else {
+            ComposerField(
+                text: Binding(get: { state.text }, set: { state.text = $0 }), sendKey: .returnSends, placeholder: placeholder,
+                focusToken: state.focus, moveCaretToEndOnFocus: true,
+                onSend: { send(open: false) }, onCommandReturn: { send(open: true) }, onEscape: { QuickComposerController.shared.hide() },
+                onContentHeight: { contentHeight = $0 }, lineHeight: 22,
+                onFiles: { attach($0) }, onCaret: { caret in
+                    state.caret = caret
+                    if let x = handle.caretPoint(in: embedded ? 0 : QuickSendMetrics.margin, top: embedded ? 0 : 28, utf16: caret) { state.mentionAt = x }
+                },
+                onPickerKey: pickerKey, mentionNames: names, handle: handle
+            )
+            .composerFieldFrame(contentHeight, minLines: 2)
+            .padding(.top, 2)
         }
-        return problem
     }
 
-    private func openChat(_ duck: ItemComposerDuck) {
-        ItemComposerDelivery.openChat(duck, model: model)
+    private var placeholder: String {
+        switch state.taskPhase {
+        case .question, .approval: "Or reply to the \(state.pondName) Room\u{2026}"
+        default: "Message the \(state.pondName) Room\u{2026}"
+        }
+    }
+
+    private func pickerKey(_ key: ComposerPickerKey) -> Bool {
+        guard !state.mentionRows.isEmpty else { return false }
+        switch key {
+        case .up: state.mentionIndex = (state.mentionIndex - 1 + state.mentionRows.count) % state.mentionRows.count
+        case .down: state.mentionIndex = (state.mentionIndex + 1) % state.mentionRows.count
+        case .accept: pick(state.mentionRows[min(state.mentionIndex, state.mentionRows.count - 1)])
+        case .escape:
+            state.mentionDismissed = QuickSendMentions.active(in: state.text, caret: state.caret)?.range
+            state.mentionRows = []
+        }
+        return true
+    }
+
+    private func pick(_ row: QuickSendMentions.Row) {
+        guard let active = QuickSendMentions.active(in: state.text, caret: state.caret) else { return }
+        handle.replace(active.range, with: "@" + row.name + " ")
+        state.mentionRows = []
+        state.mentionIndex = 0
+    }
+
+    // MARK: Actions
+
+    private func actions() -> QuickSendActions {
+        QuickSendActions(
+            send: { send(open: false) }, sendAndOpen: { send(open: true) }, openRoom: { openRoom() },
+            attachScreen: { QuickComposerController.shared.attachScreen(region: $0) },
+            attachFiles: { pickFiles() },
+            remove: { state.attachments.remove($0) },
+            togglePondPicker: { state.pondPickerOpen.toggle() },
+            pickPond: { choose(pond: $0) },
+            pickMention: { pick($0) },
+            dictate: { dictation.toggle() })
+    }
+
+    private func choose(pond id: String) {
+        state.pondId = id
+        state.pondPickerOpen = false
+        state.focus += 1
+    }
+
+    private func refreshMentions() { state.refreshMentions(ducks: work.ducks) }
+
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.begin { response in
+            guard response == .OK else { return }
+            Task { @MainActor in attach(panel.urls) }
+        }
+    }
+
+    private func attach(_ urls: [URL]) { state.attach(urls: urls) }
+
+    private func openRoom() {
+        guard let id = state.pondId else { return }
+        model.openRoom(projectId: id)
         close()
     }
 
-    /// The one accent ring: the Pond's accent, calm at rest; while dictating a soft highlight travels round it. Reduce Motion
-    /// keeps it still.
-    @ViewBuilder private func ring(pondKey: String?) -> some View {
-        let shape = RoundedRectangle(cornerRadius: DeskGlassStyle.panelRadius, style: .continuous)
-        let colour = PondColour.focusRing(pondKey)
-        Group {
-            if QuickMessageRing.moves(dictating: state.composer.dictating, reduceMotion: reduceMotion) {
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
-                    let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 6) / 6 * 360
-                    shape.strokeBorder(
-                        AngularGradient(colors: [colour.opacity(0.4), colour, colour.opacity(0.4)], center: .center, angle: .degrees(turn)),
-                        lineWidth: 1.5)
-                }
-            } else {
-                shape.strokeBorder(colour, lineWidth: 1.5)
+    /// One post to the Pond's Room; an @mention in the words is the daemon's Room rule at work, never a send into a Duck's chat.
+    private func send(open: Bool) {
+        guard state.canSend, let post = QuickSendRouting.post(pondId: state.pondId, text: state.text, attachments: state.attachments) else { return }
+        state.sending = true
+        state.sendError = nil
+        let names = names
+        let host = model.nativeHost
+        let pondName = state.pondName, tint = state.pondTint, icon = state.pondIcon
+        Task {
+            do {
+                let receipt = try await QuickSendRouting.send(post, names: names, via: RoomClient(host: host))
+                state.sending = false
+                state.text = ""
+                state.attachments.clear()
+                state.stashDraft()
+                UserDefaults.standard.set(receipt.pondId, forKey: QuickSendPrefs.lastPondKey)
+                model.tips.noteComposerUse()
+                if open { openRoom(); return }
+                state.drainFraction = 1
+                state.sent = QuickState.Sent(pondName: pondName, tint: tint, icon: icon, line: QuickSendRouting.mentionLine(receipt.mentioned))
+                QuickComposerController.shared.closeSoon()
+            } catch {
+                state.sending = false
+                state.sendError = RoomTasks.refusal(error)
             }
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+    }
+
+    // MARK: Loading
+
+    private func load() async {
+        let client = RoomClient(host: model.nativeHost)
+        if state.ponds.isEmpty { state.ponds = localPonds() }
+        if let listed = try? await client.quickSendPonds(), !listed.isEmpty { state.ponds = listed }
+        if state.ponds.isEmpty { state.ponds = localPonds() }
+        let open = PondColour.openPond().flatMap { pondsModel.native(key: $0)?.id }
+        let preferred = state.taskRef?.pondId ?? state.target.flatMap { NativeSessionId(hostSessionId: $0.hostSessionId) }.flatMap { work.duck(sessionId: $0.rawValue)?.pond }
+        if state.pondId == nil || state.taskRef != nil || state.target != nil {
+            state.pondId = QuickSendPondList.initial(state.ponds, preferred: preferred, open: open, last: UserDefaults.standard.string(forKey: QuickSendPrefs.lastPondKey))?.id
+        }
+        state.refreshPondRows()
+        await loadMentionables()
+        if let ref = state.taskRef {
+            let room = rooms.model(for: ref.pondId)
+            if !room.feed.loaded { await room.session.warm() }
+            // The card may already be in the feed (no change for `onChange` to see): take it now. One that never comes leaves a plain popup.
+            if let card = room.feed.jobs.first(where: { $0.id == ref.taskId })?.card { cardChanged(card) } else { state.taskRef = nil }
+        }
+    }
+
+    private func loadMentionables() async {
+        guard let id = state.pondId else { return }
+        let found = try? await RoomClient(host: model.nativeHost).mentionables(project: id)
+        guard state.pondId == id else { return }
+        state.mentionables = found ?? QuickSendInputs.Mentionables()
+        refreshMentions()
+    }
+
+    /// Ponds this Mac knows, when the daemon cannot list them: its own order, no ages.
+    private func localPonds() -> [QuickSendInputs.Pond] {
+        (pondsModel.directory?.ponds ?? []).filter { !$0.hidden }.compactMap { pond in
+            guard let project = pondsModel.native(key: pond.id), !project.id.isEmpty else { return nil }
+            return QuickSendInputs.Pond(id: project.id, name: pondsModel.name(key: pond.id))
+        }
+    }
+
+    // MARK: A clicked notification's card
+
+    private func cardChanged(_ card: WorkCard?) {
+        let first = state.taskCard == nil
+        state.taskCard = card
+        // The reply starts as "@Duck " so it reaches the Duck by the Room's rule.
+        if first, let card, state.text.isEmpty {
+            state.text = QuickSendTask.prefill(duckName: card.duck.name)
+            state.focus += 1
+        }
+    }
+
+    private func taskSection(card: WorkCard?, room: PondRoomModel?) -> AnyView? {
+        guard let card, let room else { return nil }
+        switch QuickSendTask.phase(card, kind: state.taskRef?.kind ?? .finished, me: state.me) {
+        case .loading, .acted: return nil
+        case .finished:
+            return AnyView(QuickDoneBody(card: card))
+        case .question, .approval:
+            return AnyView(
+                WorkCardView(card: card, local: room.feed.jobLocal[card.id])
+                    .environment(\.workCardLook, .popup)
+                    .environment(\.roomWork, RoomWorkContext(
+                        act: { id, a in Task { await room.act(jobId: id, a, host: model.nativeHost) } },
+                        openChat: { _ in openRoom() }, openDuck: { _ in openRoom() })))
+        }
+    }
+}
+
+/// The finished card: the Duck's one sentence and its chips (the Room's done row, without its own avatar: the popup's header has it).
+struct QuickDoneBody: View {
+    let card: WorkCard
+
+    var body: some View {
+        let m = RoomDoneRow(card)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: m.sentence).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Theme.ink)
+                .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            if !m.chips.isEmpty {
+                FlowLayout(spacing: 6) { ForEach(m.chips) { RoomChipView(chip: $0) } }
+            }
+        }
+        .padding(.leading, 40) // the Room card's body inset: the header's avatar (28) and gap
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine).accessibilityLabel(m.spoken)
+    }
+}
+
+enum QuickSendPrefs {
+    static let lastPondKey = "quickSendLastPond"
+}
+
+extension ComposerFieldHandle {
+    /// Where the character at UTF-16 `utf16` sits in the surface: x from the surface's left edge, y the bottom of its line from the surface's top.
+    func caretPoint(in leftMargin: CGFloat, top topMargin: CGFloat, utf16: Int) -> CGPoint? {
+        guard let tv = textView, let lm = tv.layoutManager, let window = tv.window, let content = window.contentView else { return nil }
+        let length = (tv.string as NSString).length
+        guard length > 0 else { return nil }
+        let index = min(max(utf16 - 1, 0), length - 1)
+        let glyph = lm.glyphIndexForCharacter(at: index)
+        let line = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let origin = tv.textContainerOrigin
+        let point = tv.convert(NSPoint(x: line.minX + lm.location(forGlyphAt: glyph).x + origin.x, y: line.maxY + origin.y), to: nil)
+        // Window coordinates start bottom-left; the surface's start top-left.
+        let x = point.x - leftMargin
+        let y = content.bounds.height - point.y - topMargin
+        return CGPoint(x: x, y: y)
     }
 }
 
