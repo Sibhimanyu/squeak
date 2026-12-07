@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.50.2
+
+**One model control, and a New duck page that behaves.**
+
+- Starting or changing a Duck now has one control instead of three: a single "Balanced" pill. Its menu offers Best, Balanced, Save usage, Codex, and Custom, which opens right inside the menu with lead model, effort, who codes, who runs tests and "Ask before changes".
+- Each Pond remembers its choice, including a change you make in the middle of a chat.
+- The New duck page now has the Pond's colour at the top.
+- Clicking the tabs or the toolbar tools while on the New duck page now takes you there.
+
 ## 2.50.1
 
 **Smoother tops, popovers that fit, and compacting that reports back.**
