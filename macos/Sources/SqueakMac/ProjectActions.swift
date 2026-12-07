@@ -30,7 +30,7 @@ final class ProjectActions {
             // Which GitHub sign-in this uses, as the host reports it (nothing is claimed when it cannot say).
             let signIn = model.demoMode ? nil : try? await model.nativeHost.githubSignIn()
             busy = false
-            let base = "owner/repo from GitHub, or a repository address. It goes to ~/squeak/repos."
+            let base = "owner/repo from GitHub, or a repository address. It goes to ~/squeak/<name>/main."
             guard let url = TextPrompt.ask(
                 title: "Clone a repository", message: [base, CloneSignIn.line(signIn)].compactMap { $0 }.joined(separator: "\n\n"),
                 placeholder: "owner/repo")
@@ -59,6 +59,15 @@ final class ProjectActions {
     }
 
     /// Opens a folder from the New pond page: the result and a plain problem are the page's to show, so no alert.
+    /// A Pond from scratch: the daemon makes its folder (`POST /native/projects {blank, name}`), never this Mac.
+    func addBlank(_ model: AppModel, name: String) async -> (NativeProject?, String?) {
+        busy = true
+        let (project, problem) = await model.nativeCreateBlankPond(name: name)
+        busy = false
+        if let project { await refresh(model, project) }
+        return (project, project == nil ? (problem ?? "Squeak couldn\u{2019}t make that pond.") : nil)
+    }
+
     func add(_ model: AppModel, path: String, name: String? = nil) async -> (NativeProject?, String?) {
         busy = true
         let (project, problem) = await model.nativeAddProject(path: path, name: name)

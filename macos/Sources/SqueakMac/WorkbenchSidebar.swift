@@ -478,7 +478,7 @@ struct WorkbenchSidebar: View {
                 }
             }
             if !projectFolded && sidebarStreams {
-                StreamSidebarRows(projectId: native?.id, workspaces: workspaces, pins: prefs.pins.ids, isPlainFolder: !StreamDuckChoice.expands(native),
+                StreamSidebarRows(projectId: native?.id, workspaces: workspaces, pins: prefs.pins.ids, isPlainFolder: !StreamRouting.expands(native),
                                   onOpen: { openWorkspace($0) }, onTogglePin: { prefs.togglePin($0) })
                 sharedThreads(of: key)
             } else if !projectFolded && model.ducksMode {

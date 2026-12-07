@@ -105,7 +105,7 @@ enum NativeRoutes {
     // MARK: Projects, ponds and their icons
 
     static let projectList = NativeRoute(.projects, "GET", "/native/projects", clients: ["projects"])
-    static let projectAdd = NativeRoute(.projects, "POST", "/native/projects", clients: ["addProject"])
+    static let projectAdd = NativeRoute(.projects, "POST", "/native/projects", clients: ["addProject", "createBlankPond"])
     static let projectClone = NativeRoute(.projects, "POST", "/native/projects/clone", clients: ["cloneProject"])
     static let projectPrefs = NativeRoute(.projects, "PATCH", "/native/projects/{key}/prefs", clients: ["setProjectPrefs"])
     static let labelList = NativeRoute(.projects, "GET", "/native/labels", clients: ["labels"])
@@ -116,6 +116,7 @@ enum NativeRoutes {
     static let projectIconSet = NativeRoute(.projects, "PUT", "/native/projects/{key}/icon", clients: ["setProjectIcon"])
     static let projectIconRemove = NativeRoute(.projects, "DELETE", "/native/projects/{key}/icon", clients: ["removeProjectIcon"])
     static let streamsCleanLanded = NativeRoute(.projects, "POST", "/native/ponds/{id}/streams/clean-landed", clients: ["cleanLandedStreams"])
+    static let streamsCleanFinished = NativeRoute(.projects, "POST", "/native/ponds/{id}/streams/clean-finished", clients: ["cleanFinishedStreams"])
 
     // MARK: Workspaces and pickers
 
@@ -221,7 +222,7 @@ enum NativeRoutes {
         ducklingOne, ducklingStop, duckPlace, duckDelete, duckState, projectRoles,
         requestRespond, ruleList, ruleRemove, requestList, commentList, commentAdd, commentResolve,
         queueList, queueRemove, queueEdit, pendingHold, pendingList, queueSteer, pendingSendNow,
-        projectList, projectAdd, projectClone, projectPrefs, labelList, directory, pondOrderGet, pondOrderSet, projectIconGet, projectIconSet, projectIconRemove, streamsCleanLanded,
+        projectList, projectAdd, projectClone, projectPrefs, labelList, directory, pondOrderGet, pondOrderSet, projectIconGet, projectIconSet, projectIconRemove, streamsCleanLanded, streamsCleanFinished,
         workspaceList, workspaceCreate, suggestStream, branchList, pullList, issueList,
         backlogList, backlogAdd, backlogRemove, routineList, routineAdd, routineEnable, routineRemove, routineRun,
         memoryList, memoryAdd, memoryEdit, memoryDelete, memorySeen,
