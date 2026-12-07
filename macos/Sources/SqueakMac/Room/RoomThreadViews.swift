@@ -20,6 +20,8 @@ struct RoomThreadContext {
     var summary: (String, Int) -> String? = { _, _ in nil }
     /// Time of a message's newest live reply (ms), for "Last reply 5:25 PM".
     var lastReply: (String) -> Int64? = { _ in nil }
+    /// The session of the first Duck that replied (its small avatar leads the replies line); nil when no Duck did.
+    var replier: (String) -> String? = { _ in nil }
     var open: (String) -> Void = { _ in }
     var react: (String, String) -> Void = { _, _ in }
 }
@@ -41,15 +43,17 @@ struct RoomRepliesLine: View {
         if ctx.enabled, !ctx.inPanel, let line = ctx.summary(postId, hostCount) {
             let parts = line.components(separatedBy: " \u{00B7} ")
             let last = ctx.lastReply(postId).map { "Last reply \(RoomRipples.clock($0))" }
+            // The approved mock (still 06): the replying Duck's small avatar, "2 replies" in `info`, then "\u{00B7} Hazel".
             Button { ctx.open(postId) } label: {
-                HStack(spacing: 7) {
-                    Lucide(.messageSquare, size: 13, color: Theme.muted).accessibilityHidden(true)
-                    Text(verbatim: parts[0]).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink)
-                    if let last { Text(verbatim: last).font(.system(size: 12)).foregroundStyle(Theme.muted) }
-                    else if parts.count > 1 { Text(verbatim: parts.dropFirst().joined(separator: " \u{00B7} ")).font(.system(size: 12)).foregroundStyle(Theme.muted) }
+                HStack(spacing: 6) {
+                    if let sid = ctx.replier(postId) { DuckAvatar(sessionId: sid, size: 16).accessibilityHidden(true) }
+                    else { Lucide(.messageSquare, size: 13, color: Theme.muted).accessibilityHidden(true) }
+                    Text(verbatim: parts[0]).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.info)
+                    if parts.count > 1 { Text(verbatim: "\u{00B7} " + parts.dropFirst().joined(separator: " \u{00B7} ")).font(.system(size: 12)).foregroundStyle(Theme.muted) }
+                    else if let last { Text(verbatim: last).font(.system(size: 12)).foregroundStyle(Theme.muted) }
                 }
-                .frame(minHeight: 24)
-                .underline(hover, color: Theme.muted)
+                .padding(.leading, 4).padding(.trailing, 8).frame(height: 22)
+                .background(hover ? Theme.selected : Color.clear, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.squeakPlain).onHover { hover = $0 }

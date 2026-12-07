@@ -86,14 +86,6 @@ struct PondFlowTests {
         #expect(PondClick.target(message: message(.me)) == nil)
     }
 
-    @Test func ducklingsOpenTheDucksDucklingTabs() {
-        let set = RoomDucklings(count: 2, done: 0, items: [RoomDuckling(label: "Probe"), RoomDuckling(label: "Fix")])
-        let m = message(duck, parts: [.ducklings(set)])
-        #expect(PondClick.target(part: m.parts[0], in: m) == .ducklings(duck: "s1", labels: ["Probe", "Fix"]))
-        #expect(PondClick.target(duckling: set.items[1], of: "s1") == .ducklings(duck: "s1", labels: ["Fix"]))
-        #expect(PondOpenTarget.ducklings(duck: "s1", labels: []).duck == "s1")
-    }
-
     @Test func aHandoffLineAndAJobOpenTheDuckItWentTo() {
         let line = RoomSystemLine(id: "x", at: 0, text: "a handed off to b", jobId: nil, buttons: [], opens: "s2")
         #expect(PondClick.target(line: line) == .duck("s2"))

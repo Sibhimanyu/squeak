@@ -133,12 +133,11 @@ public enum PondClick {
         switch part {
         case .text: target(message: message)
         case .chip(let sessionId, _): .duck(sessionId)
-        case .ducklings(let set): message.author.sessionId.map { .ducklings(duck: $0, labels: set.items.map(\.label)) }
         case .ask, .offer: nil
         }
     }
 
-    /// One duckling in the disclosure: its own tab.
+    /// One duckling: its own tab.
     public static func target(duckling: RoomDuckling, of duck: String) -> PondOpenTarget { .ducklings(duck: duck, labels: [duckling.label]) }
 
     /// Squeak's quiet line: a handoff opens the duck it went to.

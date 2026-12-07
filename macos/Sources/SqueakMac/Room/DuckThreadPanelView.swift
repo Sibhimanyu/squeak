@@ -48,6 +48,10 @@ struct DuckThreadPanel: View {
         guard model.windowVisible else { AttentionLink.shared.threadLeft(duck); return }
         AttentionLink.shared.thread(duck, through: thread?.latestSeq ?? 0, atBottom: atBottom)
     }
+    /// The Duck's Ducklings as the Task card shows them (WorkState's view of this Duck); nothing when it has none.
+    private var ducklings: WorkCardPresentation.DucklingsLine? {
+        WorkStore.shared.duck(sessionId: target.sessionId).flatMap { WorkCardPresentation.DucklingsLine.make($0.ducklings) }
+    }
     private var draft: Binding<String> {
         Binding(get: { room.duckThreadDrafts[target.sessionId] ?? "" }, set: { room.duckThreadDrafts[target.sessionId] = $0 })
     }
@@ -56,6 +60,9 @@ struct DuckThreadPanel: View {
         let rows = DuckThreadPanelPlan.rows(items)
         VStack(spacing: 0) {
             header
+            if let line = ducklings {
+                DucklingsRow(line: line).padding(.horizontal, Self.sideInset + 4).padding(.bottom, 10).frame(maxWidth: .infinity, alignment: .leading)
+            }
             Rectangle().fill(Theme.line).frame(height: 1)
             ScrollViewReader { proxy in
                 ScrollView {
@@ -73,7 +80,8 @@ struct DuckThreadPanel: View {
             composer
         }
         .frame(maxHeight: .infinity)
-        .background(Theme.bg)
+        // The same wash the Room draws from the window's top, continued here (one surface, never restarted at this panel's top).
+        .pondWashContinued()
         .environment(\.roomSideInset, Self.sideInset)
         // Read when it opens, whenever the Room's feed changes (a Duck's post or card), and on a light poll as the fallback.
         .task(id: target.sessionId) {

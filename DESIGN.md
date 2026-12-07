@@ -1479,7 +1479,23 @@ Approved mock: Option A, plus Option B's icon rail.
   the time in the gutter on hover), never a second rule. A click on the message zooms into the Duck's chat as the card does; hover
   shows the normal message pill (Copy, and ⋯ Open <Duck>). **Live** cards (working, waiting, asking) keep the card shape
   unchanged. A card that settles turns into a message in place under the same row id (the feed stays append-only and id-stable).
-  Pure parts are `SettledWorkMessage` and `RoomWorkMessages.group`; the daemon decides the words (`outcomeText`, `durationMs`).
+  Pure parts are `RoomDoneRow` and `RoomWorkMessages.group`; the daemon decides the words (`outcomeView`, `outcomeText`, `durationMs`).
+- **Room cards: one card per Task, changing in place (owner-approved mock `room-cards`, 2026-12-07; it supersedes the "no bubbles"
+  and the settled-message lines above where they differ).** The Room's rows use a 28pt avatar and a 12pt gap (text at 40). A live Task
+  is one card (`surface-raised`, radius 12, 12 by 16 padding, 1pt `line`): the Duck's avatar, the title in 15pt semibold, "<person>
+  asked <Duck> \u00B7 New Duck" or "\u00B7 picked up \u00B7 last worked 3d ago" in 12pt `muted`, and at the right the pixel working glyph (only
+  while it works) or the amber triangle (needs you) with the elapsed clock. Working adds "now: reading `lib/fees.ts`" and the Ducklings
+  line ("4 ducklings \u00B7 auth \u2713 \u00B7 fees \u2713 \u00B7 messaging \u00B7 tests", "2 of 4 done"; the same line sits in the Duck's thread
+  panel). Needs you is the same card with a 3pt `warning` edge: "<Duck> asks", the question in 15pt, its options as 30pt pills (one
+  `recommended`, outlined in the Duck's yellow), "Write a different answer" (a field opens in the card, "Back to options" returns) and "Open
+  thread"; an approval shows the command, one line of why, "Allow once" (primary) and "Deny". Once answered the line reads `you chose
+  "<option>"` and the edge goes. A finished Task is a done row: the outcome sentence, chips (Report, a file, the PR, "12 steps \u00B7 6m")
+  and "Show more" for at most four bullets with "Full detail in the Report"; consecutive done rows of one Duck share one header. A Duck's
+  plain message is a bubble (`surface`, `line` border, 4pt corner by the avatar, 14 elsewhere), three lines then "Show more". The hover
+  pill is Reply, Open thread and \u22EF (the rest). The Room's own line is "<Pond> \u00B7 Room \u00B7 N Ducks" with "N working" and "N needs
+  you" (the daemon's counts), and the composer says "Message the Room, or @<Duck> to start a Task". The thread panel continues the Room's
+  Pond wash (`pondWashContinued`). Text in these cards is never below 12pt (the mock's 10.5 and 11 pt labels are 12). Pure parts:
+  `WorkCardPresentation` (routing line, now, Ducklings, need), `RoomDoneRow`, `RoomCardsChrome`.
 - **A Duck's avatar and name are one button** everywhere in the Room (message groups, a note's sender and its "\u2192 receiver", moment
   lines, Task owners, working rows): pointer hand, a ring on the avatar and an underline on the name on hover, "Open <name>'s
   chat", through the one open-Duck action (a closed Duck opens and stays closed). A person's avatar opens the Duck their message went to.

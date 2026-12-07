@@ -94,7 +94,7 @@ struct RoomComposer: View {
                 DictationBar(dictation: dictation).frame(minHeight: 34)
             } else {
                 ComposerField(
-                    text: $room.draft, sendKey: .returnSends, placeholder: RoomChannel.placeholder(name: pondName),
+                    text: $room.draft, sendKey: .returnSends, placeholder: RoomCardsChrome.composerPlaceholder(duckNames: RoomChannel.hintDuckNames(room.feed.threads)),
                     focusToken: focusToken,
                     moveCaretToEndOnFocus: room.reply != nil,
                     onSend: submit, onContentHeight: { contentHeight = $0 }, lineHeight: 22,

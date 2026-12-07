@@ -21,6 +21,13 @@ final class AttentionLink {
         self.host = host
         reporter = ScreenReporter(port: host, onViews: { AttentionStore.shared.apply(screen: $0) })
         AttentionStore.shared.onMarkRead = { [weak self] scope in self?.markRead(scope) }
+        AttentionStore.shared.onMarkUnread = { [weak self] scope in self?.markUnread(scope) }
+    }
+
+    /// "Mark as unread": the daemon moves the marker and answers the view (the stream says the same); nothing is held here.
+    private func markUnread(_ scope: AttentionScope) {
+        guard let host else { return }
+        Task { if let views = try? await host.markUnread(scope: scope) { AttentionStore.shared.apply(authoritative: views) } }
     }
 
     /// A Pond's Room is on screen (window visible, nothing laid over it, the Room the shown page) with its newest seq in view or not.
@@ -84,8 +91,9 @@ final class AttentionLink {
 }
 
 extension AppModel {
-    /// Keeps the sidebar's marks fresh: reads the Ponds' views now, when the app comes forward and when a Room stream says a mention
-    /// arrived. There is no timer: the Room stream and the screen reports carry everything else. Runs for the life of the app.
+    /// The sidebar's marks come from the always-on stream (`snapshot` and `attention` frames), not from here. This reads the unread route
+    /// only for what the stream does not carry: a mention's notice, at launch and when a Pond's view says a mention arrived. No timer and
+    /// no re-read when the app comes forward.
     func watchRoomUnread() async {
         let link = AttentionLink.shared
         link.configure(host: nativeHost)
@@ -99,6 +107,5 @@ extension AppModel {
         }
         AttentionStore.shared.onMention = { _ in Task { await refresh() } }
         await refresh()
-        for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) { await refresh() }
     }
 }

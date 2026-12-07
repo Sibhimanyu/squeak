@@ -7,7 +7,7 @@ import Foundation
 public enum RoomRowPlan {
     // MARK: Metrics (points; the mock-up's direction B)
 
-    public static let avatar: Double = 34
+    public static let avatar: Double = 28
     /// Between the avatar column and the text.
     public static let gutterGap: Double = 12
     /// The channel mock (docs/mocks/2026-12-04/room-channel): the first row of a group (a new sender) pads 7 above and below
@@ -69,6 +69,15 @@ public enum RoomRowPlan {
 
     public static func isLong(_ text: String) -> Bool { estimatedLines(text) > longLines }
 
+    /// A Duck's plain message shows this many lines, then "Show more" (the approved Room cards mock, still 05); open, it is bounded
+    /// by `longLines` and hands off to the Duck's thread.
+    public static let duckClampLines = 3
+    /// Whether a Duck's message is cut at `duckClampLines`: the text is longer than that, estimated from the text so the row is the
+    /// same height from its first draw.
+    public static func clampsDuckMessage(_ text: String) -> Bool {
+        estimatedLines(text.trimmingCharacters(in: .whitespacesAndNewlines)) > duckClampLines
+    }
+
     public struct Clip: Equatable, Sendable {
         public var shown: String
         public var clipped: Bool
@@ -76,16 +85,16 @@ public enum RoomRowPlan {
 
     /// The text to draw: all of it, or its first `longLines` lines (cut between lines, a code fence closed so the block still
     /// draws as code) when it is unusually long. Pure on the text, so a row never changes height after it is drawn.
-    public static func clip(_ text: String) -> Clip {
+    public static func clip(_ text: String, lines limit: Int = longLines) -> Clip {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isLong(t) else { return Clip(shown: t, clipped: false) }
+        guard estimatedLines(t) > limit else { return Clip(shown: t, clipped: false) }
         let lines = t.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         let costs = lineCosts(t)
         var used = 0, keep = 0
-        while keep < lines.count, used + costs[keep] <= longLines { used += costs[keep]; keep += 1 }
+        while keep < lines.count, used + costs[keep] <= limit { used += costs[keep]; keep += 1 }
         if keep == 0 {
             // One enormous line: cut at a word.
-            var cut = String(lines[0].prefix(longLines * charsPerLine))
+            var cut = String(lines[0].prefix(limit * charsPerLine))
             if let sp = cut.lastIndex(of: " ") { cut = String(cut[..<sp]) }
             return Clip(shown: cut + "\u{2026}", clipped: true)
         }
@@ -112,7 +121,10 @@ public enum RoomRowPlan {
 
     // MARK: Hover actions
 
-    public enum Action: String, Equatable, Sendable { case reply = "Reply", react = "React", makeTask = "Make task", copy = "Copy" }
+    public enum Action: String, Equatable, Sendable { case reply = "Reply", openThread = "Open thread", react = "React", makeTask = "Make task", copy = "Copy" }
+
+    /// The pill is Reply and Open thread, then \u{22EF} (the approved mock, still 07); the other actions live in the \u{22EF} menu.
+    public static func inPill(_ a: Action) -> Bool { a == .reply || a == .openThread }
 
     /// The pill's button height (points). The pill is an overlay: it adds no height to any row.
     public static let barHeight: Double = 20
@@ -155,10 +167,13 @@ public enum RoomRowPlan {
     ///
     /// With replies and reactions on (19.5, `threads`) a message that is a Room post also offers Reply (it opens the message's thread,
     /// your own too) and React, in that order; with it off the list is what it always was.
-    public static func actions(for message: RoomMessage, text: String, canReply: Bool, threads: RoomThreads.Offer = .none) -> [Action] {
+    ///
+    /// `canOpenThread`: the message has a thread to open (replies under it, or a Duck whose thread it came from): Open thread follows Reply.
+    public static func actions(for message: RoomMessage, text: String, canReply: Bool, threads: RoomThreads.Offer = .none, canOpenThread: Bool = false) -> [Action] {
         var out: [Action] = []
         if threads.reply, canReply { out.append(.reply) }
         else if !threads.reply, canReply, reply(to: message.author, quoting: text) != nil { out.append(.reply) }
+        if canOpenThread { out.append(.openThread) }
         if threads.react { out.append(.react) }
         if message.canMakeTask, message.postId != nil { out.append(.makeTask) }
         out.append(.copy)
@@ -224,10 +239,11 @@ public enum RoomRowPlan {
 
     /// A VoiceOver custom action, one per pill action, plus Open when the row has somewhere to go.
     public enum VoiceOverAction: Equatable, Sendable {
-        case reply, makeTask, copy, open(String), react(String)
+        case reply, openThread, makeTask, copy, open(String), react(String)
         public var name: String {
             switch self {
             case .reply: Action.reply.rawValue
+            case .openThread: Action.openThread.rawValue
             case .makeTask: Action.makeTask.rawValue
             case .copy: Action.copy.rawValue
             case .open(let label): label
@@ -240,7 +256,7 @@ public enum RoomRowPlan {
     public static func voiceOverActions(actions: [Action], openLabel: String?) -> [VoiceOverAction] {
         // React has no single VoiceOver action: it is one action per quick emoji, after the others (`RoomThreads.quick`).
         var out = actions.compactMap { a -> VoiceOverAction? in
-            switch a { case .reply: .reply; case .react: nil; case .makeTask: .makeTask; case .copy: .copy }
+            switch a { case .reply: .reply; case .openThread: .openThread; case .react: nil; case .makeTask: .makeTask; case .copy: .copy }
         }
         if let openLabel { out.append(.open(openLabel)) }
         if actions.contains(.react) { out += RoomThreads.quick.map { .react($0) } }

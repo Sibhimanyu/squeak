@@ -311,21 +311,66 @@ private func duck(_ id: String, version: Int, working: Bool, pond: String = "p1"
         #expect(store.pondMark(projectId: "p") == .unread(count: 3, mention: false))
     }
 
-    @Test func aChatsUnreadDotIsTheDaemonsOrMarkedByHandUntilItIsRead() {
+    @Test func aChatsUnreadDotIsTheDaemonsAndMarkingAsksTheDaemon() {
         let store = AttentionStore()
-        var marked: [AttentionScope] = []
-        store.onMarkRead = { marked.append($0) }
+        var read: [AttentionScope] = [], unread: [AttentionScope] = []
+        store.onMarkRead = { read.append($0) }
+        store.onMarkUnread = { unread.append($0) }
         #expect(!store.isUnread(chat: "c1"))
         store.apply(view(read: 4, latest: 5, unread: 1), scope: .chat("c1"))
         #expect(store.isUnread(chat: "c1"))
         store.setChat("c1", seen: true)
-        #expect(marked == [.chat("c1")])
+        #expect(read == [.chat("c1")])
         store.apply(screen: [.chat("c1"): view(read: 5, latest: 5)])
         #expect(!store.isUnread(chat: "c1"))
+        // Marking as unread holds nothing locally: the dot appears only when the daemon's view says so.
         store.setChat("c1", seen: false)
+        #expect(unread == [.chat("c1")] && !store.isUnread(chat: "c1"))
+        // The daemon's answer reads less than what is held (same latest, earlier readUpTo): it replaces, a page read would not.
+        store.apply(authoritative: [.chat("c1"): view(read: 4, latest: 5, unread: 1)])
         #expect(store.isUnread(chat: "c1"))
-        store.apply(screen: [.chat("c1"): view(read: 5, latest: 5)])
-        #expect(!store.isUnread(chat: "c1"))
+        #expect(!store.apply(view(read: 5, latest: 5), scope: .chat("c1")) == false)
+    }
+
+    @Test func theAlwaysOnStreamsSnapshotAndAttentionFrames() throws {
+        let json = """
+        {"ponds":[
+          {"id":"p1","work":{"tasks":[{"id":"t1","pond":"p1","status":{"k":"working","now":"Read a.ts","ducklings":[]},"origin":"task","version":3,"changedAt":5}],
+                             "ducks":[{"id":"d1","pond":"p1","sessionId":"s1","working":true,"ducklings":[],"version":2,"changedAt":4}]},
+           "attention":{"pond:p1":{"readUpTo":2,"latestSeq":6,"unread":4,"mentions":0,"needsYou":1,"mark":"waiting"},
+                        "thread:d1":{"readUpTo":0,"latestSeq":1,"unread":1,"mentions":0,"needsYou":0,"mark":"unread"},
+                        "bogus:x":{"readUpTo":0,"latestSeq":0}}},
+          {"id":"p2","attention":{"pond:p2":{"readUpTo":0,"latestSeq":0,"unread":0,"mentions":0,"needsYou":0}}}
+        ]}
+        """
+        let snap = try #require(WorkSnapshot.decode(Data(json.utf8)))
+        #expect(snap.ponds.map(\.id) == ["p1", "p2"])
+        #expect(snap.ponds[0].tasks.map(\.id) == ["t1"] && snap.ponds[0].ducks.map(\.id) == ["d1"])
+        #expect(Set(snap.ponds[0].attention.keys) == [.pond("p1"), .thread("d1")])
+        #expect(snap.ponds[1].tasks.isEmpty && snap.ponds[1].attention[.pond("p2")] != nil)
+        #expect(WorkSnapshot.decode(Data("[]".utf8)) == nil)
+    }
+
+    @Test @MainActor func aSnapshotFillsBothStoresAndAReconnectReplacesWhatTheDaemonSaysNow() throws {
+        let first = try #require(WorkSnapshot.decode(Data(#"{"ponds":[{"id":"p1","work":{"tasks":[{"id":"t1","pond":"p1","status":{"k":"queued"},"version":2}],"ducks":[]},"attention":{"pond:p1":{"readUpTo":6,"latestSeq":6,"unread":0,"mentions":0,"needsYou":0}}}]}"#.utf8)))
+        let work = WorkStore(), attention = AttentionStore()
+        work.apply(snapshot: first); attention.apply(snapshot: first)
+        #expect(work.task("t1")?.version == 2 && attention.pond("p1")?.readUpTo == 6)
+        // A reconnect after the person marked the Pond unread elsewhere: the snapshot reads less, and it wins.
+        let again = try #require(WorkSnapshot.decode(Data(#"{"ponds":[{"id":"p1","work":{"tasks":[{"id":"t1","pond":"p1","status":{"k":"queued"},"version":1}],"ducks":[]},"attention":{"pond:p1":{"readUpTo":5,"latestSeq":6,"unread":1,"mentions":0,"needsYou":0,"mark":"unread"}}}]}"#.utf8)))
+        work.apply(snapshot: again); attention.apply(snapshot: again)
+        #expect(attention.pond("p1")?.unread == 1 && attention.pondMark(projectId: "p1") == .unread(count: 1, mention: false))
+        #expect(work.task("t1")?.version == 2)   // work keeps the newer version
+    }
+
+    @Test @MainActor func theStreamsFramesParseAndOnlyGitEventsAreGit() throws {
+        let frame = try #require(AttentionFrame.decode(Data(#"{"scope":"thread:d1","readUpTo":1,"latestSeq":3,"unread":2,"mentions":0,"needsYou":0,"mark":"unread"}"#.utf8)))
+        let store = AttentionStore()
+        store.apply(AttentionFrame(scope: .thread("d1"), view: view(read: 3, latest: 3)))
+        store.apply(frame)
+        #expect(store.thread("d1")?.unread == 2)
+        #expect(RepoStreamEvent.connected.isGit && RepoStreamEvent.changed(projectId: "p", workspaceId: nil).isGit)
+        #expect(!RepoStreamEvent.attention(frame).isGit)
     }
 
     @Test func pageRouteAndFramesFillItAndAMentionIsAnnounced() throws {

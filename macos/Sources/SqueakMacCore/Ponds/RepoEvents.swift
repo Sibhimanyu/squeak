@@ -7,6 +7,18 @@ public enum RepoStreamEvent: Sendable, Equatable {
     case changed(projectId: String, workspaceId: String?)
     /// The stream (re)connected: read once, in case something happened while it was down.
     case connected
+    /// Right after hello, on every connect: every Pond's work and attention views (`WorkSnapshot`).
+    case snapshot(WorkSnapshot)
+    /// A Pond's or Duck's thread's attention changed (the daemon's newest view of that scope).
+    case attention(AttentionFrame)
+
+    /// Whether git's answer may have changed (the two cases above are not about git).
+    public var isGit: Bool {
+        switch self {
+        case .changed, .connected: true
+        case .snapshot, .attention: false
+        }
+    }
 }
 
 extension RepoStreamEvent {
@@ -46,6 +58,8 @@ extension NativeHostClient {
                             switch frame.event {
                             case "hello": continuation.yield(.connected)
                             case "repo": if let event = RepoStreamEvent.parse(frame.data) { continuation.yield(event) }
+                            case "snapshot": if let s = WorkSnapshot.decode(Data(frame.data.utf8)) { continuation.yield(.snapshot(s)) }
+                            case "attention": if let a = AttentionFrame.decode(Data(frame.data.utf8)) { continuation.yield(.attention(a)) }
                             default: break
                             }
                         }

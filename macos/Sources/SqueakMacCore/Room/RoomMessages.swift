@@ -55,7 +55,6 @@ public enum RoomPart: Sendable, Equatable {
     case text(String, Tone)
     /// "7 files \u{00B7} 4m 20s": opens the duck's tab.
     case chip(sessionId: String, text: String)
-    case ducklings(RoomDucklings)
     case ask(RoomAskCard)
     case offer(RoomOffer)
 }
@@ -235,7 +234,12 @@ public enum RoomMessages {
         }
         let cardPosts = Set(shownJobs.compactMap { $0.card?.postId })
         // A Duck's question shows in the Room whether it is waiting on it or ended its turn on it (a question card in the chat).
-        for th in feed.threads where th.state == .waiting || th.ask != nil {
+        // One card per Task: a Duck whose card is already asking shows its question there, never in a second message beside it.
+        let askingDucks = Set(shownJobs.compactMap { job -> String? in
+            guard let card = job.card, card.status == .asking, !card.duck.sessionId.isEmpty else { return nil }
+            return card.duck.sessionId
+        })
+        for th in feed.threads where (th.state == .waiting || th.ask != nil) && !askingDucks.contains(th.sessionId) {
             let at = th.turnStartedAt ?? th.workingOnAt ?? th.lastAt ?? 0
             let a = author(th.sessionId, th.title, th.agent)
             let part: RoomPart = th.ask.map { _ in askPart(th) } ?? .text(th.workingOn ?? "Waiting on you", .attention)
@@ -371,10 +375,6 @@ public enum RoomMessages {
         return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
     }
 
-    /// "handed 2 pieces to ducklings".
-    public static func ducklingsLine(_ d: RoomDucklings) -> String {
-        "handed \(d.count) \(d.count == 1 ? "piece" : "pieces") to ducklings"
-    }
 
     static func shorten(_ s: String, _ n: Int) -> String {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)

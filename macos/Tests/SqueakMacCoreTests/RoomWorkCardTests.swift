@@ -131,14 +131,14 @@ struct WorkCardPresentationTests {
 
     @Test func sectionsPerStatus() {
         let working = WorkCardPresentation(card(status: .working))
-        #expect(working.sections == [.liveStep("Running swift test")])
+        #expect(working.now == WorkCardPresentation.NowLine(verb: "Running swift test", code: nil) && working.sections.isEmpty)
         #expect(!working.edge)
         // Settled and asking cards show no live step.
         #expect(WorkCardPresentation(card(status: .waiting)).sections.isEmpty)
         let asking = WorkCardPresentation(card(status: .asking, moment: question(), step: nil))
         #expect(asking.edge)
         guard case .question(let q)? = asking.sections.first else { Issue.record("question"); return }
-        #expect(q.needLine == "Pip needs a decision" && q.options.map(\.title) == ["Merge now", "Wait"] && q.freeText)
+        #expect(q.needLine == "Pip asks" && q.options.map(\.title) == ["Merge now", "Wait"] && q.freeText)
         var files = card(); files.files = [WorkFile(path: "A.swift", edited: false)]
         #expect(WorkCardPresentation(files).sections.contains(.files(files.files)))
     }
@@ -174,7 +174,7 @@ struct WorkCardPresentationTests {
     @Test func approvalButtons() {
         let c = card(status: .asking, moment: .approval(requestId: "r2", text: "Run a command", command: "xcrun notarytool", answered: nil))
         guard case .approval(let a)? = WorkCardPresentation(c).sections.first else { Issue.record("approval"); return }
-        #expect(a.needLine == "Pip needs your OK to run a command" && a.command == "xcrun notarytool")
+        #expect(a.needLine == "Pip wants to run a command" && a.command == "xcrun notarytool")
         #expect(a.buttons.map(\.title) == ["Allow once", "Deny"])
         #expect(a.buttons[0].kind == .act(.allowRequest(requestId: "r2")) && a.buttons[0].role == .primary)
         #expect(a.buttons[1].kind == .act(.denyRequest(requestId: "r2")) && a.buttons[1].role == .deny)

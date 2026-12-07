@@ -53,11 +53,11 @@ public final class AttentionStore {
     public private(set) var views: [AttentionScope: AttentionView] = [:]
     /// The Room header's counts, by Pond id.
     public private(set) var headers: [String: AttentionHeader] = [:]
-    /// Chats the person marked unread by hand ("Mark as unread" on a row): the daemon has no such state, so it is kept here until the
-    /// chat is next read.
-    public private(set) var markedUnread: Set<String> = []
     /// Called when a chat is marked read by hand, so the app tells the daemon (one screen report).
     @ObservationIgnored public var onMarkRead: ((AttentionScope) -> Void)?
+    /// Called when a chat is marked unread by hand: the app asks the daemon (`POST /native/attention/unread`) and hands the answer to
+    /// `apply(authoritative:)`. Nothing is held here meanwhile: the daemon's view is the only state.
+    @ObservationIgnored public var onMarkUnread: ((AttentionScope) -> Void)?
     /// Called after a view changed what the store holds (the app re-derives what it caches by it).
     @ObservationIgnored public var onChange: (() -> Void)?
     /// Called when a Pond's view says more mentions than the one held: the app reads the unread route for what it says.
@@ -79,29 +79,27 @@ public final class AttentionStore {
         return PondMark(views[.pond(projectId)])
     }
 
-    /// A chat's unread dot: the daemon's unread for its scope, or marked by hand.
-    public func isUnread(chat sessionId: String) -> Bool {
-        markedUnread.contains(sessionId) || (views[.chat(sessionId)]?.unread ?? 0) > 0
-    }
+    /// A chat's unread dot: the daemon's unread for its scope.
+    public func isUnread(chat sessionId: String) -> Bool { (views[.chat(sessionId)]?.unread ?? 0) > 0 }
 
     /// "Mark as read" / "Mark as unread" on a chat row.
     public func setChat(_ sessionId: String, seen: Bool) {
-        if seen {
-            markedUnread.remove(sessionId)
-            onMarkRead?(.chat(sessionId))
-        } else {
-            markedUnread.insert(sessionId)
-        }
+        if seen { onMarkRead?(.chat(sessionId)) } else { onMarkUnread?(.chat(sessionId)) }
     }
 
     /// Takes one scope's view; true when the store changed.
+    ///
+    /// `authoritative`: the view is the daemon's own newest word (the always-on stream, or the answer to a mark-as-unread), so it replaces
+    /// the one held even when it reads less. A page read that raced a report is never authoritative.
     @discardableResult
-    public func apply(_ view: AttentionView, scope: AttentionScope) -> Bool {
+    public func apply(_ view: AttentionView, scope: AttentionScope, authoritative: Bool = false) -> Bool {
         notePeak(view, scope)
         let held = views[scope]
         if let held {
-            if view.latestSeq < held.latestSeq { return false }
-            if view.latestSeq == held.latestSeq, view.readUpTo < held.readUpTo { return false }
+            if !authoritative {
+                if view.latestSeq < held.latestSeq { return false }
+                if view.latestSeq == held.latestSeq, view.readUpTo < held.readUpTo { return false }
+            }
             if held == view { return false }
         }
         views[scope] = view
@@ -123,8 +121,14 @@ public final class AttentionStore {
         return (d, max(1, peaks[scope]?[d] ?? v.unread))
     }
 
+    /// An `attention` frame on the always-on stream: the daemon's newest view of its scope.
     @discardableResult
-    public func apply(_ frame: AttentionFrame) -> Bool { apply(frame.view, scope: frame.scope) }
+    public func apply(_ frame: AttentionFrame) -> Bool { apply(frame.view, scope: frame.scope, authoritative: true) }
+
+    /// The answer to a mark-as-unread: the views it names, replacing what is held.
+    public func apply(authoritative views: [AttentionScope: AttentionView]) {
+        for (scope, v) in views { apply(v, scope: scope, authoritative: true) }
+    }
 
     /// The Room page's `attention`: the Pond's view, each open Duck's thread and the header counts.
     public func apply(page: RoomAttention, pond projectId: String) {
@@ -158,7 +162,6 @@ public final class AttentionStore {
     public func apply(screen views: [AttentionScope: AttentionView]) {
         for (scope, v) in views {
             apply(v, scope: scope)
-            if scope.kind == .chat, v.unread == 0 { markedUnread.remove(scope.id) }
         }
     }
 
