@@ -7,7 +7,7 @@
 // `planDuckUpdateCards`.
 //
 // `traces-to-cards`: the old Milestone cards (`fb:trace:<chat>:<turn>`) and their finish lines become the settled Task of
-// that turn (or join the Task `fromOutside` already made for it), their Milestones its milestones.
+// that turn (or join the Task an `outside` turn opened for it (WorkState's origin rule)), their Milestones its milestones.
 //
 // (`duck-posts-to-cards`, a Duck's plain room messages, is the placement rule run over the history: `WorkUnits.backfill`.)
 //
@@ -302,7 +302,7 @@ export function settledTaskOfTrace(
 export interface TraceReport {
   /** Turns whose trace cards became a new settled Task. */
   created: number;
-  /** Turns whose cards joined the Task `fromOutside` made. */
+  /** Turns whose cards joined the Task its `outside` turn opened (WorkState's origin rule). */
   joined: number;
   /** Posts absorbed (cards and finish lines). */
   absorbed: number;

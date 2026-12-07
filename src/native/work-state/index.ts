@@ -1,6 +1,6 @@
 // WorkState: the one place that knows what state work is in. Three entry points (design section 3.1): `apply` is the only
 // writer, `read` the only reader, `watch` the commit feed. ADMIT, the reducer and the moves are behind this seam.
-// The lifecycle moves (TASK_MOVES, whoMay, newTask…) live in ./moves.ts and are re-exported by room-task-lifecycle.ts.
+// The lifecycle moves (TASK_MOVES, whoMay, newTask…) live in ./moves.ts.
 
 import {
   emptyPond,

@@ -1,4 +1,4 @@
-// (Moved here from room-task-lifecycle.ts, which re-exports it: WorkState's reducer runs these same moves.)
+// (The Task lifecycle moves: WorkState's reducer runs these same moves; room-task-lifecycle.ts, which re-exported them, is gone.)
 // A Room Task's life: which moves its state may make, who may ask for each, and the only code that writes `task.state`
 // (and the held flags that go with a move: stopped, paused, failures, needsYou, inLine, approval, plan, claim).
 // Pure: no store, no I/O, no flag read (callers pass flag values in). The appliers mutate the Task in place, the way the

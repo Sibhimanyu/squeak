@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Room } from "./room.js";
 import { TaskBook } from "./room-task-book.js";
-import { apply, newTask } from "./room-task-lifecycle.js";
+import { apply, newTask } from "./work-state/moves.js";
 import type { RoomTask } from "./room-task-types.js";
 import { NativeStore, type RoomPostRow } from "./store.js";
 import { rawDbForTests } from "./store-test-support.js";

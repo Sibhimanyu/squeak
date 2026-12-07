@@ -11,9 +11,9 @@ import {
   whoMay,
   type TaskAction,
   type TaskEvent,
-} from "./room-task-lifecycle.js";
-import { TASK_UNBOUND_MS, type RoomTask } from "./room-task-types.js";
-import type { TaskState } from "../shared/room-documents.js";
+} from "./moves.js";
+import { TASK_UNBOUND_MS, type RoomTask } from "../room-task-types.js";
+import type { TaskState } from "../../shared/room-documents.js";
 
 const STATES: TaskState[] = ["waiting", "working", "blocked", "done", "dropped"];
 

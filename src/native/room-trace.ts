@@ -23,7 +23,8 @@ import type { NativeStore } from "./store.js";
  * progress strip, the Bash commands that succeeded in the Duck's chat and in its Ducklings), not from the Duck posting.
  * A Duckling's Milestones count as its Duck's; the Room never names a Duckling.
  *
- * Every piece of work has a Task card: a Room request, and (`fromOutside`) every turn a person starts outside the Room. A
+ * Every piece of work has a Task card: a Room request, and every turn a person starts outside the Room (WorkState's origin rule:
+ * an `outside` turn opens a Task when the Duck holds none). A
  * Milestone lands on the card of the Task the Duck holds; with no Task there is nothing to put it on, and nothing is
  * posted (the standalone `fb:trace:` card and its finish line are gone; `traces-to-cards` turned the old ones into
  * Tasks). A private Duck leaves nothing. A question for a person is its own new line.
