@@ -60,7 +60,12 @@ export async function runHost(supportDir: string): Promise<void> {
     },
     { mirrorInbound: (body) => mirrorLink.inbound?.(body) ?? null },
   );
-  startRoomMirrors({ store, room: graph.room, link: mirrorLink });
+  startRoomMirrors({
+    store,
+    room: graph.room,
+    link: mirrorLink,
+    taskCards: { watch: (fn) => graph.work.watch(fn), card: (id) => graph.tasks.cardOf(id) },
+  });
   const { host, workspaces } = graph;
   // The one-time move of Pond folders into `~/squeak/<pond>/main` and `/streams` (flag `pondFolderMigration`, off until the
   // owner approves it). First pass before anything listens or watches, so no client or watcher holds an old path; a Pond

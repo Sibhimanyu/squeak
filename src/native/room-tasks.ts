@@ -45,6 +45,7 @@ import {
 } from "./room-task-types.js";
 import { TaskLine } from "./room-task-line.js";
 import { WorkCards } from "./work-cards.js";
+import type { WorkCard } from "./room-work-card.js";
 import { TaskRouter } from "./room-task-routing.js";
 import { splitterOver, type SplitPart, type TaskSplitPort } from "./task-split.js";
 import { taskDocuments } from "./room-task-documents.js";
@@ -287,6 +288,12 @@ export class RoomTasks extends EventEmitter {
    */
   list(projectId: string, window?: { from: number; to: number }): RoomTaskItem[] {
     return this.cards.window(projectId, window).map((j) => this.item(j));
+  }
+
+  /** A Task's work card as the Room draws it (`WorkCards.project`), or undefined: no such Task, or it has no card. */
+  cardOf(taskId: string): WorkCard | undefined {
+    const task = this.book.get(taskId)?.task;
+    return task ? this.cards.project(task) : undefined;
   }
 
   /** The feed item of a Task: the Task, its owner Duck by its current name, where to open it, and on done its summary. */
