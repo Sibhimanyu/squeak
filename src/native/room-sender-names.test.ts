@@ -83,7 +83,14 @@ describe("room sender names", () => {
     const { store, room, project, chat } = rig();
     const s = chat("Rebuild and Improve Website Content");
     store.updateDuck(store.duckForSession(s.id, project.id)!.id, { name: "Quill 2" });
-    room.agentPost(s, { kind: "needs", text: "Which database?" });
+    room.post({
+      projectId: project.id,
+      author: { kind: "person", id: "ava", name: "Ava" },
+      kind: "message",
+      level: "room",
+      text: "hello",
+    });
+    room.agentPost(s, { kind: "message", text: "@Ava Which database?" });
     const tasks = new RoomTasks({
       store,
       room,

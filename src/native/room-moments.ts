@@ -3,11 +3,13 @@ import type { RoomView } from "./room-view.js";
 import type { NativeStore } from "./store.js";
 
 /**
- * The Room moments that need a person, for Telegram and Cliq (`fleet/room-moments.ts` polls this). Exactly three, and
+ * The Room moments that need a person, for Telegram and Cliq (`fleet/room-moments.ts` polls this). Exactly four, and
  * nothing else from the Room ever leaves it:
  *
- * - `ask`: a Duck asked a person in the Room (a `needs` post, or an @mention of a person by a Duck).
- * - `blocked`: a Task's turn did not finish.
+ * - `ask`: a Duck @mentioned a person in the Room.
+ * - `needs`: a Task waits on a real Need (a question or a tool approval), read from the Task's `work` view, never from
+ *   what kind of post a Duck wrote.
+ * - `blocked`: a Task failed or hit the three-failures rule (view status `failed`, or a `failures` Need).
  * - `approval`: a Member's Task is waiting for the Owner's approval.
  *
  * The host decides what counts; the daemon only draws and filters by the per-channel switches.
@@ -32,10 +34,24 @@ export interface RoomTaskMoment {
   updatedAt: number;
 }
 
+/** A Task waiting on a question or an approval: one per request, so a channel announces each once. */
+export interface RoomNeedMoment {
+  id: string;
+  requestId: string;
+  kind: "question" | "approval";
+  title: string;
+  duck?: string;
+  /** The question, or what the approval is for. */
+  text: string;
+  updatedAt: number;
+}
+
 export interface RoomMoments {
   pond: string;
   latestSeq: number;
   asks: RoomAskMoment[];
+  /** Additive: real Needs (question, approval) of the Pond's Tasks right now. */
+  needs?: RoomNeedMoment[];
   blocked: RoomTaskMoment[];
   approvals: RoomTaskMoment[];
 }
@@ -79,14 +95,30 @@ export function roomMoments(input: {
     // A hand-off is work given to a Duck, not a question for a person.
     if (r.kind === "handoff") continue;
     const to = named.find((n) => mentions(r.text, n));
-    if (r.kind !== "needs" && !to) continue;
+    if (!to) continue;
     asks.push({ seq: r.seq, id: r.id, duck: input.room.senderName(r), ...(to ? { to } : {}), text: oneLine(r.text) });
   }
 
   const blocked: RoomTaskMoment[] = [];
   const approvals: RoomTaskMoment[] = [];
+  const needs: RoomNeedMoment[] = [];
   for (const t of read.tasks) {
-    if (t.state === "blocked") {
+    const need = t.work?.status.k === "needsYou" ? t.work.status.need : t.card?.need;
+    if (need && need.kind !== "failures" && t.state !== "done" && t.state !== "dropped") {
+      needs.push({
+        id: t.id,
+        requestId: need.requestId,
+        kind: need.kind,
+        title: oneLine(t.title, 100),
+        ...(t.handedTo?.title ? { duck: t.handedTo.title } : {}),
+        text: oneLine(need.kind === "question" ? need.text : need.command || need.why),
+        updatedAt: t.updatedAt,
+      });
+    }
+    const blockedNow = t.work
+      ? t.work.status.k === "failed" || (t.work.status.k === "needsYou" && t.work.status.need.kind === "failures")
+      : t.state === "blocked";
+    if (blockedNow) {
       blocked.push({
         id: t.id,
         title: oneLine(t.title, 100),
@@ -97,5 +129,5 @@ export function roomMoments(input: {
       approvals.push({ id: t.id, title: oneLine(t.title, 100), by: t.approval.name, updatedAt: t.updatedAt });
     }
   }
-  return { pond: input.pondName, latestSeq, asks, blocked, approvals };
+  return { pond: input.pondName, latestSeq, asks, needs, blocked, approvals };
 }

@@ -354,12 +354,12 @@ struct NativeQueuedSheet: View {
     }
 }
 
-/// The chat's model and effort, in the composer's control row: a menu of the models for its agent, and the
-/// thinking levels of the current one. Claude switches on its live process; Codex carries it to its next turn.
+/// The Duck's model control, in the composer's control row: the one pill and popover (`ModelControlView`), the same as the New duck
+/// page's. A change applies from the next message. Claude switches on its live process; Codex carries it to its next turn.
 struct NativeModelMenu: View {
     let session: HostSession
     @Environment(AppModel.self) private var model
-    @State private var open = false
+    @State private var openRequests = 0
 
     var body: some View {
         picker
@@ -369,121 +369,47 @@ struct NativeModelMenu: View {
 
     @ViewBuilder private var picker: some View {
         let info = model.chat(session.key)?.info
-        let choices = model.chatModels.filter { $0.agent == session.agent }
-        let current = ModelNames.match(info?.model, in: choices)
-        let label = Self.label(info: info, current: current)
-        if let info, !choices.isEmpty {
-            Button { open.toggle() } label: {
-                HStack(spacing: 6) {
-                    Text(verbatim: ModelNames.label(info.model, in: choices)).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink)
-                    if let effort = info.effort.map(DaemonChatModel.levelName), !effort.isEmpty {
-                        Text(verbatim: effort).font(.system(size: 13)).foregroundStyle(Theme.muted)
+        let all = model.chatModels
+        let agent = NewChatAgent(rawValue: session.agent ?? "") ?? .claude
+        let current = ModelNames.match(info?.model, in: all.filter { $0.agent == session.agent })
+        if let info, let current {
+            let _ = model.native.presetTick
+            let prefs = ChatPresetPreferences()
+            let names = Dictionary(uniqueKeysWithValues: ModelControl.presetOrder.map { ($0, prefs.title(for: $0)) })
+            let control = ModelControl.forChat(
+                modelId: current.id, level: info.effort, agent: agent, record: ChatSplitStore().record(for: session.key.stringValue), models: all,
+                setups: ModelControl.resolvedSetups(models: all, preferences: prefs), names: names)
+            ModelControlView(
+                control: control,
+                onChoose: { choice in
+                    guard case .preset(let p) = choice, let setup = control.setup(for: choice), let id = setup.modelId else { return }
+                    model.nativeSetModel(session, modelId: id, effort: setup.level, preset: (p, setup))
+                },
+                onEdit: { setup in
+                    guard let id = setup.modelId else { return }
+                    model.nativeSetModel(session, modelId: id, effort: setup.level, preset: (.custom, setup))
+                },
+                openRequests: openRequests, showsDetail: false)
+                .shortcutHint("Model and thinking level", .modelPicker)
+                // ⌘/ opens the popover; ⇧⌘E steps to the model's next thinking level.
+                .onReceive(NotificationCenter.default.publisher(for: .squeakModelPicker)) { _ in openRequests += 1 }
+                .onReceive(NotificationCenter.default.publisher(for: .squeakNextEffort)) { _ in
+                    if let next = ModelPicking.nextLevel(after: info.effort, in: current.levels) {
+                        model.nativeSetModel(session, modelId: current.id, effort: next, preset: (.custom, control.settingEffort(next)))
                     }
-                    Lucide(.chevronDown, size: 11, color: Theme.muted)
                 }
-                .padding(.horizontal, 6).frame(height: 28).contentShape(Rectangle())
-            }
-            .buttonStyle(.squeakPlain)
-            .squeakPopover(isPresented: $open, arrowEdge: .top) { pickerList(info: info, choices: choices, current: current) }
-            .shortcutHint("Model and thinking level", .modelPicker)
-            .accessibilityLabel("Model: \(label)")
-            // ⌘/ opens the picker; ⇧⌘E steps to the model's next thinking level.
-            .onReceive(NotificationCenter.default.publisher(for: .squeakModelPicker)) { _ in open = true }
-            .onReceive(NotificationCenter.default.publisher(for: .squeakNextEffort)) { _ in
-                if let current, let next = ModelPicking.nextLevel(after: info.effort, in: current.levels) {
-                    model.nativeSetModel(session, modelId: current.id, effort: next)
-                }
-            }
-        } else if !label.isEmpty {
-            // The catalog has not come yet: the label stays, and a press asks for it again.
+        } else if let info {
+            // The catalog has not come yet: the name stays, and a press asks for it again.
             Button { Task { _ = await model.newChatModels() } } label: {
                 HStack(spacing: 6) {
-                    Text(verbatim: label).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted).lineLimit(1)
-                    Lucide(.chevronDown, size: 11, color: Theme.muted)
+                    Text(verbatim: ModelNames.display(info.model)).font(.system(size: 12.5)).foregroundStyle(Theme.muted).lineLimit(1)
+                    Lucide(.chevronDown, size: 10, color: Theme.muted)
                 }
+                .padding(.horizontal, 11).frame(height: 28)
             }
             .buttonStyle(.squeakPlain)
             .help("Loading the models Squeak can switch to")
-            .accessibilityLabel("Model: \(label)")
+            .accessibilityLabel("Model: \(ModelNames.display(info.model))")
         }
-    }
-
-    /// The popover: the agent's models, then the chosen model's thinking levels; a pick applies and closes it.
-    private func pickerList(info: NativeSession, choices: [DaemonChatModel], current: DaemonChatModel?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            presetsSection(info: info)
-            Text("Model").font(Typo.meta).foregroundStyle(Theme.muted).padding(.horizontal, 10).padding(.top, 6)
-            ForEach(choices) { m in
-                row(m.label, selected: m.id == current?.id) {
-                    let level = info.effort.flatMap { m.levels.contains($0) ? $0 : nil } ?? m.defaultLevel
-                    model.nativeSetModel(session, modelId: m.id, effort: level)
-                    open = false
-                }
-            }
-            if let current, !current.levels.isEmpty {
-                PopoverSeparator().padding(.vertical, 4)
-                Text("Thinking").font(Typo.meta).foregroundStyle(Theme.muted).padding(.horizontal, 10)
-                ForEach(current.levels, id: \.self) { level in
-                    row(DaemonChatModel.levelName(level), selected: level == info.effort) {
-                        model.nativeSetModel(session, modelId: current.id, effort: level)
-                        open = false
-                    }
-                }
-            }
-        }
-        .padding(PopoverStyle.inset).frame(minWidth: 260, alignment: .leading)
-    }
-
-    /// "Presets" at the top, Claude chats only (Codex keeps the plain list): the three shared presets with their models
-    /// in one line. A pick sets the model and thinking level now and the code/run split on the next message.
-    @ViewBuilder private func presetsSection(info: NativeSession) -> some View {
-        let all = ChatPresets.models(model.chatModels, .claude)
-        let prefs = ChatPresetPreferences()
-        let presets = session.agent == "claude" ? ChatPresets.available(agent: .claude, models: model.chatModels) : []
-        if !presets.isEmpty {
-            let _ = model.native.presetTick
-            let match = ChatPresetMenu.match(
-                modelId: ModelNames.match(info.model, in: all)?.id, level: info.effort,
-                record: ChatSplitStore().record(for: session.key.stringValue), agent: .claude, models: model.chatModels, preferences: prefs)
-            Text("Presets").font(Typo.meta).foregroundStyle(Theme.muted).padding(.horizontal, 10).padding(.top, 6)
-            ForEach(presets, id: \.self) { p in
-                if let setup = prefs.setup(for: p, agent: .claude, models: model.chatModels), let id = setup.modelId {
-                    Button {
-                        model.nativeSetModel(session, modelId: id, effort: setup.level, preset: (p, setup))
-                        open = false
-                    } label: {
-                        HStack(alignment: .firstTextBaseline) {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(verbatim: prefs.title(for: p)).font(Typo.body).foregroundStyle(Theme.ink)
-                                Text(verbatim: ChatPresetMenu.subtitle(setup, models: model.chatModels)).font(Typo.meta).foregroundStyle(Theme.muted)
-                            }
-                            Spacer(minLength: 12)
-                            if match == .preset(p) { Lucide(.check, size: 12, color: Theme.ink) }
-                        }
-                        .padding(.horizontal, 10).padding(.vertical, 4).frame(minHeight: 36).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.squeakPlain)
-                    .accessibilityAddTraits(match == .preset(p) ? .isSelected : [])
-                }
-            }
-            if match == .custom {
-                HStack {
-                    Text("Custom").font(Typo.body).foregroundStyle(Theme.muted)
-                    Spacer(minLength: 12)
-                    Lucide(.check, size: 12, color: Theme.ink)
-                }
-                .padding(.horizontal, 10).frame(height: 28).accessibilityAddTraits(.isSelected)
-            }
-            Divider().padding(.vertical, 4)
-        }
-    }
-
-    private func row(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        PopoverRow(checked: selected, action: action) { Text(verbatim: title) }
-    }
-
-    static func label(info: NativeSession?, current: DaemonChatModel?) -> String {
-        guard let info else { return "" }
-        return ModelNames.composerLabel(model: info.model, effort: info.effort, in: current.map { [$0] } ?? [])
     }
 }

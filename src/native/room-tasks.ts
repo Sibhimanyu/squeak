@@ -161,6 +161,7 @@ export class RoomTasks extends EventEmitter {
       store: o.store,
       room: o.room,
       now: this.now,
+      ...(o.work ? { work: o.work } : {}),
       ...(o.pullRequest ? { pullRequest: (sessionId) => o.pullRequest!(sessionId) } : {}),
       ...(o.isPrivate ? { isPrivate: o.isPrivate } : {}),
       originOf: (taskId) => this.shell?.work.task(taskId)?.origin,
@@ -303,7 +304,8 @@ export class RoomTasks extends EventEmitter {
     // `state` on the wire is WorkState's status in the old words; the row keeps the move's own word.
     const view = this.shell.work.task(task.id);
     const state = view ? wireStateOf(view.status) : task.state;
-    if (!to) return { ...task, state, ...thread, ...(card ? { card } : {}) };
+    const work = this.o.work?.()?.task(task.id);
+    if (!to) return { ...task, state, ...thread, ...(card ? { card } : {}), ...(work ? { work } : {}) };
     const documents = this.documentsOf(task);
     const files = flag("taskFolder") ? (this.folders?.list(task.id) ?? []) : [];
     const name = (
@@ -315,6 +317,7 @@ export class RoomTasks extends EventEmitter {
       state,
       ...thread,
       ...(card ? { card } : {}),
+      ...(work ? { work } : {}),
       ...(documents.length > 0 ? { documents } : {}),
       ...(files.length > 0 ? { files } : {}),
       ...(task.state === "done" && !task.summary && task.result ? { summary: task.result } : {}),

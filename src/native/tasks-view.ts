@@ -2,11 +2,12 @@
 // `GET /native/projects/:id/tasks`. Pure: the route gathers the Pond's Task items, its Open Ducks and their chats' status;
 // this turns them into three lanes (Needs you, Working, Done today), the "Ducks right now" strip and one summary line.
 //
-// Lane rule (first match wins, per Task):
-//   - needs you: the Task is blocked, a person stopped it from finishing (`needsYou`), or its card holds an open question,
-//     approval or failure (`asking` / `failed`) and the Task is not settled;
-//   - working: a Duck has it (working), or it waits for one ("Not picked up yet"); proposed Tasks are not in any lane;
-//   - done: finished since local midnight, newest first. Dropped Tasks are in no lane.
+// Lane rule (first match wins, per Task), read from the Task's `work` view (WorkState's `TaskView.status.k`):
+//   - needs you: `needsYou` (a real Need: a question, an approval, the three-failures rule) or `failed` (it stopped before
+//     finishing and waits for a retry);
+//   - working: `working`, or `queued` ("Not picked up yet"); proposed Tasks are not in any lane;
+//   - done: `done` since local midnight, newest first. `dropped` Tasks are in no lane.
+// A Task whose view is not on the item (WorkState does not hold it) is read from its row and card the way it always was.
 import type { RoomTaskItem } from "./room-task-types.js";
 import type { SessionStatus } from "./types.js";
 
@@ -63,6 +64,10 @@ export interface TasksViewDuckInput {
   status: SessionStatus;
   /** ms of the chat's last activity. */
   activeAt: number;
+  /** WorkState's one working rule for this Duck (an open turn or a running Duckling); absent: the chat's status says. */
+  working?: boolean;
+  /** WorkState: the Duck holds a real Need (a question or an approval); absent: the chat's status says. */
+  needsYou?: boolean;
 }
 
 export const DONE_LANE_MAX = 50;
@@ -86,7 +91,36 @@ function stepsOf(t: RoomTaskItem): { done: number; total: number } | undefined {
   return { done, total: done + 1 };
 }
 
+/** The Task's status in WorkState's words: its view's, else read from the row and card (no view on the item). */
+function kOf(t: RoomTaskItem): "queued" | "working" | "needsYou" | "done" | "failed" | "dropped" {
+  if (t.work) return t.work.status.k;
+  if (t.state === "dropped") return "dropped";
+  if (t.state === "done") return "done";
+  if (t.card?.status === "asking" || t.needsYou) return "needsYou";
+  if (t.state === "blocked" || t.card?.status === "failed") return "failed";
+  return t.state === "waiting" ? "queued" : "working";
+}
+
 function askOf(t: RoomTaskItem): TasksViewAsk | undefined {
+  const need = t.work?.status.k === "needsYou" ? t.work.status.need : undefined;
+  if (need && need.kind !== "failures") {
+    const taskId = t.card?.moment?.taskId ?? t.id;
+    if (need.kind === "approval") return { taskId, requestId: need.requestId, kind: "approval", options: [] };
+    return {
+      taskId,
+      requestId: need.requestId,
+      kind: "question",
+      options: need.options.map((label, i) => {
+        const recommended = need.recommended === i || RECOMMENDED.test(label);
+        return {
+          key: String.fromCharCode(65 + (i % 26)),
+          label: label.replace(RECOMMENDED, ""),
+          ...(recommended ? { recommended: true } : {}),
+        };
+      }),
+    };
+  }
+  if (t.work) return undefined;
   const m = t.card?.moment;
   if (!m || (m.kind !== "question" && m.kind !== "approval") || m.answered) return undefined;
   const taskId = m.taskId ?? t.id;
@@ -103,8 +137,8 @@ function askOf(t: RoomTaskItem): TasksViewAsk | undefined {
 }
 
 function needsYou(t: RoomTaskItem): boolean {
-  if (t.state === "done" || t.state === "dropped") return false;
-  return t.state === "blocked" || !!t.needsYou || t.card?.status === "asking" || t.card?.status === "failed";
+  const k = kOf(t);
+  return k === "needsYou" || k === "failed";
 }
 
 function dayStart(now: number): number {
@@ -143,7 +177,7 @@ function needsYouNow(ask: TasksViewAsk | undefined, t: RoomTaskItem): string {
 }
 
 function workingLine(t: RoomTaskItem): string {
-  if (t.state === "waiting") {
+  if (kOf(t) === "queued") {
     return t.routing?.kind === "wait" || !t.routing
       ? "The router will give it to a free Duck."
       : "Waiting for a Duck to pick it up.";
@@ -175,7 +209,7 @@ export function buildTasksView(input: { items: RoomTaskItem[]; ducks: TasksViewD
   const heldBy = new Map<string, { state: TasksViewState; t: RoomTaskItem; ask?: TasksViewAsk }>();
 
   for (const t of input.items) {
-    if (t.proposed || t.state === "dropped") continue;
+    if (t.proposed || kOf(t) === "dropped") continue;
     const duck = duckOf(t);
     const title = t.card?.title || t.title;
     if (needsYou(t)) {
@@ -191,20 +225,20 @@ export function buildTasksView(input: { items: RoomTaskItem[]; ducks: TasksViewD
         ...(ask ? { ask } : {}),
       });
       if (duck) heldBy.set(duck.sessionId, { state: "needsYou", t, ...(ask ? { ask } : {}) });
-    } else if (t.state === "working" || t.state === "waiting") {
+    } else if (kOf(t) === "working" || kOf(t) === "queued") {
       const steps = stepsOf(t);
       working.push({
         taskId: t.id,
         title,
         ...(duck ? { duck } : {}),
-        state: t.state === "waiting" ? "waiting" : "working",
+        state: kOf(t) === "queued" ? "waiting" : "working",
         line: workingLine(t),
         at: t.card?.startedAt ?? t.createdAt,
         ...(steps ? { steps } : {}),
       });
-      if (duck && t.state === "working" && !heldBy.has(duck.sessionId))
+      if (duck && kOf(t) === "working" && !heldBy.has(duck.sessionId))
         heldBy.set(duck.sessionId, { state: "working", t });
-    } else if (t.state === "done" && (t.card?.endedAt ?? t.updatedAt) >= midnight) {
+    } else if (kOf(t) === "done" && (t.card?.endedAt ?? t.updatedAt) >= midnight) {
       const pr = t.card?.moment?.kind === "result" ? t.card.moment.pr : undefined;
       done.push({
         taskId: t.id,
@@ -238,7 +272,7 @@ export function buildTasksView(input: { items: RoomTaskItem[]; ducks: TasksViewD
         since: held.t.needsYou?.at ?? held.t.updatedAt,
       };
     }
-    if (held || d.status === "working") {
+    if (held || d.working || (d.working === undefined && d.status === "working")) {
       const steps = held ? stepsOf(held.t) : undefined;
       const nowLine = nowWords(held?.t.card?.currentStep);
       return {
@@ -251,7 +285,11 @@ export function buildTasksView(input: { items: RoomTaskItem[]; ducks: TasksViewD
         since: held?.t.card?.startedAt ?? d.activeAt,
       };
     }
-    if (d.status === "awaiting_approval" || d.status === "awaiting_plan" || d.status === "awaiting_answer") {
+    if (
+      d.needsYou ||
+      (d.needsYou === undefined &&
+        (d.status === "awaiting_approval" || d.status === "awaiting_plan" || d.status === "awaiting_answer"))
+    ) {
       return { sessionId: d.sessionId, name: d.name, state: "needsYou", nowLine: "waiting for you", since: d.activeAt };
     }
     return { sessionId: d.sessionId, name: d.name, state: "idle", since: d.activeAt };

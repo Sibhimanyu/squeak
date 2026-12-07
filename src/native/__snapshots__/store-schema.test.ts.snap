@@ -710,6 +710,14 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
         "pk": 0,
         "type": "INTEGER",
       },
+      {
+        "cid": 13,
+        "dflt_value": null,
+        "name": "last_setup",
+        "notnull": 0,
+        "pk": 0,
+        "type": "TEXT",
+      },
     ],
     "projects": [
       {
@@ -2810,7 +2818,7 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
       "sql": "CREATE TABLE project_settings (
     project_id TEXT PRIMARY KEY, setup_script TEXT, run_script TEXT, archive_script TEXT,
     branch_prefix TEXT, merge_method TEXT, prompts TEXT NOT NULL DEFAULT '{}'
-  , review_model TEXT, review_effort TEXT, clone_dependencies INTEGER, auto_compact_tokens INTEGER, ask_before_starting INTEGER, max_working_ducks INTEGER)",
+  , review_model TEXT, review_effort TEXT, clone_dependencies INTEGER, auto_compact_tokens INTEGER, ask_before_starting INTEGER, max_working_ducks INTEGER, last_setup TEXT)",
       "tbl_name": "project_settings",
       "type": "table",
     },
@@ -3010,7 +3018,7 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
       "type": "table",
     },
   ],
-  "userVersion": 45,
+  "userVersion": 46,
 }
 `;
 
@@ -3849,6 +3857,14 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
         "notnull": 0,
         "pk": 0,
         "type": "INTEGER",
+      },
+      {
+        "cid": 13,
+        "dflt_value": null,
+        "name": "last_setup",
+        "notnull": 0,
+        "pk": 0,
+        "type": "TEXT",
       },
     ],
     "projects": [
@@ -6184,7 +6200,7 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
       "sql": "CREATE TABLE project_settings (
     project_id TEXT PRIMARY KEY, setup_script TEXT, run_script TEXT, archive_script TEXT,
     branch_prefix TEXT, merge_method TEXT, prompts TEXT NOT NULL DEFAULT '{}'
-  , review_model TEXT, review_effort TEXT, clone_dependencies INTEGER, auto_compact_tokens INTEGER, ask_before_starting INTEGER, max_working_ducks INTEGER)",
+  , review_model TEXT, review_effort TEXT, clone_dependencies INTEGER, auto_compact_tokens INTEGER, ask_before_starting INTEGER, max_working_ducks INTEGER, last_setup TEXT)",
       "tbl_name": "project_settings",
       "type": "table",
     },
@@ -6407,6 +6423,6 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
       "type": "table",
     },
   ],
-  "userVersion": 45,
+  "userVersion": 46,
 }
 `;

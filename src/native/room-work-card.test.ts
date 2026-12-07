@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { captionOf } from "./room-caption.js";
 import type { RoomTask, RoomTaskItem } from "./room-task-types.js";
+import type { TaskView } from "./work-state/types.js";
 import {
   buildSplitCard,
   buildWorkCard,
@@ -14,10 +15,19 @@ import {
   cardTitle,
   factsFromMilestones,
   plainStep,
+  taskViewOfRow,
+  type OpenRequestFact,
   type WorkCard,
   type WorkCardInput,
   type WorkDecision,
 } from "./room-work-card.js";
+
+/** A card input as the tests write it: the open request (if any) and a view made from the Task row, unless one is given. */
+type CardIn = Omit<WorkCardInput, "view"> & { view?: TaskView; request?: OpenRequestFact | null };
+const build = (i: CardIn): WorkCard => {
+  const { request, view, ...rest } = i;
+  return buildWorkCard({ ...rest, view: view ?? taskViewOfRow(i.task, "pond", request) });
+};
 
 const T0 = 1_700_000_000_000;
 
@@ -34,7 +44,7 @@ const task = (over: Partial<RoomTask> = {}): RoomTask => ({
   ...over,
 });
 
-const input = (over: Partial<WorkCardInput> = {}): WorkCardInput => ({
+const input = (over: Partial<CardIn> = {}): CardIn => ({
   task: task(),
   askedBy: { kind: "person", id: "owner", name: "Sibhi" },
   duck: { duckId: "d1", name: "Pip", sessionId: "s1" },
@@ -50,7 +60,7 @@ const input = (over: Partial<WorkCardInput> = {}): WorkCardInput => ({
 
 describe("work card status", () => {
   it("working: a running step in plain words, steps, files, no moment", () => {
-    const c = buildWorkCard(input());
+    const c = build(input());
     expect(c).toMatchObject({
       id: "t1",
       postId: "p1",
@@ -74,14 +84,14 @@ describe("work card status", () => {
       task({ stopped: { by: "Sam", at: T0 } }),
       task({ state: "waiting" }),
     ]) {
-      const c = buildWorkCard(input({ task: t }));
+      const c = build(input({ task: t }));
       expect(c.status).toBe("waiting");
       expect(c.currentStep).toBeUndefined();
     }
   });
 
   it("asking a question: the moment carries the request id, options and free text; no current step", () => {
-    const c = buildWorkCard(
+    const c = build(
       input({
         request: {
           kind: "question",
@@ -103,7 +113,7 @@ describe("work card status", () => {
   });
 
   it("asking approval: the command is carried", () => {
-    const c = buildWorkCard(
+    const c = build(
       input({
         request: { kind: "approval", requestId: "rq2", text: "Run a command", command: "scripts/notarise.sh 0.2.55" },
       }),
@@ -119,7 +129,7 @@ describe("work card status", () => {
 
   it("done with an open PR: a result moment, not settled into a merge", () => {
     const pr = { number: 214, url: "https://github.com/o/r/pull/214", state: "open" as const };
-    const c = buildWorkCard(
+    const c = build(
       input({
         task: task({ state: "done", summary: "Footer fits at every width." }),
         pr,
@@ -139,12 +149,10 @@ describe("work card status", () => {
   });
 
   it("done with the PR merged or a release: settled with the outcome line", () => {
-    const merged = buildWorkCard(
-      input({ task: task({ state: "done" }), pr: { number: 214, url: "u", state: "merged" } }),
-    );
+    const merged = build(input({ task: task({ state: "done" }), pr: { number: 214, url: "u", state: "merged" } }));
     expect(merged.outcome).toBe("PR #214 merged");
     expect(merged.endedAt).toBeDefined();
-    const released = buildWorkCard(
+    const released = build(
       input({
         task: task({ state: "done" }),
         pr: { number: 214, url: "u", state: "merged" },
@@ -155,9 +163,9 @@ describe("work card status", () => {
   });
 
   it("failed: dropped, three failures, or blocked, with a failure moment and Retry from the failed step", () => {
-    const dropped = buildWorkCard(input({ task: task({ state: "dropped" }) }));
+    const dropped = build(input({ task: task({ state: "dropped" }) }));
     expect(dropped).toMatchObject({ status: "failed", outcome: "Dropped" });
-    const needs = buildWorkCard(
+    const needs = build(
       input({
         task: task({ failures: 3, needsYou: { reason: "Publishing the appcast", at: T0 } }),
         errorText: "gh: 401 bad credentials\nmore",
@@ -173,13 +181,13 @@ describe("work card status", () => {
       detail: "gh: 401 bad credentials\nmore",
       retryFrom: "Run publish.sh",
     });
-    expect(buildWorkCard(input({ task: task({ state: "blocked" }) })).status).toBe("failed");
+    expect(build(input({ task: task({ state: "blocked" }) })).status).toBe("failed");
   });
 
   it("an open request wins over a working Task but not over a settled one", () => {
     const request = { kind: "approval" as const, requestId: "r", text: "x" };
-    expect(buildWorkCard(input({ request })).status).toBe("asking");
-    expect(buildWorkCard(input({ request, task: task({ state: "done" }) })).status).toBe("done");
+    expect(build(input({ request })).status).toBe("asking");
+    expect(build(input({ request, task: task({ state: "done" }) })).status).toBe("done");
   });
 
   it("stamps decisions oldest first and the ship stamp rides on the result", () => {
@@ -189,7 +197,7 @@ describe("work card status", () => {
       by: { id: "m1", name: "Asha" },
       at,
     });
-    const c = buildWorkCard(input({ task: task({ state: "done", decisions: [d("ship", 30), d("answer", 10)] }) }));
+    const c = build(input({ task: task({ state: "done", decisions: [d("ship", 30), d("answer", 10)] }) }));
     expect(c.decisions.map((x) => x.at)).toEqual([10, 30]);
     expect(c.moment).toMatchObject({ kind: "result", shipped: { kind: "ship", at: 30 } });
   });
@@ -198,14 +206,14 @@ describe("work card status", () => {
 describe("work card files and steps", () => {
   it("keeps first-touched order and caps the files", () => {
     const files = Array.from({ length: 12 }, (_, i) => ({ path: `f${i}.swift`, edited: i % 2 === 0 }));
-    const c = buildWorkCard(input({ steps: { stepCount: 12, files } }));
+    const c = build(input({ steps: { stepCount: 12, files } }));
     expect(c.files).toHaveLength(CARD_FILES_MAX);
     expect(c.files.map((f) => f.path)).toEqual(files.slice(0, CARD_FILES_MAX).map((f) => f.path));
     expect(c.files[1]).toEqual({ path: "f1.swift", edited: false });
   });
 
   it("uses the Task's creation time when the log has no turn start", () => {
-    expect(buildWorkCard(input({ steps: { stepCount: 0, files: [] } })).startedAt).toBe(T0);
+    expect(build(input({ steps: { stepCount: 0, files: [] } })).startedAt).toBe(T0);
   });
 
   it("says steps in plain words and keeps labels it does not know", () => {
@@ -252,9 +260,9 @@ describe("sidebar caption words", () => {
 // real builder. `UPDATE_FIXTURES=1 npx vitest run src/native/room-work-card.test.ts` rewrites it; otherwise it must match.
 describe("work-cards fixture", () => {
   const owner = { kind: "person" as const, id: "owner", name: "Sibhi" };
-  const mk = (id: string, over: Partial<RoomTask>, extra: Partial<WorkCardInput>): RoomTaskItem => {
+  const mk = (id: string, over: Partial<RoomTask>, extra: Partial<CardIn>): RoomTaskItem => {
     const t = task({ id, messageId: `post-${id}`, ...over });
-    const card: WorkCard = buildWorkCard({
+    const card: WorkCard = build({
       task: t,
       askedBy: owner,
       duck: { duckId: "duck-pip", name: "Pip", sessionId: "session-pip" },
@@ -279,11 +287,11 @@ describe("work-cards fixture", () => {
   const pr = (state: "open" | "merged") => ({ number: 214, url: "https://github.com/example/squeak/pull/214", state });
   /** Spec 30: a split Task's one card: three sub-Tasks, one working, one asking (approval), one done. */
   function splitParent(): RoomTaskItem {
-    const kid = (id: string, title: string, over: Partial<RoomTask>, extra: Partial<WorkCardInput>) => {
+    const kid = (id: string, title: string, over: Partial<RoomTask>, extra: Partial<CardIn>) => {
       const t = task({ id, messageId: "post-split", title, parentTaskId: "split", ...over });
       return {
         task: t,
-        card: buildWorkCard({
+        card: build({
           task: t,
           askedBy: owner,
           duck: { duckId: `duck-${id}`, name: `Duck ${id}`, sessionId: `session-${id}` },
@@ -443,14 +451,14 @@ describe("cardTitle", () => {
   });
   it("buildWorkCard draws the chosen title", () => {
     const i = input({ task: task({ title: "A", text: "A" }), sessionTitle: "Standardize Interfaces", outside: true });
-    expect(buildWorkCard(i).title).toBe("Standardize Interfaces");
+    expect(build(i).title).toBe("Standardize Interfaces");
   });
 });
 
 // Phase B1: a settled card reads as a chat message, so the daemon sends its words and only the stats it knows.
 describe("outcome text and clean stats (B1)", () => {
-  const done = (over: Partial<RoomTask> = {}, extra: Partial<WorkCardInput> = {}) =>
-    buildWorkCard(input({ task: task({ state: "done", ...over }), ...extra }));
+  const done = (over: Partial<RoomTask> = {}, extra: Partial<CardIn> = {}) =>
+    build(input({ task: task({ state: "done", ...over }), ...extra }));
 
   it("outcomeText is the first sentence of the summary, plain, capped", () => {
     expect(done({ summary: "The footer fits at every width. I also tidied Tokens." }).outcomeText).toBe(
@@ -468,8 +476,8 @@ describe("outcome text and clean stats (B1)", () => {
   it("outcomeText is absent without words and on open or failed cards", () => {
     expect("outcomeText" in done({ summary: "  " })).toBe(false);
     expect(outcomeSentence(undefined)).toBeUndefined();
-    expect("outcomeText" in buildWorkCard(input())).toBe(false);
-    expect("outcomeText" in buildWorkCard(input({ task: task({ state: "dropped", summary: "x." }) }))).toBe(false);
+    expect("outcomeText" in build(input())).toBe(false);
+    expect("outcomeText" in build(input({ task: task({ state: "dropped", summary: "x." }) }))).toBe(false);
   });
 
   it("never says X asked X: a Duck that asked itself names no asker", () => {
@@ -492,6 +500,6 @@ describe("outcome text and clean stats (B1)", () => {
     const zero = done({ updatedAt: T0 + 1000 }, { steps });
     expect("durationMs" in zero).toBe(false);
     expect(zero.endedAt).toBe(T0 + 1000);
-    expect("durationMs" in buildWorkCard(input())).toBe(false);
+    expect("durationMs" in build(input())).toBe(false);
   });
 });

@@ -279,6 +279,7 @@ export class NativeServer {
       tasks: this.tasks,
       view: this.view,
       attention: options.attention,
+      ...(options.work ? { work: options.work } : {}),
       host,
       restoreWoken: (id) => this.options.restoreWoken(id),
       mayMessageDuck: (id) => this.options.mayMessageDuck?.(id) ?? true,
@@ -1116,11 +1117,30 @@ export class NativeServer {
       else send("queue", {});
     };
     host.on("event", onEvent);
+    // The chat's Duck and the Task it holds, as WorkState reads them: one `work` frame now and one per change (the Room
+    // stream's frame, scoped to this chat). The status/request frames stay beside it for the Mac that has not shipped.
+    const work = this.options.work;
+    const duckId = store.duckBySession(id)?.id;
+    const sendWork = (kind: "duck" | "task", wid: string): void => {
+      const view = kind === "task" ? work?.task(wid) : work?.duck(wid);
+      if (view) send("work", { kind, id: wid, view });
+    };
+    if (work && duckId) {
+      sendWork("duck", duckId);
+      const held = work.duck(duckId)?.taskId;
+      if (held) sendWork("task", held);
+    }
+    const unwatchWork = work?.watch((c) => {
+      if (c.kind === "duck") {
+        if (c.id === duckId) sendWork("duck", c.id);
+      } else if (work.task(c.id)?.sessionId === id) sendWork("task", c.id);
+    });
     const beat = setInterval(() => res.write(": ping\n\n"), this.options.heartbeatMs ?? 15_000);
     beat.unref();
     req.on("close", () => {
       clearInterval(beat);
       host.off("event", onEvent);
+      unwatchWork?.();
     });
   }
 }

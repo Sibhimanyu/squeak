@@ -12,7 +12,6 @@ private let models: [DaemonChatModel] = [
 private func client(_ t: FakeTransport) -> DaemonClient {
     DaemonClient(baseURL: URL(string: "http://127.0.0.1:8477")!, transport: t, tokenProvider: { "tok" })
 }
-private func freshStore() -> ChatChoiceStore { ChatChoiceStore(defaults: UserDefaults(suiteName: "squeak.test.\(UUID().uuidString)")!) }
 
 @Suite("Chat presets")
 struct ChatPresetsTests {
@@ -24,47 +23,6 @@ struct ChatPresetsTests {
         let save = ChatPresets.setup(for: .save, agent: .claude, models: models)
         #expect(save == ChatSetup(modelId: "sonnet-5-5-1m", level: "low", code: "haiku", run: "haiku"))
         #expect(ChatPresets.setup(for: .best, agent: .codex, models: models) == nil) // Codex has no presets
-        #expect(ChatPresets.available(agent: .claude, models: models) == [.best, .balanced, .save])
-        #expect(ChatPresets.available(agent: .codex, models: models).isEmpty)
-        #expect(ChatPresets.available(agent: .claude, models: []).isEmpty)
-    }
-
-    @Test func customWhenEditedAway() {
-        var s = ChatPresets.setup(for: .save, agent: .claude, models: models)!
-        #expect(ChatPresets.preset(of: s, agent: .claude, models: models) == .save)
-        s.run = nil
-        #expect(ChatPresets.preset(of: s, agent: .claude, models: models) == .custom)
-    }
-
-    @Test func summaryInWords() {
-        let s = ChatPresets.setup(for: .save, agent: .claude, models: models)!
-        #expect(ChatPresets.summary(of: s, agent: .claude, models: models) == "Sonnet 5.5 plans · Haiku codes · Haiku runs tests")
-        let b = ChatPresets.setup(for: .best, agent: .claude, models: models)!
-        #expect(ChatPresets.summary(of: b, agent: .claude, models: models) == "Opus 5.5 plans · Opus codes · Sonnet runs tests")
-    }
-
-    @Test func formSendsOnlyWhatIsSet() {
-        var f = NewChatForm(workspaces: [NewChatWorkspace(id: "a", repoName: "r", branch: "b")], store: freshStore())
-        #expect(f.request.model == nil && f.request.split == nil) // no models loaded: nothing extra
-        f.setModels(models)
-        #expect(f.request.model == "opus-5-5-1m" && f.request.thinking == "high" && f.request.split == WorkSplit(code: "opus", run: "sonnet"))
-        f.apply(preset: .save)
-        #expect(f.request.split == WorkSplit(code: "haiku", run: "haiku") && f.preset == .save)
-        f.choose(agent: .codex)
-        #expect(f.request.split == nil && f.request.model == "gpt-5.5")
-        f.set(planFirst: true)
-        #expect(!f.setup.planFirst) // plan first needs a split
-    }
-
-    @Test func choicesAreRemembered() {
-        let store = freshStore()
-        var f = NewChatForm(workspaces: [NewChatWorkspace(id: "a", repoName: "r", branch: "b")], store: store)
-        f.setModels(models)
-        f.apply(preset: .balanced)
-        f.pick(run: "opus")
-        var g = NewChatForm(workspaces: [NewChatWorkspace(id: "a", repoName: "r", branch: "b")], store: store)
-        g.setModels(models)
-        #expect(g.setup.code == "sonnet" && g.setup.run == "opus" && g.preset == .custom)
     }
 
     @Test func presetPreferencesPersistNamesAndAgentSpecificSetupsSafely() {
@@ -85,17 +43,6 @@ struct ChatPresetsTests {
         #expect(restored.pending().count == 2) // the name and the Claude setup only
         restored.restoreDefaults(for: .save, agent: .claude)
         #expect(restored.title(for: .save) == ChatPreset.save.title)
-    }
-
-    @Test func savedPresetNamesAreVisibleToNewFormsAfterRecreation() {
-        let defaults = UserDefaults(suiteName: "squeak.preset-titles.\(UUID().uuidString)")!
-        let store = ChatChoiceStore(defaults: defaults)
-        store.preferences.setTitle("Budget", for: .save)
-        var windowForm = NewChatForm(store: store)
-        windowForm.setModels(models)
-        #expect(windowForm.presetTitle(.save) == "Budget")
-        let popupForm = NewChatForm(store: ChatChoiceStore(defaults: defaults))
-        #expect(popupForm.presetTitle(.save) == "Budget")
     }
 
     @Test func startChatSendsModelThinkingSplit() async throws {

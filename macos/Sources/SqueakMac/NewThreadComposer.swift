@@ -69,11 +69,6 @@ final class NewThreadState {
             ?? ponds.directory?.ponds.first { !$0.hidden && $0.projectId != nil }?.id
         return key.flatMap { k in ponds.entry(k)?.projectId }.flatMap { id in projects.first { $0.id == id } }
     }
-    /// Split the work (Claude only): which models write code and run commands; nil is the thread's own model.
-    /// They live in the form so a preset sets them with the model and level.
-    var splitOn: Bool { get { form.splitOn } set { form.splitOn = newValue } }
-    var splitCode: String? { get { form.splitCode } set { form.splitCode = newValue } }
-    var splitRun: String? { get { form.splitRun } set { form.splitRun = newValue } }
     let images = ImageTray()
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var watchdog: Task<Void, Never>?
@@ -184,6 +179,10 @@ final class NewThreadState {
                 else if let projectId { place = QuickPlace.defaultWorkspace(recentCwds: recent, workspaces: branches.filter { $0.projectId == projectId }) }
                 else { place = QuickPlace.defaultWorkspace(recentCwds: recent, workspaces: branches) }
                 noTarget = place == nil && pond == nil && main == nil
+                // A start that is not from a Pond's page has no start answer to carry the Pond's remembered setup: ask the host.
+                if pond == nil, let id = main?.projectId ?? place?.projectId ?? projectId {
+                    form.applyRemembered(await model.nativeModelSetup(projectId: id))
+                }
                 // The Pond's Duck roles (22.8): the chip is drawn only when there are some. A Duck on the Owner's Mac has none here.
                 let roleProject = pond?.runsOnOwner == true ? nil : (pond?.projectId ?? main?.projectId ?? place?.projectId ?? projectId)
                 if let roleProject, !roleProject.isEmpty {
@@ -216,6 +215,13 @@ final class NewThreadState {
         PondsModel.shared.note = "A message sent while the duck was starting wasn\u{2019}t delivered."
     }
 
+    /// The Pond remembers the setup a Duck was started with: new Ducks in it default to that. Best effort, off the Owner's Mac only here.
+    private func rememberSetup(model: AppModel) {
+        guard hostWorkspace == nil, pond?.runsOnOwner != true, let projectId = pond?.projectId ?? main?.projectId ?? place?.projectId,
+              !projectId.isEmpty, let remembered = form.modelControl.remembered() else { return }
+        Task { await model.rememberModelSetup(projectId: projectId, remembered) }
+    }
+
     func start(model: AppModel, openInWindow: Bool = true, done: @escaping () -> Void) {
         guard canStart, let modelId = form.modelId else { return }
         starting = true
@@ -239,7 +245,7 @@ final class NewThreadState {
             var started = false
             if let c = hostWorkspace {
                 let r = await model.startChat(workspaceId: c.id, agent: form.agent, text: text, model: modelId, thinking: form.effort,
-                                              split: NewThreadRules.split(agent: form.agent, on: splitOn, code: splitCode, run: splitRun,
+                                              split: NewThreadRules.split(agent: form.agent, code: form.splitCode, run: form.splitRun,
                                                                           planFirst: form.planFirst),
                                               openInWindow: openInWindow)
                 switch r {
@@ -258,7 +264,7 @@ final class NewThreadState {
                 let made = await ponds.startedThread(pond: pond.pondId, text: text, agent: form.agent.rawValue, model: modelId,
                                                      workspaceId: sends.workspaceId, effort: form.effort,
                                                      permissionMode: NativeModes.permissionMode(form.mode),
-                                                     split: NewThreadRules.split(agent: form.agent, on: splitOn, code: splitCode, run: splitRun),
+                                                     split: NewThreadRules.split(agent: form.agent, code: form.splitCode, run: form.splitRun),
                                                      isPrivate: pond.isPrivate, main: sends.main, place: sends.place,
                                                      role: role?.name, modelPicked: role?.modelPicked ?? false)
                 started = made.ok
@@ -273,7 +279,7 @@ final class NewThreadState {
                 let spec = NativeNewSession(
                     agent: form.agent.rawValue, model: modelId, permissionMode: NativeModes.permissionMode(form.mode),
                     effort: form.effort, projectId: main.projectId, newWorkspace: !startsInMain, text: text,
-                    split: NewThreadRules.split(agent: form.agent, on: splitOn, code: splitCode, run: splitRun), main: startsInMain,
+                    split: NewThreadRules.split(agent: form.agent, code: form.splitCode, run: form.splitRun), main: startsInMain,
                     role: role?.name, modelPicked: role?.modelPicked ?? false)
                 let (key, why) = await model.startNativeChat(spec)
                 started = key != nil
@@ -283,7 +289,7 @@ final class NewThreadState {
                 let spec = NativeNewSession(
                     agent: form.agent.rawValue, model: modelId, permissionMode: NativeModes.permissionMode(form.mode),
                     effort: form.effort, projectId: place.projectId, text: text,
-                    split: NewThreadRules.split(agent: form.agent, on: splitOn, code: splitCode, run: splitRun), workspaceId: place.id,
+                    split: NewThreadRules.split(agent: form.agent, code: form.splitCode, run: form.splitRun), workspaceId: place.id,
                     role: role?.name, modelPicked: role?.modelPicked ?? false)
                 let (key, why) = await model.startNativeChat(spec)
                 started = key != nil
@@ -292,6 +298,13 @@ final class NewThreadState {
             }
             starting = false
             if started {
+                rememberSetup(model: model)
+                if let opened {
+                    // The Duck's own control reads what it was started with (Balanced says Balanced, not Custom).
+                    let made = form.modelControl
+                    if case .preset(let p) = made.choice { ChatSplitStore().applied(p, setup: made.setup, chat: opened.stringValue, pending: false) }
+                    else { ChatSplitStore().applied(.custom, setup: made.setup, chat: opened.stringValue, pending: false) }
+                }
                 form.text = ""
                 if hadImages { images.clear() }
                 // The host confirmed: what was typed meanwhile goes to the Duck, in order.
@@ -316,7 +329,6 @@ struct NewThreadComposer: View {
     var onStarted: () -> Void
     var openInWindow = true
     @Environment(AppModel.self) private var model
-    @State private var optionsOpen = false
     @State private var picker = ComposerPickerDriver()
     @State private var cardHeight: CGFloat = 0
     @State private var fieldFocused = false
@@ -543,7 +555,7 @@ struct NewThreadComposer: View {
     // MARK: Card (new layout)
 
     /// New duck in the chat's composer card: the text (three lines at least, then it grows to eight and scrolls), and one
-    /// toolbar: attach, @ and / (they insert the trigger and open the list), the agent and model, the preset and Options,
+    /// toolbar: attach, @ and / (they insert the trigger and open the list), the one model control,
     /// then "↵ starts" and Start. No status line: nothing runs yet.
     private var card: some View {
         @Bindable var state = state
@@ -567,9 +579,7 @@ struct NewThreadComposer: View {
             ComposerToolbarDivider()
             HStack(spacing: 6) {
                 roleChip
-                agentChip
-                presetChip
-                optionsChip
+                modelControl
             }
         } trailing: {
             if let line = state.duck.statusLine { startingLabel(line) }
@@ -610,18 +620,6 @@ struct NewThreadComposer: View {
     }
 
     // MARK: Chips
-
-    private func chip<C: View>(_ label: String, mark: AgentMarkAsset? = nil, @ViewBuilder _ trailing: () -> C = { EmptyView() }) -> some View {
-        HStack(spacing: 6) {
-            if let mark { AgentMark(mark, size: 14) }
-            Text(verbatim: label).font(.system(size: 12)).foregroundStyle(Theme.ink).lineLimit(1)
-            Lucide(.chevronDown, size: 11, color: Theme.muted)
-        }
-        .padding(.horizontal, 9).frame(height: 26)
-        .background(Theme.surfaceRaised.opacity(0.55), in: RoundedRectangle(cornerRadius: Radius.control))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line))
-        .contentShape(Rectangle())
-    }
 
     /// Duck roles (22.8), first on the row, before the model chip: "Role: None" until one is chosen, then "Reviewer · Sonnet".
     /// The menu lists "None (any work)", the Pond's roles, then "Yours"; a row is the name, one line about it and its
@@ -673,103 +671,12 @@ struct NewThreadComposer: View {
         }
     }
 
-    private var agentChip: some View {
-        let f = state.form
-        let name = f.chosenModel.map { ChatPresets.shortName($0.label) } ?? "Choose a model"
-        return SqueakMenu {
-            Text("Leads the duck").font(.system(size: 11)).foregroundStyle(Theme.muted)
-            ForEach(NewChatAgent.allCases, id: \.self) { agent in
-                Section(agent.displayName) {
-                    ForEach(ChatPresets.models(f.models, agent)) { m in
-                        Button(ChatPresets.shortName(m.label) + (m.label.contains("1M") ? " · 1M" : "")) {
-                            state.form.choose(agent: agent)
-                            state.form.pick(modelId: m.id)
-                        }
-                    }
-                }
-            }
-        } label: { chip("\(f.agent.displayName) · \(name)", mark: f.agent.mark) {} }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .help("The model that leads the duck")
-        .accessibilityLabel("Agent and model: \(f.agent.displayName), \(name), leads the duck")
-    }
-
-    /// The three shared presets (Claude threads only; Codex keeps the plain model picker), one tap away on the chip row.
-    @ViewBuilder private var presetChip: some View {
-        let f = state.form
-        if !f.presets.isEmpty {
-            SqueakMenu {
-                ForEach(f.presetChoices, id: \.self) { p in
-                    Button { if p != .custom { state.form.apply(preset: p) } } label: {
-                        HStack(alignment: .top, spacing: 8) {
-                            Lucide(.check, size: 14, color: Theme.ink).opacity(f.activePreset == p ? 1 : 0)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: p == .custom ? "Custom" : f.presetTitle(p))
-                                Text(verbatim: p == .custom
-                                     ? ChatPresets.description(of: f.currentSetup, agent: f.agent, models: f.models)
-                                     : f.presetDescription(p))
-                                    .font(.system(size: 11)).foregroundStyle(Theme.muted)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                    }
-                }
-            } label: { chip(f.presetPillLabel) {} }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-            .help(f.presetPillHelp)
-            .accessibilityLabel("Preset: \(f.presetPillHelp)")
-        }
-    }
-
-    private var optionsChip: some View {
-        Button { optionsOpen.toggle() } label: { chip("Options") {} }
-            .buttonStyle(.squeakPlain)
-            .accessibilityLabel("Options")
-            .squeakPopover(isPresented: $optionsOpen, arrowEdge: .top) { options.padding(14).frame(width: 300) }
-    }
-
-    /// Thinking, plan first and (Claude only) Split the work. The Preset is the chip on the row, not repeated here.
-    private var options: some View {
-        @Bindable var state = state
-        let f = state.form
-        return VStack(alignment: .leading, spacing: 14) {
-            if let m = f.chosenModel, !m.levels.isEmpty {
-                NCField("Thinking") {
-                    NCSegmented(options: m.levels.map { ($0, DaemonChatModel.levelName($0)) }, selection: f.effort ?? "") { state.form.pick(effort: $0) }
-                }
-            }
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Plan first").font(.system(size: 13, weight: .semibold))
-                    Text("Shows you the plan and waits for your go.").font(.system(size: 12)).foregroundStyle(Theme.muted)
-                }
-                Spacer()
-                Toggle("Plan first", isOn: Binding(get: { state.form.planFirst }, set: { state.form.set(planFirst: $0) }))
-                    .labelsHidden().toggleStyle(.switch)
-            }
-            if NewThreadRules.offersSplit(agent: f.agent) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Split the work").font(.system(size: 13, weight: .semibold))
-                        Text("This model plans; cheaper models write code and run commands.").font(.system(size: 12)).foregroundStyle(Theme.muted)
-                    }
-                    Spacer()
-                    Toggle("Split the work", isOn: $state.splitOn).labelsHidden().toggleStyle(.switch)
-                }
-                if state.splitOn {
-                    workerPicker("Code", selection: $state.splitCode)
-                    workerPicker("Run commands", selection: $state.splitRun)
-                }
-            }
-        }
-    }
-
-    private func workerPicker(_ title: String, selection: Binding<String?>) -> some View {
-        NCField(title) {
-            NCSegmented(options: [("", "Same model")] + ChatWorker.all.map { ($0.id, $0.label) }, selection: selection.wrappedValue ?? "") {
-                selection.wrappedValue = $0.isEmpty ? nil : $0
-            }
-        }
+    /// The one model control: the pill and its popover (`ModelControl`). Agent, model, effort, who codes and Ask before changes all live in it.
+    private var modelControl: some View {
+        ModelControlView(
+            control: state.form.modelControl,
+            onChoose: { state.form.choose($0) },
+            onEdit: { state.form.edit(setup: $0) })
     }
 
     private func start() {

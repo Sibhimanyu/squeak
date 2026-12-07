@@ -74,6 +74,9 @@ final class Navigator {
     func pinItem(_ item: TabItem, pond: String) -> Bool {
         let model = AppModel.shared
         guard let workspace = PondWorkspace(pond: pond) else { return false }
+        // Selecting a tab from the New duck page leaves it (the page would hide the tab); the core event decides, openPond runs first
+        // because it deselects the item, which this pin then selects.
+        send(.selectItem(item), pond: pond)
         // The Stage covers a pin: a pin made from it takes its place.
         model.stages.model(for: pond).dismiss(app: model)
         model.updatePondItems(in: workspace.project.id) { $0.openPondItem(item, in: workspace.project.id) }

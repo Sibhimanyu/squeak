@@ -155,7 +155,7 @@ export interface NativeGraph {
   work: WorkReader;
   /** What the person has seen and what needs them (attention.ts): the one place unread, dividers and marks are decided. */
   attention: Attention;
-  /** The shell behind `work` (its writer, shadow counters, recovery): ports and tests only. */
+  /** The shell behind `work` (its writer, recovery): ports and tests only. */
   workShell: WorkShell;
   server: NativeServer;
   tokenPath: string;
@@ -393,6 +393,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     isPrivate: (sessionId, projectId) => ponds.isPrivate(projectId, sessionId),
     store,
     room,
+    work: () => late.work ?? undefined,
     send: (id, text, o) =>
       host.send(id, text, {
         origin: o.origin,
