@@ -1,0 +1,418 @@
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import Database from "better-sqlite3";
+import { afterEach, describe, expect, it } from "vitest";
+
+import type { NewRoomPost } from "../native/room.js";
+import { NativeStore, type RoomPostRow } from "../native/store.js";
+import { DEFAULT_POLICY } from "../shared/pond-policy.js";
+import type { Role } from "../shared/pond-wire.js";
+import { MirrorStore } from "./mirror-store.js";
+import type { MirrorAdapter, MirrorMessage } from "./mirror-types.js";
+import { RoomMirror } from "./room-mirror.js";
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+
+class FakeAdapter implements MirrorAdapter {
+  readonly platform = "cliq";
+  posts: { target: string; msg: MirrorMessage }[] = [];
+  edits: { id: string; msg: MirrorMessage }[] = [];
+  nextId: string | null | undefined = undefined;
+  resolved: string | null = null;
+  failEdit = false;
+  gate: Promise<void> | null = null;
+  n = 0;
+  constructor(
+    readonly capabilities: { edit: boolean; customSender: boolean },
+    private readonly withResolve = false,
+  ) {}
+  async post(target: string, msg: MirrorMessage) {
+    if (this.gate) await this.gate;
+    this.posts.push({ target, msg });
+    return this.nextId === undefined ? `ext${++this.n}` : this.nextId;
+  }
+  async edit(_t: string, id: string, msg: MirrorMessage) {
+    if (this.failEdit) return false;
+    this.edits.push({ id, msg });
+    return true;
+  }
+  get resolveId() {
+    return this.withResolve ? async () => this.resolved : undefined;
+  }
+}
+
+function setup(opts: { adapter?: FakeAdapter; role?: Role | null; linked?: boolean } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mirror-"));
+  dirs.push(dir);
+  const store = new NativeStore(":memory:");
+  const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "mirror-"));
+  dirs.push(dir2);
+  const other = store.createProject({ name: "app", rootPath: dir2, defaultBranch: "main", kind: "folder" });
+  const db = new Database(":memory:");
+  const mstore = new MirrorStore(db);
+  const room = Object.assign(new EventEmitter(), {
+    post(input: NewRoomPost): RoomPostRow {
+      const existing = input.id ? store.roomPostById(input.id) : null;
+      if (existing) return existing;
+      const row = store.addRoomPost({
+        ...(input.id ? { id: input.id } : {}),
+        projectId: input.projectId,
+        authorKind: input.author.kind,
+        authorId: input.author.id ?? null,
+        authorName: input.author.name,
+        sessionId: input.sessionId ?? null,
+        kind: input.kind,
+        level: input.level ?? "room",
+        text: input.text,
+        toSessionId: null,
+        at: Date.now(),
+      });
+      room.emit("post", row);
+      return row;
+    },
+    senderName: (r: RoomPostRow) => r.authorName,
+  });
+  const adapter = opts.adapter ?? new FakeAdapter({ edit: true, customSender: true });
+  const posted: NewRoomPost[] = [];
+  const realPost = room.post.bind(room);
+  room.post = (i: NewRoomPost) => (posted.push(i), realPost(i));
+  const mirror = new RoomMirror({
+    room,
+    feed: { store, turnsOf: () => [] },
+    store: mstore,
+    adapters: [adapter],
+    accounts: { accountOf: (_p, org, user) => (opts.linked === false ? null : `acct-${org}-${user}`) },
+    members: {
+      memberOf: (_pond, accountId) =>
+        opts.role === null ? null : { memberId: `m-${accountId}`, role: opts.role ?? "member" },
+      policyOf: () => DEFAULT_POLICY,
+    },
+    postById: (id) => store.roomPostById(id),
+    avatarUrl: () => "https://img/duck.png",
+    sleep: async () => {},
+  });
+  const stop = mirror.start();
+  mstore.setBinding({ pondId: project.id, platform: "cliq", target: "chan", enabled: true });
+  const add = (over: Partial<Parameters<NativeStore["addRoomPost"]>[0]> = {}): RoomPostRow =>
+    store.addRoomPost({
+      projectId: project.id,
+      authorKind: "agent",
+      authorId: "s1",
+      authorName: "Pip",
+      sessionId: null,
+      kind: "message",
+      level: "room",
+      text: "hello",
+      toSessionId: null,
+      at: Date.now(),
+      ...over,
+    });
+  const emit = (row: RoomPostRow, ev: "post" | "post-updated" = "post") => room.emit(ev, row);
+  const cardOf = (row: RoomPostRow, text: string) => {
+    const fresh = { ...row, text, card: "{}" };
+    return fresh;
+  };
+  return { store, project, other, mstore, room, adapter, mirror, stop, add, emit, cardOf, posted, db };
+}
+
+describe("RoomMirror outbound", () => {
+  it("mirrors a room-level message and skips agents-level posts", async () => {
+    const t = setup();
+    t.emit(t.add({ text: "hi" }));
+    t.emit(t.add({ level: "agents", text: "private" }));
+    await t.mirror.idle();
+    expect(t.adapter.posts.map((p) => p.msg.text)).toEqual(["hi"]);
+    expect(t.adapter.posts[0]!.msg.sender).toEqual({ kind: "duck", name: "Pip", avatarUrl: "https://img/duck.png" });
+  });
+
+  it("skips working lines", async () => {
+    const t = setup();
+    t.emit(t.add({ kind: "working", text: "took it" }));
+    await t.mirror.idle();
+    expect(t.adapter.posts).toHaveLength(0);
+  });
+
+  it("uses the custom sender when the platform has one, a bold prefix when not", async () => {
+    const custom = setup();
+    custom.emit(custom.add({ text: "a" }));
+    await custom.mirror.idle();
+    expect(custom.adapter.posts[0]!.msg.text).toBe("a");
+
+    const plain = setup({ adapter: new FakeAdapter({ edit: true, customSender: false }) });
+    plain.emit(plain.add({ text: "a" }));
+    await plain.mirror.idle();
+    expect(plain.adapter.posts[0]!.msg.text).toBe("**Pip:** a");
+  });
+
+  it("never edits a chat line: its post-updated is ignored", async () => {
+    const t = setup();
+    const row = t.add({ text: "a" });
+    t.emit(row);
+    await t.mirror.idle();
+    t.emit({ ...row, text: "a (edited)" }, "post-updated");
+    await t.mirror.idle();
+    expect(t.adapter.edits).toHaveLength(0);
+    expect(t.adapter.posts).toHaveLength(1);
+  });
+
+  it("never edits a Duck line that later gains a card, and posts nothing new", async () => {
+    const t = setup();
+    const row = t.add({ text: "a line" });
+    t.emit(row);
+    await t.mirror.idle();
+    t.emit(t.cardOf(row, "a line, summarised"), "post-updated");
+    await t.mirror.idle();
+    expect(t.adapter.edits).toHaveLength(0);
+    expect(t.adapter.posts).toHaveLength(1);
+    expect(t.adapter.posts[0]!.msg.sender.kind).toBe("duck");
+  });
+
+  it("keeps a line a line even when its id was never found", async () => {
+    const a = new FakeAdapter({ edit: true, customSender: true });
+    a.nextId = null;
+    const t = setup({ adapter: a });
+    const row = t.add({ text: "a line" });
+    t.emit(row);
+    await t.mirror.idle();
+    t.emit(t.cardOf(row, "summarised"), "post-updated");
+    await t.mirror.idle();
+    expect(a.posts).toHaveLength(1);
+    expect(a.edits).toHaveLength(0);
+  });
+
+  it("treats an update of a never-sent post as its first send", async () => {
+    const t = setup();
+    const row = t.cardOf(t.add({ text: "x" }), "x");
+    t.emit(row, "post-updated");
+    await t.mirror.idle();
+    expect(t.adapter.posts).toHaveLength(1);
+    expect(t.mstore.kindOf("cliq", t.project.id, row.id)).toBe("card");
+  });
+
+  it("posts a card as Squeak with the Duck's name first, then edits it in place", async () => {
+    const t = setup();
+    const row = t.cardOf(t.add({ text: "working" }), "working");
+    t.emit(row);
+    await t.mirror.idle();
+    expect(t.adapter.posts[0]!.msg.sender).toEqual({ kind: "room", name: "Squeak" });
+    expect(t.adapter.posts[0]!.msg.text).toBe("**Pip**\nworking");
+    t.emit(t.cardOf(row, "done"), "post-updated");
+    await t.mirror.idle();
+    expect(t.adapter.edits).toEqual([{ id: "ext1", msg: expect.objectContaining({ text: "**Pip**\ndone" }) }]);
+    expect(t.adapter.posts).toHaveLength(1);
+  });
+
+  it("posts a new line for a card update when the platform cannot edit", async () => {
+    const t = setup({ adapter: new FakeAdapter({ edit: false, customSender: true }) });
+    const row = t.cardOf(t.add(), "one");
+    t.emit(row);
+    t.emit(t.cardOf(row, "two"), "post-updated");
+    await t.mirror.idle();
+    expect(t.adapter.posts.map((p) => p.msg.text)).toEqual(["**Pip**\none", "**Pip**\ntwo"]);
+  });
+
+  it("resolves a missing id after posting, so the card edits", async () => {
+    const a = new FakeAdapter({ edit: true, customSender: true }, true);
+    a.nextId = null;
+    a.resolved = "found9";
+    const t = setup({ adapter: a });
+    const row = t.cardOf(t.add(), "one");
+    t.emit(row);
+    await t.mirror.idle();
+    expect(t.mstore.externalIdOf("cliq", t.project.id, row.id)).toBe("found9");
+    t.emit(t.cardOf(row, "two"), "post-updated");
+    await t.mirror.idle();
+    expect(a.edits.map((e) => e.id)).toEqual(["found9"]);
+  });
+
+  it("posts a new line when the id was never found", async () => {
+    const a = new FakeAdapter({ edit: true, customSender: true }, true);
+    a.nextId = null;
+    const t = setup({ adapter: a });
+    const row = t.cardOf(t.add(), "one");
+    t.emit(row);
+    await t.mirror.idle();
+    expect(t.mstore.externalIdOf("cliq", t.project.id, row.id)).toBeNull();
+    t.emit(t.cardOf(row, "two"), "post-updated");
+    await t.mirror.idle();
+    expect(a.edits).toHaveLength(0);
+    expect(a.posts).toHaveLength(2);
+  });
+
+  it("falls back to a new line when an edit is refused", async () => {
+    const t = setup();
+    const row = t.cardOf(t.add(), "one");
+    t.emit(row);
+    await t.mirror.idle();
+    t.adapter.failEdit = true;
+    t.emit(t.cardOf(row, "two"), "post-updated");
+    await t.mirror.idle();
+    expect(t.adapter.posts).toHaveLength(2);
+  });
+
+  it("ignores a post that came from the mirror itself", async () => {
+    const t = setup();
+    t.emit(t.add({ id: "mx:cliq:77", authorKind: "person", authorName: "Ana" }));
+    await t.mirror.idle();
+    expect(t.adapter.posts).toHaveLength(0);
+  });
+
+  it("ignores unbound and disabled ponds, and binds by pond id not name", async () => {
+    const t = setup();
+    // `other` has the same name as the bound pond but no binding.
+    t.emit(t.add({ projectId: t.other.id }));
+    t.mstore.setBinding({ pondId: t.project.id, platform: "cliq", target: "chan", enabled: false });
+    t.emit(t.add());
+    await t.mirror.idle();
+    expect(t.adapter.posts).toHaveLength(0);
+    t.mstore.setBinding({ pondId: t.project.id, platform: "cliq", target: "chan", enabled: true });
+    t.emit(t.add());
+    await t.mirror.idle();
+    expect(t.adapter.posts).toHaveLength(1);
+  });
+
+  it("sends in order, one at a time, and merges rapid edits of a waiting card", async () => {
+    const t = setup();
+    const first = t.cardOf(t.add({ text: "x" }), "v0");
+    t.emit(first);
+    await t.mirror.idle();
+    let release!: () => void;
+    t.adapter.gate = new Promise((r) => (release = r));
+    const second = t.add({ text: "second" });
+    t.emit(second); // posting, holds the lane
+    t.emit(t.cardOf(first, "v1"), "post-updated");
+    t.emit(t.cardOf(first, "v2"), "post-updated");
+    t.emit(t.cardOf(first, "v3"), "post-updated");
+    t.adapter.gate = null;
+    release();
+    await t.mirror.idle();
+    expect(t.adapter.posts.map((p) => p.msg.text)).toEqual(["**Pip**\nv0", "second"]);
+    expect(t.adapter.edits.map((e) => e.msg.text)).toEqual(["**Pip**\nv3"]);
+  });
+
+  it("stops after unsubscribe", async () => {
+    const t = setup();
+    t.stop();
+    t.emit(t.add());
+    await t.mirror.idle();
+    expect(t.adapter.posts).toHaveLength(0);
+  });
+});
+
+describe("RoomMirror inbound", () => {
+  const msg = (over = {}) => ({
+    platform: "cliq",
+    pondId: "",
+    externalMessageId: "m1",
+    externalUser: { orgId: "o1", userId: "u1", name: "Ana" },
+    text: "hello team",
+    ...over,
+  });
+
+  it("posts a member's message once, as a person, even on duplicate delivery", () => {
+    const t = setup();
+    const a = t.mirror.receive(msg({ pondId: t.project.id }));
+    const b = t.mirror.receive(msg({ pondId: t.project.id }));
+    expect(a).toMatchObject({ ok: true, duplicate: false });
+    expect(b).toMatchObject({ ok: true, duplicate: true });
+    const rows = t.store.roomPosts(t.project.id, { limit: 10 });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      authorKind: "person",
+      authorName: "Ana",
+      authorId: "m-acct-o1-u1",
+      id: "mx:cliq:m1",
+    });
+  });
+
+  it("does not echo its own inbound post back out", async () => {
+    const t = setup();
+    t.mirror.receive(msg({ pondId: t.project.id }));
+    await t.mirror.idle();
+    expect(t.adapter.posts).toHaveLength(0);
+  });
+
+  it("refuses a Viewer", () => {
+    const t = setup({ role: "viewer" });
+    const r = t.mirror.receive(msg({ pondId: t.project.id }));
+    expect(r).toMatchObject({ ok: false, reason: "refused" });
+    expect(t.store.roomPosts(t.project.id, { limit: 10 })).toHaveLength(0);
+  });
+
+  it("refuses a non-member and an unlinked user", () => {
+    const nm = setup({ role: null });
+    expect(nm.mirror.receive(msg({ pondId: nm.project.id }))).toMatchObject({ ok: false, reason: "not-member" });
+    const ul = setup({ linked: false });
+    expect(ul.mirror.receive(msg({ pondId: ul.project.id }))).toMatchObject({ ok: false, reason: "not-linked" });
+    expect(ul.store.roomPosts(ul.project.id, { limit: 10 })).toHaveLength(0);
+  });
+
+  it("refuses a pond that is not mirrored", () => {
+    const t = setup();
+    expect(t.mirror.receive(msg({ pondId: t.other.id }))).toMatchObject({ ok: false, reason: "not-bound" });
+  });
+
+  it("addresses the Duck whose mirrored message was replied to", async () => {
+    const t = setup();
+    const duck = t.add({ text: "ready", sessionId: "chat1" });
+    t.emit(duck);
+    await t.mirror.idle();
+    const ext = t.mstore.externalIdOf("cliq", t.project.id, duck.id)!;
+    t.mirror.receive(msg({ pondId: t.project.id, replyToExternalId: ext, text: "thanks" }));
+    expect(t.posted.at(-1)!.text).toBe("@Pip thanks");
+  });
+
+  it("does not add a second @Name when the text already has it", async () => {
+    const t = setup();
+    const duck = t.add({ text: "ready", sessionId: "chat1" });
+    t.emit(duck);
+    await t.mirror.idle();
+    const ext = t.mstore.externalIdOf("cliq", t.project.id, duck.id)!;
+    t.mirror.receive(msg({ pondId: t.project.id, replyToExternalId: ext, text: "@Pip go" }));
+    expect(t.posted.at(-1)!.text).toBe("@Pip go");
+  });
+});
+
+describe("MirrorStore", () => {
+  it("adds the kind column to a table made without it", () => {
+    const db = new Database(":memory:");
+    db.exec(
+      `CREATE TABLE mirror_message (platform TEXT NOT NULL, pond_id TEXT NOT NULL, post_id TEXT NOT NULL, external_id TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (platform, pond_id, post_id))`,
+    );
+    db.prepare(
+      `INSERT INTO mirror_message (platform, pond_id, post_id, external_id) VALUES ('cliq','p','a','e')`,
+    ).run();
+    const m = new MirrorStore(db);
+    new MirrorStore(db);
+    expect(m.kindOf("cliq", "p", "a")).toBe("line");
+    expect(m.externalIdOf("cliq", "p", "a")).toBe("e");
+  });
+
+  it("keeps one binding per pond and platform and maps both ways", () => {
+    const t = setup();
+    t.mstore.setBinding({ pondId: "p", platform: "cliq", target: "a", enabled: true });
+    t.mstore.setBinding({ pondId: "p", platform: "cliq", target: "b", enabled: true });
+    expect(t.mstore.getBinding("p", "cliq")).toEqual({ pondId: "p", platform: "cliq", target: "b", enabled: true });
+    t.mstore.setMessage("cliq", "p", "post1", "e1");
+    expect(t.mstore.externalIdOf("cliq", "p", "post1")).toBe("e1");
+    expect(t.mstore.postIdOf("cliq", "p", "e1")).toBe("post1");
+    expect(t.mstore.postIdOf("slack", "p", "e1")).toBeNull();
+  });
+
+  it("drops mappings older than 30 days on the next write", () => {
+    const t = setup();
+    t.mstore.setMessage("cliq", "p", "old", "e0");
+    t.db.prepare(`UPDATE mirror_message SET created_at = datetime('now', '-31 days') WHERE post_id = 'old'`).run();
+    t.mstore.setMessage("cliq", "p", "new", "e1");
+    expect(t.mstore.externalIdOf("cliq", "p", "old")).toBeNull();
+    expect(t.mstore.kindOf("cliq", "p", "old")).toBeNull();
+    expect(t.mstore.externalIdOf("cliq", "p", "new")).toBe("e1");
+  });
+});

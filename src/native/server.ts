@@ -93,6 +93,10 @@ export interface NativeServerOptions {
   restoreWoken: (id: string) => Promise<void>;
   /** The Pond policy's verdict on this Mac's person writing straight to a Duck: `true`, or the refusal sentence. */
   mayMessageDuck?: (projectId: string) => true | string;
+  /** The Room mirror's inbound (the daemon forwards a mirrored chat's message or a bridge result here). Absent: 404. */
+  mirrorInbound?: (
+    body: Record<string, unknown>,
+  ) => Promise<Record<string, unknown> | null> | Record<string, unknown> | null;
   /** Flotilla's routes (`src/flotilla`), only when it is on. */
   flotilla?: {
     handle(ctx: import("../flotilla/mount.js").RouteContext): Promise<boolean>;
@@ -272,6 +276,7 @@ export class NativeServer {
       host,
       restoreWoken: (id) => this.options.restoreWoken(id),
       mayMessageDuck: (id) => this.options.mayMessageDuck?.(id) ?? true,
+      mirrorInbound: (body) => this.options.mirrorInbound?.(body) ?? null,
       memberNames: (id) => this.directoryLast?.value.ponds.find((p) => p.id === id)?.members.map((m) => m.name) ?? [],
     });
     registerTaskRoutes(this.native, { store: options.store, tasks: this.tasks });

@@ -10,12 +10,23 @@ import { logger } from "../utils/logger.js";
  */
 export interface CliqInboxRecord {
   id: string;
-  kind: "message" | "button" | "reply" | "unknown";
+  kind: "message" | "button" | "reply" | "room" | "result" | "unknown";
   arg: string;
   msgid: string | null;
   body: string;
   userId: string;
   sentAt: number | null;
+  /** `room`: a message in a mirrored channel (the Participation handler, docs/cliq.md). Ids are in `canonicalMessageId` form. */
+  room?: {
+    chatId: string;
+    channelId: string;
+    orgId: string;
+    name: string;
+    messageId: string;
+    replyToId: string | null;
+  };
+  /** `result`: the command a bridge result answers (the Incoming Webhook handler's relay fallback). */
+  cmdId?: string;
 }
 
 /**
@@ -235,12 +246,28 @@ export class CliqRelayInbox {
     const sentAt = Number(value.sentat);
     return {
       id,
-      kind: kind === "message" || kind === "button" || kind === "reply" ? kind : "unknown",
+      kind:
+        kind === "message" || kind === "button" || kind === "reply" || kind === "room" || kind === "result"
+          ? kind
+          : "unknown",
       arg: asString(value.arg),
       msgid: canonicalMessageId(asString(value.msgid)),
       body: asString(value.body),
       userId: asString(value.userid),
       sentAt: Number.isFinite(sentAt) && sentAt > 0 ? sentAt : null,
+      ...(kind === "room"
+        ? {
+            room: {
+              chatId: asString(value.chatid),
+              channelId: asString(value.channelid),
+              orgId: asString(value.orgid),
+              name: asString(value.name),
+              messageId: canonicalMessageId(asString(value.messageid)) ?? "",
+              replyToId: canonicalMessageId(asString(value.replytoid)),
+            },
+          }
+        : {}),
+      ...(kind === "result" ? { cmdId: asString(value.cmdid) } : {}),
     };
   }
 }
