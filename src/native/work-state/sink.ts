@@ -43,8 +43,12 @@ export function productionSink(d: SinkDeps): EffectSink {
     const hit = d.taskOf(taskId);
     if (!writers?.length || !hit || !reply.trim()) return;
     try {
-      const line = await writeFinishLine(writers, { task: hit.task.text, reply: reply.trim() }, d.timeoutMs ?? 12_000, (error) =>
-        logger.warn("outcome writer failed", { error: error instanceof Error ? error.message : String(error) }),
+      const line = await writeFinishLine(
+        writers,
+        { task: hit.task.text, reply: reply.trim() },
+        d.timeoutMs ?? 12_000,
+        (error) =>
+          logger.warn("outcome writer failed", { error: error instanceof Error ? error.message : String(error) }),
       );
       if (line) d.apply({ t: "outcome", task: taskId, outcome: outcomeOf(line), at: d.now() });
     } catch (error) {
@@ -64,10 +68,14 @@ export function productionSink(d: SinkDeps): EffectSink {
         return;
       }
       case "tell":
-        void d.tell(e.sessionId, e.text, taskId ?? "").catch((error) => logger.warn("task notice failed", { error: String(error) }));
+        void d
+          .tell(e.sessionId, e.text, taskId ?? "")
+          .catch((error) => logger.warn("task notice failed", { error: String(error) }));
         return;
       case "interrupt":
-        void d.interrupt?.(e.sessionId)?.catch((error) => logger.warn("task interrupt failed", { error: String(error) }));
+        void d
+          .interrupt?.(e.sessionId)
+          ?.catch((error) => logger.warn("task interrupt failed", { error: String(error) }));
         return;
       case "react": {
         const to = taskId ? d.taskOf(taskId)?.task : undefined;

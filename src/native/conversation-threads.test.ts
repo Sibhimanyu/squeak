@@ -192,7 +192,7 @@ describe("thread replies (21.2)", () => {
     expect(r.room.activeThreadOf(r.pixel.s.id)).toBeUndefined();
   });
 
-  it("a direct message to the Duck on a Task shows in the thread, credited to its sender (21.3)", async () => {
+  it("a direct message to the Duck on a Task is no copy in the thread: the turn itself carries its origin (21.3)", async () => {
     const r = await rig();
     const { card } = await r.task(r.pixel);
     await tick(10);
@@ -201,12 +201,9 @@ describe("thread replies (21.2)", () => {
       author: { id: "u-asha", name: "Asha", kind: "person" },
     });
     await tick(20);
-    const posts = r.store.roomThreadPosts(r.project.id, card.id).filter((p) => p.text.includes("leap second"));
-    expect(posts).toHaveLength(1);
-    expect(posts[0]).toMatchObject({ authorKind: "person", authorName: "Asha", threadOf: card.id });
-    // the Duck already has it: the thread copy wakes nobody a second time
+    // Squeak copies nothing into the thread; the Duck has the message once
+    expect(r.store.roomThreadPosts(r.project.id, card.id).some((p) => p.text.includes("leap second"))).toBe(false);
     expect(r.sentTo(r.pixel).some((t) => t.includes("(in the thread)"))).toBe(false);
-    expect(r.room.activeThreadOf(r.pixel.s.id)).toBe(card.id);
   });
 
   it("a direct message to a Duck with no Task is not mirrored anywhere (21.3, roomCards off)", async () => {

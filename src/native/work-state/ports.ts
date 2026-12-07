@@ -12,7 +12,6 @@ import type { Ducklings } from "../ducklings.js";
 import { momentOf } from "../room-task-decide.js";
 import type { NativeStore } from "../store.js";
 import type { RequestRow } from "../types.js";
-import type { WorkState } from "./index.js";
 import { needOfRequest } from "./needs.js";
 import type { Duckling, Need, WorkEffect, WorkFact } from "./types.js";
 
@@ -37,7 +36,6 @@ export function recorderSink(): RecorderSink {
     },
   };
 }
-
 
 // ---- requests ----
 
@@ -133,7 +131,8 @@ export function createWorkPorts(deps: WorkPortsDeps): WorkPorts {
     switch (event.type) {
       case "turn.started": {
         const x = event as unknown as StartedExtras;
-        const pond = store.duckBySession(session)?.projectId;
+        const duckRow = store.duckBySession(session);
+        const pond = duckRow?.projectId;
         deps.apply({
           t: "turn.started",
           session,
@@ -142,7 +141,7 @@ export function createWorkPorts(deps: WorkPortsDeps): WorkPorts {
           origin: originOf(session, x),
           text: event.text,
           at: at(event.at),
-          admitOutside: deps.flag("roomCards") && !(pond && deps.isPrivate?.(pond, session)),
+          admitOutside: deps.flag("roomCards") && !!duckRow && !(pond && deps.isPrivate?.(pond, session)),
         });
         return;
       }
@@ -224,7 +223,6 @@ export function createWorkPorts(deps: WorkPortsDeps): WorkPorts {
       logger.warn("work state port failed", { error: String(error) });
     }
   };
-
 
   return {
     timeline,

@@ -1,5 +1,6 @@
 // The one-shot split (spec 30, part B): a plan-first Task made from the Room may be cut once into 2-5 sub-Tasks that each
 // route through the Board; the person can undo it. Temp dirs, an in-memory store and a fake model only.
+import { reconcile } from "./work-test-support.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -99,7 +100,7 @@ function rig(model: TaskSplitPort | null, over: { askBeforeStarting?: boolean } 
     log.append(sid, { type: "turn.started", turnId: "u1", promptMessageId: "m", text: started.text, at } as never);
     log.append(sid, { type: "reply.done", turnId: "u1", messageId: "r1", text: "Done.", at } as never);
     log.append(sid, { type: "turn.ended", turnId: "u1", outcome: "done", at } as never);
-    tasks.reconcileTask(pid, tasks.get(kidId)!.task);
+    reconcile(tasks, store, tasks.get(kidId)!.task);
   };
   return { store, tasks, board, chat, say, make, asked, pid, allTasks, children, finish };
 }
@@ -239,14 +240,11 @@ describe("the one-shot split", () => {
     const r = rig(slow);
     const save = (): void => {
       const row = r.store.roomTaskRows(r.pid)[0]!;
-      const t = JSON.parse(row.data) as RoomTask;
-      t.planMode = { first: true, by: "person", reason: "you chose plan-first" };
-      r.store.saveRoomTask({
-        id: t.id,
-        projectId: r.pid,
-        messageId: t.messageId,
-        data: JSON.stringify(t),
-        updatedAt: Date.now() + 5,
+      r.tasks.workShell.apply({
+        t: "spec",
+        task: (JSON.parse(row.data) as RoomTask).id,
+        patch: { planMode: { first: true, by: "person", reason: "you chose plan-first" } },
+        at: Date.now() + 5,
       });
     };
     const { parent, kids } = await r.make(BIG);

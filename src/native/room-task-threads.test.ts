@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- tool replies are read loosely in tests */
+import { reconcile } from "./work-test-support.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -125,7 +126,7 @@ describe("Task threads (19.2, flag roomPostThreads)", () => {
     log.append(r.s.id, { type: "turn.started", turnId: "t1", promptMessageId: "m", text: r.task.text, at } as any);
     log.append(r.s.id, { type: "reply.done", turnId: "t1", messageId: "r1", text: "Spacing fixed.", at } as any);
     log.append(r.s.id, { type: "turn.ended", turnId: "t1", outcome: "done", at } as any);
-    expect(r.srv.tasks.reconcileTask(r.project.id, r.srv.tasks.get(r.task.id)!.task).state).toBe("done");
+    expect(reconcile(r.srv.tasks, r.srv.store, r.srv.tasks.get(r.task.id)!.task).state).toBe("done");
     expect(reactionsOf(r, r.card.id)).toEqual({ "👀": [r.duck.id], "✅": [r.duck.id] });
     expect(r.mainLines()).toEqual([]);
   });

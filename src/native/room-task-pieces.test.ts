@@ -121,8 +121,10 @@ describe("a handed turn that never shows up", () => {
     await r.tasks.act(r.pid, t.id, { action: "go", sessionId: s.id });
     expect(r.tasks.get(t.id)!.task.state).toBe("working");
     r.clock.t += TASK_UNBOUND_MS - 1_000;
+    r.tasks.workShell.apply({ t: "tick", at: r.clock.t });
     expect(r.tasks.list(r.pid)[0]!.state).toBe("working");
     r.clock.t += 2_000;
+    r.tasks.workShell.apply({ t: "tick", at: r.clock.t });
     expect(r.tasks.list(r.pid)[0]!.state).toBe("blocked");
     expect(r.tasks.get(t.id)!.task.state).toBe("blocked");
   });

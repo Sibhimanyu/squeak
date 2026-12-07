@@ -1,5 +1,6 @@
 // 19.17 (flag `taskPause`): three failed turns in a row make a Task needs-you; Pause and Resume hold and release it.
 // Flag off changes nothing. Temp in-memory store and a temp dir only; no live host, no network.
+import { reconcile as reconcileTask } from "./work-test-support.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -64,7 +65,7 @@ function rig() {
     log.append(s.id, { type: "turn.ended", turnId, outcome, at } as never);
     clock.at += 60_000;
   };
-  const reconcile = (id: string): RoomTask => tasks.reconcileTask(project.id, tasks.get(id)!.task);
+  const reconcile = (id: string): RoomTask => reconcileTask(tasks, store, tasks.get(id)!.task);
   const say = (text: string) => room.personPost(project.id, text);
   return { rules, store, project, chat, room, tasks, sent, interrupted, made, turn, reconcile, say, pid: project.id };
 }
@@ -192,15 +193,12 @@ describe("Pause and Resume (19.17)", () => {
     r.tasks.attach(r.room as never);
     const t = r.tasks.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
     await r.tasks.routed(t.id);
-    const stored = r.tasks.get(t.id)!.task;
-    stored.routing = { kind: "hatch", reason: "new", by: "person", at: 1 };
-    stored.inLine = true;
-    r.store.saveRoomTask({
-      id: stored.id,
-      projectId: r.pid,
-      messageId: stored.messageId,
-      data: JSON.stringify(stored),
-      updatedAt: stored.updatedAt,
+    r.tasks.workShell.apply({
+      t: "routed",
+      task: t.id,
+      route: { duck: "new", duckId: "", reason: "new", by: "person" },
+      patch: { routing: { kind: "hatch", reason: "new", by: "person", at: 1 }, inLine: true },
+      at: Date.now(),
     });
     const paused = await r.tasks.act(r.pid, t.id, { action: "pause" });
     expect(paused.state).toBe("waiting");

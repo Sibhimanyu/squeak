@@ -438,11 +438,25 @@ describe("the Task row is a projection of the record", () => {
     const { project, chat, duck } = pondWithDuck(store);
     const { shell } = shellOver(store);
     const to = { sessionId: chat.id, duckId: duck.id, title: "Duck", newThread: false };
-    shell.apply({ t: "task.made", pond: project.id, task: "t1", spec: { text: "x", title: "x", messageId: "m1" }, at: 1 });
+    shell.apply({
+      t: "task.made",
+      pond: project.id,
+      task: "t1",
+      spec: { text: "x", title: "x", messageId: "m1" },
+      at: 1,
+    });
     expect(JSON.parse(store.roomTaskRow("t1")!.data)).toMatchObject({ id: "t1", state: "waiting", messageId: "m1" });
     shell.apply({ t: "move", task: "t1", event: { type: "hand", to }, at: 2 });
-    expect(JSON.parse(store.roomTaskRow("t1")!.data)).toMatchObject({ state: "working", handedTo: { sessionId: chat.id } });
-    expect(store.workTables().rows(project.id).some((r) => r.id === "t1")).toBe(true);
+    expect(JSON.parse(store.roomTaskRow("t1")!.data)).toMatchObject({
+      state: "working",
+      handedTo: { sessionId: chat.id },
+    });
+    expect(
+      store
+        .workTables()
+        .rows(project.id)
+        .some((r) => r.id === "t1"),
+    ).toBe(true);
     // a failing transaction leaves neither: the row and the record roll back together
     const failing = store as unknown as { saveRoomTask: (r: unknown) => void };
     const save = failing.saveRoomTask.bind(store);
@@ -483,7 +497,13 @@ describe("the Task row is a projection of the record", () => {
     const { project, chat, duck } = pondWithDuck(store);
     const { shell, host, sink } = shellOver(store);
     const to = { sessionId: chat.id, duckId: duck.id, title: "Duck", newThread: false };
-    shell.apply({ t: "task.made", pond: project.id, task: "t1", spec: { text: "x", title: "x", messageId: "m1" }, at: 1 });
+    shell.apply({
+      t: "task.made",
+      pond: project.id,
+      task: "t1",
+      spec: { text: "x", title: "x", messageId: "m1" },
+      at: 1,
+    });
     shell.apply({ t: "move", task: "t1", event: { type: "hand", to }, at: 2 });
     const dropped = shell.apply({ t: "move", task: "t1", event: { type: "pause", at: 3 }, by, at: 3 });
     expect(dropped.effects).toEqual([{ type: "interrupt", sessionId: chat.id, task: "t1" }]);

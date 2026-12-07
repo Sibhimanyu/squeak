@@ -36,7 +36,6 @@ import { pondOf } from "./pond-of.js";
 import type { NativeStore } from "./store.js";
 import type { Room } from "./room.js";
 
-
 /** At most this many settled cards older than the listing window come with one page of the Room. */
 const SETTLED_CARDS_MAX = 200;
 /** At most this many live Tasks come with one page. */
@@ -343,10 +342,11 @@ export class WorkCards {
 
   /** The files this Task's Duck showed; a settled Task's are kept by its last update. */
   private artifactsOf(task: RoomTask, sessionId: string): WorkArtifact[] {
+    const projectId = this.d.store.roomTaskRow(task.id)?.projectId;
+    // Private first: a Duck that went private after its Task settled shows nothing of it, cached or not.
+    if (!projectId || this.d.isPrivate?.(sessionId, projectId)) return [];
     const cached = this.settledArtifacts.get(task.id);
     if (cached && cached.at === task.updatedAt) return cached.list;
-    const projectId = this.d.store.roomTaskRow(task.id)?.projectId;
-    if (!projectId || this.d.isPrivate?.(sessionId, projectId)) return [];
     const list = artifactsOfTask(
       task.id,
       readShown(

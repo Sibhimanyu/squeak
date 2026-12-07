@@ -3,6 +3,7 @@
 // state it is given; records are replaced, not edited.
 
 import type { RoomTask } from "../room-task-types.js";
+import { taskTitle } from "../room-task-text.js";
 import { firstSentence } from "../room-turns.js";
 import { admit } from "./admit.js";
 import {
@@ -37,13 +38,15 @@ export interface Reduced {
 
 const OUTCOME_BULLETS_MAX = 4;
 const OUTSIDE_TEXT_MAX = 500;
-const OUTSIDE_TITLE_MAX = 80;
 
 /** A chat becomes a Duck of the Pond (the shell calls this once it knows the chat's Pond and Duck id). */
 export function registerDuck(state: PondWork, sessionId: string, duckId: string): PondWork {
   const known = state.ducks[sessionId];
   // a chat first seen before the directory knew its Duck carries its own id until then: the Duck's id replaces it
-  if (known) return known.id === duckId || known.id !== sessionId ? state : { ...state, ducks: { ...state.ducks, [sessionId]: { ...known, id: duckId } } };
+  if (known)
+    return known.id === duckId || known.id !== sessionId
+      ? state
+      : { ...state, ducks: { ...state.ducks, [sessionId]: { ...known, id: duckId } } };
   const duck: DuckRec = { id: duckId, pond: state.pond, sessionId, ducklings: [], version: 0, changedAt: 0 };
   return { ...state, ducks: { ...state.ducks, [sessionId]: duck } };
 }
@@ -272,7 +275,7 @@ function turnStarted(s: PondWork, f: Extract<WorkFact, { t: "turn.started" }>): 
         id,
         messageId: "",
         text,
-        title: (firstSentence(text) || text).slice(0, OUTSIDE_TITLE_MAX),
+        title: taskTitle(text),
         discussion: [],
         createdAt: f.at,
         at: f.at,
@@ -302,7 +305,7 @@ function turnStarted(s: PondWork, f: Extract<WorkFact, { t: "turn.started" }>): 
     if (adm.action === "open") s.tasks[task.id] = rec;
     return;
   }
-  if (task.handedTo?.sessionId === f.session) task.handedTo.turnId = f.turnId;
+  if (task.handedTo?.sessionId === f.session) task.handedTo.turnId = `${f.session}:${f.turnId}`;
   task.updatedAt = f.at;
   const bound: TaskRec = { ...rec, task };
   delete bound.pendingEnd;
@@ -530,7 +533,7 @@ function runMoves(s: PondWork, rec: TaskRec, task: RoomTask, events: TaskEvent[]
     open.origin.kind === "task" &&
     open.origin.taskId === task.id
   ) {
-    task.handedTo.turnId = open.turnId;
+    task.handedTo.turnId = `${task.handedTo.sessionId}:${open.turnId}`;
     s.ducks[duck.sessionId] = { ...duck, open: { ...open, taskId: task.id } };
   }
   const next: TaskRec = { ...rec, task };
