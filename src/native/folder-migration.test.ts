@@ -20,6 +20,9 @@ import { NativeStore } from "./store.js";
 import { rawDbForTests } from "./store-test-support.js";
 import type { SessionRow } from "./types.js";
 
+// Real git repositories and worktrees per case: slow under a loaded full suite, as in the other real-git files.
+vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
+
 // Everything here happens in a temp tree standing in for the home folder; the real ~/squeak is never read or written.
 
 const dirs: string[] = [];
