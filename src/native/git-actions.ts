@@ -31,6 +31,8 @@ export interface PullRequestInfo {
   /** true: GitHub can merge it; false: it conflicts; null: GitHub has not worked it out yet. */
   mergeable: boolean | null;
   checks: ChecksState;
+  /** When GitHub merged it (epoch ms); set only on a merged one that said so. */
+  mergedAt?: number;
 }
 
 export interface GitStatus {
@@ -136,10 +138,12 @@ function parsePr(stdout: string): PullRequestInfo | null {
     if (typeof j.number !== "number" || typeof j.url !== "string") return null;
     const state = String(j.state ?? "").toLowerCase();
     const mergeable = String(j.mergeable ?? "").toUpperCase();
+    const mergedAt = typeof j.mergedAt === "string" ? Date.parse(j.mergedAt) : Number.NaN;
     return {
       number: j.number,
       url: j.url,
       state: state === "merged" ? "merged" : state === "closed" ? "closed" : "open",
+      ...(state === "merged" && Number.isFinite(mergedAt) ? { mergedAt } : {}),
       draft: j.isDraft === true,
       mergeable: mergeable === "MERGEABLE" ? true : mergeable === "CONFLICTING" ? false : null,
       checks: summarizeChecks(j.statusCheckRollup),
@@ -389,7 +393,7 @@ export class GitActions {
     }
     const r = await exec(
       gh,
-      ["pr", "view", "--json", "number,url,state,isDraft,mergeable,statusCheckRollup"],
+      ["pr", "view", "--json", "number,url,state,isDraft,mergeable,statusCheckRollup,mergedAt"],
       cwd,
       this.options.ghTimeoutMs ?? GH_TIMEOUT_MS,
     );
