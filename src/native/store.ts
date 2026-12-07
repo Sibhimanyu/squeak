@@ -2206,7 +2206,9 @@ export class NativeStore {
     const r = this.db.prepare("SELECT read_up_to, notified_up_to FROM attention_marker WHERE scope=?").get(scope) as
       | Row
       | undefined;
-    return r ? { readUpTo: (r.read_up_to as number | null) ?? null, notifiedUpTo: (r.notified_up_to as number | null) ?? null } : null;
+    return r
+      ? { readUpTo: (r.read_up_to as number | null) ?? null, notifiedUpTo: (r.notified_up_to as number | null) ?? null }
+      : null;
   }
 
   /** Moves one marker of a scope forward only (a lower or equal seq keeps what is held); answers the marker now held. */
