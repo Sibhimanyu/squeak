@@ -116,7 +116,7 @@ describe("SessionHost", () => {
     const { host, store, runners, events } = setup();
     const s = await host.create({ ...spec, text: "mine" });
     const guest = { id: "m2", name: "Aarav" };
-    await host.send(s.id, "from a guest", { author: guest });
+    await host.send(s.id, "from a guest", { origin: { kind: "outside" }, author: guest });
     expect(store.queued(s.id)[0]!.author).toEqual(guest);
     runners[0]!.hooks.onTurnEnd("idle");
     await tick(20);
@@ -130,13 +130,17 @@ describe("SessionHost", () => {
     const { host, store, runners } = setup({ canSteer: true });
     const s = await host.create({ ...spec, text: "mine" });
     const asha = { id: "m-asha", name: "Asha" };
-    expect(await host.send(s.id, "hello", { mode: "steer", author: asha })).toEqual({ queued: true });
+    expect(await host.send(s.id, "hello", { origin: { kind: "outside" }, mode: "steer", author: asha })).toEqual({
+      queued: true,
+    });
     expect(runners[0]!.steered).toEqual([]);
     expect(store.queued(s.id)[0]!.author).toEqual(asha);
     // The Owner's own steer, and an Owner-kind author, still go into the turn.
-    expect(await host.send(s.id, "nudge", { mode: "steer" })).toEqual({ queued: false });
+    expect(await host.send(s.id, "nudge", { origin: { kind: "outside" }, mode: "steer" })).toEqual({ queued: false });
     const owner = { kind: "owner" as const, id: "owner", name: "Sibhi" };
-    expect(await host.send(s.id, "nudge2", { mode: "steer", author: owner })).toEqual({ queued: false });
+    expect(await host.send(s.id, "nudge2", { origin: { kind: "outside" }, mode: "steer", author: owner })).toEqual({
+      queued: false,
+    });
     expect(runners[0]!.steered).toEqual(["nudge", "nudge2"]);
   });
 
@@ -144,9 +148,13 @@ describe("SessionHost", () => {
     const { host, store, runners } = setup({ canSteer: true });
     const asha = { id: "m-asha", name: "Asha" };
     const s = await host.create({ ...spec });
-    await host.send(s.id, "asha starts", { author: asha });
-    expect(await host.send(s.id, "asha again", { mode: "steer", author: asha })).toEqual({ queued: false });
-    expect(await host.send(s.id, "owner chimes in", { mode: "steer" })).toEqual({ queued: true });
+    await host.send(s.id, "asha starts", { origin: { kind: "outside" }, author: asha });
+    expect(await host.send(s.id, "asha again", { origin: { kind: "outside" }, mode: "steer", author: asha })).toEqual({
+      queued: false,
+    });
+    expect(await host.send(s.id, "owner chimes in", { origin: { kind: "outside" }, mode: "steer" })).toEqual({
+      queued: true,
+    });
     expect(runners[0]!.steered).toEqual([expect.stringContaining("asha again")]);
     expect(store.queued(s.id)[0]!.author).toBeUndefined();
   });
@@ -154,10 +162,10 @@ describe("SessionHost", () => {
   it("an empty message is dropped, and a /compact is never a steer (21.11)", async () => {
     const { host, store, runners } = setup({ canSteer: true });
     const s = await host.create({ ...spec, text: "go" });
-    expect(await host.send(s.id, "   ", { mode: "steer" })).toEqual({ queued: false });
+    expect(await host.send(s.id, "   ", { origin: { kind: "outside" }, mode: "steer" })).toEqual({ queued: false });
     expect(runners[0]!.steered).toEqual([]);
     expect(store.queued(s.id)).toHaveLength(0);
-    expect(await host.send(s.id, "/compact", { mode: "steer" })).toEqual({ queued: true });
+    expect(await host.send(s.id, "/compact", { origin: { kind: "outside" }, mode: "steer" })).toEqual({ queued: true });
     expect(runners[0]!.steered).toEqual([]);
   });
 
@@ -176,8 +184,8 @@ describe("SessionHost", () => {
     const s = await host.create({ ...spec, text: "go" });
     const asha = { id: "m-asha", name: "Asha" };
     const ben = { id: "m-ben", name: "Ben" };
-    await host.send(s.id, "sibhi later");
-    await host.send(s.id, "asha later", { author: asha });
+    await host.send(s.id, "sibhi later", { origin: { kind: "outside" } });
+    await host.send(s.id, "asha later", { origin: { kind: "outside" }, author: asha });
     const [mine, hers] = host.queue(s.id);
     expect(() => host.removeQueued(s.id, mine!.id, asha)).toThrow(/only the sender/);
     expect(() => host.editQueued(s.id, mine!.id, "x", asha)).toThrow(/only the sender/);
@@ -215,7 +223,7 @@ describe("SessionHost", () => {
   it("queues a message sent mid-turn and starts it when the turn ends", async () => {
     const { host, runners, store } = setup();
     const s = await host.create({ ...spec, text: "first" });
-    expect(await host.send(s.id, "second")).toEqual({ queued: true });
+    expect(await host.send(s.id, "second", { origin: { kind: "outside" } })).toEqual({ queued: true });
     expect(store.queued(s.id)).toHaveLength(1);
     expect(runners[0]!.sent).toEqual(["first"]);
     runners[0]!.hooks.onTurnEnd("idle");
@@ -232,15 +240,19 @@ describe("SessionHost", () => {
   it("steers when asked and the runner can, else queues", async () => {
     const steerable = setup({ canSteer: true });
     const a = await steerable.host.create({ ...spec, text: "go" });
-    expect(await steerable.host.send(a.id, "nudge", { mode: "steer" })).toEqual({ queued: false });
+    expect(await steerable.host.send(a.id, "nudge", { origin: { kind: "outside" }, mode: "steer" })).toEqual({
+      queued: false,
+    });
     expect(steerable.runners[0]!.steered).toEqual(["nudge"]);
     expect(steerable.store.queued(a.id)).toHaveLength(0);
-    expect(await steerable.host.send(a.id, "later")).toEqual({ queued: true });
+    expect(await steerable.host.send(a.id, "later", { origin: { kind: "outside" } })).toEqual({ queued: true });
 
     const plain = setup({ canSteer: false });
     const b = await plain.host.create({ ...spec, text: "go" });
     // Claude cannot take a message mid-turn: steering interrupts it and the words start the next turn
-    expect(await plain.host.send(b.id, "nudge", { mode: "steer" })).toEqual({ queued: false });
+    expect(await plain.host.send(b.id, "nudge", { origin: { kind: "outside" }, mode: "steer" })).toEqual({
+      queued: false,
+    });
     expect(plain.runners[0]!.steered).toEqual([]);
     expect(plain.runners[0]!.interrupted).toBe(1);
   });
@@ -344,7 +356,7 @@ describe("SessionHost", () => {
     await until(() => store.getSession(s.id)?.status === "error");
     expect(store.getSession(s.id)?.status).toBe("error");
     expect(store.messagesAfter(s.id).at(-1)).toMatchObject({ kind: "system/error", role: "system" });
-    await host.send(s.id, "retry");
+    await host.send(s.id, "retry", { origin: { kind: "outside" } });
     expect(runners[0]!.sent).toEqual(["go", "retry"]);
   });
 
@@ -365,7 +377,7 @@ describe("SessionHost", () => {
     // Nothing left to dismiss: not an error, two surfaces may race.
     expect(host.dismissError(s.id)).toEqual({ dismissed: false });
 
-    await host.send(s.id, "again");
+    await host.send(s.id, "again", { origin: { kind: "outside" } });
     expect(row().needsYou).toBeUndefined();
     runners[0]!.hooks.onExit(new Error("boom again"));
     await until(() => store.getSession(s.id)?.status === "error");
@@ -469,7 +481,7 @@ describe("SessionHost", () => {
     expect(runners[0]!.closed).toBe(false); // warmed: the 20 ms plain window does not apply
     await host.warm(s.id);
     expect(runners).toHaveLength(1);
-    await host.send(s.id, "hi");
+    await host.send(s.id, "hi", { origin: { kind: "outside" } });
     expect(runners).toHaveLength(1);
     expect(runners[0]!.sent).toEqual(["hi"]);
   });
@@ -512,7 +524,7 @@ describe("SessionHost", () => {
     runners[0]!.hooks.onTurnEnd("idle");
     await tick(60);
     expect(runners[0]!.closed).toBe(true);
-    await host.send(s.id, "back");
+    await host.send(s.id, "back", { origin: { kind: "outside" } });
     expect(runners).toHaveLength(2);
     expect(runners[1]!.session.agentSessionId).toBe("agent-1");
     expect(runners[1]!.sent).toEqual(["back"]);
@@ -536,8 +548,8 @@ describe("SessionHost", () => {
   it("queue: list, edit, remove; unknown ids are 404", async () => {
     const { host, store } = setup();
     const s = await host.create({ ...spec, text: "go" });
-    await host.send(s.id, "one");
-    await host.send(s.id, "two");
+    await host.send(s.id, "one", { origin: { kind: "outside" } });
+    await host.send(s.id, "two", { origin: { kind: "outside" } });
     const [a, b] = host.queue(s.id);
     host.editQueued(s.id, a!.id, "uno");
     host.removeQueued(s.id, b!.id);
@@ -549,7 +561,7 @@ describe("SessionHost", () => {
   it("steerQueued steers a Codex turn and removes it; Claude answers 409 and keeps it", async () => {
     const codex = setup({ canSteer: true });
     const c = await codex.host.create({ ...spec, agent: "codex", text: "go" });
-    await codex.host.send(c.id, "later");
+    await codex.host.send(c.id, "later", { origin: { kind: "outside" } });
     const q = codex.host.queue(c.id)[0]!;
     await codex.host.steerQueued(c.id, q.id);
     expect(codex.runners[0]!.steered).toEqual(["later"]);
@@ -559,8 +571,8 @@ describe("SessionHost", () => {
   it("steers a Claude turn by interrupting it: the steered words start the next turn ahead of the queue", async () => {
     const { host, store, runners } = setup({ canSteer: false });
     const k = await host.create({ ...spec, text: "go" });
-    await host.send(k.id, "first later");
-    await host.send(k.id, "second later");
+    await host.send(k.id, "first later", { origin: { kind: "outside" } });
+    await host.send(k.id, "second later", { origin: { kind: "outside" } });
     const second = host.queue(k.id)[1]!;
     await host.steerQueued(k.id, second.id);
     expect(runners[0]!.interrupted).toBe(1);
@@ -580,7 +592,9 @@ describe("SessionHost", () => {
     const { host, store, runners } = setup({ canSteer: false });
     const k = await host.create({ ...spec, text: "go" });
     const asked = runners[0]!.hooks.onRequest("tool", { toolName: "Bash" });
-    expect(await host.send(k.id, "change course", { mode: "steer" })).toEqual({ queued: false });
+    expect(await host.send(k.id, "change course", { origin: { kind: "outside" }, mode: "steer" })).toEqual({
+      queued: false,
+    });
     expect(await asked).toMatchObject({ decision: "deny" });
     expect(runners[0]!.interrupted).toBe(1);
     expect(store.queued(k.id)).toHaveLength(0);
@@ -594,7 +608,7 @@ describe("SessionHost", () => {
     const k = await host.create({ ...spec, text: "go" });
     runners[0]!.hooks.onTurnEnd("idle");
     await tick(5);
-    expect(await host.send(k.id, "now", { mode: "steer" })).toEqual({ queued: false });
+    expect(await host.send(k.id, "now", { origin: { kind: "outside" }, mode: "steer" })).toEqual({ queued: false });
     expect(runners[0]!.interrupted).toBe(0);
     expect(runners[0]!.sent).toEqual(["go", "now"]);
   });
@@ -609,7 +623,7 @@ describe("SessionHost", () => {
         .map((e) => ({ text: (e as { text: string }).text, room: (e as { room?: true }).room }));
     expect(started()).toEqual([{ text: "direct", room: undefined }]);
     // busy: the room's message is queued with its mark, and the turn it later starts keeps it (a restart reads the row)
-    await host.send(k.id, "from the room", { room: true });
+    await host.send(k.id, "from the room", { origin: { kind: "outside" }, room: true });
     expect(store.queued(k.id)[0]!.room).toBe(true);
     runners[0]!.hooks.onTurnEnd("idle");
     await tick(5);
@@ -662,7 +676,7 @@ describe("a missing agent", () => {
     const texts = store.messagesAfter(created.id).map((m) => JSON.stringify(m.payload));
     expect(texts.some((t) => t.includes("Squeak can't find Claude Code. Install it, or set CLAUDE_BIN."))).toBe(true);
     // The host still takes the next message.
-    await expect(host.send(created.id, "again")).resolves.toBeDefined();
+    await expect(host.send(created.id, "again", { origin: { kind: "outside" } })).resolves.toBeDefined();
   });
 });
 
@@ -737,7 +751,7 @@ describe("live permissions, background work, fast sends", () => {
     });
     const s = store.createSession({ ...spec });
     const t0 = Date.now();
-    await host.send(s.id, "hello");
+    await host.send(s.id, "hello", { origin: { kind: "outside" } });
     expect(Date.now() - t0).toBeLessThan(500);
     expect(store.getSession(s.id)?.status).toBe("working");
   });
@@ -769,11 +783,15 @@ describe("live permissions, background work, fast sends", () => {
   it("steers mid-turn through the runner when it can, and queues when it cannot", async () => {
     const live = setup({ canSteer: true });
     const a = await live.host.create({ ...spec, text: "go" });
-    expect(await live.host.send(a.id, "and this", { mode: "steer" })).toEqual({ queued: false });
+    expect(await live.host.send(a.id, "and this", { origin: { kind: "outside" }, mode: "steer" })).toEqual({
+      queued: false,
+    });
     expect(live.runners[0]!.steered).toEqual(["and this"]);
     expect(live.runners[0]!.interrupted).toBe(0);
     live.runners[0]!.steer = async () => false;
-    expect(await live.host.send(a.id, "later", { mode: "steer" })).toEqual({ queued: true });
+    expect(await live.host.send(a.id, "later", { origin: { kind: "outside" }, mode: "steer" })).toEqual({
+      queued: true,
+    });
   });
 
   it("a lost resume with no transcript on disk starts fresh once, with a note", async () => {
@@ -781,7 +799,7 @@ describe("live permissions, background work, fast sends", () => {
     const a = setup();
     const s = a.store.createSession({ ...spec });
     a.store.setAgentSessionId(s.id, "no-such-session-0001");
-    await a.host.send(s.id, "hi");
+    await a.host.send(s.id, "hi", { origin: { kind: "outside" } });
     await until(() => a.runners.length === 1 && a.runners[0]!.sent.length === 1);
     a.runners[0]!.hooks.onExit(new ResumeFailedError("exit 1"));
     await until(() => a.runners.length === 2);
@@ -803,7 +821,7 @@ describe("pending items (the queue stack and steers in flight)", () => {
   it("adds, edits, holds and deletes a queued message, each as a pending event, and lists it on get()", async () => {
     const { host, store, events } = setup();
     const s = await host.create({ ...spec, text: "first" });
-    await host.send(s.id, "second");
+    await host.send(s.id, "second", { origin: { kind: "outside" } });
     const q = store.queued(s.id)[0]!;
     expect(host.get(s.id)?.pending).toEqual([expect.objectContaining({ id: q.id, text: "second", state: "queued" })]);
     host.editQueued(s.id, q.id, { text: "second!", held: true });
@@ -820,8 +838,8 @@ describe("pending items (the queue stack and steers in flight)", () => {
   it("starts queued messages in order when the turn ends, and a held one waits until released", async () => {
     const { host, runners, store, events } = setup();
     const s = await host.create({ ...spec, text: "first" });
-    await host.send(s.id, "one");
-    await host.send(s.id, "two");
+    await host.send(s.id, "one", { origin: { kind: "outside" } });
+    await host.send(s.id, "two", { origin: { kind: "outside" } });
     const [one, two] = store.queued(s.id);
     host.editQueued(s.id, one!.id, { held: true });
     runners[0]!.hooks.onTurnEnd("idle");
@@ -843,7 +861,7 @@ describe("pending items (the queue stack and steers in flight)", () => {
   it("a steer is a Steering card until the agent consumes it, then it leaves with its transcript row's seq", async () => {
     const { host, runners, events, store } = setup({ canSteer: true, uuids: true });
     const a = await host.create({ ...spec, text: "go" });
-    await host.send(a.id, "nudge", { mode: "steer" });
+    await host.send(a.id, "nudge", { origin: { kind: "outside" }, mode: "steer" });
     const card = host.pendingItems(a.id);
     expect(card).toEqual([expect.objectContaining({ text: "nudge", state: "steering" })]);
     const row = store.messagesAfter(a.id).find((m) => (m.payload as { steered?: boolean }).steered);
@@ -861,7 +879,7 @@ describe("pending items (the queue stack and steers in flight)", () => {
     const { host, runners, store, events } = setup({ canSteer: true, uuids: true });
     const a = await host.create({ ...spec, text: "go" });
     runners[0]!.hooks.onForegroundHelpers?.(1, "Audit the config");
-    await host.send(a.id, "change course", { mode: "steer" });
+    await host.send(a.id, "change course", { origin: { kind: "outside" }, mode: "steer" });
     const card = host.pendingItems(a.id)[0]!;
     expect(card).toMatchObject({ waitingFor: "helper", helper: "Audit the config", canSendNow: true });
     expect(await host.sendSteerNow(a.id, card.id)).toEqual({ status: "sent" });
@@ -888,7 +906,7 @@ describe("pending items (the queue stack and steers in flight)", () => {
     const { host, runners } = setup({ canSteer: true, uuids: true });
     const a = await host.create({ ...spec, text: "go" });
     runners[0]!.hooks.onForegroundHelpers?.(1, "x");
-    await host.send(a.id, "nudge", { mode: "steer" });
+    await host.send(a.id, "nudge", { origin: { kind: "outside" }, mode: "steer" });
     const id = host.pendingItems(a.id)[0]!.id;
     runners[0]!.hooks.onConsumed?.(["uuid-1"]);
     expect(await host.sendSteerNow(a.id, id)).toEqual({ status: "consumed" });
@@ -898,7 +916,7 @@ describe("pending items (the queue stack and steers in flight)", () => {
   it("a steer still pending when the turn ends is consumed; deleting a steering card is refused", async () => {
     const { host, runners, events } = setup({ canSteer: true, uuids: true });
     const a = await host.create({ ...spec, text: "go" });
-    await host.send(a.id, "nudge", { mode: "steer" });
+    await host.send(a.id, "nudge", { origin: { kind: "outside" }, mode: "steer" });
     const id = host.pendingItems(a.id)[0]!.id;
     expect(() => host.removeQueued(a.id, id)).toThrow(/already steering/);
     runners[0]!.hooks.onTurnEnd("idle");
@@ -910,7 +928,7 @@ describe("pending items (the queue stack and steers in flight)", () => {
   it("a steer-by-interrupt shows as Steering until its turn starts", async () => {
     const { host, runners } = setup({ canSteer: false });
     const b = await host.create({ ...spec, text: "go" });
-    await host.send(b.id, "change course", { mode: "steer" });
+    await host.send(b.id, "change course", { origin: { kind: "outside" }, mode: "steer" });
     expect(host.pendingItems(b.id)).toEqual([expect.objectContaining({ text: "change course", state: "steering" })]);
     runners[0]!.hooks.onTurnEnd("idle");
     await tick();
@@ -921,7 +939,7 @@ describe("pending items (the queue stack and steers in flight)", () => {
   it("a steer from the queue moves from queued to steering", async () => {
     const { host, store } = setup({ canSteer: true, uuids: true });
     const a = await host.create({ ...spec, text: "go" });
-    await host.send(a.id, "later");
+    await host.send(a.id, "later", { origin: { kind: "outside" } });
     await host.steerQueued(a.id, store.queued(a.id)[0]!.id);
     expect(host.pendingItems(a.id).map((p) => [p.text, p.state])).toEqual([["later", "steering"]]);
     expect(store.queued(a.id)).toHaveLength(0);
@@ -948,7 +966,7 @@ describe("pending items (the queue stack and steers in flight)", () => {
     const s = await host.create({ ...spec, text: "go" });
     runners[0]!.hooks.onTurnEnd("idle");
     await tick(20);
-    await host.send(s.id, "just a message");
+    await host.send(s.id, "just a message", { origin: { kind: "outside" } });
     expect(heard).toEqual([]);
     runners[0]!.hooks.onTurnEnd("idle");
     await tick(20);
@@ -964,7 +982,7 @@ describe("pending items (the queue stack and steers in flight)", () => {
     runners[0]!.compact = async () => {
       runners[0]!.compacted++;
     };
-    await host.send(s.id, "/compact keep decisions", { clientNonce: "n-c" });
+    await host.send(s.id, "/compact keep decisions", { origin: { kind: "outside" }, clientNonce: "n-c" });
     await tick(20);
     expect(runners[0]!.compacted).toBe(1);
     expect(runners[0]!.sent).toEqual(["go"]);
@@ -979,7 +997,7 @@ describe("pending items (the queue stack and steers in flight)", () => {
     ).toBeTruthy();
     runners[0]!.hooks.onTurnEnd("idle");
     await tick(20);
-    await host.send(s.id, "/compactfoo");
+    await host.send(s.id, "/compactfoo", { origin: { kind: "outside" } });
     expect(runners[0]!.compacted).toBe(1);
     expect(runners[0]!.sent).toEqual(["go", "/compactfoo"]);
   });
@@ -991,7 +1009,9 @@ describe("pending items (the queue stack and steers in flight)", () => {
       runners[0]!.compacted++;
     };
     expect(await host.compact(s.id, "x")).toEqual({ ok: true, queued: true });
-    expect(await host.send(s.id, "/compact later", { mode: "steer" })).toEqual({ queued: true });
+    expect(await host.send(s.id, "/compact later", { origin: { kind: "outside" }, mode: "steer" })).toEqual({
+      queued: true,
+    });
     expect(store.queued(s.id)).toHaveLength(2);
     expect(runners[0]!.compacted).toBe(0);
     runners[0]!.hooks.onTurnEnd("idle");
@@ -1018,8 +1038,8 @@ describe("pending items (the queue stack and steers in flight)", () => {
   it("a queued Codex /compact the runner cannot run is noted, and the queue behind it still goes", async () => {
     const { host, runners, store } = setup();
     const s = await host.create({ ...spec, agent: "codex", text: "go" });
-    await host.send(s.id, "/compact");
-    await host.send(s.id, "after");
+    await host.send(s.id, "/compact", { origin: { kind: "outside" } });
+    await host.send(s.id, "after", { origin: { kind: "outside" } });
     runners[0]!.hooks.onTurnEnd("idle");
     await tick(20);
     expect(store.queued(s.id)).toHaveLength(0);
@@ -1248,7 +1268,7 @@ describe("a chat whose helpers still run when its turn ends", () => {
     runners[0]!.hooks.onTurnEnd("idle");
     await tick(20);
     expect(store.getSession(s.id)?.status).toBe("idle");
-    expect(await host.send(s.id, "meanwhile")).toEqual({ queued: false });
+    expect(await host.send(s.id, "meanwhile", { origin: { kind: "outside" } })).toEqual({ queued: false });
     expect(runners[0]!.steered).toEqual([]);
     expect(runners[0]!.sent).toEqual(["go", "meanwhile"]);
     expect(store.queued(s.id)).toHaveLength(0);

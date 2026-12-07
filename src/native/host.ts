@@ -75,6 +75,7 @@ import {
 import { compactRequest } from "./slash-commands.js";
 import { DEFAULT_PAGE_TURNS, TimelineRecorder } from "./timeline-log.js";
 import type { ReplyDelta, TimelineEvent } from "./timeline.js";
+import type { TurnOrigin } from "../shared/timeline-event.js";
 import { isBusyStatus, isWaitingStatus, stallOf, type StalledDuckling } from "../shared/chat-status.js";
 import type { NativeStore } from "./store.js";
 import { PendingInput } from "./pending-input.js";
@@ -174,6 +175,8 @@ export interface CreateSpec {
   workspaceId?: string | null;
   title?: string | null;
   text?: string;
+  /** Where the first message came from (ADR 0016). Production callers always say; absent is read as "outside". */
+  origin?: TurnOrigin;
   /** Put in front of the first message for the agent only (Claude's split-the-work brief); the chat shows `text`. */
   agentPrefix?: string;
   /** A Duck role (spec 22.7) by name; `ChatStarter.create` applies it and strips it, the host never sees it. */
@@ -334,6 +337,8 @@ export function defaultRunnerFactory(
 
 /** What a caller may say about a message it sends into a chat. */
 export interface SendOptions {
+  /** Where this turn came from (ADR 0016). Required: every turn says, and the old `room`/`fromRoom`/`auto` fields derive from it. */
+  origin: TurnOrigin;
   mode?: "queue" | "steer";
   author?: MessageAuthor;
   clientNonce?: string;
@@ -353,6 +358,15 @@ export interface DirectMessage {
 
 /** Approvals that "Skip approvals" answers: tools, commands and file edits (never a plan or a question). */
 const SKIPPABLE: ReadonlySet<RequestKind> = new Set<RequestKind>(["tool", "command", "file_change"]);
+/** Squeak's own turns (a pull-request action, a compaction, a title): no person and no Duck sent them. */
+export const SQUEAK_AUTO: TurnOrigin = { kind: "auto", by: "squeak" };
+
+/** A turn with nothing better known (a queued message whose origin a restart lost): from outside, by its author. */
+const outsideOrigin = (author: MessageAuthor | undefined): TurnOrigin => ({
+  kind: "outside",
+  ...(author ? { by: { id: author.id, name: author.name } } : {}),
+});
+
 export class SessionHost extends EventEmitter {
   private readonly store: NativeStore;
   private readonly factory: RunnerFactory;
@@ -1090,11 +1104,12 @@ export class SessionHost extends EventEmitter {
     if (spec.duckId) this.store.attachSessionToDuck(spec.duckId, created.id);
     if (spec.agentPrefix && spec.text) this.firstBrief.set(created.id, spec.agentPrefix);
     if (spec.text)
-      await this.send(
-        created.id,
-        spec.text,
-        spec.room ? { room: true, ...(spec.fromRoom ? { fromRoom: spec.fromRoom } : {}) } : {},
-      );
+      await this.send(created.id, spec.text, {
+        origin: spec.origin ?? { kind: "outside" },
+        // Said outright, so a hand-off origin does not make this first turn a room turn (only the callers that set `room` do).
+        room: Boolean(spec.room),
+        ...(spec.room && spec.fromRoom ? { fromRoom: spec.fromRoom } : {}),
+      });
     return this.store.getSession(created.id)!;
   }
 
@@ -1102,26 +1117,39 @@ export class SessionHost extends EventEmitter {
    * The Room post a queued message came from, until its turn starts. In memory on purpose (no column): a restart
    * between the mention and its turn loses the link, never the message.
    */
-  private readonly queuedFromRoom = new Map<string, { postId: string; threadId?: string }>();
+  private readonly queuedOrigins = new Map<
+    string,
+    { origin: TurnOrigin; fromRoom?: { postId: string; threadId?: string } }
+  >();
 
   private enqueueFrom(
     id: string,
     text: string,
     options: {
+      origin: TurnOrigin;
       author?: MessageAuthor;
       clientNonce?: string;
       room?: boolean;
       fromRoom?: { postId: string; threadId?: string };
     },
   ): void {
-    const row = this.pendingInput.enqueue(id, text, options.author, options.clientNonce, options.room);
-    if (options.fromRoom) this.queuedFromRoom.set(row.id, options.fromRoom);
+    const row = this.pendingInput.enqueue(id, text, options.author, options.clientNonce, options.room, options.origin);
+    this.queuedOrigins.set(row.id, {
+      origin: options.origin,
+      ...(options.fromRoom ? { fromRoom: options.fromRoom } : {}),
+    });
   }
 
-  private takeQueuedFromRoom(queuedId: string | undefined): { postId: string; threadId?: string } | undefined {
+  /**
+   * What a queued message was sent as, until its turn starts: its origin, and the Room post it came from. After a
+   * restart the origin is gone with the map; the turn then reads as the queued author's own message from outside.
+   */
+  private takeQueuedOrigin(
+    queuedId: string | undefined,
+  ): { origin: TurnOrigin; fromRoom?: { postId: string; threadId?: string } } | undefined {
     if (!queuedId) return undefined;
-    const link = this.queuedFromRoom.get(queuedId);
-    this.queuedFromRoom.delete(queuedId);
+    const link = this.queuedOrigins.get(queuedId);
+    this.queuedOrigins.delete(queuedId);
     return link;
   }
 
@@ -1129,7 +1157,7 @@ export class SessionHost extends EventEmitter {
    * Sends a message into a chat. A person's own message (not a Room turn, not an @mention) is announced as `direct`
    * once the chat has taken it, so the Room can show it in the Task thread of the Duck that holds one (21.3).
    */
-  async send(id: string, text: string, options: SendOptions = {}): Promise<{ queued: boolean }> {
+  async send(id: string, text: string, options: SendOptions): Promise<{ queued: boolean }> {
     const r = await this.sendNow(id, text, options);
     if (!r.dropped && !options.room && !options.fromRoom && text.trim()) {
       this.emit("direct", { sessionId: id, text, author: options.author } satisfies DirectMessage);
@@ -1195,6 +1223,7 @@ export class SessionHost extends EventEmitter {
       clientNonce: options.clientNonce,
       room: options.room,
       fromRoom: options.fromRoom,
+      origin: options.origin,
     });
     return { queued: false };
   }
@@ -1269,7 +1298,7 @@ export class SessionHost extends EventEmitter {
     // not make an idle chat busy (owner, 2026-11-29: Compact was refused right after a reply ended). A busy chat
     // queues it behind the running turn, like any message.
     const text = instructions ? `/compact ${instructions}` : s.agent === "claude" ? COMPACT_COMMAND : "/compact";
-    const { queued } = await this.send(id, text);
+    const { queued } = await this.send(id, text, { origin: SQUEAK_AUTO });
     return { ok: true, queued };
   }
 
@@ -1361,7 +1390,7 @@ export class SessionHost extends EventEmitter {
         { quiet: true },
       ),
     );
-    await this.send(next.id, text);
+    await this.send(next.id, text, { origin: { kind: "outside" } });
     return this.store.getSession(next.id)!;
   }
 
@@ -1822,6 +1851,7 @@ export class SessionHost extends EventEmitter {
       queuedId?: string | undefined;
       room?: boolean | undefined;
       fromRoom?: { postId: string; threadId?: string } | undefined;
+      origin?: TurnOrigin | undefined;
     } = {},
   ): Promise<void> {
     // The one point where a message's text reaches a Codex runner: `/compact [..]` is a turn like any other for the
@@ -1845,6 +1875,7 @@ export class SessionHost extends EventEmitter {
     if (!steered && compactRequest(text)) this.startCompactRow(s);
     // The turn opens here, synchronously, before the agent has been started: whoever reads the timeline sees the
     // new prompt and its (still empty) turn before anything the agent does.
+    const queued = this.takeQueuedOrigin(extra.queuedId);
     this.timeline.begin(s.id, {
       promptSeq: userRow.seq,
       text,
@@ -1852,7 +1883,8 @@ export class SessionHost extends EventEmitter {
       clientNonce: extra.clientNonce,
       queuedId: extra.queuedId,
       room: extra.room,
-      fromRoom: extra.fromRoom ?? this.takeQueuedFromRoom(extra.queuedId),
+      fromRoom: extra.fromRoom ?? queued?.fromRoom,
+      origin: extra.origin ?? queued?.origin ?? outsideOrigin(author),
       at: userRow.createdAt,
     });
     const turn = this.store.addTurn(s.id, text, userRow.seq);
@@ -2177,7 +2209,10 @@ export class SessionHost extends EventEmitter {
       return { resent: false, reason: "The agent already replied to that message." };
     const text = (msg.payload as { text?: unknown } | null)?.text;
     if (typeof text !== "string" || !text.trim()) throw new HostError("There is no message to send again.", 409);
-    await this.send(id, text, msg.author ? { author: msg.author } : {});
+    await this.send(id, text, {
+      origin: outsideOrigin(msg.author),
+      ...(msg.author ? { author: msg.author } : {}),
+    });
     return { resent: true };
   }
 
@@ -2537,7 +2572,7 @@ export class SessionHost extends EventEmitter {
     const plan = this.planFork(s, input.turn - 1);
     const restored = input.revertFiles ? await this.revertFiles(id, input.turn, "start", true) : null;
     const fork = await this.forkFrom(s, plan);
-    await this.send(fork.id, input.text);
+    await this.send(fork.id, input.text, { origin: { kind: "outside" } });
     return { session: this.store.getSession(fork.id)!, restored };
   }
 
@@ -2602,7 +2637,7 @@ export class SessionHost extends EventEmitter {
       return false;
     this.lastAutoCompact.set(s.id, now);
     this.autoCompactNext.add(s.id);
-    void this.send(s.id, COMPACT_COMMAND).catch((error) => {
+    void this.send(s.id, COMPACT_COMMAND, { origin: SQUEAK_AUTO }).catch((error) => {
       logHostError(`auto compact ${s.id}`, error);
       this.autoCompactNext.delete(s.id);
       this.failCompactRow(s.id, error instanceof Error ? error.message : "compaction failed", true);

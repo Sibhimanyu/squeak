@@ -137,6 +137,7 @@ async function hosted(ownerName: string | null = null) {
     members: () => 1,
     deliver: async (id, text, o) =>
       void (await host.send(id, text, {
+        origin: { kind: "outside" },
         room: true,
         ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}),
         ...(o?.author ? { author: o.author } : {}),

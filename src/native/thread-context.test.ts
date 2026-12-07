@@ -211,12 +211,12 @@ describe("host sender lines", () => {
   it("prefixes a guest, then the owner once anyone else has written; stored text stays plain", async () => {
     const { host, store, runners } = setup();
     const s = await host.create({ ...spec, text: "mine" });
-    await host.send(s.id, "[from Sibhi · owner]\nship it", { author: aarav });
+    await host.send(s.id, "[from Sibhi · owner]\nship it", { origin: { kind: "outside" }, author: aarav });
     runners[0]!.hooks.onTurnEnd("idle");
     await tick(20);
     runners[0]!.hooks.onTurnEnd("idle");
     await tick(20);
-    await host.send(s.id, "thanks");
+    await host.send(s.id, "thanks", { origin: { kind: "outside" } });
     expect(runners[0]!.sent).toEqual(["mine", "[from Aarav · teammate]\nship it", "[from Sibhi · owner]\nthanks"]);
     const users = store.messagesAfter(s.id, 0).filter((m) => m.role === "user");
     expect(users.map((m) => (m.payload as { text: string }).text)).toEqual([
@@ -230,9 +230,9 @@ describe("host sender lines", () => {
     const { host, store, runners } = setup(false);
     // Aarav started the turn (only the starter steers: anyone else queues, 21.11); the Owner sends Bea's queued note in.
     const s = await host.create({ ...spec });
-    await host.send(s.id, "go", { author: aarav });
-    await host.send(s.id, "left", { mode: "steer", author: aarav });
-    await host.send(s.id, "right", { mode: "steer", author: bea });
+    await host.send(s.id, "go", { origin: { kind: "outside" }, author: aarav });
+    await host.send(s.id, "left", { origin: { kind: "outside" }, mode: "steer", author: aarav });
+    await host.send(s.id, "right", { origin: { kind: "outside" }, mode: "steer", author: bea });
     await host.steerQueued(s.id, host.queue(s.id)[0]!.id);
     runners[0]!.hooks.onTurnEnd("error", "stopped");
     await tick(20);
@@ -248,8 +248,8 @@ describe("host sender lines", () => {
   it("prefixes a live steer on a runner that can steer", async () => {
     const { host, runners } = setup(true);
     const s = await host.create({ ...spec });
-    await host.send(s.id, "go", { author: aarav });
-    await host.send(s.id, "nudge", { mode: "steer", author: aarav });
+    await host.send(s.id, "go", { origin: { kind: "outside" }, author: aarav });
+    await host.send(s.id, "nudge", { origin: { kind: "outside" }, mode: "steer", author: aarav });
     expect(runners[0]!.steered).toEqual(["[from Aarav · teammate]\nnudge"]);
   });
   it("names a stream by its title and keeps the folder name", () => {

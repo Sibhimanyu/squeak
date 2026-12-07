@@ -116,6 +116,7 @@ export function registerSessionRoutes(routes: NativeRoutes, d: SessionRouteDeps)
     if (room.presence.reopenForMessage(id)) await d.restoreWoken(id);
     return json(
       await host.send(id, text, {
+        origin: { kind: "outside" },
         mode,
         ...(clientNonce ? { clientNonce } : {}),
         ...(inRoom ? { room: inRoom } : {}),

@@ -13,6 +13,7 @@ import type { MessageAuthor, SessionRow } from "./types.js";
 import type { TaskFileRef, TaskFolders } from "./room-task-folder.js";
 import type { WorkCard, WorkDecision } from "./room-work-card.js";
 import type { DecidePorts } from "./room-task-decide.js";
+import type { TurnOrigin } from "../shared/timeline-event.js";
 import type { RoomRefusal, TaskDocumentRef, TaskMilestoneCard, TaskState } from "../shared/room-documents.js";
 
 /** A Task's state: waiting (not taken up yet), working (a Duck has it), blocked (its turn did not finish), done, dropped. */
@@ -237,6 +238,8 @@ export interface StartSpec {
   title: string;
   /** The lines for the task's message's attachments, written under the session's folder once that is known. */
   attach?: (cwd: string) => string;
+  /** The Task this thread starts for: its first turn is that Task's (ADR 0016 origin `task`). */
+  taskId: string;
   /** A Duck role by name (spec 22.7). */
   role?: string;
   /** The Room post whose @mention made this Task: the first turn links back to it (16.1b). */
@@ -264,12 +267,18 @@ export interface RoomTasksOptions {
   send: (
     sessionId: string,
     text: string,
-    opts?: { fromRoom?: { postId: string; threadId?: string }; author?: MessageAuthor },
+    opts: { origin: TurnOrigin; fromRoom?: { postId: string; threadId?: string }; author?: MessageAuthor },
   ) => Promise<unknown>;
   /** 21.14: sets a chat's permission mode (the host's `setMode`); absent: a plan-first Task cannot be held and runs straight. */
   setMode?: (sessionId: string, mode: string) => Promise<void>;
   /** A new thread in the pond with `text`, run by the owner's defaults (used when `start` is absent). */
-  newThread: (projectId: string, text: string, title: string, attach?: (cwd: string) => string) => Promise<SessionRow>;
+  newThread: (
+    projectId: string,
+    text: string,
+    title: string,
+    attach?: (cwd: string) => string,
+    taskId?: string,
+  ) => Promise<SessionRow>;
   /** 19.17: ends the chat's running turn, the same path as Stop (the host's `interrupt`); absent: Pause only marks the Task. */
   interrupt?: (sessionId: string) => Promise<unknown>;
   /** Starts a fresh session for `duck` in `place` (creating the stream when it is new) with its identity. */

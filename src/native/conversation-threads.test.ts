@@ -55,13 +55,21 @@ async function rig(flagOn = true) {
     ownerName: () => "Sam",
     members: () => 1,
     deliver: async (id, text, o) =>
-      void (await host.send(id, text, { room: true, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) })),
+      void (await host.send(id, text, {
+        origin: { kind: "outside" },
+        room: true,
+        ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}),
+      })),
   });
   const tasks = new RoomTasks({
     store,
     room,
     send: async (id, text, o) =>
-      void (await host.send(id, text, { room: true, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) })),
+      void (await host.send(id, text, {
+        origin: { kind: "outside" },
+        room: true,
+        ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}),
+      })),
     newThread: async () => {
       throw new Error("unused");
     },
@@ -189,6 +197,7 @@ describe("thread replies (21.2)", () => {
     const { card } = await r.task(r.pixel);
     await tick(10);
     await r.host.send(r.pixel.s.id, "also cover the leap second", {
+      origin: { kind: "outside" },
       author: { id: "u-asha", name: "Asha", kind: "person" },
     });
     await tick(20);
@@ -204,7 +213,10 @@ describe("thread replies (21.2)", () => {
     process.env.SQUEAK_ROOM_CARDS = "off";
 
     const r = await rig();
-    await r.host.send(r.pip.s.id, "tidy the readme", { author: { id: "u-asha", name: "Asha", kind: "person" } });
+    await r.host.send(r.pip.s.id, "tidy the readme", {
+      origin: { kind: "outside" },
+      author: { id: "u-asha", name: "Asha", kind: "person" },
+    });
     await tick(20);
     expect(r.store.roomPosts(r.project.id, { limit: 50 }).some((p) => p.text.includes("tidy the readme"))).toBe(false);
   });

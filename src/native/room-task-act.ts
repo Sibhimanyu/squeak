@@ -67,13 +67,13 @@ export class TaskActions {
   }
 
   /** Runs what a move asks once the Task is saved. */
-  private run(projectId: string, effects: TaskEffect[]): void {
+  private run(projectId: string, effects: TaskEffect[], taskId: string): void {
     for (const e of effects) {
       if (e.type === "start-waiting") this.line.startWaiting(projectId);
       else if (e.type === "start-soon") queueMicrotask(() => this.line.startSoon(projectId));
       else if (e.type === "tell") {
         void this.o
-          .send(e.sessionId, e.text)
+          .send(e.sessionId, e.text, { origin: { kind: "task", taskId } })
           .catch((error) => logger.warn("task drop notice failed", { error: String(error) }));
       }
     }
@@ -190,7 +190,7 @@ export class TaskActions {
           });
           const approved = this.book.save(projectId, fresh);
           // After this call lets go of the Task, or the line would find it busy.
-          this.run(projectId, effects);
+          this.run(projectId, effects, fresh.id);
           return approved;
         }
         case "continue":
@@ -214,7 +214,7 @@ export class TaskActions {
           const effects = apply(task, { type: "drop" });
           const dropped = this.book.save(projectId, task);
           // A dropped working Task frees its Duck, and the Duck is told (it stops at its next turn).
-          this.run(projectId, effects);
+          this.run(projectId, effects, task.id);
           return dropped;
         }
         case "deny": {
@@ -327,7 +327,7 @@ export class TaskActions {
       if (child.state === "waiting" && !child.handedTo && !this.book.busy.has(id)) {
         const effects = apply(child, { type: "drop" });
         this.book.save(projectId, child);
-        this.run(projectId, effects);
+        this.run(projectId, effects, child.id);
         dropped++;
       } else kept.push(id);
     }
@@ -447,7 +447,7 @@ export class TaskActions {
     const prior = task.plan?.priorMode ?? TASK_CHAT_MODE;
     try {
       await this.o.setMode?.(to.sessionId, prior);
-      await this.o.send(to.sessionId, "Plan approved. Go ahead.");
+      await this.o.send(to.sessionId, "Plan approved. Go ahead.", { origin: { kind: "task", taskId: task.id } });
     } catch (error) {
       await this.o.setMode?.(to.sessionId, "plan").catch(() => undefined);
       throw new TaskError(error instanceof Error ? error.message : "Could not send it.", 409);
@@ -467,6 +467,7 @@ export class TaskActions {
       await this.o.send(
         to.sessionId,
         `[Room] The task "${task.title}" was stopped${by ? ` by ${by}` : ""}. Continue it where you left off.`,
+        { origin: { kind: "task", taskId: task.id } },
       );
     } catch (error) {
       throw new TaskError(error instanceof Error ? error.message : "Could not send it.", 409);
@@ -503,7 +504,7 @@ export class TaskActions {
     if (!to) {
       const effects = apply(task, { type: "resume", now: this.book.now() });
       const saved = this.book.save(projectId, task);
-      this.run(projectId, effects);
+      this.run(projectId, effects, task.id);
       return saved;
     }
     const again = task.state === "blocked";
@@ -511,6 +512,7 @@ export class TaskActions {
       await this.o.send(
         to.sessionId,
         `[Room] The task "${task.title}" was ${again ? "blocked" : "paused"}. ${again ? "Try it again" : "Continue it where you left off"}.`,
+        { origin: { kind: "task", taskId: task.id } },
       );
     } catch (error) {
       throw new TaskError(error instanceof Error ? error.message : "Could not send it.", 409);
@@ -576,7 +578,7 @@ export class TaskActions {
       await this.o.send(
         s.id,
         this.briefingOf(projectId, task, duck) + this.attachLines(projectId, task, s.cwd),
-        ...(fromRoom ? [{ fromRoom }] : []),
+        { origin: { kind: "task", taskId: task.id }, ...(fromRoom ? { fromRoom } : {}) },
       );
     } catch (error) {
       apply(task, { type: "hand-failed" });
@@ -644,6 +646,7 @@ export class TaskActions {
           ...(fromRoom ? { fromRoom } : {}),
           ...(holds ? { permissionMode: "plan" } : {}),
           text: this.briefingOf(projectId, task, duck),
+          taskId: task.id,
           title: task.title,
           ...(this.hasAttachments(task) ? { attach: (cwd: string) => this.attachLines(projectId, task, cwd) } : {}),
         });
@@ -653,6 +656,7 @@ export class TaskActions {
           this.briefingOf(projectId, task, duck),
           task.title,
           this.hasAttachments(task) ? (cwd) => this.attachLines(projectId, task, cwd) : undefined,
+          task.id,
         );
         this.o.store.attachSessionToDuck(duck.id, child.id);
       }
