@@ -81,6 +81,8 @@ export interface StreamPr {
   number: number;
   state: "open" | "merged" | "closed";
   checks: "passing" | "failing" | "running" | "none";
+  /** Its page on GitHub (the same `gh pr view` read); the Stream page's Open PR opens it. */
+  url?: string;
   /** When GitHub merged it (epoch ms), when it said. Daemon-internal; not on the wire. */
   mergedAt?: number;
 }
@@ -855,9 +857,8 @@ export class PondStreams {
    * "Clean up" for the Finished group (`auto: false`), and the timer's auto-clean (`auto: true`): removes the working
    * copy of each Finished Stream and keeps its branch (it can be restored by joining it again). Facts are read again now
    * (`refresh`, a fresh dirty check, the Ducks and chats as they are), then `stream-lifecycle.ts` judges: never a Stream
-   * with an open Duck, a running chat or uncommitted changes. A Stream with a workspace row goes through
-   * `archiveWorkspace` (archive script, busy and dirty checks, row archived); a working copy only Git knew about, and the
-   * merged leftovers `dropLanded` hides (they are Finished too), through `git worktree remove` without `--force`.
+   * with an open Duck, a running chat or uncommitted changes. The removal of one Stream is `removeStreamCopy` (and
+   * `removeLandedCopy` for the merged leftovers `dropLanded` hides; they are Finished too), shared with `cleanStream`.
    * `auto` also needs the branch merged and 7 days gone, and reports only what it removed. One run per Pond at a time.
    */
   async cleanFinished(pondId: string, opts: { auto?: boolean } = {}): Promise<CleanFinishedResult> {
@@ -871,75 +872,15 @@ export class PondStreams {
       await this.refresh(pondId);
       const now = this.now();
       const judge = (f: StreamFacts): CleanVerdict => (auto ? autoCleanVerdict(f, now) : cleanVerdict(f, now));
-      const candidates = this.streamsOf(pondId).filter((v) => !v.main && v.phase === "finished");
-      for (const v of candidates) {
-        const skip = (reason: string): void => {
-          if (!auto) result.skipped.push({ branch: v.branch, reason });
-        };
-        if (v.path) this.dirtyMemo.delete(v.path);
-        const dirty = v.path ? await this.isDirty(v.path) : true;
-        const workspaceId = v.hasRow ? v.id : null;
-        const verdict = judge({
-          ...v.facts,
-          dirtyFiles: dirty ? Math.max(1, v.facts.dirtyFiles ?? 0) : 0,
-          busyChat: this.busyChat(v.path, workspaceId),
-        });
-        if (!verdict.ok) {
-          skip(verdict.reason);
-          continue;
-        }
-        if (!v.path) continue;
-        if (workspaceId) {
-          const archive = this.o.workspaces?.archiveWorkspace?.bind(this.o.workspaces);
-          if (!archive) {
-            skip("no workspace manager to archive it");
-            continue;
-          }
-          try {
-            await archive(workspaceId);
-          } catch (error) {
-            skip(firstLine(error));
-            continue;
-          }
-        } else {
-          const refused = await this.removeCopyFolder(project, v.path);
-          if (refused) {
-            skip(refused);
-            continue;
-          }
-        }
-        result.removed.push(v.branch);
+      const note = (branch: string, refused: string | null | undefined): void => {
+        if (refused === null) result.removed.push(branch);
+        else if (refused !== undefined && !auto) result.skipped.push({ branch, reason: refused });
+      };
+      for (const v of this.streamsOf(pondId).filter((x) => !x.main && x.phase === "finished")) {
+        note(v.branch, await this.removeStreamCopy(project, v, judge));
       }
-      // The merged leftovers `dropLanded` hides are Finished by definition; the same removal, the branch kept.
       for (const k of [...(this.cache.get(pondId)?.landed ?? [])]) {
-        const skip = (reason: string): void => {
-          if (!auto) result.skipped.push({ branch: k.branch, reason });
-        };
-        this.dirtyMemo.delete(k.path);
-        const base = await this.baseTipOf(project);
-        const tip = await this.tipOf(project.rootPath, `refs/heads/${k.branch}`);
-        if (!base || !tip || !(await this.landedByHistory(project, k.branch, tip, base))) continue;
-        const dirty = await this.isDirty(k.path);
-        const verdict = judge({
-          main: false,
-          openDucks: 0,
-          busyChat: this.hasChat(k.path),
-          dirtyFiles: dirty ? 1 : 0,
-          aheadOfBase: 0,
-          merged: true,
-          mergedAt: auto ? await mergedAtOf(this.runGit, project.rootPath, tip, base) : null,
-          lastActivityAt: 0,
-        });
-        if (!verdict.ok) {
-          skip(verdict.reason);
-          continue;
-        }
-        const refused = await this.removeCopyFolder(project, k.path);
-        if (refused) {
-          skip(refused);
-          continue;
-        }
-        result.removed.push(k.branch);
+        note(k.branch, await this.removeLandedCopy(project, k, judge, auto));
       }
     } finally {
       this.cleaning.delete(pondId);
@@ -949,6 +890,104 @@ export class PondStreams {
       this.emit(pondId);
     }
     return result;
+  }
+
+  /**
+   * The Stream page's "Clean up": the same removal as `cleanFinished` for ONE Stream (`streamId` is a `StreamView` id),
+   * only when `cleanVerdict` allows it on facts read again now; the branch stays. Main, an Active Stream, an open Duck, a
+   * running chat and uncommitted changes are refused in `skipped` with the reason. null when the Pond or the Stream is
+   * not there (the route's 404). Shares `cleanFinished`'s one-run-per-Pond lock.
+   */
+  async cleanStream(pondId: string, streamId: string): Promise<CleanFinishedResult | null> {
+    const project = this.o.store.getProject(pondId);
+    if (!project || project.kind !== "git") return null;
+    if (this.cleaning.has(pondId)) {
+      const v = this.streamsOf(pondId).find((x) => x.id === streamId);
+      if (!v) return null;
+      return { removed: [], skipped: [{ branch: v.branch, reason: "another clean-up of this Pond is running" }] };
+    }
+    const result: CleanFinishedResult = { removed: [], skipped: [] };
+    this.cleaning.add(pondId);
+    try {
+      await this.refresh(pondId);
+      const now = this.now();
+      const judge = (f: StreamFacts): CleanVerdict => cleanVerdict(f, now);
+      const v = this.streamsOf(pondId).find((x) => x.id === streamId);
+      // A git-only copy that landed since the page was drawn is hidden from the list but still this Stream.
+      const k = v ? undefined : this.cache.get(pondId)?.landed.find((x) => GIT_ID + x.branch === streamId);
+      if (!v && !k) return null;
+      const branch = v ? v.branch : k!.branch;
+      const refused = v
+        ? await this.removeStreamCopy(project, v, judge)
+        : await this.removeLandedCopy(project, k!, judge, false);
+      if (refused === null) result.removed.push(branch);
+      else result.skipped.push({ branch, reason: refused ?? "it is no longer a merged leftover" });
+    } finally {
+      this.cleaning.delete(pondId);
+    }
+    await this.refresh(pondId);
+    this.emit(pondId);
+    return result;
+  }
+
+  /**
+   * The one removal of a listed Stream's working copy, the branch kept: judged on its facts with a fresh dirty check and
+   * the chats as they are, then `archiveWorkspace` for a Stream with a workspace row (archive script, busy and dirty
+   * checks, row archived), else `git worktree remove` without `--force`. null when removed, else why not.
+   */
+  private async removeStreamCopy(
+    project: ProjectRow,
+    v: StreamView,
+    judge: (f: StreamFacts) => CleanVerdict,
+  ): Promise<string | null> {
+    if (v.path) this.dirtyMemo.delete(v.path);
+    const dirty = v.path ? await this.isDirty(v.path) : true;
+    const workspaceId = v.hasRow ? v.id : null;
+    const verdict = judge({
+      ...v.facts,
+      dirtyFiles: dirty ? Math.max(1, v.facts.dirtyFiles ?? 0) : 0,
+      busyChat: this.busyChat(v.path, workspaceId),
+    });
+    if (!verdict.ok) return verdict.reason;
+    if (!v.path) return "it has no working copy";
+    if (!workspaceId) return this.removeCopyFolder(project, v.path);
+    const archive = this.o.workspaces?.archiveWorkspace?.bind(this.o.workspaces);
+    if (!archive) return "no workspace manager to archive it";
+    try {
+      await archive(workspaceId);
+    } catch (error) {
+      return firstLine(error);
+    }
+    return null;
+  }
+
+  /**
+   * The same removal for a merged leftover `dropLanded` hid (git-only, Finished by definition), the branch kept. null when
+   * removed, the reason when refused, undefined when it is no longer a leftover (its branch moved): nothing to report.
+   */
+  private async removeLandedCopy(
+    project: ProjectRow,
+    k: KnownCopy,
+    judge: (f: StreamFacts) => CleanVerdict,
+    auto: boolean,
+  ): Promise<string | null | undefined> {
+    this.dirtyMemo.delete(k.path);
+    const base = await this.baseTipOf(project);
+    const tip = await this.tipOf(project.rootPath, `refs/heads/${k.branch}`);
+    if (!base || !tip || !(await this.landedByHistory(project, k.branch, tip, base))) return undefined;
+    const dirty = await this.isDirty(k.path);
+    const verdict = judge({
+      main: false,
+      openDucks: 0,
+      busyChat: this.hasChat(k.path),
+      dirtyFiles: dirty ? 1 : 0,
+      aheadOfBase: 0,
+      merged: true,
+      mergedAt: auto ? await mergedAtOf(this.runGit, project.rootPath, tip, base) : null,
+      lastActivityAt: 0,
+    });
+    if (!verdict.ok) return verdict.reason;
+    return this.removeCopyFolder(project, k.path);
   }
 
   /**

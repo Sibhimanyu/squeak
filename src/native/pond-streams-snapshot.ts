@@ -38,7 +38,16 @@ export function streamWire(view: StreamView): PondStreamWire {
     aheadOfBase: view.aheadOfBase,
     behindBase: view.behindBase,
     dirtyFiles: view.dirtyFiles,
-    ...(view.pr ? { pr: { number: view.pr.number, state: view.pr.state, checks: view.pr.checks } } : {}),
+    ...(view.pr
+      ? {
+          pr: {
+            number: view.pr.number,
+            state: view.pr.state,
+            checks: view.pr.checks,
+            ...(view.pr.url ? { url: view.pr.url } : {}),
+          },
+        }
+      : {}),
     ...(view.landedLeftovers !== undefined ? { landedLeftovers: view.landedLeftovers } : {}),
   };
 }
@@ -93,6 +102,13 @@ export class PondStreamsSnapshot {
   /** `PondStreams.cleanFinished` (the Finished group's "Clean up"), then the next read, and so the ETag, moves. */
   async cleanFinished(pondId: string): Promise<CleanFinishedResult> {
     const result = await this.o.streams.cleanFinished(pondId);
+    this.invalidate();
+    return result;
+  }
+
+  /** `PondStreams.cleanStream` (the Stream page's "Clean up"), then the next read, and so the ETag, moves. null: no such Stream. */
+  async cleanStream(pondId: string, streamId: string): Promise<CleanFinishedResult | null> {
+    const result = await this.o.streams.cleanStream(pondId, streamId);
     this.invalidate();
     return result;
   }

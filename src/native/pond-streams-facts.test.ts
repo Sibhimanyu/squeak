@@ -173,5 +173,20 @@ describe("per-Stream Git facts", () => {
     expect(feat).not.toHaveProperty("landedLeftovers");
     expect(feat).toMatchObject({ aheadOfBase: 1, dirtyFiles: 0, pr: { number: 3, state: "open", checks: "passing" } });
     expect(JSON.parse(JSON.stringify(streamWire(r.streams.streamsOf(r.project.id)[0]!)))).toHaveProperty("behindBase");
+    expect(feat.pr).not.toHaveProperty("url"); // GitHub gave none: the Mac hides Open PR
+  });
+
+  it("carries the pull request's url on the wire, from the same read as its state", { timeout: 60_000 }, async () => {
+    const url = "https://github.com/o/r/pull/4";
+    const pullRequest = vi.fn(
+      async (): Promise<StreamPr | null> => ({ number: 4, state: "open", checks: "none", url }),
+    );
+    const r = rig({ pullRequest });
+    const dir = r.worked("feat");
+    r.store.createWorkspace({ projectId: r.project.id, name: "feat", path: dir, branch: "feat" });
+    await r.streams.refresh(r.project.id);
+    const wire = new PondStreamsSnapshot({ store: r.store, streams: r.streams }).read()[r.project.id]!;
+    expect(wire.find((w) => w.branch === "feat")!.pr).toEqual({ number: 4, state: "open", checks: "none", url });
+    expect(pullRequest).toHaveBeenCalledTimes(1);
   });
 });

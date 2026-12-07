@@ -300,7 +300,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
   // The Pond Dashboard's per-Stream pull request comes from the same cache the git routes read.
   defaultStreams.setPullRequestReader(async (folder, workspaceId) => {
     const pr = await git.pullRequestOf(folder, workspaceId);
-    return pr ? { number: pr.number, state: pr.state, checks: pr.checks } : null;
+    return pr ? { number: pr.number, state: pr.state, checks: pr.checks, url: pr.url } : null;
   });
 
   // ---- moving a Duck back into the Pond (the Mac's banner, the agent tool and a woken chat all use it) ----

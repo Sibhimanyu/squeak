@@ -256,6 +256,8 @@ export interface StreamPrWire {
   number: number;
   state: "open" | "merged" | "closed";
   checks: "passing" | "failing" | "running" | "none";
+  /** The pull request's page on GitHub, from the same cached `gh pr view` as the state; absent when GitHub gave none. */
+  url?: string;
 }
 
 /**

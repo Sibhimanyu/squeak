@@ -9,9 +9,9 @@
  * repository no longer lists the worktree), is Finished ("missing") unless a Duck is open in it: there is no tree to
  * read, so it would otherwise stay Active forever. It is never cleaned: there is nothing to remove.
  *
- * Clean up (the Finished group's button) removes the working copy of a Finished Stream and keeps its branch. Auto-clean
- * does the same, on a timer, for a Stream whose branch merged 7 days ago. Neither touches a Stream with an open Duck, a
- * running chat or uncommitted changes.
+ * Clean up (the Finished group's button, or the Stream page's for one Stream) removes the working copy of a Finished
+ * Stream and keeps its branch. Auto-clean does the same, on a timer, for a Stream whose branch merged 7 days ago.
+ * Neither touches a Stream with an open Duck, a running chat or uncommitted changes.
  *
  * Merge time (`mergedAtOf`): the pull request's `mergedAt` when GitHub said one (it rides the same cached `gh pr view`
  * as the pull-request fact); else the date of the first commit on the base branch that contains the branch tip (the

@@ -310,6 +310,71 @@ describe("cleanFinished", () => {
   });
 });
 
+describe("cleanStream (the Stream page's Clean up)", () => {
+  it("removes only that Stream's working copy and keeps its branch", async () => {
+    const r = rig(fakeWork());
+    const one = r.stream("one", { commitAt: Date.now() - 30 * DAY });
+    const two = r.stream("two", { commitAt: Date.now() - 30 * DAY });
+    const out = await r.streams.cleanStream(r.project.id, one.ws.id);
+    expect(out).toEqual({ removed: ["one"], skipped: [] });
+    expect(fs.existsSync(one.dir)).toBe(false);
+    expect(fs.existsSync(two.dir)).toBe(true);
+    expect(r.store.getWorkspace(one.ws.id)!.state).toBe("archived");
+    expect(r.store.getWorkspace(two.ws.id)!.state).not.toBe("archived");
+    expect(r.branches()).toEqual(["main", "one", "two"]);
+  });
+
+  it("refuses an Active Stream, a dirty one and Main, judged on facts read now, and the branches survive", async () => {
+    const r = rig(fakeWork());
+    const active = r.stream("active", { commitAt: Date.now() - DAY });
+    const dirty = r.stream("dirty", { commitAt: Date.now() - 30 * DAY });
+    await r.streams.refresh(r.project.id);
+    expect(r.streams.streamsOf(r.project.id).find((v) => v.id === dirty.ws.id)!.canCleanUp).toBe(true);
+    fs.writeFileSync(path.join(dirty.dir, "late.txt"), "unsaved\n"); // after the page was drawn
+    expect(await r.streams.cleanStream(r.project.id, active.ws.id)).toEqual({
+      removed: [],
+      skipped: [{ branch: "active", reason: "it is active again: it has unmerged commits with recent activity" }],
+    });
+    expect(await r.streams.cleanStream(r.project.id, dirty.ws.id)).toEqual({
+      removed: [],
+      skipped: [{ branch: "dirty", reason: "it has uncommitted changes" }],
+    });
+    expect(await r.streams.cleanStream(r.project.id, "main")).toEqual({
+      removed: [],
+      skipped: [{ branch: "main", reason: "it is Main" }],
+    });
+    expect(fs.existsSync(active.dir)).toBe(true);
+    expect(fs.readFileSync(path.join(dirty.dir, "late.txt"), "utf8")).toBe("unsaved\n");
+    expect(fs.existsSync(path.join(r.root, "a.txt"))).toBe(true);
+    expect(r.branches()).toEqual(["active", "dirty", "main"]);
+  });
+
+  it("refuses one with an open Duck, and answers null for a Stream or Pond that is not there", async () => {
+    const r = rig(fakeWork());
+    const s = r.stream("withduck", { commitAt: Date.now() - 30 * DAY });
+    r.duckIn("Pip", s.ws.id);
+    expect(await r.streams.cleanStream(r.project.id, s.ws.id)).toEqual({
+      removed: [],
+      skipped: [{ branch: "withduck", reason: "a Duck is open in it" }],
+    });
+    expect(fs.existsSync(s.dir)).toBe(true);
+    expect(await r.streams.cleanStream(r.project.id, "nope")).toBeNull();
+    expect(await r.streams.cleanStream("no-pond", s.ws.id)).toBeNull();
+  });
+
+  it("removes a git-only Finished copy through the same path, its branch kept", async () => {
+    const r = rig(fakeWork());
+    const dir = path.join(r.base, "outside");
+    sh(r.root, ["worktree", "add", dir, "-b", "outside"]); // made outside Squeak, no commit of its own: Finished
+    await r.streams.refresh(r.project.id);
+    const v = r.streams.streamsOf(r.project.id).find((x) => x.branch === "outside")!;
+    expect([v.hasRow, v.phase, v.phaseReason]).toEqual([false, "finished", "no-commits"]);
+    expect(await r.streams.cleanStream(r.project.id, v.id)).toEqual({ removed: ["outside"], skipped: [] });
+    expect(fs.existsSync(dir)).toBe(false);
+    expect(r.branches()).toContain("outside");
+  });
+});
+
 describe("auto-clean (cleanFinished with auto)", () => {
   it("removes a merged Stream 7 days after the merge, and not before", async () => {
     const r = rig(fakeWork());
@@ -405,4 +470,52 @@ describe("POST /native/ponds/:id/streams/clean-finished", () => {
     expect(fs.existsSync(live.dir)).toBe(true);
     expect(r.branches()).toEqual(["live", "main", "stale"]);
   });
+});
+
+describe("POST /native/ponds/:id/streams/:streamId/clean", () => {
+  it(
+    "is token-gated, 404 for no Pond or Stream, removes only that Stream and keeps its branch",
+    { timeout: 60_000 },
+    async () => {
+      const r = rig(fakeWork());
+      const one = r.stream("one", { commitAt: Date.now() - 30 * DAY });
+      const two = r.stream("two", { commitAt: Date.now() - 30 * DAY });
+      const live = r.stream("live", { commitAt: Date.now() - DAY });
+      const { host, server: srv, tokenPath } = r.graph;
+      closers.push(async () => {
+        await srv.stop();
+        await host.stop();
+        r.store.close();
+      });
+      const port = await srv.start();
+      const token = fs.readFileSync(tokenPath, "utf8").trim();
+      const call = async (id: string, streamId: string, withToken = true) => {
+        const res = await fetch(
+          `http://127.0.0.1:${port}/native/ponds/${id}/streams/${encodeURIComponent(streamId)}/clean`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json", ...(withToken ? { "x-squeak-token": token } : {}) },
+            body: "{}",
+          },
+        );
+        return { status: res.status, body: (await res.json().catch(() => null)) as unknown };
+      };
+      expect((await call(r.project.id, one.ws.id, false)).status).toBe(401);
+      expect(fs.existsSync(one.dir)).toBe(true);
+      expect((await call("nope", one.ws.id)).status).toBe(404);
+      expect((await call(r.project.id, "nope")).status).toBe(404);
+      expect(await call(r.project.id, live.ws.id)).toEqual({
+        status: 200,
+        body: {
+          removed: [],
+          skipped: [{ branch: "live", reason: "it is active again: it has unmerged commits with recent activity" }],
+        },
+      });
+      expect(await call(r.project.id, one.ws.id)).toEqual({ status: 200, body: { removed: ["one"], skipped: [] } });
+      expect(fs.existsSync(one.dir)).toBe(false);
+      expect(fs.existsSync(two.dir)).toBe(true);
+      expect(fs.existsSync(live.dir)).toBe(true);
+      expect(r.branches()).toEqual(["live", "main", "one", "two"]);
+    },
+  );
 });

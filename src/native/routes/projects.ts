@@ -144,6 +144,17 @@ export function registerProjectRoutes(routes: NativeRoutes, d: ProjectRouteDeps)
     return json(await d.pondStreams.cleanFinished(id));
   });
 
+  // The Stream page's "Clean up": that one Stream's working copy, only when `cleanVerdict` allows it now; the branch stays.
+  routes.route("POST", "/native/ponds/:id/streams/:streamId/clean", async (c) => {
+    const id = c.params.id!;
+    const project = d.store.getProject(id);
+    if (!project) throw new HttpError(404, "no such pond");
+    if (project.kind !== "git") throw new HttpError(409, "this pond has no repository");
+    const result = await d.pondStreams.cleanStream(id, c.params.streamId!);
+    if (!result) throw new HttpError(404, "no such stream");
+    return json(result);
+  });
+
   routes.route("GET", "/native/projects/:id/changes", async (c) => {
     // Read-only: every Duck's changed files in the Pond by Stream, plus Main's uncommitted work.
     // `?cached=1` answers the held list at once (and refreshes behind it); the Mac draws it, then asks again for the current one.

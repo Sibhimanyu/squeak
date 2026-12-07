@@ -87,6 +87,7 @@ const PROBES: Probe[] = [
   ["POST", "/native/projects", true, 400],
   ["GET", "/native/pond-streams", false, 200],
   ["POST", "/native/ponds/{id}/streams/clean-finished", true, 404],
+  ["POST", "/native/ponds/{id}/streams/s1/clean", true, 404],
   ["POST", "/native/ponds/{id}/streams/clean-landed", true, 404],
   ["GET", "/native/directory", false, 200],
   ["GET", "/native/agent-settings", false, 200],
