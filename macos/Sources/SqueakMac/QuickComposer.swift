@@ -328,8 +328,18 @@ final class QuickState {
     /// Room the window keeps under the surface while a list hangs below it.
     var listOverhang: CGFloat {
         if pondPickerOpen { return CGFloat(max(pondRows.count, 1)) * 34 + 60 }
-        if !mentionRows.isEmpty { return CGFloat(mentionRows.count) * 34 + 24 }
+        if !mentionRows.isEmpty {
+            // The list sits over the text area (see `QuickSendSurface.lists`); only what passes the footer needs window room.
+            let surface = 38 + CGFloat(QuickSendMetrics.fieldMinLines(listOpen: true)) * 22 + 52 + QuickSendMetrics.footerHeight
+            return max(0, mentionAt.y + 6 + mentionListHeight - surface)
+        }
         return 0
+    }
+
+    /// The @ list's height: 34 per row, 6 padding either side, and the rule between Ducks and people.
+    var mentionListHeight: CGFloat {
+        let sep: CGFloat = mentionRows.contains { $0.kind == .duck } && mentionRows.contains { $0.kind == .member } ? 11 : 0
+        return CGFloat(mentionRows.count) * 34 + 12 + sep
     }
 
     private var drafts = ComposerDrafts() { didSet { persistDrafts() } }
@@ -487,7 +497,7 @@ struct QuickComposerView: View {
                 },
                 onPickerKey: pickerKey, mentionNames: names, handle: handle
             )
-            .composerFieldFrame(contentHeight, minLines: 2)
+            .composerFieldFrame(contentHeight, minLines: QuickSendMetrics.fieldMinLines(listOpen: !state.mentionRows.isEmpty))
             .padding(.top, 2)
         }
     }
