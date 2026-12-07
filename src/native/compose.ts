@@ -452,6 +452,8 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     ...storeReads(store, () => room.ownerName()),
     duckOfChat: (sessionId) => store.duckBySession(sessionId)?.id ?? null,
   });
+  // Subscribed here, not in `run`, so a composed graph without `run` (tests) feeds it too; `stop` unsubscribes.
+  const stopAttention = feedAttention({ attention, store, room, host });
 
   // ---- what the workspaces and the host do on the server's behalf ----
   // A new workspace's first message waits for its setup script; the first message names the branch.
@@ -607,7 +609,6 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     // WorkState: replay each chat's timeline past its cursor, then keep time (before the host can emit anything).
     workShell.recover();
     workShell.start();
-    const stopAttention = feedAttention({ attention, store, room, host });
     host.start();
     await server.start();
     return {

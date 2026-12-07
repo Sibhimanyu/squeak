@@ -5,13 +5,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { composeForTest } from "../test-support/compose.js";
 import {
   createAttention,
   type Arrival,
   type Attention,
+  type AttentionEvent,
   type AttentionView,
   type MarkerPort,
   type Scope,
@@ -26,7 +27,9 @@ const S = "chat-1";
 
 function rig(opts: { now?: () => number } = {}) {
   const work = createWorkState({
-    store: memoryWorkStore({ ducks: { [S]: { pond: POND, duckId: "duck-1" }, "chat-2": { pond: POND, duckId: "duck-2" } } }),
+    store: memoryWorkStore({
+      ducks: { [S]: { pond: POND, duckId: "duck-1" }, "chat-2": { pond: POND, duckId: "duck-2" } },
+    }),
   });
   const markers = new Map<Scope, { readUpTo: number | null; notifiedUpTo: number | null }>();
   const port: MarkerPort = {
@@ -81,12 +84,15 @@ function rig(opts: { now?: () => number } = {}) {
         at: ++at,
       }),
   };
-  const view = (scope: Scope, a: Attention = attention): AttentionView => a.read([scope])[scope];
+  const view = (scope: Scope, a: Attention = attention): AttentionView => a.read([scope])[scope]!;
   return { attention, make, arrive, f, view, work, markers, feed };
 }
 
-const show = (conn: string, scope: Scope, through: number, atBottom = true) =>
-  ({ t: "screen", conn, shown: [{ scope, through, atBottom }] }) as const;
+const show = (conn: string, scope: Scope, through: number, atBottom = true): AttentionEvent => ({
+  t: "screen",
+  conn,
+  shown: [{ scope, through, atBottom }],
+});
 
 describe("on screen means read", () => {
   it("a screen report at the bottom moves readUpTo to through at once", () => {
@@ -174,7 +180,15 @@ describe("one mark per Pond row", () => {
       args: { to: { sessionId: S, duckId: "duck-1", title: "Duck", newThread: false } },
       at: 2003,
     });
-    work.apply({ t: "turn.started", session: S, seq: 1, turnId: "u9", origin: { kind: "task", taskId: "t2" }, text: "y", at: 2004 });
+    work.apply({
+      t: "turn.started",
+      session: S,
+      seq: 1,
+      turnId: "u9",
+      origin: { kind: "task", taskId: "t2" },
+      text: "y",
+      at: 2004,
+    });
     work.apply({ t: "turn.ended", session: S, seq: 2, turnId: "u9", outcome: "failed", at: 2005 });
     expect(view(P).mark).toBe("error");
     t = 3000;
@@ -348,12 +362,19 @@ describe("PUT /native/attention/screen", () => {
         body: JSON.stringify(body),
       });
     const say = () =>
-      room.post({ projectId: project.id, author: { kind: "person", id: "u", name: "Asha" }, kind: "message", text: "hi" });
+      room.post({
+        projectId: project.id,
+        author: { kind: "person", id: "u", name: "Asha" },
+        kind: "message",
+        text: "hi",
+      });
     const ac = new AbortController();
     try {
       expect((await put({ shown: [] }, { "x-squeak-conn": "m" }, false)).status).toBe(401);
       expect((await put({ shown: [] })).status).toBe(400);
-      expect((await put({ shown: [{ scope: "nope", through: 1, atBottom: true }] }, { "x-squeak-conn": "m" })).status).toBe(400);
+      expect(
+        (await put({ shown: [{ scope: "nope", through: 1, atBottom: true }] }, { "x-squeak-conn": "m" })).status,
+      ).toBe(400);
       const first = say();
       attention.read([scope]);
       const stream = await fetch(`http://127.0.0.1:${port}/native/projects/${project.id}/room/stream`, {
@@ -364,13 +385,16 @@ describe("PUT /native/attention/screen", () => {
       const res = await put({ shown: [{ scope, through: first.seq, atBottom: true }] }, { "x-squeak-conn": "m" });
       expect(res.status).toBe(200);
       say();
-      expect(attention.read([scope])[scope].unread).toBe(0); // on screen at the bottom: read on arrival
+      expect(attention.read([scope])[scope]!.unread).toBe(0); // on screen at the bottom: read on arrival
       ac.abort();
-      for (let i = 0; i < 50 && attention.read([scope])[scope].unread === 0; i += 1) {
-        await new Promise((r) => setTimeout(r, 20));
-        say(); // once the server has seen the stream close, a post is no longer read on arrival
-      }
-      expect(attention.read([scope])[scope].unread).toBeGreaterThan(0); // the stream closed: nothing on screen
+      // once the server has seen the stream close, a post is no longer read on arrival
+      await vi.waitFor(
+        () => {
+          say();
+          expect(attention.read([scope])[scope]!.unread).toBeGreaterThan(0);
+        },
+        { timeout: 5000, interval: 25 },
+      );
     } finally {
       ac.abort();
       await server.stop();

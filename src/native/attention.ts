@@ -195,20 +195,12 @@ export function createAttention(deps: AttentionDeps): Attention {
       if (a.counts) unread += 1;
       if (a.mentionsOwner) mentioned += 1;
     }
-    let needsYou = 0;
-    let working = false;
-    let error = false;
-    if (scope.startsWith("pond:")) {
-      const w = pondWork(scope.slice("pond:".length));
-      needsYou = w.needsYou;
-      working = w.working > 0;
-      const quiet = seenAt.get(scope) ?? bootAt;
-      error = w.failed.some((t) => t.changedAt > quiet);
-    } else {
-      const d = duckOf(scope);
-      needsYou = d && realNeed(d) ? 1 : 0;
-      working = d?.working ?? false;
-    }
+    const own = scope.startsWith("pond:") ? null : duckOf(scope);
+    const w = own === null && scope.startsWith("pond:") ? pondWork(scope.slice("pond:".length)) : null;
+    const needsYou = w ? w.needsYou : own && realNeed(own) ? 1 : 0;
+    const working = w ? w.working > 0 : (own?.working ?? false);
+    const quiet = seenAt.get(scope) ?? bootAt;
+    const error = w ? w.failed.some((t) => t.changedAt > quiet) : false;
     const mark = needsYou > 0 ? "waiting" : unread > 0 ? "unread" : working ? "working" : error ? "error" : null;
     return {
       readUpTo: read,
@@ -327,7 +319,8 @@ export function createAttention(deps: AttentionDeps): Attention {
       const st = ensure(scope);
       const from = notifyFrom(scope);
       let best: Arrival | null = null;
-      for (const a of st.log.values()) if (a.mentionsOwner && a.mention && a.seq > from && (!best || a.seq > best.seq)) best = a;
+      for (const a of st.log.values())
+        if (a.mentionsOwner && a.mention && a.seq > from && (!best || a.seq > best.seq)) best = a;
       return best?.mention ? { seq: best.seq, ...best.mention } : null;
     },
     notified(scope, seq) {

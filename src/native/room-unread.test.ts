@@ -53,7 +53,7 @@ describe("pondUnread", () => {
   });
 
   it("a pond with no marker has nothing new, so first use never floods", () => {
-    const { store, attention, project, say } = rig();
+    const { attention, project, say } = rig();
     say("hi @Sam");
     expect(pondUnread(attention, project.id)).toMatchObject({ unread: 0, mentions: 0, mention: null });
   });
@@ -80,7 +80,7 @@ describe("pondUnread", () => {
   });
 
   it("markers only move forward", () => {
-    const { store, attention, project, say } = rig();
+    const { store, project, say } = rig();
     const a = say("a");
     expect(store.advanceRoomMarker(project.id, "read", a.seq)).toBe(a.seq);
     expect(store.advanceRoomMarker(project.id, "read", 0)).toBe(a.seq);
