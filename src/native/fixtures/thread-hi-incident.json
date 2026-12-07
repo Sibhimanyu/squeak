@@ -1,0 +1,80 @@
+{
+  "_note": "Trimmed from the 2026-12-07 'Hi' incident (findings-thread.md). /tmp/thread-fx-db was missing, so these rows are rebuilt by hand from the report, not copied from a database. Ids are the report's (truncated); the only prompt text is 'Hi'.",
+  "pond": { "id": "48f5322a", "name": "heresay" },
+  "duck": { "name": "Bean" },
+  "session": { "id": "4400e903" },
+  "timeline": [
+    {
+      "seq": 611,
+      "type": "turn.started",
+      "turnId": "t417979",
+      "promptMessageId": "m611",
+      "text": "Hi",
+      "at": "2026-12-07T09:00:00.000Z"
+    },
+    {
+      "seq": 612,
+      "type": "reply.done",
+      "turnId": "t417979",
+      "messageId": "r612",
+      "text": "Hi! What would you like to work on?",
+      "at": "2026-12-07T09:00:03.000Z"
+    },
+    {
+      "seq": 613,
+      "type": "turn.ended",
+      "turnId": "t417979",
+      "outcome": "done",
+      "replyMessageId": "r612",
+      "at": "2026-12-07T09:00:04.000Z"
+    }
+  ],
+  "roomPosts": [
+    {
+      "seq": 654,
+      "id": "ot:4400e903:t417979",
+      "authorKind": "person",
+      "authorId": "owner",
+      "authorName": "Owner",
+      "kind": "message",
+      "level": "room",
+      "text": "Hi",
+      "threadOf": null,
+      "at": 1796634000100
+    },
+    {
+      "seq": 655,
+      "id": "mirror-655",
+      "_note": "Probably mirrorDirect's thread post under 654 (unconfirmed in the report).",
+      "authorKind": "person",
+      "authorId": "owner",
+      "authorName": "Owner",
+      "kind": "message",
+      "level": "room",
+      "text": "Hi",
+      "threadOf": "ot:4400e903:t417979",
+      "at": 1796634000600
+    },
+    {
+      "seq": 656,
+      "id": "fb:task:59e41038",
+      "authorKind": "agent",
+      "authorId": "4400e903",
+      "authorName": "Bean",
+      "kind": "message",
+      "level": "room",
+      "text": "Said hi. Needs you.",
+      "threadOf": null,
+      "at": 1796634004500
+    }
+  ],
+  "roomTask": {
+    "id": "task:59e41038",
+    "messageId": "ot:4400e903:t417979",
+    "state": "done",
+    "text": "Hi",
+    "title": "Hi",
+    "createdAt": 1796634000100,
+    "updatedAt": 1796634004500
+  }
+}
