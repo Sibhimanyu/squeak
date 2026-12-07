@@ -25,7 +25,7 @@ extension AppModel {
         context.pond = pond
         guard let entry = StageRouting.entry(way, context: context) else { return false }
         // The Pond's page first (a Stage covers its page, so the page it covers must be this Pond's).
-        if screen.workspacePond != pond { openPondHome(pond) }
+        if screen.workspacePond != pond { openPondHome(pond) } else { Navigator.shared.send(.showStage, pond: pond) }
         let key = duck
             ?? context.zoomedSessionKey.flatMap { SessionKey(stringValue: $0) }
             ?? context.chatSessionKey.flatMap { SessionKey(stringValue: $0) }

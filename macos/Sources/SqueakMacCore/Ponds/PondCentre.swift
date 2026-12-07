@@ -54,6 +54,9 @@ public struct PondCentre: Equatable, Sendable {
     /// The New duck page: over the page, with no item selected.
     public mutating func startNewDuck() { newDuck = true; item = nil }
 
+    /// Anything that covers the page (the Stage) leaves the New duck page, which would otherwise hide it.
+    public mutating func leaveNewDuck() { newDuck = false }
+
     /// The switch: that page, leaving any item or the New duck page.
     public mutating func switchTo(_ target: PondPage) { page = target; item = nil; newDuck = false }
 
