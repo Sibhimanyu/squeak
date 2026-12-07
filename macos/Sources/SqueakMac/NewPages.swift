@@ -77,23 +77,12 @@ final class NewPondState {
             defer { busy = false }
             switch f.kind {
             case .blank:
-                let home = NSHomeDirectory()
-                guard let path = PondFolder.path(home: home, name: f.name), let name = PondFolder.sanitized(f.name) else {
+                guard let name = PondFolder.sanitized(f.name) else {
                     error = PondFolder.nameProblem(f.name) ?? "Give the pond a name."
                     return
                 }
-                var existing = PondFolder.Existing.missing
-                var isDir: ObjCBool = false
-                if FileManager.default.fileExists(atPath: path, isDirectory: &isDir) {
-                    let items = isDir.boolValue ? (try? FileManager.default.contentsOfDirectory(atPath: path)) : ["file"]
-                    existing = (items ?? ["unreadable"]).isEmpty ? .empty : .notEmpty
-                }
-                if let refusal = PondFolder.refusal(for: existing, name: f.name) { error = refusal; return }
-                do { try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true) } catch {
-                    self.error = "Squeak couldn\u{2019}t make ~/Squeak/\(name)."
-                    return
-                }
-                let (project, problem) = await ProjectActions.shared.add(model, path: path, name: name)
+                // The daemon makes the folder (~/squeak/<pond>/main) and answers the project with its path.
+                let (project, problem) = await ProjectActions.shared.addBlank(model, name: name)
                 finish(model, project, problem)
             case .folder:
                 let (project, problem) = await ProjectActions.shared.add(model, path: f.folderPath ?? "", name: f.name)

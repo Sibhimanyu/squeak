@@ -170,6 +170,7 @@ private let cases: [Case] = [
     Case(name: "removeProjectIcon", reply: "{}", expect: "DELETE /native/projects/k/icon t=8 body=-") { try await $0.removeProjectIcon(key: "k") },
     Case(name: "addProject", reply: project, expect: #"POST /native/projects t=30 body={"name":"N","rootPath":"/r"}"#) { _ = try await $0.addProject(rootPath: "/r", name: " N ") },
     Case(name: "addProject unnamed", reply: project, expect: #"POST /native/projects t=30 body={"rootPath":"/r"}"#) { _ = try await $0.addProject(rootPath: "/r", name: "  ") },
+    Case(name: "createBlankPond", reply: project, expect: #"POST /native/projects t=30 body={"blank":true,"name":"Orchard"}"#) { _ = try await $0.createBlankPond(name: " Orchard ") },
     Case(name: "cloneProject", reply: project, expect: #"POST /native/projects/clone t=900 body={"name":"N","url":"o/r"}"#) { _ = try await $0.cloneProject(url: "o/r", name: "N") },
     // Workspaces and pickers
     Case(name: "workspaces", reply: #"{"workspaces":[]}"#, expect: "GET /native/projects/p1/workspaces t=8 body=-") { _ = try await $0.workspaces(projectId: "p1") },

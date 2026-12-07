@@ -105,7 +105,7 @@ enum NativeRoutes {
     // MARK: Projects, ponds and their icons
 
     static let projectList = NativeRoute(.projects, "GET", "/native/projects", clients: ["projects"])
-    static let projectAdd = NativeRoute(.projects, "POST", "/native/projects", clients: ["addProject"])
+    static let projectAdd = NativeRoute(.projects, "POST", "/native/projects", clients: ["addProject", "createBlankPond"])
     static let projectClone = NativeRoute(.projects, "POST", "/native/projects/clone", clients: ["cloneProject"])
     static let projectPrefs = NativeRoute(.projects, "PATCH", "/native/projects/{key}/prefs", clients: ["setProjectPrefs"])
     static let labelList = NativeRoute(.projects, "GET", "/native/labels", clients: ["labels"])

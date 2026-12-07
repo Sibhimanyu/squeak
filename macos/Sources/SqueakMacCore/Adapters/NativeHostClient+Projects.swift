@@ -82,7 +82,14 @@ extension NativeHostClient {
         return try await decode(OneProject.self, try await call(NativeRoutes.projectAdd, body: .object(body), timeout: 30)).project
     }
 
-    /// Clones `owner/repo`, an https URL or an ssh address into ~/squeak/repos and adds it as a project.
+    /// `POST /native/projects {blank: true, name}`: a Pond from scratch. The daemon makes its folder (~/squeak/<pond>/main) and
+    /// answers the project with that path; this Mac creates nothing on disk.
+    public func createBlankPond(name: String) async throws -> NativeProject {
+        let body: [String: NativeJSON] = ["blank": .bool(true), "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines))]
+        return try await decode(OneProject.self, try await call(NativeRoutes.projectAdd, body: .object(body), timeout: 30)).project
+    }
+
+    /// Clones `owner/repo`, an https URL or an ssh address into the daemon's folder layout (~/squeak/<name>/main) and adds it as a project.
     public func cloneProject(url: String, name: String? = nil) async throws -> NativeProject {
         var body: [String: NativeJSON] = ["url": .string(url)]
         if let n = Self.typed(name) { body["name"] = .string(n) }

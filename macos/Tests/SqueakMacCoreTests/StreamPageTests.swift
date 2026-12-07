@@ -71,3 +71,16 @@ import Testing
         #expect(!StageRailHighlight.isSelected(.terminal, work: entry.work, stageUp: true))
     }
 }
+
+/// The settings page's "Stream folders go to": the daemon's layout, read from what it made.
+@Suite struct StreamFoldersTests {
+    @Test func aStreamTheDaemonMadeNamesTheFolder() {
+        let s = [PondStream(id: "main", isMain: true), PondStream(id: "w", path: "/Users/a/squeak/rasanai/streams/chat")]
+        #expect(StreamFolders.streamsFolder(rootPath: "/Users/a/squeak/rasanai/main", pondName: "rasanai", streams: s, home: "/Users/a") == "~/squeak/rasanai/streams/")
+    }
+
+    @Test func elseBesideMainElseTheLayoutsPattern() {
+        #expect(StreamFolders.streamsFolder(rootPath: "/Users/a/squeak/orchard/main", pondName: "Orchard", streams: [], home: "/Users/a") == "~/squeak/orchard/streams/")
+        #expect(StreamFolders.streamsFolder(rootPath: "/Users/a/code/app", pondName: "app", streams: [], home: "/Users/a") == "~/squeak/app/streams/")
+    }
+}
