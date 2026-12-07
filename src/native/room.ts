@@ -522,6 +522,7 @@ export class Room extends EventEmitter {
       this.store.recordImpliedDuckStreams();
       this.store.backfillPostThreads();
       this.store.backfillAuthorKinds();
+      this.store.hideThreadHiRows();
       this.duckEveryPondChat();
     } catch (error) {
       logger.warn("duck migration failed", { error: String(error) });

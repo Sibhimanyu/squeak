@@ -1944,6 +1944,49 @@ export class NativeStore {
   }
 
   /**
+   * Once (`clean-thread-hi-1`, after a copy of `native.db`): hides what Squeak wrote on a Duck's behalf and the rows an
+   * unmarked thread reply once made: every `fb:` finish post (not the `fb:trace:` cards), and every `ot:` post that is the
+   * echo of a thread reply (a thread post by a person with the same text a moment apart) with its Task. Posts are linked
+   * as absorbed (the feed, the unread count and the moments no longer serve them); the Task is marked `hidden`. Nothing is
+   * removed. Idempotent; returns how many rows were hidden, or null when the backup failed (the next start tries again).
+   */
+  hideThreadHiRows(): number | null {
+    const key = "clean-thread-hi-1";
+    if (this.migrationDone(key)) return 0;
+    if (!this.backupBeforeMigration(`backup-before-${key}`)) return null;
+    this.absorbedTable();
+    this.tasksTable();
+    let hidden = 0;
+    this.db.transaction(() => {
+      const fb = this.db
+        .prepare("SELECT id FROM room_posts WHERE id LIKE 'fb:%' AND id NOT LIKE 'fb:trace:%'")
+        .all() as Array<{ id: string }>;
+      const ins = this.db.prepare("INSERT OR IGNORE INTO room_post_absorbed (post_id, task_id) VALUES (?,?)");
+      for (const r of fb) hidden += ins.run(r.id, "hidden:fb").changes;
+      const echoes = this.db
+        .prepare(
+          `SELECT o.id FROM room_posts o WHERE o.id LIKE 'ot:%' AND EXISTS (
+             SELECT 1 FROM room_posts q WHERE q.thread_of IS NOT NULL AND q.author_kind='person' AND q.text=o.text
+               AND q.id<>o.id AND ABS(q.at-o.at)<=10000)`,
+        )
+        .all() as Array<{ id: string }>;
+      const tasks = this.db.prepare("SELECT id, data FROM room_tasks WHERE message_id=?");
+      const mark = this.db.prepare("UPDATE room_tasks SET data=? WHERE id=?");
+      for (const e of echoes) {
+        hidden += ins.run(e.id, "hidden:ot").changes;
+        for (const t of tasks.all(e.id) as Array<{ id: string; data: string }>) {
+          const data = JSON.parse(t.data) as Record<string, unknown>;
+          if (data.hidden) continue;
+          mark.run(JSON.stringify({ ...data, hidden: true }), t.id);
+          hidden += 1;
+        }
+      }
+      this.recordMigration(key);
+    })();
+    return hidden;
+  }
+
+  /**
    * 21.8, once (`chat-item-author-kinds`, after a copy of `native.db`): a user message or queued prompt written before
    * `author_kind` existed gets its kind: no author id is the owner's own, an id is a person (a pond member). Idempotent;
    * returns how many rows changed, or null when the backup failed (nothing touched, the next start tries again).
