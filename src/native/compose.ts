@@ -562,6 +562,7 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
 
   // ---- the server ----
   const server = new NativeServer({
+    work: workShell.work,
     host,
     store,
     workspaces,

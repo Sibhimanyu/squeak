@@ -47,6 +47,7 @@ import { registerProjectRoutes } from "./routes/projects.js";
 import { registerRoomRoutes } from "./routes/room.js";
 import { CONN_HEADER, registerAttentionRoutes } from "./routes/attention.js";
 import type { Attention } from "./attention.js";
+import type { WorkReader } from "./work-state/index.js";
 import { RoomView } from "./room-view.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
@@ -84,6 +85,8 @@ export interface NativeServerOptions {
   view: RoomView;
   /** What the person has seen and what needs them (attention.ts); the Room stream carries its frames. */
   attention: Attention;
+  /** What work is in: the Room stream sends one `work` frame per Task and per Duck change. Absent: no `work` frames. */
+  work?: WorkReader;
   notebook: PondNotebook;
   board: PondBoard;
   artifacts: Artifacts;
@@ -1012,6 +1015,14 @@ export class NativeServer {
     const unwatchAttention = this.attention.watch((scope, v) => {
       res.write(`event: attention\ndata: ${JSON.stringify({ scope, ...v })}\n\n`);
     });
+    // One `work` frame per Task or Duck change in this Pond: the view as WorkState reads it now (the old `task` and `thread`
+    // frames stay beside it until the Mac that reads `work` has shipped).
+    const work = this.options.work;
+    const unwatchWork = work?.watch((c) => {
+      if (c.pond !== projectId) return;
+      const view = c.kind === "task" ? work.task(c.id) : work.duck(c.id);
+      if (view) res.write(`event: work\ndata: ${JSON.stringify({ kind: c.kind, id: c.id, view })}\n\n`);
+    });
     res.write(`event: hello\ndata: ${JSON.stringify({ latestSeq: this.options.store.latestRoomSeq(projectId) })}\n\n`);
     const beat = setInterval(() => {
       room.markViewed(projectId);
@@ -1026,6 +1037,7 @@ export class NativeServer {
       room.off("thread", onThread);
       this.tasks.off("task", onTask);
       unwatchAttention();
+      unwatchWork?.();
       releaseConn?.();
       room.streamClosed(projectId);
     });

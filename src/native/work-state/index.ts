@@ -26,6 +26,8 @@ export { needOfReply, needOfRequest } from "./needs.js";
 export interface WorkReader {
   /** The Duck's state (the one working rule lives here), or null for an unknown Duck. */
   duck(duckId: string): DuckView | null;
+  /** One Task's state, or null for an unknown Task. */
+  task(taskId: string): TaskView | null;
   /** The Pond's Ducks, most recently changed first. */
   ducksOf(pondId: string): DuckView[];
   /** One call per Task and per Duck change, after commit. Returns the unsubscribe. */
@@ -199,6 +201,9 @@ export function createWorkState(deps: { store: WorkStorePort; clock?: never }): 
       if (!found) return { tasks: [], ducks: [] };
       const tasks = found.ducks.flatMap((d) => tasksOfSession(found.state, d.sessionId)).sort(byRecent);
       return { tasks, ducks: [mergedDuck(found)] };
+    },
+    task(taskId) {
+      return this.read({ task: taskId }).tasks[0] ?? null;
     },
     duck(duckId) {
       const found = duckById(duckId);
