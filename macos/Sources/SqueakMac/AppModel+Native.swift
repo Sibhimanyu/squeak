@@ -305,6 +305,10 @@ extension AppModel {
             if case .refused(let why) = r { native.note = why }
             if case .failed(let why) = r { native.note = why }
             if case .done = r, let preset { ChatSplitStore().applied(preset.0, setup: preset.1, chat: s.key.stringValue); native.presetTick += 1 }
+            if case .done = r, let preset, let pond = s.pondId, !pond.isEmpty,
+               let remembered = ModelControl.remembered(afterChatChange: preset.0, agent: NewChatAgent(rawValue: s.agent ?? "") ?? .claude, setup: preset.1) {
+                await rememberModelSetup(projectId: pond, remembered)
+            }
             await refreshNative(s)
         }
     }
@@ -447,6 +451,18 @@ extension AppModel {
     func nativeRoles(projectId: String) async -> [DuckRole] {
         if demoMode { return [] }
         return (try? await nativeHost.roles(projectId: projectId))?.roles ?? []
+    }
+
+    /// The setup a Pond last started a Duck with (the daemon's, not the Mac's); nil when none or the host cannot say.
+    func nativeModelSetup(projectId: String) async -> RememberedSetup? {
+        if demoMode { return nil }
+        return (try? await nativeHost.modelSetup(projectId: projectId)) ?? nil
+    }
+
+    /// Tells the host what the Pond's next Duck should default to. Best effort: a failure only means the default stays as it was.
+    func rememberModelSetup(projectId: String, _ setup: RememberedSetup) async {
+        if demoMode { return }
+        try? await nativeHost.rememberModelSetup(projectId: projectId, setup)
     }
 
     @discardableResult

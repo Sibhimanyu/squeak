@@ -9,7 +9,6 @@ private let models: [DaemonChatModel] = [
     DaemonChatModel(id: "haiku-5-5", agent: "claude", label: "Haiku 5.5", levels: []),
     DaemonChatModel(id: "gpt-5.5", agent: "codex", label: "GPT 5.5", levels: ["low", "high"], defaultLevel: "high"),
 ]
-private func prefs() -> ChatPresetPreferences { ChatPresetPreferences(defaults: UserDefaults(suiteName: "squeak.test.\(UUID().uuidString)")!) }
 private func store() -> ChatSplitStore { ChatSplitStore(defaults: UserDefaults(suiteName: "squeak.test.\(UUID().uuidString)")!) }
 private func step(_ kind: String, _ text: String, _ s: TimeInterval) -> ActivityStep {
     ActivityStep(kind: kind, text: text, at: Date(timeIntervalSince1970: 1_000 + s))
@@ -47,28 +46,8 @@ struct DockFadeTests {
     }
 }
 
-@Suite("Presets in a chat's model menu")
-struct ChatPresetMenuTests {
-    @Test func subtitleNamesTheModels() {
-        let balanced = ChatPresets.setup(for: .balanced, agent: .claude, models: models)!
-        #expect(ChatPresetMenu.subtitle(balanced, models: models) == "Opus 5.5 · Sonnet codes · Haiku runs")
-        #expect(ChatPresetMenu.subtitle(ChatSetup(modelId: "haiku-5-5"), models: models) == "Haiku 5.5")
-    }
-
-    @Test func aPickedPresetIsCheckedUntilEditedAwayThenCustom() {
-        let p = prefs()
-        let save = ChatPresets.setup(for: .save, agent: .claude, models: models)!
-        let record = ChatSplitRecord(preset: .save, setup: save)
-        #expect(ChatPresetMenu.match(modelId: save.modelId, level: save.level, record: record, agent: .claude, models: models, preferences: p) == .preset(.save))
-        // The level is changed by hand: Custom.
-        #expect(ChatPresetMenu.match(modelId: save.modelId, level: "high", record: record, agent: .claude, models: models, preferences: p) == .custom)
-        // Another model by hand: Custom.
-        #expect(ChatPresetMenu.match(modelId: "opus-5-5-1m", level: "low", record: record, agent: .claude, models: models, preferences: p) == .custom)
-        // Never picked here: nothing marked. Codex has no presets.
-        #expect(ChatPresetMenu.match(modelId: save.modelId, level: save.level, record: nil, agent: .claude, models: models, preferences: p) == .none)
-        #expect(ChatPresetMenu.match(modelId: "gpt-5.5", level: "high", record: record, agent: .codex, models: models, preferences: p) == .none)
-    }
-
+@Suite("What a chat was set to")
+struct ChatSplitRecordTests {
     @Test func theSplitIsPendingUntilTheNextMessageIsSent() {
         let s = store()
         let balanced = ChatPresets.setup(for: .balanced, agent: .claude, models: models)!

@@ -426,11 +426,11 @@ public enum NewThreadRules {
     /// Only a Claude thread can hand work to other models; Codex never shows the option.
     public static func offersSplit(agent: NewChatAgent) -> Bool { agent == .claude }
 
-    /// The `split` sent with the first message: nil unless it is on, the agent is Claude, and a worker is named.
+    /// The `split` sent with the first message: nil unless the agent is Claude and a worker is named.
     /// `planFirst` is for a host-app workspace, which has no plan mode of its own to hold the changes; a native thread
     /// holds them through its permission mode.
-    public static func split(agent: NewChatAgent, on: Bool, code: String?, run: String?, planFirst: Bool = false) -> WorkSplit? {
-        guard on, offersSplit(agent: agent), code != nil || run != nil else { return nil }
+    public static func split(agent: NewChatAgent, code: String?, run: String?, planFirst: Bool = false) -> WorkSplit? {
+        guard offersSplit(agent: agent), code != nil || run != nil else { return nil }
         return WorkSplit(code: code, run: run, planFirst: planFirst ? true : nil)
     }
 }
@@ -448,71 +448,74 @@ public enum QuickPlace {
 }
 
 extension NativeNewChatForm {
-    /// The three shared presets, for a Claude thread only: Codex keeps the plain model picker. Always all three
-    /// when the models back them; the setups are the built-in defaults until `loadPresets` lays the Mac's over them.
-    public var presets: [ChatPreset] {
-        guard agent == .claude else { return [] }
-        return [ChatPreset.best, .balanced, .save].filter { presetSetup($0) != nil }
-    }
-
-    public func presetSetup(_ preset: ChatPreset) -> ChatSetup? {
-        guard agent == .claude else { return nil }
-        return presetSetups[preset] ?? ChatPresets.setup(for: preset, agent: agent, models: models)
-    }
-
-    public func presetTitle(_ preset: ChatPreset) -> String { presetNames[preset] ?? preset.title }
-
     /// What the form will start a thread with, as a preset's setup is written.
     public var currentSetup: ChatSetup {
-        ChatSetup(modelId: modelId, level: effort, code: splitOn ? splitCode : nil, run: splitOn ? splitRun : nil,
-                  planFirst: planFirst)
+        ChatSetup(modelId: modelId, level: effort, code: agent == .claude ? splitCode : nil, run: agent == .claude ? splitRun : nil,
+                  planFirst: agent == .claude && planFirst)
     }
 
-    /// The preset the form is, or `.custom` once edited away.
-    public var activePreset: ChatPreset {
-        // The model leading the thread is not part of a preset's identity: it applies to whichever model leads.
-        let all = [ChatPreset.best, .balanced, .save]
-        return all.first { presetSetup($0) == currentSetup } ?? all.first { presetSetup($0)?.sameSettings(as: currentSetup) == true } ?? .custom
+    /// The presets as the Mac resolved them from the daemon's document, else the built-in ones the models back.
+    var resolvedPresets: [ChatPreset: ChatSetup] {
+        presetSetups.isEmpty ? ModelControl.resolvedSetups(models: models) : presetSetups
     }
 
-    /// What a preset sets, as one line, for its menu row.
-    public func presetDescription(_ preset: ChatPreset) -> String {
-        guard let s = presetSetup(preset) else { return "" }
-        return ChatPresets.description(of: s, agent: agent, models: models)
+    /// The one model control: its pill, rows and Custom panel (`ModelControl`). The view only draws it.
+    public var modelControl: ModelControl {
+        ModelControl(agent: agent, setup: currentSetup, choice: choice, models: models, setups: resolvedPresets, names: presetNames)
     }
 
-    /// Whether the pill reads Custom: a preset was picked and then something it set was changed.
-    public var presetIsCustom: Bool { presetPicked && activePreset == .custom }
-
-    /// The preset pill: "Balanced · Sonnet codes", or "Custom · …" once edited away, "Preset" before one was picked.
-    public var presetPillLabel: String {
-        if presetIsCustom { return ChatPresets.pillLabel(title: ChatPreset.custom.title, setup: currentSetup) }
-        guard presets.contains(activePreset) else { return "Preset" }
-        return ChatPresets.pillLabel(title: presetTitle(activePreset), setup: currentSetup)
+    /// A row of the popover was picked. A preset or Codex sets everything it says (switching the agent when it must); Custom keeps what
+    /// is set and lets the fields edit it.
+    public mutating func choose(_ picked: ModelChoice) {
+        switch picked {
+        case .preset(let p):
+            guard let s = resolvedPresets[p] else { return }
+            if agent != .claude { choose(agent: .claude) }
+            apply(setup: s, as: picked)
+        case .codex:
+            if agent != .codex { choose(agent: .codex) }
+            guard let s = modelControl.setup(for: .codex) else { return }
+            apply(setup: s, as: .codex)
+        case .custom:
+            choice = agent == .codex ? .codex : .custom
+        }
+        choiceMade = true
     }
 
-    /// The pill's tooltip and accessibility line: what is actually set.
-    public var presetPillHelp: String {
-        let what = ChatPresets.description(of: currentSetup, agent: agent, models: models)
-        return presets.contains(activePreset) && !presetIsCustom ? "\(presetTitle(activePreset)): \(what)" : "Custom: \(what)"
+    /// A Custom field changed: the whole new setup, from `ModelControl.setting…`.
+    public mutating func edit(setup s: ChatSetup) {
+        if let id = s.modelId, id != modelId { pick(modelId: id) }
+        apply(setup: s, as: agent == .codex ? .codex : .custom)
+        choiceMade = true
     }
 
-    /// The options a picker offers: the three, plus Custom once a preset was picked and then edited by hand.
-    public var presetChoices: [ChatPreset] {
-        let all = presets
-        return !all.isEmpty && presetPicked && activePreset == .custom ? all + [.custom] : all
+    /// Balanced (or the first preset the models back) until a choice was made: the default a Pond without a remembered setup starts with.
+    mutating func applyDefaultChoice() {
+        guard !choiceMade, !modelPicked, !models.isEmpty else { return }
+        if agent == .codex { choice = .codex; return }
+        let presets = resolvedPresets
+        if let p = ModelControl.presetOrder.first(where: { $0 == .balanced && presets[$0] != nil }) ?? ModelControl.presetOrder.first(where: { presets[$0] != nil }), let s = presets[p] {
+            apply(setup: s, as: .preset(p))
+        } else {
+            choice = .custom
+        }
     }
 
-    /// Sets the model, thinking level and split exactly as the preset says (work-split: the thread's model plans,
-    /// `code` writes, `run` runs commands, plan first holds changes until go).
-    public mutating func apply(preset: ChatPreset) {
-        guard let s = presetSetup(preset), let id = s.modelId else { return }
-        pick(modelId: id)
-        if let l = s.level { pick(effort: l) }
-        splitOn = s.code != nil || s.run != nil
-        if splitOn { splitCode = s.code; splitRun = s.run }
-        set(planFirst: s.planFirst)
-        presetPicked = true
+    /// A preset is a preset only while everything it sets is as it says; one edit (the role's model, plan first, a field) makes it Custom.
+    mutating func reconcileChoice() {
+        if agent == .codex { choice = .codex; return }
+        if case .preset(let p) = choice, resolvedPresets[p] != currentSetup { choice = .custom }
+    }
+
+    /// The setup the Pond last started a Duck with (the daemon's `model-setup`). Only while the person has chosen nothing here yet.
+    /// A preset is the preset as it is now; a Custom or Codex setup is the one remembered, checked against the models.
+    public mutating func applyRemembered(_ r: RememberedSetup?) {
+        guard let r, !choiceMade, let resolved = r.resolved(models: models) else { return }
+        if resolved.agent != agent { choose(agent: resolved.agent) }
+        var s = resolved.setup
+        if case .preset(let p) = resolved.choice, let current = resolvedPresets[p] { s = current }
+        apply(setup: s, as: resolved.choice)
+        choiceMade = true
     }
 
     public var planFirst: Bool { mode == .plan }

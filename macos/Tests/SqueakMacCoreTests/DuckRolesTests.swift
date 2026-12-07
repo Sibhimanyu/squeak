@@ -176,8 +176,7 @@ struct DuckRolesTests {
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<3 { root.deleteLastPathComponent() }
         let source = try String(contentsOf: root.appendingPathComponent("Sources/SqueakMac/NewThreadComposer.swift"), encoding: .utf8)
-        let rows = source.components(separatedBy: "roleChip\n                agentChip").count - 1
-            + source.components(separatedBy: "roleChip\n            agentChip").count - 1
+        let rows = source.components(separatedBy: "roleChip\n                modelControl").count - 1
         #expect(rows == 1, "the chip row puts the role chip before the model chip")
         #expect(source.components(separatedBy: "role: role?.name, modelPicked: role?.modelPicked ?? false").count - 1 == 3,
                 "every start path that runs on this Mac sends the role")

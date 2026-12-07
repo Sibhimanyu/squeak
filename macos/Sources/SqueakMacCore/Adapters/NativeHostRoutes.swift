@@ -81,6 +81,8 @@ enum NativeRoutes {
     static let duckDelete = NativeRoute(.ducks, "DELETE", "/native/ducks/{id}", clients: ["deleteDuck"])
     static let duckState = NativeRoute(.ducks, "POST", "/native/ducks/{id}/state", clients: ["setDuckOpen"])
     static let projectRoles = NativeRoute(.ducks, "GET", "/native/projects/{id}/roles", clients: ["roles"])
+    static let modelSetupGet = NativeRoute(.ducks, "GET", "/native/projects/{id}/model-setup", clients: ["modelSetup"])
+    static let modelSetupSet = NativeRoute(.ducks, "PUT", "/native/projects/{id}/model-setup", clients: ["rememberModelSetup"])
 
     // MARK: Requests, rules and review comments
 
@@ -218,7 +220,7 @@ enum NativeRoutes {
         sessionList, sessionOne, sessionCreate, sessionSend, sessionMessages, sessionTimeline, sessionCommands, folderCommands, sessionWarm, focus,
         sessionKeepWaiting, sessionInterrupt, sessionCompact, sessionRetry, sessionDismissError, sessionHandoffDraft, sessionHandoff, sessionMode,
         sessionTitle, sessionArchive, sessionUnarchive, sessionModel,
-        ducklingOne, ducklingStop, duckPlace, duckDelete, duckState, projectRoles,
+        ducklingOne, ducklingStop, duckPlace, duckDelete, duckState, projectRoles, modelSetupGet, modelSetupSet,
         requestRespond, ruleList, ruleRemove, requestList, commentList, commentAdd, commentResolve,
         queueList, queueRemove, queueEdit, pendingHold, pendingList, queueSteer, pendingSendNow,
         projectList, projectAdd, projectClone, projectPrefs, labelList, directory, pondOrderGet, pondOrderSet, projectIconGet, projectIconSet, projectIconRemove, streamsCleanLanded,

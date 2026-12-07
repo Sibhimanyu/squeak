@@ -9,6 +9,7 @@ import {
   type PondPolicy,
   type StartDucks,
 } from "../shared/pond-policy.js";
+import type { PondSetup } from "../native/pond-setup.js";
 import { OWN_THREADS_OFF } from "./sentences.js";
 
 /**
@@ -50,7 +51,7 @@ export interface StartAnswer {
   where: "pond" | null;
   refusal: null | { reason: StartRefusalReason; sentence: string };
   /** What a start without choices uses; present when `may`. */
-  defaults: { agent: "claude" | "codex"; model: string; effort?: string } | null;
+  defaults: { agent: "claude" | "codex"; model: string; effort?: string; setup?: PondSetup } | null;
   /** A plain sentence when the start can go ahead but something it asked for was not found (a role). Additive. */
   note?: string;
 }
