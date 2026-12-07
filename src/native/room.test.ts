@@ -836,6 +836,7 @@ describe("room routes", () => {
       counts: { open: 0, working: 0, needsYou: 0, closed: 0, total: 0 },
       // roomPostThreads is on by default: the page says so.
       postThreads: true,
+      attention: expect.objectContaining({ pond: expect.anything() }),
     });
   });
 
