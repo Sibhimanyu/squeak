@@ -36,7 +36,7 @@ import { PondStreams, streamPrOf, type PondStreamsOptions } from "./pond-streams
 import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
 import { createAttention, sqliteMarkers, type Attention } from "./attention.js";
 import { feedAttention, storeReads } from "./attention-ports.js";
-import { storeWorkReader } from "./stream-ducks.js";
+import { noWorkReader } from "./stream-ducks.js";
 import { postStreamRef } from "./post-stream-ref.js";
 import { ProjectPrefs, type IconEncoder } from "./project-prefs.js";
 import { RememberedSetups } from "./remembered-setups.js";
@@ -263,7 +263,13 @@ export function composeNative(deps: NativeDeps, overrides: NativeOverrides = {})
     store,
     placement,
     workspaces,
-    work: storeWorkReader({ store }), // TEMPORARY: work-state's WorkReader replaces it
+    // The live WorkState is built later (the Tasks make it): reads go to it once bound. PondStreams only reads (`ducksOf`).
+    work: {
+      duck: (id) => (late.work ?? noWorkReader).duck(id),
+      task: (id) => (late.work ?? noWorkReader).task(id),
+      ducksOf: (pondId) => (late.work ?? noWorkReader).ducksOf(pondId),
+      watch: (fn) => (late.work ?? noWorkReader).watch(fn),
+    },
     ...(deps.watchStreams ? { watch: true } : {}),
     ...overrides.pondStreams,
   });
