@@ -15,20 +15,20 @@ import Testing
     @Test func noDucksOffersOnlyANewDuck() { #expect(choice([]) == .newDuck) }
 
     @Test func oneOpenDuckAndNoClosedOpensItDirectly() {
-        guard case .open(let duck) = choice([wire("a", .working)]) else { return Issue.record("expected .open") }
+        guard case .open(let duck) = choice([wire("a", .working)]) else { Issue.record("expected .open"); return }
         #expect(duck.id == "a")
     }
 
     @Test func twoOpenDucksListThemWithNoClosedSection() {
-        guard case .popout(let s) = choice([wire("a"), wire("b")]) else { return Issue.record("expected .popout") }
+        guard case .popout(let s) = choice([wire("a"), wire("b")]) else { Issue.record("expected .popout"); return }
         #expect(s.open.map(\.id) == ["a", "b"] && s.closed.isEmpty)
     }
 
     @Test func anyClosedDuckMeansTheListNeverAnImmediateOpen() {
-        guard case .popout(let s) = choice([wire("a"), wire("z", .closed)]) else { return Issue.record("expected .popout") }
+        guard case .popout(let s) = choice([wire("a"), wire("z", .closed)]) else { Issue.record("expected .popout"); return }
         #expect(s.open.map(\.id) == ["a"] && s.closed.map(\.id) == ["z"] && s.closedTitle == "Closed \u{00B7} 1")
         // Only closed Ducks: still a list (the fold, then New Duck), never an empty "New Duck only" popout.
-        guard case .popout(let onlyClosed) = choice([wire("y", .closed), wire("z", .closed)]) else { return Issue.record("expected .popout") }
+        guard case .popout(let onlyClosed) = choice([wire("y", .closed), wire("z", .closed)]) else { Issue.record("expected .popout"); return }
         #expect(onlyClosed.open.isEmpty && onlyClosed.closedTitle == "Closed \u{00B7} 2")
     }
 
@@ -55,7 +55,7 @@ import Testing
     @Test func aClosedOnlyStreamDrawsNoAvatarsYetClicksIntoItsClosedDucks() throws {
         let stream = PondStream(id: "w", ducks: ["x"], duckList: [wire("x", .closed)])
         #expect(SidebarStreams.rows([stream])[0].avatars.isEmpty)
-        guard case .popout(let s) = StreamDuckChoice.decide(StreamDucks.sections(stream: stream, sessions: []), isPlainFolder: false) else { return Issue.record("expected .popout") }
+        guard case .popout(let s) = StreamDuckChoice.decide(StreamDucks.sections(stream: stream, sessions: []), isPlainFolder: false) else { Issue.record("expected .popout"); return }
         #expect(s.closed.map(\.id) == ["x"])
     }
 
