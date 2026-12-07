@@ -74,7 +74,7 @@ describe("routes", () => {
       host: {
         runnerFactory: () => ({ canSteer: false, send: async () => {}, close: async () => {} }) as never,
       },
-      workspaces: { workspacesRoot: path.join(dir, "ws") },
+      workspaces: { squeakRoot: path.join(dir, "ws") },
     });
     const port = await server.start();
     const token = fs.readFileSync(tokenPath, "utf8").trim();

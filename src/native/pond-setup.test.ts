@@ -24,7 +24,7 @@ async function rig() {
     dir,
     tokenPath,
     routines: false,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
   });
   const port = await server.start();
   const token = fs.readFileSync(tokenPath, "utf8").trim();

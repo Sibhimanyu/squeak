@@ -131,7 +131,7 @@ describe("GET /native/projects/<id>/roles", () => {
       dir: f.support,
       tokenPath,
       routines: false,
-      workspaces: { workspacesRoot: path.join(f.dir, "ws") },
+      workspaces: { squeakRoot: path.join(f.dir, "ws") },
     });
     const project = workspaces.addProject(f.pond);
     const port = await server.start();

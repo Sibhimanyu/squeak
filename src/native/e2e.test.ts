@@ -56,7 +56,7 @@ async function boot(dir: string, extraEnv: Record<string, string> = {}): Promise
     dir,
     tokenPath,
     heartbeatMs: 50,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     host: {
       warmRecentMs: 0,
       runnerFactory: (s: SessionRow, hooks: RunnerHooks) =>

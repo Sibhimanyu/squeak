@@ -12,63 +12,60 @@ struct StreamSidebarRows: View {
     /// The classic tree's workspaces for this Pond: used only to find the chats a Stream row opens.
     let workspaces: [SidebarWorkspace]
     let pins: Set<String>
-    /// The Pond's folder has no Git (`NativeProject.isPlainFolder`): a click opens its Room (`StreamDuckChoice`).
+    /// The Pond's folder has no Git (`NativeProject.isPlainFolder`): a click opens its Room (`StreamRouting`).
     var isPlainFolder = false
     let onOpen: (SidebarWorkspace) -> Void
     let onTogglePin: (String) -> Void
     @Environment(AppModel.self) private var model
-    /// The Streams the person unfolded to their Ducks (kept across launches; a Stream starts folded).
+    /// The folded groups the person opened (kept across launches; Finished starts folded).
     @AppStorage("sidebarOpenStreams") private var openStreamsRaw = ""
+
+    /// The Finished group's fold and its Clean up (confirm, run).
+    @State private var confirmClean = false
+    @State private var cleaning = false
 
     var body: some View {
         let mine = StreamLookup.streams(in: model.pondStreams, projectId: projectId)
         let rows = StreamClick.pinnedFirst(SidebarStreams.rows(mine), in: workspaces, pins: pins)
         let pinned = StreamClick.pinnedIds(rows, in: workspaces, pins: pins)
-        let roster = projectId.map { RoomRosterStore.shared.model(for: $0) }
-        ForEach(rows) { row in
-            let streamKey = SidebarOpenSet.streamKey(project: projectId, stream: row.id)
-            let open = SidebarOpenSet.isOpen(streamKey, in: openStreamsRaw) && !isPlainFolder
-            StreamRowView(row: row, pinned: pinned.contains(row.id), workspace: StreamClick.workspace(for: row, in: workspaces),
-                          nativeWorkspace: model.git.workspaces.first { $0.id == row.id },
-                          onClick: { click(row, rosterKnown: roster?.ducks != nil, key: streamKey) }, onTogglePin: { onTogglePin($0) })
-                // The roster is the host's list, read through its one shared model (one poll per Pond; extra calls do nothing).
-                // On the row, not the ForEach: a loader on a ForEach never runs while it is empty.
-                .task(id: projectId) { roster?.keepFresh(host: model.nativeHost) }
-            if open, let stream = mine.first(where: { $0.id == row.id }) {
-                // One row per Duck (not per chat): needs you first, then working, then most recent; a click opens its current chat.
-                ForEach(StreamDucks.rows(stream: stream, sessions: model.sessions, roster: roster?.list ?? [])) { duck in
-                    StreamDuckRowView(duck: duck, selected: duck.key != nil && model.focus.chat == duck.key) { if let key = duck.key { model.openDuck(key, from: "streamDucks") } }
-                }
-                StreamNewDuckRow { newDuck(row) }
-            }
+        let groups = StreamPhases.split(rows)
+        ForEach(groups.active) { row in streamRow(row, pinned: pinned) }
+        if !groups.finished.isEmpty && !isPlainFolder {
+            let finishedKey = "finished|" + (projectId ?? "")
+            let finishedOpen = SidebarOpenSet.isOpen(finishedKey, in: openStreamsRaw)
+            StreamFoldRow(title: FinishedStreams.title(groups.finished.count), open: finishedOpen, indent: 22,
+                          action: (FinishedStreams.button, { confirmClean = true }, cleaning),
+                          toggle: { withAnimation(Motion.standard) { openStreamsRaw = SidebarOpenSet.toggled(finishedKey, in: openStreamsRaw) } })
+                .confirmationDialog(FinishedStreams.confirmTitle(groups.finished.count), isPresented: $confirmClean, titleVisibility: .visible) {
+                    Button(FinishedStreams.confirmButton, role: .destructive) { cleanUp() }
+                    Button("Cancel", role: .cancel) {}
+                } message: { Text(FinishedStreams.confirmMessage) }
+            if finishedOpen { ForEach(groups.finished) { row in streamRow(row, pinned: pinned) } }
         }
     }
 
-    /// A click on a Stream unfolds or folds its Ducks inline (a plain folder has none: its Room opens). Until the roster has
-    /// answered nothing can be listed, so the click does what 11.4a did.
-    private func click(_ row: StreamRow, rosterKnown: Bool, key: String) {
-        guard StreamClick.isClickable(row) else { return }
-        if isPlainFolder {
-            if let projectId { WorkbenchNav.openProject(model, key: pondsModel.key(forProject: projectId)) }
-        } else if rosterKnown {
-            withAnimation(Motion.standard) { openStreamsRaw = SidebarOpenSet.toggled(key, in: openStreamsRaw) }
-        } else { classicClick(row) }
+    /// A Stream row: name, age and the open Ducks' avatars. It does not unfold into Duck rows; a click goes to the Stream's destination.
+    @ViewBuilder private func streamRow(_ row: StreamRow, pinned: Set<String>) -> some View {
+        StreamRowView(row: row, pinned: pinned.contains(row.id), workspace: StreamClick.workspace(for: row, in: workspaces),
+                      nativeWorkspace: model.git.workspaces.first { $0.id == row.id },
+                      onClick: { click(row) }, onTogglePin: { onTogglePin($0) })
     }
 
-    /// "New Duck in this Stream": the one front door with the Stream named, which carries the role chip (22.8).
-    private func newDuck(_ row: StreamRow) {
-        guard let projectId else { return }
-        if row.isMain || row.id == PondStream.mainId { model.openStart(pondKey: pondsModel.key(forProject: projectId)) }
-        else { model.openNewThread(projectId: projectId, workspaceId: row.id) }
-    }
-
-    private func classicClick(_ row: StreamRow) {
-        switch StreamClick.target(row, in: workspaces) {
-        case .open(let id): if let w = workspaces.first(where: { $0.id == id }) { onOpen(w) }
-        case .startInMain: if let projectId { model.openStart(pondKey: pondsModel.key(forProject: projectId)) }
-        case .newDuck(let id): if let projectId { model.openNewThread(projectId: projectId, workspaceId: id) }
-        case .none: break
+    private func cleanUp() {
+        guard let projectId, !cleaning else { return }
+        cleaning = true
+        Task {
+            _ = try? await model.nativeHost.cleanFinishedStreams(pondId: projectId)
+            await model.refreshPondStreams()
+            cleaning = false
         }
+    }
+
+    /// A click on a Stream goes through the one routing decision the Dashboard's Streams card uses too (`StreamRouting`).
+    private func click(_ row: StreamRow) {
+        guard StreamClick.isClickable(row), let projectId else { return }
+        model.openStreamDestination(StreamRouting.destination(pondId: projectId, streamId: row.id, isPlainFolder: isPlainFolder),
+                                    pondKey: pondsModel.key(forProject: projectId))
     }
 }
 
@@ -110,7 +107,7 @@ private struct StreamRowView: View {
             if StreamClick.isClickable(row) {
                 Button(action: onClick) { content }.buttonStyle(.squeakPlain)
             } else {
-                content.opacity(0.7)
+                content
             }
         }
         .onHover { hovering = $0 }
@@ -141,7 +138,8 @@ private struct StreamRowView: View {
 
     @ViewBuilder private var avatars: some View {
         HStack(spacing: -4) {
-            ForEach(row.avatars.prefix(3)) { a in DuckAvatar(sessionId: a.colourSeed, size: 16) }
+            ForEach(row.shownAvatars) { a in DuckAvatar(sessionId: a.colourSeed, size: 16) }
+            if row.moreAvatars > 0 { Text(verbatim: "+\(row.moreAvatars)").font(.system(size: 11)).foregroundStyle(Theme.muted).padding(.leading, 8) }
         }
         .accessibilityHidden(true)
     }

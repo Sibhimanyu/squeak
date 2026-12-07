@@ -4,10 +4,13 @@ import path from "node:path";
 
 import Database from "better-sqlite3";
 
+import { PondFolders, type PondFolderStore, type PondRef } from "../../src/native/pond-folders.js";
+import { rewritePathRows } from "../../src/native/store-path-rewrite.js";
 import { importConductor } from "./import-conductor.js";
 
 /**
- * Moves one Conductor project's files into Squeak's own folders and repoints Squeak's records.
+ * Moves one Conductor project's files into Squeak's own folders (the Pond layout of src/native/pond-folders.ts:
+ * `~/squeak/<pond>/main` and `~/squeak/<pond>/streams/<name>`) and repoints Squeak's records.
  * Every refusal is decided before anything changes; the Claude history folders are copied, never
  * deleted; native.db is backed up first. conductor.db is only read.
  */
@@ -28,8 +31,8 @@ export interface MoveOptions {
   conductorDbPath: string;
   nativeDbPath: string;
   conductorWorkspacesRoot: string;
-  squeakReposRoot: string;
-  squeakWorkspacesRoot: string;
+  /** `~/squeak`: the Pond goes to `<root>/<pond>/main`, its worktrees to `<root>/<pond>/streams/<name>`. */
+  squeakRoot: string;
   claudeProjectsDir: string;
   exec?: ExecFn;
   dryRun?: boolean;
@@ -64,6 +67,34 @@ export function claudeFolderName(p: string): string {
 
 function columns(db: InstanceType<typeof Database>, table: string): Set<string> {
   return new Set((db.pragma(`table_info(${table})`) as Array<{ name: string }>).map((c) => c.name));
+}
+
+/** native.db's Ponds and Stream folders, read once (read-only) so the layout can choose a free container. */
+function pondsIn(nativeDbPath: string): PondFolderStore {
+  const projects: PondRef[] = [];
+  const streams = new Map<string, Array<{ path: string }>>();
+  if (fs.existsSync(nativeDbPath)) {
+    const db = new Database(nativeDbPath, { readonly: true, fileMustExist: true });
+    try {
+      const has = (t: string): boolean =>
+        !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t);
+      if (has("projects")) {
+        for (const r of db.prepare("SELECT id, name, root_path FROM projects").all() as Row[]) {
+          projects.push({ id: r.id as string, name: r.name as string, rootPath: r.root_path as string });
+        }
+      }
+      if (has("workspaces")) {
+        for (const r of db.prepare("SELECT project_id, path FROM workspaces").all() as Row[]) {
+          const list = streams.get(r.project_id as string) ?? [];
+          list.push({ path: r.path as string });
+          streams.set(r.project_id as string, list);
+        }
+      }
+    } finally {
+      db.close();
+    }
+  }
+  return { listProjects: () => projects, listWorkspaces: (id) => streams.get(id) ?? [] };
 }
 
 function isStrictlyUnder(child: string, parent: string): boolean {
@@ -105,14 +136,20 @@ export async function moveFromConductor(options: MoveOptions): Promise<MoveRepor
         continue;
       }
       if (worktrees.some((x) => x.from === from)) continue;
-      worktrees.push({ from, dir, to: path.join(options.squeakWorkspacesRoot, repoName, dir) });
+      worktrees.push({ from, dir, to: "" });
     }
   } finally {
     src.close();
   }
   if (!fs.existsSync(oldRepo)) throw new MoveRefused(`The repo folder ${oldRepo} does not exist.`);
-  const newRepo = path.join(options.squeakReposRoot, repoName);
+  // Where the Pond goes: its container if Squeak already knows it (imported earlier), else a new one named after it.
+  const ponds = pondsIn(options.nativeDbPath);
+  const folders = new PondFolders(ponds, { squeakRoot: options.squeakRoot });
+  const known = ponds.listProjects().find((p) => p.rootPath === oldRepo);
+  const container = known ? folders.containerOf(known) : folders.newPond(repoName).container;
+  const newRepo = folders.mainPathIn(container);
   if (oldRepo === newRepo) throw new MoveRefused(`${oldRepo} is already in Squeak's folder.`);
+  for (const w of worktrees) w.to = path.join(folders.streamsDirIn(container), w.dir);
 
   const folderMoves: MovePair[] = [
     { from: oldRepo, to: newRepo },
@@ -228,22 +265,17 @@ export async function moveFromConductor(options: MoveOptions): Promise<MoveRepor
   for (const c of claudeCopies) fs.cpSync(c.from, c.to, { recursive: true, force: false, errorOnExist: false });
 
   // 8. Repoint native.db.
+  // Every column that stores a folder (store-path-rewrite.ts), by prefix, in one transaction.
   const db = new Database(options.nativeDbPath, { fileMustExist: true });
   try {
-    const rewrite = (table: "projects" | "workspaces" | "sessions", col: string): number => {
-      let n = 0;
-      for (const m of folderMoves) {
-        const len = m.from.length;
-        n += db
-          .prepare(`UPDATE ${table} SET ${col} = ? || substr(${col}, ?) WHERE ${col} = ? OR substr(${col}, 1, ?) = ?`)
-          .run(m.to, len + 1, m.from, len + 1, m.from + "/").changes;
-      }
-      return n;
-    };
     db.transaction(() => {
-      report.rowsUpdated.projects = rewrite("projects", "root_path");
-      report.rowsUpdated.workspaces = rewrite("workspaces", "path");
-      report.rowsUpdated.sessions = rewrite("sessions", "cwd");
+      for (const m of folderMoves) {
+        for (const c of rewritePathRows(db, m)) {
+          if (c.table === "projects") report.rowsUpdated.projects += c.rows;
+          if (c.table === "workspaces") report.rowsUpdated.workspaces += c.rows;
+          if (c.table === "sessions") report.rowsUpdated.sessions += c.rows;
+        }
+      }
     })();
   } finally {
     db.close();

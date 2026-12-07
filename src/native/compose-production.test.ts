@@ -135,6 +135,8 @@ describe("composeNative: what the daemon now does that its thin test graph and m
       (g.pondStreams.read()[project.id] ?? []) as Array<{ branch: string; pr?: { number: number } }>;
     await until(() => streams().find((v) => v.branch === "feat")?.pr?.number === 7);
     expect(read).toHaveBeenCalled();
+    // The url rides the same cached read: the Stream page opens it without asking again.
+    expect(streams().find((v) => v.branch === "feat")?.pr).toMatchObject({ url: "https://example.test/pull/7" });
   });
 
   it("attaches Flotilla's bridge to the host before host.start(), so it sees what start emits", () => {

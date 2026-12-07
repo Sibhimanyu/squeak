@@ -37,7 +37,7 @@ function rig() {
   const sent: { session: string; text: string }[] = [];
   const { store, host, room, server } = composeForTest({
     dir,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     room: { members: () => 1 },
     host: {
       runnerFactory: (s: SessionRow, h: RunnerHooks): Runner => {

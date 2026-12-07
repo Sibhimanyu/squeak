@@ -7,7 +7,7 @@ export interface ThreadContextInput {
   agent: AgentKind;
   /** The pond (project) name. */
   pond?: string | null;
-  /** The stream's folder name under ~/squeak/workspaces/<pond>/ and its git branch. */
+  /** The stream's folder name under ~/squeak/<pond>/streams/ and its git branch. */
   folderName?: string | null;
   /** What the stream is called on screen, when it differs from the folder name. */
   streamTitle?: string | null;

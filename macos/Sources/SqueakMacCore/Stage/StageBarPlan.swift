@@ -150,7 +150,7 @@ extension StageWork {
         switch self {
         case .changes: .duck
         case .file(let root, _): pondRoot.map { $0 != root } == true ? .duck : .pond
-        case .artifact, .tool: .pond
+        case .artifact, .tool, .stream: .pond
         }
     }
 }
@@ -184,6 +184,7 @@ public struct StageBreadcrumb: Sendable, Equatable {
         case .file(let root, let path): relative(path, to: root) ?? name(path)
         case .changes(_, let path, _): path.map { "Changes \u{00B7} " + name($0) } ?? "Changes"
         case .tool(let tool): tool.title
+        case .stream(_, _, let name): name
         }
     }
 

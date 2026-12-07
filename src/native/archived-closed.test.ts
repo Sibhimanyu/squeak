@@ -22,7 +22,7 @@ function rig() {
     dir,
     tokenPath,
     routines: false,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
   });
   const project = store.createProject({ name: "app", rootPath: root, defaultBranch: "main", kind: "folder" });
   let port = 0;

@@ -14,7 +14,7 @@ import { WorkspaceManager } from "./workspaces.js";
 function rig(runGit: (dir: string, args: string[]) => Promise<string>, ponds = 1) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pond-snap-")));
   const store = new NativeStore(":memory:");
-  const placement = new Placement({ store, workspaces: new WorkspaceManager({ store, workspacesRoot: base }) });
+  const placement = new Placement({ store, workspaces: new WorkspaceManager({ store, squeakRoot: base }) });
   const streams = new PondStreams({ store, placement, runGit, ttlMs: 0 });
   const ids = Array.from({ length: ponds }, (_, i) => {
     const root = path.join(base, `pond${i}`);
@@ -141,7 +141,7 @@ describe("PondStreams reads from the repository only when a folder of the Pond c
     const root = path.join(base, "pond");
     fs.mkdirSync(path.join(root, ".git"), { recursive: true });
     const project = store.createProject({ name: "pond", rootPath: root, defaultBranch: "main", kind: "git" });
-    const placement = new Placement({ store, workspaces: new WorkspaceManager({ store, workspacesRoot: base }) });
+    const placement = new Placement({ store, workspaces: new WorkspaceManager({ store, squeakRoot: base }) });
     const streams = new PondStreams({
       store,
       placement,

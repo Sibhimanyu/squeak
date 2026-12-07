@@ -35,7 +35,7 @@ async function rig(flagOn: boolean) {
           close: async () => {},
         }) as never,
     },
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
   });
   const { store, host } = srv;
   await srv.server.start();

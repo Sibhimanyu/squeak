@@ -38,7 +38,7 @@ async function start(commandsHome?: string, extra: TestGraphOptions = {}): Promi
     dir,
     tokenPath,
     heartbeatMs: 50,
-    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
     ...(commandsHome ? { commandsHome } : {}),
     host: {
       runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => {
