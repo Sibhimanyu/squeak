@@ -19,6 +19,57 @@ export interface MirrorBinding {
   enabled: boolean;
 }
 
+/** How long a queued send to the outside platform is retried before it is given up (the Mac may be offline that long). */
+export const OUTBOX_WINDOW_MS = 7 * 24 * 60 * 60_000;
+
+/** One send waiting for the outside platform: a new post or an edit, kept across a restart. */
+export interface OutboxRow {
+  id: number;
+  platform: string;
+  pondId: string;
+  postId: string;
+  op: "post" | "edit";
+  as: MirrorKind;
+  /** The `MirrorMessage` as JSON. Room text and a sender name; never a key or a URL with one. */
+  msg: string;
+  queuedAt: number;
+  attempts: number;
+  nextAt: number;
+  /** Set once the platform accepted the post: a retry then finishes the bookkeeping and never posts again. */
+  posted: boolean;
+  postedId: string | null;
+}
+
+interface OutboxDbRow {
+  id: number;
+  platform: string;
+  pond_id: string;
+  post_id: string;
+  op: "post" | "edit";
+  as_kind: MirrorKind;
+  msg: string;
+  queued_at: number;
+  attempts: number;
+  next_at: number;
+  posted: number;
+  posted_id: string | null;
+}
+
+const toOutbox = (r: OutboxDbRow): OutboxRow => ({
+  id: r.id,
+  platform: r.platform,
+  pondId: r.pond_id,
+  postId: r.post_id,
+  op: r.op,
+  as: r.as_kind,
+  msg: r.msg,
+  queuedAt: r.queued_at,
+  attempts: r.attempts,
+  nextAt: r.next_at,
+  posted: r.posted === 1,
+  postedId: r.posted_id,
+});
+
 /** How long a post-id to external-id pair is kept: edits and replies older than this find nothing. */
 export const MIRROR_KEEP_DAYS = 30;
 
@@ -86,6 +137,22 @@ export class MirrorStore {
         PRIMARY KEY (platform, pond_id, root_post_id)
       );
       CREATE INDEX IF NOT EXISTS mirror_thread_chat ON mirror_thread (platform, external_thread_chat_id);
+
+      CREATE TABLE IF NOT EXISTS mirror_outbox (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        platform TEXT NOT NULL,
+        pond_id TEXT NOT NULL,
+        post_id TEXT NOT NULL,
+        op TEXT NOT NULL,
+        as_kind TEXT NOT NULL,
+        msg TEXT NOT NULL,
+        queued_at INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_at INTEGER NOT NULL DEFAULT 0,
+        posted INTEGER NOT NULL DEFAULT 0,
+        posted_id TEXT
+      );
+      CREATE INDEX IF NOT EXISTS mirror_outbox_lane ON mirror_outbox (platform, pond_id, id);
     `);
     // A table made before `kind` existed: add it once. Its rows were chat lines.
     const cols = this.db
@@ -226,5 +293,67 @@ export class MirrorStore {
        WHERE platform = ? AND pond_id = ? AND external_id <> '' ORDER BY rowid DESC LIMIT ?`,
     ) as unknown as { all(...a: unknown[]): Array<{ post_id: string; external_id: string }> };
     return stmt.all(platform, pondId, limit).map((r) => ({ postId: r.post_id, externalId: r.external_id }));
+  }
+
+  // ---- the durable outbound queue --------------------------------------------------------------------------------
+
+  /**
+   * Queues a send. A send for the same post that is still waiting (not posted, not the one running) takes the newer
+   * message instead: one waiting op per post, which keeps its kind. True when it merged.
+   */
+  outboxEnqueue(
+    o: { platform: string; pondId: string; postId: string; op: "post" | "edit"; as: MirrorKind; msg: string },
+    now: number,
+    runningId: number | null,
+  ): boolean {
+    const waiting = this.db
+      .prepare(
+        `SELECT id FROM mirror_outbox WHERE platform = ? AND pond_id = ? AND post_id = ? AND posted = 0 AND id <> ?
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(o.platform, o.pondId, o.postId, runningId ?? -1) as { id: number } | undefined;
+    if (waiting) {
+      this.db.prepare(`UPDATE mirror_outbox SET msg = ? WHERE id = ?`).run(o.msg, waiting.id);
+      return true;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO mirror_outbox (platform, pond_id, post_id, op, as_kind, msg, queued_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(o.platform, o.pondId, o.postId, o.op, o.as, o.msg, now);
+    return false;
+  }
+
+  /** The oldest waiting send of a lane (one platform, one Pond): the order the Room made them in. */
+  outboxHead(platform: string, pondId: string): OutboxRow | null {
+    const row = this.db
+      .prepare(`SELECT * FROM mirror_outbox WHERE platform = ? AND pond_id = ? ORDER BY id LIMIT 1`)
+      .get(platform, pondId) as OutboxDbRow | undefined;
+    return row ? toOutbox(row) : null;
+  }
+
+  /** Every lane that has something waiting. */
+  outboxLanes(): Array<{ platform: string; pondId: string }> {
+    const stmt = this.db.prepare(`SELECT DISTINCT platform, pond_id FROM mirror_outbox`) as unknown as {
+      all(): Array<{ platform: string; pond_id: string }>;
+    };
+    return stmt.all().map((r) => ({ platform: r.platform, pondId: r.pond_id }));
+  }
+
+  outboxCount(): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM mirror_outbox`).get() as { n: number }).n;
+  }
+
+  outboxDone(id: number): void {
+    this.db.prepare(`DELETE FROM mirror_outbox WHERE id = ?`).run(id);
+  }
+
+  outboxFailed(id: number, attempts: number, nextAt: number): void {
+    this.db.prepare(`UPDATE mirror_outbox SET attempts = ?, next_at = ? WHERE id = ?`).run(attempts, nextAt, id);
+  }
+
+  /** The platform accepted the post (with this id, or none): kept at once, so no retry posts it a second time. */
+  outboxPosted(id: number, externalId: string | null): void {
+    this.db.prepare(`UPDATE mirror_outbox SET posted = 1, posted_id = ? WHERE id = ?`).run(externalId, id);
   }
 }

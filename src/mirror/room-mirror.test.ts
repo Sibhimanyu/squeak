@@ -4,15 +4,16 @@ import os from "node:os";
 import path from "node:path";
 
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { NewRoomPost } from "../native/room.js";
 import { NativeStore, type RoomPostRow } from "../native/store.js";
 import { DEFAULT_POLICY } from "../shared/pond-policy.js";
 import type { Role } from "../shared/pond-wire.js";
-import { MirrorStore } from "./mirror-store.js";
+import { MirrorStore, OUTBOX_WINDOW_MS } from "./mirror-store.js";
 import type { MirrorAdapter, MirrorMessage } from "./mirror-types.js";
 import { RoomMirror } from "./room-mirror.js";
+import { logger } from "../utils/logger.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -26,6 +27,8 @@ class FakeAdapter implements MirrorAdapter {
   nextId: string | null | undefined = undefined;
   resolved: string | null = null;
   failEdit = false;
+  /** Posts that throw before the next one is accepted (a network that is down). */
+  failPosts = 0;
   gate: Promise<void> | null = null;
   n = 0;
   constructor(
@@ -34,6 +37,10 @@ class FakeAdapter implements MirrorAdapter {
   ) {}
   async post(target: string, msg: MirrorMessage) {
     if (this.gate) await this.gate;
+    if (this.failPosts > 0) {
+      this.failPosts--;
+      throw new Error("network down");
+    }
     this.posts.push({ target, msg });
     return this.nextId === undefined ? `ext${++this.n}` : this.nextId;
   }
@@ -73,7 +80,7 @@ function setup(opts: { adapter?: FakeAdapter; role?: Role | null; linked?: boole
         text: input.text,
         toSessionId: null,
         ...(input.threadOf ? { threadOf: input.threadOf } : {}),
-        at: Date.now(),
+        at: input.at ?? Date.now(),
       });
       room.emit("post", row);
       return row;
@@ -428,5 +435,176 @@ describe("MirrorStore", () => {
     expect(t.mstore.externalIdOf("cliq", "p", "old")).toBeNull();
     expect(t.mstore.kindOf("cliq", "p", "old")).toBeNull();
     expect(t.mstore.externalIdOf("cliq", "p", "new")).toBe("e1");
+  });
+});
+
+describe("RoomMirror durable outbound queue", () => {
+  const DAY = 24 * 60 * 60_000;
+
+  /** A second mirror on the same state db and Room: what a restarted host builds. Its clock and timers are the test's. */
+  function mirrorOn(t: ReturnType<typeof setup>, adapter: FakeAdapter, clock: { now: number }) {
+    const timers: Array<{ fn: () => void; ms: number; live: boolean }> = [];
+    const mirror = new RoomMirror({
+      room: t.room,
+      feed: { store: t.store, turnsOf: () => [] },
+      store: t.mstore,
+      adapters: [adapter],
+      accounts: { accountOf: () => null },
+      members: { memberOf: () => null, policyOf: () => DEFAULT_POLICY },
+      postById: (id) => t.store.roomPostById(id),
+      sleep: async () => {},
+      now: () => clock.now,
+      timer: (fn, ms) => {
+        const entry = { fn, ms, live: true };
+        timers.push(entry);
+        return () => {
+          entry.live = false;
+        };
+      },
+    });
+    return { mirror, timers, fire: () => timers.filter((x) => x.live).forEach((x) => ((x.live = false), x.fn())) };
+  }
+
+  /** The test's own mirror replaces the one `setup` started, so a Room event is not sent twice. */
+  function fresh(adapter: FakeAdapter, clock: { now: number }) {
+    const t = setup({ adapter });
+    t.stop();
+    return { t, ...mirrorOn(t, adapter, clock) };
+  }
+
+  it("keeps a send across a restart and delivers it, in order, when the network is back", async () => {
+    const adapter = new FakeAdapter({ edit: true, customSender: true });
+    adapter.failPosts = 99;
+    const clock = { now: 1_000_000 };
+    const first = fresh(adapter, clock);
+    const stop1 = first.mirror.start();
+    first.t.emit(first.t.add({ text: "one" }));
+    first.t.emit(first.t.add({ text: "two" }));
+    await first.mirror.idle();
+    expect(adapter.posts).toHaveLength(0);
+    expect(first.t.mstore.outboxCount()).toBe(2);
+    stop1();
+
+    // The host restarts: a new RoomMirror on the same db, the network is up.
+    adapter.failPosts = 0;
+    const second = mirrorOn(first.t, adapter, clock);
+    second.mirror.start();
+    await second.mirror.idle();
+    expect(adapter.posts.map((p) => p.msg.text)).toEqual(["one", "two"]);
+    expect(first.t.mstore.outboxCount()).toBe(0);
+  });
+
+  it("retries with backoff and the same post goes out once when it works", async () => {
+    const adapter = new FakeAdapter({ edit: true, customSender: true });
+    adapter.failPosts = 3; // one whole round of quick retries fails
+    const clock = { now: 5_000_000 };
+    const t = fresh(adapter, clock);
+    t.mirror.start();
+    t.t.emit(t.t.add({ text: "later" }));
+    await t.mirror.idle();
+    expect(adapter.posts).toHaveLength(0);
+    expect(t.timers.filter((x) => x.live)).toHaveLength(1);
+    expect(t.timers.at(-1)!.ms).toBe(30_000);
+
+    clock.now += 30_000;
+    t.fire();
+    await t.mirror.idle();
+    expect(adapter.posts.map((p) => p.msg.text)).toEqual(["later"]);
+    expect(t.t.mstore.outboxCount()).toBe(0);
+  });
+
+  it("keeps per-lane order: a later post waits behind one that is backing off", async () => {
+    const adapter = new FakeAdapter({ edit: true, customSender: true });
+    adapter.failPosts = 3;
+    const clock = { now: 9_000_000 };
+    const t = fresh(adapter, clock);
+    t.mirror.start();
+    t.t.emit(t.t.add({ text: "first" }));
+    await t.mirror.idle();
+    t.t.emit(t.t.add({ text: "second" }));
+    await t.mirror.idle();
+    expect(adapter.posts).toHaveLength(0);
+    clock.now += 30_000;
+    t.fire();
+    await t.mirror.idle();
+    expect(adapter.posts.map((p) => p.msg.text)).toEqual(["first", "second"]);
+  });
+
+  it("merges a waiting edit into the queued send of the same post", async () => {
+    const adapter = new FakeAdapter({ edit: true, customSender: true });
+    adapter.failPosts = 3;
+    const clock = { now: 2_000_000 };
+    const t = fresh(adapter, clock);
+    t.mirror.start();
+    const row = t.t.add({ text: "card v1" });
+    t.t.emit(t.t.cardOf(row, "card v1"));
+    await t.mirror.idle();
+    t.t.emit(t.t.cardOf(row, "card v2"), "post-updated");
+    await t.mirror.idle();
+    expect(t.t.mstore.outboxCount()).toBe(1);
+    clock.now += 30_000;
+    t.fire();
+    await t.mirror.idle();
+    expect(adapter.posts).toHaveLength(1);
+    expect(adapter.posts[0]!.msg.text).toContain("card v2");
+  });
+
+  it("gives up after the 7-day window with one log line and no text in it", async () => {
+    const adapter = new FakeAdapter({ edit: true, customSender: true });
+    adapter.failPosts = 999;
+    const clock = { now: 1_000_000 };
+    const t = fresh(adapter, clock);
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    t.mirror.start();
+    t.t.emit(t.t.add({ text: "secret-looking text" }));
+    await t.mirror.idle();
+    expect(t.t.mstore.outboxCount()).toBe(1);
+
+    clock.now += OUTBOX_WINDOW_MS - DAY; // still inside the window
+    t.fire();
+    await t.mirror.idle();
+    expect(t.t.mstore.outboxCount()).toBe(1);
+
+    warn.mockClear();
+    clock.now += 2 * DAY; // past it
+    t.fire();
+    await t.mirror.idle();
+    expect(t.t.mstore.outboxCount()).toBe(0);
+    const gaveUp = warn.mock.calls.filter((c) => String(c[0]).includes("gave up"));
+    expect(gaveUp).toHaveLength(1);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("secret-looking text");
+    warn.mockRestore();
+  });
+
+  it("never posts twice when the platform returned an id but the bookkeeping failed", async () => {
+    const adapter = new FakeAdapter({ edit: true, customSender: true });
+    const clock = { now: 3_000_000 };
+    const t = fresh(adapter, clock);
+    const real = t.t.mstore.setMessage.bind(t.t.mstore);
+    let broke = 3; // a whole round of quick retries
+    vi.spyOn(t.t.mstore, "setMessage").mockImplementation((...a: Parameters<typeof real>) => {
+      if (broke-- > 0) throw new Error("disk busy");
+      real(...a);
+    });
+    t.mirror.start();
+    t.t.emit(t.t.add({ text: "once" }));
+    await t.mirror.idle();
+    expect(adapter.posts).toHaveLength(1);
+    clock.now += 30_000;
+    t.fire();
+    await t.mirror.idle();
+    expect(adapter.posts).toHaveLength(1);
+    expect(
+      t.t.mstore.externalIdOf("cliq", t.t.project.id, t.t.mstore.recentMessages("cliq", t.t.project.id, 1)[0]!.postId),
+    ).toBe("ext1");
+    expect(t.t.mstore.outboxCount()).toBe(0);
+  });
+
+  it("keeps the queue table when the store is opened again on an existing db", () => {
+    const db = new Database(":memory:");
+    const a = new MirrorStore(db);
+    a.outboxEnqueue({ platform: "cliq", pondId: "p", postId: "x", op: "post", as: "line", msg: "{}" }, 5, null);
+    const b = new MirrorStore(db);
+    expect(b.outboxCount()).toBe(1);
   });
 });

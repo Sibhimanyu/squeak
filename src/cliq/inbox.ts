@@ -169,7 +169,10 @@ export class CliqRelayInbox {
         await this.remove(id).catch(() => undefined);
       }
     }
-    return records.sort((a, b) => (a.sentAt ?? 0) - (b.sentAt ?? 0));
+    // Cliq's send order: a Mac that was offline gets its backlog oldest first. At the same time a message comes before
+    // its edit or delete (an edit may carry the time of the message it changes).
+    const changes = (r: CliqInboxRecord): number => (r.room?.action ? 1 : 0);
+    return records.sort((a, b) => (a.sentAt ?? 0) - (b.sentAt ?? 0) || changes(a) - changes(b));
   }
 
   private lastPrimaryWarn = { message: "", at: 0 };

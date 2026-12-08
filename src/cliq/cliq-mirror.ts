@@ -23,8 +23,14 @@ import { CliqMirrorAdapter, EchoGuard, PeopleBook, cliqTarget, parseCliqTarget }
 import { markdownToCliq } from "./client.js";
 
 export const CLIQ_PLATFORM = "cliq";
-/** A channel message older than this when it reaches the Mac is not posted into the Room. */
-const MAX_AGE_MS = 10 * 60_000;
+/**
+ * A channel message (new, edited or deleted, in the channel or a thread) older than this when it reaches the Mac is not
+ * posted into the Room. Seven days: a Mac that was offline catches up on what was said meanwhile, in Cliq's send order,
+ * each post keeping the time it was sent. Button taps, card replies and the Connect "Was this you?" answer keep their own
+ * ten-minute limit (`channel.ts`): an old tap must never act. Replays stay refused by the signature (`cliq_seen`, kept
+ * longer than this) and by the post id made from the Cliq message id.
+ */
+export const ROOM_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 const MAX_CLOCK_SKEW_MS = 2 * 60_000;
 
 /** One message of a mirrored channel, as the Participation handler's record carried it to the Mac. */
@@ -162,7 +168,7 @@ export class CliqMirrorService {
       return ignored("not a person's message");
     if (m.sentAt) {
       const age = this.now() - m.sentAt;
-      if (age > MAX_AGE_MS || age < -MAX_CLOCK_SKEW_MS) return ignored("too old");
+      if (age > ROOM_MAX_AGE_MS || age < -MAX_CLOCK_SKEW_MS) return ignored("too old");
     }
     const pondId = this.pondOfChat(m.thread ? m.thread.parentChatId : m.chatId);
     if (!pondId) return ignored("this channel is not mirrored");
@@ -187,6 +193,7 @@ export class CliqMirrorService {
       text: this.mentionsToRoom(m.text),
       ...(m.replyToId ? { replyToExternalId: m.replyToId } : {}),
       ...(root ? { threadRootPostId: root } : {}),
+      ...(m.sentAt ? { sentAt: m.sentAt } : {}),
     });
   }
 }

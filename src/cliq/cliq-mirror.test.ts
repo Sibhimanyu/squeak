@@ -75,7 +75,7 @@ function setup(opts: { bind?: boolean; adapter?: MirrorAdapter; members?: Mirror
         text: input.text,
         toSessionId: null,
         ...(input.threadOf ? { threadOf: input.threadOf } : {}),
-        at: Date.now(),
+        at: input.at ?? Date.now(),
       });
       room.emit("post", row);
       return row;
@@ -163,8 +163,47 @@ describe("Cliq inbound, owner only", () => {
     expect(service.receive(msg({ chatId: "CT_other" }))).toMatchObject({ ok: false, reason: "ignored" });
     expect(service.receive(msg({ userId: "" }))).toMatchObject({ ok: false, reason: "ignored" });
     expect(service.receive(msg({ text: "  " }))).toMatchObject({ ok: false, reason: "ignored" });
-    expect(service.receive(msg({ sentAt: Date.now() - 11 * 60_000 }))).toMatchObject({ ok: false, reason: "ignored" });
+    expect(service.receive(msg({ sentAt: Date.now() + 5 * 60_000 }))).toMatchObject({ ok: false, reason: "ignored" });
     expect(t.posted).toHaveLength(0);
+  });
+
+  it("catches up: a message the Mac heard 2 hours late is posted with the time it was sent in Cliq", () => {
+    const t = setup();
+    const sentAt = Date.now() - 2 * 60 * 60_000;
+    expect(t.running!.service.receive(msg({ sentAt }))).toMatchObject({ ok: true, duplicate: false });
+    expect(t.posted).toHaveLength(1);
+    expect(t.posted[0]!.at).toBe(sentAt);
+    expect(t.store.roomPostById(t.posted[0]!.id!)!.at).toBe(sentAt);
+    // Replayed later: the same post, nothing new.
+    expect(t.running!.service.receive(msg({ sentAt }))).toMatchObject({ ok: true, duplicate: true });
+    expect(t.posted).toHaveLength(1);
+  });
+
+  it("accepts a message up to 7 days old and drops one of 8 days", () => {
+    const t = setup();
+    const day = 24 * 60 * 60_000;
+    expect(t.running!.service.receive(msg({ messageId: "1_6", sentAt: Date.now() - 6 * day }))).toMatchObject({
+      ok: true,
+    });
+    expect(t.running!.service.receive(msg({ messageId: "1_8", sentAt: Date.now() - 8 * day }))).toMatchObject({
+      ok: false,
+      reason: "ignored",
+    });
+    expect(t.posted.map((p) => p.id)).toEqual(["mx:cliq:1_6"]);
+  });
+
+  it("applies an old edit and an old delete of a message it posted", () => {
+    const t = setup();
+    const at = Date.now() - 3 * 60 * 60_000;
+    t.running!.service.receive(msg({ sentAt: at }));
+    expect(t.running!.service.receive(msg({ sentAt: at + 1_000, action: "edited", text: "changed" }))).toMatchObject({
+      ok: true,
+    });
+    expect(t.store.roomPostById("mx:cliq:1796628054042_22806560652")!.text).toBe("changed");
+    expect(t.running!.service.receive(msg({ sentAt: at + 2_000, action: "deleted", text: "" }))).toMatchObject({
+      ok: true,
+    });
+    expect(t.store.roomPostById("mx:cliq:1796628054042_22806560652")!.deletedAt).not.toBeNull();
   });
 
   it("ignores a message Squeak posted itself, when Cliq reports it back", () => {
