@@ -35,6 +35,21 @@ export interface ChannelsDeps {
    */
   cliqLinks?(): unknown;
   cliqUnlink?(request: unknown): unknown;
+  /**
+   * The Cliq setup wizard: `GET /control/cliq/wizard` (one view: step, pieces with their code, who said hi, Ponds) and
+   * POST actions under `/control/cliq/wizard/`: host, bot, token, owner, pond/link, pond/unlink, ponds/skip, disconnect, check. Each
+   * answers the new view. The view holds the signing secret (token-gated, no CORS, never logged).
+   */
+  cliqWizard?(): unknown;
+  cliqWizardHost?(request: unknown): unknown;
+  cliqWizardBot?(request: unknown): unknown;
+  cliqWizardToken?(request: unknown): unknown;
+  cliqWizardOwner?(request: unknown): unknown;
+  cliqWizardPondLink?(request: unknown): unknown;
+  cliqWizardPondUnlink?(request: unknown): unknown;
+  cliqWizardDisconnect?(): unknown;
+  cliqWizardPondsSkip?(): unknown;
+  cliqWizardCheck?(): unknown;
   /** Which channels are set up and healthy. Never carries a secret. */
   channels?(): unknown;
   /** Chats that messaged the Telegram bot without being allowed. */
@@ -86,6 +101,16 @@ export function registerChannelsRoutes(routes: ControlRoutes<ChannelsDeps>): voi
     "/control/cliq/mirror/unbind": ["POST", "cliqMirrorUnbind", true],
     "/control/cliq/links": ["GET", "cliqLinks", false],
     "/control/cliq/links/unlink": ["POST", "cliqUnlink", true],
+    "/control/cliq/wizard": ["GET", "cliqWizard", false],
+    "/control/cliq/wizard/host": ["POST", "cliqWizardHost", true],
+    "/control/cliq/wizard/bot": ["POST", "cliqWizardBot", true],
+    "/control/cliq/wizard/token": ["POST", "cliqWizardToken", true],
+    "/control/cliq/wizard/owner": ["POST", "cliqWizardOwner", true],
+    "/control/cliq/wizard/pond/link": ["POST", "cliqWizardPondLink", true],
+    "/control/cliq/wizard/pond/unlink": ["POST", "cliqWizardPondUnlink", true],
+    "/control/cliq/wizard/disconnect": ["POST", "cliqWizardDisconnect", false],
+    "/control/cliq/wizard/ponds/skip": ["POST", "cliqWizardPondsSkip", false],
+    "/control/cliq/wizard/check": ["POST", "cliqWizardCheck", false],
   } as const;
   for (const [path, [method, key, withBody]] of Object.entries(mirror)) {
     routes.route([method], path, async (c) => {

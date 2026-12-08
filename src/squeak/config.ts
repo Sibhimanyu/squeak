@@ -179,6 +179,11 @@ export interface SqueakConfig {
     ownerId: string;
     ownerEmail: string;
   } | null;
+  /**
+   * The relay alone, without an owner yet: setup listens for the first signed records (the person's "hi", each pasted
+   * piece answering) before there is an owner to trust. Null without a relay id and secret.
+   */
+  cliqRelay?: { projectId: string | null; relayId: string; relaySecret: string } | null | undefined;
   pollTimeoutSeconds: number;
   hookPort: number;
   pollIntervalMs: number;
@@ -264,6 +269,7 @@ export function loadSqueakConfig(): SqueakConfig {
       ? resolve(parsed.SQUEAK_VOICE_WHISPER_MODEL.trim())
       : path.join(baseDir, "whisper", "ggml-base.en.bin"),
     cliqTwoWay: cliqTwoWay(parsed),
+    cliqRelay: cliqRelay(parsed),
     pollTimeoutSeconds: parsed.POLL_TIMEOUT_SECONDS,
     hookPort: parsed.FLEET_HOOK_PORT,
     pollIntervalMs: parsed.FLEET_POLL_INTERVAL_MS,
@@ -337,6 +343,14 @@ function zapikeyOf(webhook: string | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+function cliqRelay(parsed: z.infer<typeof schema>): SqueakConfig["cliqRelay"] {
+  const relayId = parsed.SQUEAK_CLIQ_RELAY_ID?.trim();
+  const relaySecret = parsed.SQUEAK_CLIQ_RELAY_SECRET?.trim();
+  return relayId && relaySecret
+    ? { projectId: parsed.SQUEAK_REMOTE_PROJECT?.trim() || null, relayId, relaySecret }
+    : null;
 }
 
 function cliqTwoWay(parsed: z.infer<typeof schema>): SqueakConfig["cliqTwoWay"] {

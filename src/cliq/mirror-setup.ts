@@ -58,6 +58,8 @@ export interface MirrorBindingView {
   since: string;
   /** The bot has been seen in the channel (it joined, or it heard a message there). */
   botInChannel: boolean;
+  /** Squeak turned threads on when it made the channel (null: not known, a channel made before this was recorded). */
+  threads: boolean | null;
 }
 
 export interface MirrorPondOption {
@@ -86,13 +88,17 @@ export interface MirrorView {
   note?: string;
 }
 
-export type MirrorOutcome = { ok: true; message: string; channelName?: string } | { ok: false; reason: string };
+export type MirrorOutcome =
+  | { ok: true; message: string; channelName?: string; chatId?: string }
+  | { ok: false; reason: string };
 
 interface StateFile {
   participationAt?: string;
   /** Chats the bot was seen in, by chat id, with the ISO time. */
   seen?: Record<string, string>;
   lastCheck?: MirrorLastCheck;
+  /** Channels Squeak made, by chat id: did Cliq take the thread setting. */
+  threads?: Record<string, boolean>;
 }
 
 const STATE_FILE = "cliq-mirror-state.json";
@@ -256,6 +262,7 @@ export class CliqMirrorSetup implements MirrorSetupEvents {
             chatId: target.chatId,
             since: this.sqliteIso(times.get(b.pondId)),
             botInChannel: Boolean(state.seen?.[target.chatId]),
+            threads: state.threads?.[target.chatId] ?? null,
           });
         }
         bindings = bindings.sort((a, b) => (a.since < b.since ? 1 : a.since > b.since ? -1 : 0));
@@ -370,11 +377,11 @@ export class CliqMirrorSetup implements MirrorSetupEvents {
   // ---- commands -----------------------------------------------------------------------------------------------------
 
   /** The bridge for the saved settings, or null while the cards setup is unfinished. Throws on a bad webhook URL. */
-  private bridge(): { bridge: CliqBridge; transport: BridgeTransport } | null {
+  private bridge(needOwner = true): { bridge: CliqBridge; transport: BridgeTransport } | null {
     const env = this.env();
     const webhook = env.SQUEAK_CLIQ_WEBHOOK_URL?.trim();
     const secret = env.SQUEAK_CLIQ_RELAY_SECRET?.trim();
-    if (!webhook || !secret || !env.SQUEAK_CLIQ_OWNER_ID?.trim()) return null;
+    if (!webhook || !secret || (needOwner && !env.SQUEAK_CLIQ_OWNER_ID?.trim())) return null;
     const url = incomingUrlFrom(webhook);
     const transport =
       this.o.transport ??
@@ -382,6 +389,30 @@ export class CliqMirrorSetup implements MirrorSetupEvents {
         ? new RelayResultTransport(url, this.waiter, this.o.fetch)
         : new DirectResponseTransport(url, this.o.fetch));
     return { bridge: new CliqBridge({ secret, transport, now: this.o.now ?? Date.now }), transport };
+  }
+
+  /** What the old setup recorded, so an install made before the wizard still counts its pieces as heard. */
+  legacyEvidence(): { participationAt?: string; checkOk: boolean } {
+    const state = this.readState();
+    return {
+      ...(state.participationAt ? { participationAt: state.participationAt } : {}),
+      checkOk: state.lastCheck?.ok === true,
+    };
+  }
+
+  /**
+   * A signed `hello` to the Incoming Webhook handler. True when it answered over the HTTP return. (The handler also
+   * posts a signed `result` record with `src: incoming`, which the inbox hears even when the return does not arrive.)
+   */
+  async hello(): Promise<boolean> {
+    try {
+      const made = this.bridge(false);
+      if (!made) return false;
+      const result = await made.transport.execute(made.bridge.sign("hello", {}));
+      return result.ok;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -465,9 +496,14 @@ export class CliqMirrorSetup implements MirrorSetupEvents {
       const store = new MirrorStore(db as never);
       if (store.getBinding(pondId, CLIQ_PLATFORM)) return { ok: false, reason: "That Pond is linked already." };
       const made2 = await bindCliqMirror(pondId, pond.name, { bridge: made.bridge, store });
+      if (made2.threads !== null) {
+        const state = this.readState();
+        this.writeState({ ...state, threads: { ...state.threads, [made2.chatId]: made2.threads } });
+      }
       return {
         ok: true,
         channelName: made2.unique,
+        chatId: made2.chatId,
         message: `Channel ${made2.unique} created. Add the Squeak bot to it: in Cliq open the Squeak bot's profile and choose Add to channel.`,
       };
     } catch (error) {
