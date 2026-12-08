@@ -339,7 +339,7 @@ private struct StreamPageDuckRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                DuckAvatar(sessionId: duck.colourSeed, size: 32).accessibilityHidden(true)
+                DuckAvatar(seed: duck.colourSeed, size: 32).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text(verbatim: duck.name).font(Typo.body.weight(.semibold)).foregroundStyle(Theme.ink)
@@ -375,7 +375,7 @@ private struct StreamPageClosedDuckRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                DuckAvatar(sessionId: duck.colourSeed, size: 22).accessibilityHidden(true)
+                DuckAvatar(seed: duck.colourSeed, size: 22).accessibilityHidden(true)
                 Text(verbatim: duck.name).font(Typo.body).foregroundStyle(Theme.ink).frame(width: 90, alignment: .leading).lineLimit(1)
                 Text(verbatim: duck.now ?? duck.statusText()).font(Typo.body).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 8)

@@ -165,7 +165,7 @@ struct StagePromptBar: View {
     private func duckRows(_ plan: StageBarPlan, session: HostSession) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
-                DuckAvatar(sessionId: sessionId(session), size: 28)
+                DuckAvatar(session: sessionId(session), size: 28).duckLooks(project: projectId)
                 if plan.showsGlyph {
                     WorkingGlyph(slot: TideGlyph.Grid.micro.size.width, alignment: .center, grid: .micro).scaleEffect(1.5).frame(width: 18, height: 18)
                 }

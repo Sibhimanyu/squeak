@@ -173,7 +173,7 @@ struct WorkCardView: View {
 
     private func headerContent(_ p: WorkCardPresentation) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            DuckAvatar(sessionId: card.duck.colourSeed ?? card.duck.sessionId, size: CardMetrics.avatar)
+            DuckAvatar(seed: card.duck.colourSeed, orSession: card.duck.sessionId, size: CardMetrics.avatar)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: card.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
                     .frame(height: 20, alignment: .leading)
@@ -252,7 +252,7 @@ struct WorkCardView: View {
 
     private func childContent(_ line: WorkCardPresentation.ChildLine) -> some View {
             HStack(spacing: 8) {
-                if let sid = line.sessionId { DuckAvatar(sessionId: sid, size: 16) } else { Color.clear.frame(width: 16, height: 16) }
+                if let sid = line.sessionId { DuckAvatar(session: sid, size: 16) } else { Color.clear.frame(width: 16, height: 16) }
                 Text(verbatim: line.duckName).font(.system(size: 12, weight: .medium)).foregroundStyle(line.zoomable ? Theme.ink : Theme.subtle).lineLimit(1).fixedSize()
                 Text(verbatim: line.title).font(.system(size: 12)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
                 if let d = line.detail { Text(verbatim: d).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail) }

@@ -81,7 +81,7 @@ public enum DuckThreadPanelPlan {
         public var text: String
     }
 
-    public enum Who: Equatable, Sendable { case person, duck, room }
+    public enum Who: Equatable, Sendable { case person, me, duck, room }
 
     public struct Ask: Equatable, Sendable {
         public struct Option: Equatable, Sendable, Identifiable {
@@ -122,7 +122,7 @@ public enum DuckThreadPanelPlan {
     /// The daemon's items as flat rows, in the daemon's order (append-only; ids are the daemon's, so a row never changes identity). A
     /// tools item is one quiet line in the daemon's words ("ran 4 tools"). A run by one sender within `RoomMessages.groupGap` shares
     /// one name line.
-    public static func rows(_ items: [DuckThreadItem]) -> [Row] {
+    public static func rows(_ items: [DuckThreadItem], owner: String? = nil) -> [Row] {
         var out: [Row] = []
         var lastSender: (who: Who, name: String, at: Int64)?
         for item in items {
@@ -139,8 +139,10 @@ public enum DuckThreadPanelPlan {
                     isOpen: ask.open, answer: ask.answer)))
                 lastSender = nil
             case .person, .duck, .room:
-                let who: Who = item.kind == .duck ? .duck : (item.kind == .room ? .room : .person)
-                let name = item.author.name.isEmpty && who == .room ? "Room" : item.author.name
+                // The Owner's own words read "You" whatever their origin: the daemon's `me`, else the Owner's own name.
+                let mine = item.author.kind == .person && (item.author.me || RoomRipples.isOwner(RoomTurnAuthor(name: item.author.name, me: false), owner: owner))
+                let who: Who = mine ? .me : (item.kind == .duck ? .duck : (item.kind == .room ? .room : .person))
+                let name = mine ? "You" : (item.author.name.isEmpty && who == .room ? "Room" : item.author.name)
                 let first: Bool
                 if let last = lastSender, last.who == who, last.name == name, at - last.at <= RoomMessages.groupGap { first = false } else { first = true }
                 lastSender = (who, name, at)

@@ -297,6 +297,24 @@ describe("duckThread membership", () => {
     expect(quotedMessage({ author: "Pip", text: "Tests\nare   red" }, "why?")).toBe("> Tests are red\n> — Pip\n\nwhy?");
   });
 
+  it("marks the Owner's Room post as me whatever its origin, and a Member's as theirs", () => {
+    const events = log(
+      started("t1", 0, { text: "a", fromRoom: { postId: "from-cliq" } }),
+      started("t2", 2, { text: "b", fromRoom: { postId: "from-member" } }),
+    );
+    const items = duckThread(
+      base({
+        events,
+        posts: new Map([
+          ["from-cliq", post("from-cliq", { authorName: "Sibhimanyu V", authorId: "owner" })],
+          ["from-member", post("from-member", { authorName: "Aarav", authorId: "m1" })],
+        ]),
+      }),
+    );
+    expect(items[0]!.author).toEqual({ kind: "person", name: "Sibhimanyu V", me: true });
+    expect(items[1]!.author).toEqual({ kind: "person", name: "Aarav" });
+  });
+
   // The Mac decodes this very file (macos DuckThreadFixtureTests): every kind the thread has, as the route sends it.
   it("matches the fixture the Mac's decoder reads", () => {
     const events = log(
@@ -311,7 +329,7 @@ describe("duckThread membership", () => {
     const items = duckThread(
       base({
         events,
-        posts: new Map([["post-2", post("post-2", { authorName: "Pip", text: "@Maple status?" })]]),
+        posts: new Map([["post-2", post("post-2", { authorName: "Pip", authorId: "m2", text: "@Maple status?" })]]),
         quotes: new Map([["n1", { postId: "post-9", text: "Tests are red", author: "Pip", own: "why?" }]]),
         requests: [
           {

@@ -36,7 +36,7 @@ struct MemberDuckChatCard: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
-            DuckAvatar(sessionId: timeline.duckId, size: 28)
+            DuckAvatar(seed: timeline.duckId, size: 28)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: timeline.duckName).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1)
                 if !pondName.isEmpty {

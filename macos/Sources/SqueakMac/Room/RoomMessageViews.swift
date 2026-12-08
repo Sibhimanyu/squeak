@@ -7,12 +7,25 @@ import SwiftUI
 // The conversation of the pond room as flat rows (RoomFlatRows): the ask card, a duck's offer, hand-off notes, Squeak's quiet
 // system line and the working lines. Everything is decided in `RoomMessages` and `RoomRowPlan`.
 
-/// A duck's avatar: its thread duck on a soft tile of its own colour, the agent badge at the corner.
+/// A duck's avatar: its thread duck on a soft tile of its own colour, the agent badge at the corner. Built from a Duck's colour
+/// seed, or from one of its chats (resolved to the Duck's seed through `DuckLookBook`): never a colour hashed from a raw chat id.
 struct DuckAvatar: View {
-    let sessionId: String
+    private let id: String
+    private let resolves: Bool
     var agent: String?
     var size: CGFloat = CGFloat(RoomRowPlan.avatar)
     var off = false
+
+    init(seed: String, agent: String? = nil, size: CGFloat = CGFloat(RoomRowPlan.avatar), off: Bool = false) {
+        id = seed; resolves = false; self.agent = agent; self.size = size; self.off = off
+    }
+    /// The Duck's seed when the daemon sent one, else its chat (resolved through `DuckLookBook`).
+    init(seed: String?, orSession session: String, agent: String? = nil, size: CGFloat = CGFloat(RoomRowPlan.avatar), off: Bool = false) {
+        id = seed ?? session; resolves = seed == nil; self.agent = agent; self.size = size; self.off = off
+    }
+    init(session: String, agent: String? = nil, size: CGFloat = CGFloat(RoomRowPlan.avatar), off: Bool = false) {
+        id = session; resolves = true; self.agent = agent; self.size = size; self.off = off
+    }
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -20,7 +33,7 @@ struct DuckAvatar: View {
         RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
             .fill(Theme.selectedStrong)
             .frame(width: size, height: size)
-            .overlay { ThreadDuckView(id: sessionId, agent: agent, size: size * 0.72) }
+            .overlay { ThreadDuckView(id: id, agent: agent, size: size * 0.72, resolvesDuck: resolves) }
             .opacity(off ? 0.4 : 1).saturation(off ? 0.3 : 1)
             .accessibilityHidden(true)
     }
@@ -510,7 +523,7 @@ private struct RoomHandoffCard: View {
 
     var body: some View {
         RoomEventRow(
-            avatar: AnyView(Group { if let id = note.fromSessionId { DuckAvatar(sessionId: id, agent: note.agent) } else { PersonAvatar(name: note.from) } }),
+            avatar: AnyView(Group { if let id = note.fromSessionId { DuckAvatar(session: id, agent: note.agent) } else { PersonAvatar(name: note.from) } }),
             name: note.senderName, at: at, text: "", open: open,
             senderTarget: PondClick.sender(of: note, threads: threads)
         ) {
@@ -608,7 +621,7 @@ private struct RoomStatusLineView: View {
 
     private var planCard: some View {
         RoomEventRow(
-            avatar: AnyView(Group { if let id = status.sessionId { DuckAvatar(sessionId: id, agent: status.agent) } else { Color.clear.frame(width: CGFloat(RoomRowPlan.avatar), height: CGFloat(RoomRowPlan.avatar)) } }),
+            avatar: AnyView(Group { if let id = status.sessionId { DuckAvatar(session: id, agent: status.agent) } else { Color.clear.frame(width: CGFloat(RoomRowPlan.avatar), height: CGFloat(RoomRowPlan.avatar)) } }),
             name: status.name, verb: status.verb,
             at: at, text: status.summary, open: open, senderTarget: PondClick.target(status: status, threads: threads)
         ) {

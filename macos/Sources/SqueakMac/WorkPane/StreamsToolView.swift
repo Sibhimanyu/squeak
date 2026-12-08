@@ -84,7 +84,7 @@ private struct StreamsToolRow: View {
                     }
                 }
                 Spacer(minLength: 8)
-                HStack(spacing: -4) { ForEach(row.shownAvatars) { a in DuckAvatar(sessionId: a.colourSeed, size: 16) } }.accessibilityHidden(true)
+                HStack(spacing: -4) { ForEach(row.shownAvatars) { a in DuckAvatar(seed: a.colourSeed, size: 16) } }.accessibilityHidden(true)
                 Group {
                     if row.mark == .working || row.mark == .waiting || row.mark == .failed { StreamStateMark(state: row.mark, slotWidth: 20) }
                     else { Text(verbatim: RelativeAge.short(row.lastActiveAt)).font(.system(size: 11)).foregroundStyle(Theme.muted) }

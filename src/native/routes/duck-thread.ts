@@ -44,6 +44,7 @@ export function registerDuckThreadRoutes(routes: NativeRoutes, d: DuckThreadRout
     at: r.at,
     authorKind: r.authorKind === "agent" ? "duck" : r.authorKind,
     authorName: room.senderName(r),
+    authorId: r.authorId ?? null,
     text: r.text,
     ...(r.deletedAt !== null ? { deleted: true } : {}),
   });
