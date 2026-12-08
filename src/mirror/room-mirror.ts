@@ -8,7 +8,7 @@ import type { RoomPostRow } from "../native/store.js";
 import type { WorkCard } from "../native/room-work-card.js";
 import type { WorkReader } from "../native/work-state/index.js";
 import { taskCardText } from "./task-card-text.js";
-import { MirrorStore, type MirrorKind } from "./mirror-store.js";
+import { MirrorStore, OUTBOX_WINDOW_MS, type MirrorKind, type OutboxRow } from "./mirror-store.js";
 import type { MirrorAdapter, MirrorMessage, MirrorSender, MirrorThreadRef } from "./mirror-types.js";
 
 /**
@@ -78,8 +78,12 @@ export interface RoomMirrorOptions {
   avatarUrl?(pondId: string, row: RoomPostRow): string | undefined;
   /** A linked person's Squeak photo, only when it is a public https URL. Absent: none. */
   personAvatarUrl?(pondId: string, row: RoomPostRow): string | undefined;
-  /** Waits between retries; tests pass an instant one. */
+  /** Waits between the quick retries of one send; tests pass an instant one. */
   sleep?(ms: number): Promise<void>;
+  /** The clock (ms epoch) for queue ages and backoff; tests pass their own. */
+  now?(): number;
+  /** Runs `fn` after `ms` and returns a cancel; the long backoff between rounds of retries. Tests drive it by hand. */
+  timer?(fn: () => void, ms: number): () => void;
 }
 
 export interface MirrorInbound {
@@ -95,6 +99,8 @@ export interface MirrorInbound {
   replyToExternalId?: string;
   /** The Room post whose thread this message is in (the platform's thread was matched to it). Absent: a main-Room post. */
   threadRootPostId?: string;
+  /** When the person sent it outside (ms epoch). Absent: the Room stamps the time it arrives. A late catch-up keeps its own time. */
+  sentAt?: number;
 }
 
 export type MirrorInboundResult =
@@ -103,12 +109,21 @@ export type MirrorInboundResult =
 
 type Op = { kind: "post" | "edit"; as: MirrorKind; postId: string; msg: MirrorMessage };
 interface Lane {
-  pending: Op[];
   running: Promise<void> | null;
+  /** The queue row being sent now: a change to the same post waits behind it instead of merging into it. */
+  inflight: number | null;
+  cancelTimer: (() => void) | null;
 }
 
+/** Quick retries of one send, with the short waits between them. */
 const ATTEMPTS = 3;
+/** After a failed round the lane waits this long (doubling each round, capped) and tries again, until the 7-day window ends. */
+const BACKOFF_FIRST_MS = 30_000;
+const BACKOFF_MAX_MS = 30 * 60_000;
 const SENT_TEXT_KEEP = 500;
+
+const laneKey = (platform: string, pondId: string): string => `${platform}\u0000${pondId}`;
+const backoffMs = (round: number): number => Math.min(BACKOFF_MAX_MS, BACKOFF_FIRST_MS * 2 ** Math.max(0, round - 1));
 
 const instant = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -137,10 +152,13 @@ export class RoomMirror {
     const unwatch = this.o.taskCards?.watch((c) => {
       if (c.kind === "task") this.safely(() => this.taskCard(c.pond, c.id));
     });
+    // Sends that were waiting when the last run ended (a restart, a network that stayed down) go on now, in order.
+    for (const l of this.o.store.outboxLanes()) this.kick(l.platform, l.pondId, true);
     return () => {
       this.o.room.off("post", onPost);
       this.o.room.off("post-updated", onUpdated);
       unwatch?.();
+      for (const lane of this.lanes.values()) lane.cancelTimer?.();
     };
   }
 
@@ -206,13 +224,13 @@ export class RoomMirror {
       const known = this.o.store.externalIdOf(b.platform, b.pondId, row.id);
       // No mapping yet (even for an update): this is the first send.
       if (!sent) {
-        this.enqueue(lane, adapter, b.target, { kind: "post", as, postId: row.id, msg });
+        this.enqueue(adapter, { kind: "post", as, postId: row.id, msg });
         continue;
       }
       if (this.sentText.get(`${lane}\u0000${row.id}`) === text) continue;
       // Editable with a known id: edit. Otherwise the new state is a new line.
       const kind = adapter.capabilities.edit && known ? "edit" : "post";
-      this.enqueue(lane, adapter, b.target, { kind, as, postId: row.id, msg });
+      this.enqueue(adapter, { kind, as, postId: row.id, msg });
     }
   }
 
@@ -253,69 +271,150 @@ export class RoomMirror {
       const key = `${lane}\u0000${postId}`;
       if (!sent && !this.opening.has(key)) {
         this.opening.add(key);
-        this.enqueue(lane, adapter, b.target, { kind: "post", as: "card", postId, msg });
+        this.enqueue(adapter, { kind: "post", as: "card", postId, msg });
         continue;
       }
       // The first send may still be in flight (a Task moves faster than a chat platform answers): this is an edit queued
       // behind it, found by id when it runs, never a second post.
       if (sent) this.opening.delete(key);
       else {
-        this.enqueue(lane, adapter, b.target, { kind: "edit", as: "card", postId, msg });
+        this.enqueue(adapter, { kind: "edit", as: "card", postId, msg });
         continue;
       }
       if (this.sentText.get(`${lane}\u0000${postId}`) === msg.text) continue;
       const known = this.o.store.externalIdOf(b.platform, b.pondId, postId);
       const kind = adapter.capabilities.edit && known ? "edit" : "post";
-      this.enqueue(lane, adapter, b.target, { kind, as: "card", postId, msg });
+      this.enqueue(adapter, { kind, as: "card", postId, msg });
     }
   }
 
-  /** Adds to the binding's lane. A waiting op for the same post takes the newer text instead of queueing again. */
-  private enqueue(key: string, adapter: MirrorAdapter, target: string, op: Op): void {
+  private now(): number {
+    return (this.o.now ?? Date.now)();
+  }
+
+  private laneOf(platform: string, pondId: string): Lane {
+    const key = laneKey(platform, pondId);
     let lane = this.lanes.get(key);
     if (!lane) {
-      lane = { pending: [], running: null };
+      lane = { running: null, inflight: null, cancelTimer: null };
       this.lanes.set(key, lane);
     }
-    const waiting = lane.pending.find((p) => p.postId === op.postId);
-    if (waiting) {
-      // One op per post waits: it keeps its kind and takes the newest text.
-      waiting.msg = op.msg;
-      return;
-    }
-    lane.pending.push(op);
-    if (!lane.running) {
-      const l = lane;
-      l.running = this.drain(key, l, adapter, target).finally(() => {
-        l.running = null;
-        if (l.pending.length === 0) this.lanes.delete(key);
-      });
-    }
+    return lane;
   }
 
-  private async drain(key: string, lane: Lane, adapter: MirrorAdapter, target: string): Promise<void> {
-    for (let op = lane.pending.shift(); op; op = lane.pending.shift()) {
+  /**
+   * Adds a send to the binding's durable queue (a table in the state db). A waiting send for the same post takes the
+   * newer text instead of queueing again. The lane sends in order and survives a restart.
+   */
+  private enqueue(adapter: MirrorAdapter, op: Op): void {
+    const pondId = op.msg.pondId;
+    const lane = this.laneOf(adapter.platform, pondId);
+    this.o.store.outboxEnqueue(
+      { platform: adapter.platform, pondId, postId: op.postId, op: op.kind, as: op.as, msg: JSON.stringify(op.msg) },
+      this.now(),
+      lane.inflight,
+    );
+    this.kick(adapter.platform, pondId, false);
+  }
+
+  /** Starts the lane's drain unless it is running. `force` ignores a backoff wait (a restart, a manual retry). */
+  private kick(platform: string, pondId: string, force: boolean): void {
+    const adapter = this.byPlatform.get(platform);
+    if (!adapter) return;
+    const lane = this.laneOf(platform, pondId);
+    if (lane.running) return;
+    lane.cancelTimer?.();
+    lane.cancelTimer = null;
+    lane.running = this.drain(lane, adapter, pondId, force).finally(() => {
+      lane.running = null;
+    });
+  }
+
+  /** Retries every lane now, backoff or not (tests, and a later "try again"). */
+  retryNow(): void {
+    for (const l of this.o.store.outboxLanes()) this.kick(l.platform, l.pondId, true);
+  }
+
+  private async drain(lane: Lane, adapter: MirrorAdapter, pondId: string, force: boolean): Promise<void> {
+    const platform = adapter.platform;
+    for (let first = true; ; first = false) {
+      let row: OutboxRow | null;
       try {
-        await this.send(key, adapter, target, op);
+        row = this.o.store.outboxHead(platform, pondId);
       } catch (error) {
-        // A failed send never blocks the Room or the next send.
-        logger.warn("room mirror send failed", { platform: adapter.platform, error: String(error) });
+        logger.warn("room mirror queue unreadable", { error: String(error) });
+        return;
+      }
+      if (!row) return;
+      const now = this.now();
+      if (now - row.queuedAt > OUTBOX_WINDOW_MS) {
+        // One line, no text and no ids: the post stays in the Room, it just never reached the platform.
+        logger.warn("room mirror gave up on a queued send after 7 days", { platform, op: row.op });
+        this.o.store.outboxDone(row.id);
+        continue;
+      }
+      if (row.nextAt > now && !(force && first)) {
+        this.armTimer(lane, platform, pondId, row.nextAt - now);
+        return;
+      }
+      const binding = this.o.store.getBinding(pondId, platform);
+      if (!binding?.enabled) {
+        // Switched off or unlinked while the send waited: it is not sent.
+        this.o.store.outboxDone(row.id);
+        continue;
+      }
+      lane.inflight = row.id;
+      try {
+        await this.send(laneKey(platform, pondId), adapter, binding.target, row);
+        this.o.store.outboxDone(row.id);
+      } catch (error) {
+        const round = row.attempts + 1;
+        const wait = backoffMs(round);
+        this.o.store.outboxFailed(row.id, round, this.now() + wait);
+        // Logged on the first failed round only: a long outage must not fill the log.
+        if (round === 1) logger.warn("room mirror send failed; will retry", { platform, error: String(error) });
+        this.armTimer(lane, platform, pondId, wait);
+        return;
+      } finally {
+        lane.inflight = null;
       }
     }
   }
 
-  private async send(key: string, adapter: MirrorAdapter, target: string, op: Op): Promise<void> {
-    const pondId = op.msg.pondId;
+  private armTimer(lane: Lane, platform: string, pondId: string, ms: number): void {
+    lane.cancelTimer?.();
+    const timer =
+      this.o.timer ??
+      ((fn: () => void, wait: number) => {
+        const t = setTimeout(fn, wait);
+        t.unref?.();
+        return () => clearTimeout(t);
+      });
+    lane.cancelTimer = timer(() => {
+      lane.cancelTimer = null;
+      this.kick(platform, pondId, true);
+    }, ms);
+  }
+
+  private async send(key: string, adapter: MirrorAdapter, target: string, row: OutboxRow): Promise<void> {
+    const msg = JSON.parse(row.msg) as MirrorMessage;
+    const op: Op = { kind: row.op, as: row.as, postId: row.postId, msg };
+    const pondId = msg.pondId;
     const sleep = this.o.sleep ?? instant;
+    const state = { posted: row.posted, id: row.postedId };
     for (let attempt = 1; ; attempt++) {
       try {
-        if (op.kind === "post") {
-          await this.postAndRemember(adapter, target, op);
+        if (state.posted) {
+          // The platform already took this post on an earlier try: only the bookkeeping is left, never a second post.
+          this.rememberPost(adapter, op, state.id);
+        } else if (op.kind === "post") {
+          await this.postAndRemember(adapter, target, op, row.id, state);
         } else {
           const external = this.o.store.externalIdOf(adapter.platform, pondId, op.postId);
-          if (!external) await this.postAndRemember(adapter, target, op);
+          if (!external) await this.postAndRemember(adapter, target, op, row.id, state);
           // Refused: the new state goes out as a new line rather than being lost.
-          else if (!(await adapter.edit(target, external, op.msg))) await this.postAndRemember(adapter, target, op);
+          else if (!(await adapter.edit(target, external, op.msg)))
+            await this.postAndRemember(adapter, target, op, row.id, state);
         }
         this.remember(`${key}\u0000${op.postId}`, op.msg.text);
         return;
@@ -327,9 +426,26 @@ export class RoomMirror {
   }
 
   /** Posts, then stores the id: the one the platform returned, else the adapter's lookup (best effort, null when lost). */
-  private async postAndRemember(adapter: MirrorAdapter, target: string, op: Op): Promise<void> {
+  private async postAndRemember(
+    adapter: MirrorAdapter,
+    target: string,
+    op: Op,
+    rowId: number,
+    state: { posted: boolean; id: string | null },
+  ): Promise<void> {
     let id = await adapter.post(target, op.msg);
+    // Kept before anything else can fail (in memory for the quick retries, in the queue for a later round or a restart):
+    // a retry from here on never posts this message again.
+    state.posted = true;
+    state.id = id;
+    this.o.store.outboxPosted(rowId, id);
     if (!id && adapter.resolveId) id = await adapter.resolveId(target, op.msg).catch(() => null);
+    state.id = id;
+    this.o.store.outboxPosted(rowId, id);
+    this.rememberPost(adapter, op, id);
+  }
+
+  private rememberPost(adapter: MirrorAdapter, op: Op, id: string | null): void {
     // Even with no id the kind is kept, so a later update of this post is not taken for a first send.
     this.o.store.setMessage(adapter.platform, op.msg.pondId, op.postId, id ?? "", op.as);
     // A reply into a thread whose chat is not known yet: the pair is kept so the thread's first inbound record finds it.
@@ -462,6 +578,8 @@ export class RoomMirror {
         level: "room",
         text,
         id,
+        // A message that waited (the Mac was offline) keeps the time it was sent in Cliq, never later than now.
+        ...(m.sentAt ? { at: Math.min(m.sentAt, this.now()) } : {}),
         ...(reply ?? {}),
       });
       return { ok: true, postId: row.id, duplicate: false };

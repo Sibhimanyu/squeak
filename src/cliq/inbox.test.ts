@@ -59,6 +59,18 @@ describe("CliqRelayInbox", () => {
     ]);
   });
 
+  it("returns a backlog in Cliq's send order, a message before its own edit at the same time", async () => {
+    const room = { kind: "room", userid: "7", chatid: "CT_1", messageid: "5_1" };
+    const t = setup([
+      { id: "c", doc: signed({ ...room, body: "third", messageid: "5_3", sentat: 300 }) },
+      { id: "b-edit", doc: signed({ ...room, body: "second v2", action: "edited", sentat: 200 }) },
+      { id: "a", doc: signed({ ...room, body: "first", sentat: 100 }) },
+      { id: "b", doc: signed({ ...room, body: "second", messageid: "5_2", sentat: 200 }) },
+    ]);
+    const records = await t.inbox.list();
+    expect(records.map((r) => r.id)).toEqual(["a", "b", "b-edit", "c"]);
+  });
+
   it("reads a thread message's chat type, parent channel and title", async () => {
     const t = setup([
       {
