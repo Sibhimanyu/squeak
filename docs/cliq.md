@@ -194,9 +194,18 @@ How it works, in short:
 
 - The Mac cannot run Deluge and has no OAuth. It POSTs a signed command (`{box, sig}`, the same HMAC as the other
   handlers) to the bot's Incoming Webhook (`.../bots/<bot>/incoming?zapikey=`, made from the one-way webhook URL). The
-  handler does the Cliq work: post a Duck line as the bot with the Duck's name and picture (`postToChannelAsBot`, no
-  echo), post a card as the bot, edit a card, create the private channel, and read the channel's last five messages
-  through a Cliq connection so the Mac can learn the new message's id.
+  handler does the Cliq work: post a line or card through Cliq's REST message API (`op: "send"`, through the connection,
+  scope `Webhooks.CREATE`; with `sync_message` Cliq returns the message's id, so no read-back), edit a card, create the
+  private channel (with `configurations.reply_mode: "threads"`, retried without it if Cliq refuses), and read the
+  channel's last five messages only for a post that gave no id. A handler pasted before `send` existed answers a bare
+  ok; the Mac then sends the old `line`/`card` op, so an old paste keeps working without threads or ids.
+- Threads (probe, `.context/room-mirror/probe-results.md`): a Room reply goes under its root's Cliq message
+  (`thread_message_id` on the channel post; the bot then owns the thread). Once a thread's own chat is known
+  (`CT_<channel>-T-<n>`) posts go to `chats/<thread chat>/message`. The chat is learned from the first message inside the
+  thread that the Participation handler reports (`chattype: "thread"`, `parentchatid` = the channel's chat, `title` =
+  the text of the message it opened on). A thread started in Cliq is matched by that title against the Pond's newest
+  sixty mirrored posts (`mirror_thread` in the state db); no match posts the message as a main-Room line. The channel
+  needs threads on: new channels ask for it, an older one needs "use only threads" turned on in its settings.
 - A Duck's chat line is sent once and never edited, because an edit drops the custom sender. A milestone card goes out as
   the bot ("Squeak", the Duck's name on its first line) and is edited in place.
 - The Participation handler forwards each channel message as a signed `room` record to the relay. The daemon's inbox
@@ -213,7 +222,8 @@ button. The owner does this once:
    hears a channel (a message, or being added to one).
 3. In Cliq make a connection: Integrations, Connections, Create, Default Services, Zoho Cliq, named `squeakmirror`
    (another name goes in `SQUEAK_CLIQ_MIRROR_CONNECTION`), scopes Channels.CREATE, Channels.READ, Channels.UPDATE,
-   Messages.READ, Messages.UPDATE. Connect it with your own account. The step ticks when Check finds it working.
+   Messages.READ, Messages.UPDATE, Webhooks.CREATE (new: posts with ids and threads; add it to an existing connection and
+   reconnect it, then paste handler 1 again). Connect it with your own account. The step ticks when Check finds it working.
 4. Paste handler 1 into Bots, Squeak, Edit Handlers, Incoming Webhook Handler, and handler 2 into the Participation
    Handler (both replace everything). Press Check: the app sends a signed `ping`, the handler answers, and the step
    ticks. The answer also says whether one call through the connection worked (`GET /api/v2/channels?limit=1`).
@@ -247,6 +257,10 @@ Not probed, so unverified until the first live try:
   connection does not work while it does, look at the `ping` branch of handler 1.
 - The Participation handler's `added` operation (the bot added to a channel) was seen in the probe's sample, but its
   signed `joined` record has not been seen arriving; the step also ticks from the first message the bot hears.
+- The REST post's answer (`message_id`, `sync_message`) and the thread posts match the 2026-12-08 probe; the create
+  call's `configurations.reply_mode` is from the v3 channel docs and not run against v2. The handler's fallback (a
+  refused plain post falls back to `postToChannelAsBot` and the read-back) keeps a missing scope from losing messages;
+  a thread post with no scope is refused loudly instead.
 - An edit's failure is invisible: Cliq answers it with an empty body, so a refused edit reads as done.
 
 ## Limits

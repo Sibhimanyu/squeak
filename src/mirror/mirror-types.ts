@@ -6,12 +6,20 @@ export interface MirrorSender {
   avatarUrl?: string;
 }
 
+/** Where a reply goes: the outside message its thread hangs from, and the thread's own chat once the platform has said. */
+export interface MirrorThreadRef {
+  rootExternalId: string;
+  chatId: string | null;
+}
+
 /** What goes out: one Room post, as text, with who said it. */
 export interface MirrorMessage {
   pondId: string;
   postId: string;
   text: string;
   sender: MirrorSender;
+  /** Set when the post is a reply in a Room thread whose root is on the platform: send it into that thread. */
+  thread?: MirrorThreadRef;
 }
 
 export interface MirrorCapabilities {

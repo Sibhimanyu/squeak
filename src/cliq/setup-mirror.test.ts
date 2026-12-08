@@ -32,12 +32,44 @@ describe("cliqMirrorHandlerBlocks", () => {
       }
     }
     const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
-    expect(incoming.match(/connection:"squeakmirror"/g)).toHaveLength(4);
+    expect(incoming.match(/connection:"squeakmirror"/g)).toHaveLength(6);
     // The ping asks for one channel through the connection: a cheap call that proves the connection works.
     expect(incoming).toContain('"https://cliq.zoho.in/api/v2/channels?limit=1"');
     expect(incoming).toContain('"https://cliq.zoho.in/api/v2/channels"');
+    // The REST post: the channel's message endpoint as the bot, the thread chat's, with ids returned (sync_message).
+    expect(incoming).toContain(
+      '"https://cliq.zoho.in/api/v2/channelsbyname/" + cmd.get("channel") + "/message?bot_unique_name=squeakbot"',
+    );
+    expect(incoming).toContain(
+      '"https://cliq.zoho.in/api/v2/chats/" + cmd.get("threadChat") + "/message?bot_unique_name=squeakbot"',
+    );
+    expect(incoming).toContain('sendbody.put("sync_message",true)');
+    expect(incoming).toContain('sendbody.put("thread_message_id",cmd.get("thread"))');
+    expect(incoming).toContain('result.put("message_id",sent.get("message_id"))');
     expect(incoming).toContain('"/messages?limit=5"');
     expect(incoming).toContain('newchannel.put("level","private")');
+    // Threads on in the new channel (the documented reply_mode); a refusal retries without it, so a bind never fails on it.
+    expect(incoming).toContain('threadsetting.put("reply_mode","threads")');
+    expect(incoming).toContain('newchannel.remove("configurations")');
+  });
+
+  it("a REST post that Cliq refuses falls back to the plain bot post (no thread), a thread post fails loudly", () => {
+    const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    const send = incoming.slice(
+      incoming.indexOf('if(op == "send")'),
+      incoming.indexOf('if(op == "line" || op == "card")'),
+    );
+    expect(send).toContain("Cliq refused the thread post");
+    expect(send.indexOf("Cliq refused the thread post")).toBeLessThan(send.indexOf("postToChannelAsBot"));
+    // The read-back runs only for posts that gave no id.
+    expect(incoming).toContain('if(needrecent || op == "recent")');
+  });
+
+  it("the participation handler tells a thread from a channel message", () => {
+    const { participation } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    expect(participation).toContain('record.put("chattype",chattype)');
+    expect(participation).toContain('record.put("parentchatid",parent.get("id"))');
+    expect(participation).toContain('record.put("title",title)');
   });
 
   it("the participation handler writes the fields the inbox reads, and posts through the relay", () => {
@@ -87,6 +119,7 @@ describe("cliqMirrorHandlerBlocks", () => {
     const text = cliqMirrorHandlerScripts(catalyst, mirror);
     expect(text).toContain("Channels.CREATE");
     expect(text).toContain("Messages.UPDATE");
+    expect(text).toContain("Webhooks.CREATE");
     expect(text).toContain("name squeakmirror");
     // The signature check in handler 1, and the relay post in handler 2 (sig and doc id): never anywhere else.
     expect(text).toContain("Incoming Webhook handler");

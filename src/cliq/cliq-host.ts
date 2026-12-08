@@ -67,7 +67,7 @@ export function mirrorHooks(
     onRoom: async (record) => {
       const room = record.room;
       if (!room) return;
-      setup?.heard(room.chatId);
+      setup?.heard(room.chatType === "thread" && room.parentChatId ? room.parentChatId : room.chatId);
       await forward({
         kind: "room",
         chatId: room.chatId,
@@ -78,6 +78,9 @@ export function mirrorHooks(
         name: room.name,
         text: record.body,
         sentAt: record.sentAt,
+        ...(room.chatType === "thread"
+          ? { chatType: "thread", parentChatId: room.parentChatId, title: room.title }
+          : {}),
       });
     },
     onResult: (record) => {

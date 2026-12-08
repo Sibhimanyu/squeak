@@ -72,11 +72,13 @@ function setup(opts: { adapter?: FakeAdapter; role?: Role | null; linked?: boole
         level: input.level ?? "room",
         text: input.text,
         toSessionId: null,
+        ...(input.threadOf ? { threadOf: input.threadOf } : {}),
         at: Date.now(),
       });
       room.emit("post", row);
       return row;
     },
+    replyRef: (_projectId: string, id: string) => ({ threadOf: id }),
     senderName: (r: RoomPostRow) => r.authorName,
   });
   const adapter = opts.adapter ?? new FakeAdapter({ edit: true, customSender: true });

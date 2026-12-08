@@ -9,7 +9,7 @@ import type { WorkCard } from "../native/room-work-card.js";
 import type { WorkReader } from "../native/work-state/index.js";
 import { taskCardText } from "./task-card-text.js";
 import { MirrorStore, type MirrorKind } from "./mirror-store.js";
-import type { MirrorAdapter, MirrorMessage, MirrorSender } from "./mirror-types.js";
+import type { MirrorAdapter, MirrorMessage, MirrorSender, MirrorThreadRef } from "./mirror-types.js";
 
 /**
  * Every post the mirror writes into the Room from outside has an id that starts with this. It is the echo marker: the
@@ -22,6 +22,8 @@ export interface MirrorRoomPort {
   on(event: "post" | "post-updated", listener: (row: RoomPostRow) => void): unknown;
   off(event: "post" | "post-updated", listener: (row: RoomPostRow) => void): unknown;
   post(input: NewRoomPost): RoomPostRow;
+  /** How a reply to a post is posted: a thread reply, or the comment path for a card. */
+  replyRef(projectId: string, id: string): { replyTo: string } | { threadOf: string };
   senderName(row: RoomPostRow): string;
 }
 
@@ -83,6 +85,8 @@ export interface MirrorInbound {
   externalUser: { orgId: string; userId: string; name: string };
   text: string;
   replyToExternalId?: string;
+  /** The Room post whose thread this message is in (the platform's thread was matched to it). Absent: a main-Room post. */
+  threadRootPostId?: string;
 }
 
 export type MirrorInboundResult =
@@ -184,7 +188,8 @@ export class RoomMirror {
       } else if (!adapter.capabilities.customSender && who.kind !== "room") {
         text = `**${who.name}:** ${row.text}`;
       }
-      const msg: MirrorMessage = { pondId: row.projectId, postId: row.id, text, sender };
+      const thread = this.threadRefOf(b.platform, b.pondId, row);
+      const msg: MirrorMessage = { pondId: row.projectId, postId: row.id, text, sender, ...(thread ? { thread } : {}) };
       const known = this.o.store.externalIdOf(b.platform, b.pondId, row.id);
       // No mapping yet (even for an update): this is the first send.
       if (!sent) {
@@ -196,6 +201,18 @@ export class RoomMirror {
       const kind = adapter.capabilities.edit && known ? "edit" : "post";
       this.enqueue(lane, adapter, b.target, { kind, as, postId: row.id, msg });
     }
+  }
+
+  /**
+   * The outside thread a reply belongs to: the root's outside message (and the thread's chat once known). Null for a
+   * post that is not a reply, or whose root never reached the platform (it then goes to the channel as a plain line).
+   */
+  private threadRefOf(platform: string, pondId: string, row: RoomPostRow): MirrorThreadRef | null {
+    if (!row.threadOf) return null;
+    const known = this.o.store.threadByRoot(platform, pondId, row.threadOf);
+    const rootExternal = known?.externalRootId ?? this.o.store.externalIdOf(platform, pondId, row.threadOf);
+    if (!rootExternal) return null;
+    return { rootExternalId: rootExternal, chatId: known?.threadChatId ?? null };
   }
 
   /**
@@ -302,6 +319,10 @@ export class RoomMirror {
     if (!id && adapter.resolveId) id = await adapter.resolveId(target, op.msg).catch(() => null);
     // Even with no id the kind is kept, so a later update of this post is not taken for a first send.
     this.o.store.setMessage(adapter.platform, op.msg.pondId, op.postId, id ?? "", op.as);
+    // A reply into a thread whose chat is not known yet: the pair is kept so the thread's first inbound record finds it.
+    const thread = op.msg.thread;
+    const root = thread ? this.o.postById(op.postId)?.threadOf : undefined;
+    if (thread && root) this.o.store.setThread(adapter.platform, op.msg.pondId, root, thread.rootExternalId);
   }
 
   private remember(k: string, text: string): void {
@@ -352,6 +373,18 @@ export class RoomMirror {
         if (!mentions(text, duck)) text = `@${duck} ${text}`;
       }
     }
+    let reply: ReturnType<MirrorRoomPort["replyRef"]> | null = null;
+    if (m.threadRootPostId) {
+      const root = this.o.postById(m.threadRootPostId);
+      if (root && root.projectId === m.pondId) {
+        reply = room.replyRef(m.pondId, root.id);
+        // A thread opened on a Duck's message is a thread with that Duck: it is called by name, like a reply to it.
+        if (root.authorKind === "agent" && root.sessionId) {
+          const duck = room.senderName(root);
+          if (!mentions(text, duck)) text = `@${duck} ${text}`;
+        }
+      }
+    }
     try {
       // The mapping goes in first: the Room announces the post synchronously, and a reply to it must resolve.
       store.setMessage(m.platform, m.pondId, id, m.externalMessageId);
@@ -362,6 +395,7 @@ export class RoomMirror {
         level: "room",
         text,
         id,
+        ...(reply ?? {}),
       });
       return { ok: true, postId: row.id, duplicate: false };
     } catch (error) {

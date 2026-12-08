@@ -74,7 +74,11 @@ function setup() {
       version: view.version,
     });
   };
-  const room = Object.assign(new EventEmitter(), { post: () => ({}) as RoomPostRow, senderName: () => "Pip" });
+  const room = Object.assign(new EventEmitter(), {
+    post: () => ({}) as RoomPostRow,
+    replyRef: (_p: string, id: string) => ({ threadOf: id }),
+    senderName: () => "Pip",
+  });
   const adapter = new FakeAdapter();
   const mstore = new MirrorStore(new Database(":memory:"));
   const mirror = new RoomMirror({

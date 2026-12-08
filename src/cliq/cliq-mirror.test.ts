@@ -12,6 +12,7 @@ import type { NewRoomPost } from "../native/room.js";
 import { NativeStore, type RoomPostRow } from "../native/store.js";
 import { signCliqBox } from "./inbox.js";
 import { CliqRelayInbox } from "./inbox.js";
+import type { MirrorMessage } from "../mirror/mirror-types.js";
 import { bindCliqMirror, handleMirrorInbound, startCliqMirror, type CliqRoomMessage } from "./cliq-mirror.js";
 import { cliqTarget } from "./cliq-mirror-adapter.js";
 import { mirrorHooks } from "./cliq-host.js";
@@ -38,7 +39,7 @@ const adapter: MirrorAdapter = {
   edit: async () => true,
 };
 
-function setup(opts: { bind?: boolean } = {}) {
+function setup(opts: { bind?: boolean; adapter?: MirrorAdapter } = {}) {
   const store = new NativeStore(":memory:");
   const project = store.createProject({ name: "app", rootPath: tmp(), defaultBranch: "main", kind: "folder" });
   const mstore = new MirrorStore(new Database(":memory:"));
@@ -65,11 +66,13 @@ function setup(opts: { bind?: boolean } = {}) {
         level: input.level ?? "room",
         text: input.text,
         toSessionId: null,
+        ...(input.threadOf ? { threadOf: input.threadOf } : {}),
         at: Date.now(),
       });
       room.emit("post", row);
       return row;
     },
+    replyRef: (_projectId: string, id: string) => ({ threadOf: id }),
     senderName: (r: RoomPostRow) => r.authorName,
   });
   const running = startCliqMirror({
@@ -78,7 +81,7 @@ function setup(opts: { bind?: boolean } = {}) {
     room,
     feed: { store, turnsOf: () => [] },
     postById: (id) => store.roomPostById(id),
-    adapter,
+    adapter: opts.adapter ?? adapter,
   });
   return { store, project, mstore, room, posted, running };
 }
@@ -251,6 +254,29 @@ describe("the daemon's side: relay records to the host", () => {
     });
     expect(sent[0]).toMatchObject({ kind: "room", chatId: "CT_1", messageId: "1_2", userId: OWNER, text: "hi" });
 
+    const threaded = mirrorHooks(async (b) => void sent.push(b));
+    await threaded.onRoom({
+      id: "e",
+      kind: "room",
+      arg: "",
+      msgid: null,
+      body: "hi",
+      userId: OWNER,
+      sentAt: 5,
+      room: {
+        chatId: "CT_1-T-9",
+        channelId: "",
+        orgId: "o",
+        name: "Sib",
+        messageId: "1_3",
+        replyToId: null,
+        chatType: "thread",
+        parentChatId: "CT_1",
+        title: "kick off",
+      },
+    });
+    expect(sent[1]).toMatchObject({ chatType: "thread", parentChatId: "CT_1", title: "kick off" });
+
     const none = mirrorHooks(async () => {
       throw Object.assign(new Error("not found"), { status: 404 });
     });
@@ -350,5 +376,133 @@ describe("squeak cliq-mirror (CLI)", () => {
     });
     expect(out[0]).toContain("No Pond");
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("Cliq threads, both ways", () => {
+  /** An adapter that answers each post with the next Cliq id and keeps what it was asked to send. */
+  function recording() {
+    const sent: MirrorMessage[] = [];
+    let n = 0;
+    const a: MirrorAdapter = {
+      platform: "cliq",
+      capabilities: { edit: true, customSender: true },
+      post: async (_t, msg) => {
+        sent.push(msg);
+        return `${1000 + ++n}_1`;
+      },
+      edit: async () => true,
+    };
+    return { sent, a };
+  }
+  const person = (t: ReturnType<typeof setup>, over: Partial<Parameters<NativeStore["addRoomPost"]>[0]>) =>
+    t.store.addRoomPost({
+      projectId: t.project.id,
+      authorKind: "person",
+      authorId: "owner",
+      authorName: "Sib",
+      sessionId: null,
+      kind: "message",
+      level: "room",
+      text: "x",
+      toSessionId: null,
+      at: Date.now(),
+      ...over,
+    });
+  const threadMsg = (over: Partial<CliqRoomMessage> = {}): CliqRoomMessage => ({
+    ...msg({ chatId: "CT_1-T-77", messageId: "2000_5" }),
+    thread: { parentChatId: "CT_1", title: "kick off the plan" },
+    ...over,
+  });
+
+  it("a thread started in the Room goes to the root's Cliq message, then the chat is learned from the first reply in Cliq", async () => {
+    const r = recording();
+    const t = setup({ adapter: r.a });
+    const root = person(t, { text: "kick off the plan" });
+    t.room.emit("post", root);
+    await vi.waitFor(() => expect(r.sent).toHaveLength(1));
+    // A reply in the thread in the Room: sent under the root's Cliq id (1001_1), chat not known yet.
+    const reply = person(t, { text: "first reply", threadOf: root.id });
+    t.room.emit("post", reply);
+    await vi.waitFor(() => expect(r.sent).toHaveLength(2));
+    expect(r.sent[1]!.thread).toEqual({ rootExternalId: "1001_1", chatId: null });
+    expect(t.mstore.threadByRoot("cliq", t.project.id, root.id)).toMatchObject({
+      externalRootId: "1001_1",
+      threadChatId: null,
+    });
+
+    // Someone answers inside the thread in Cliq: it lands in the Room as a reply in that thread, and the chat id is kept.
+    const heard = t.running!.service.receive(threadMsg());
+    expect(heard).toMatchObject({ ok: true, duplicate: false });
+    expect(t.posted.at(-1)).toMatchObject({ threadOf: root.id, text: "hello Room" });
+    expect(t.mstore.threadByChat("cliq", t.project.id, "CT_1-T-77")?.rootPostId).toBe(root.id);
+
+    // Later Room replies go into the thread's own chat.
+    t.room.emit("post", person(t, { text: "second reply", threadOf: root.id }));
+    await vi.waitFor(() => expect(r.sent).toHaveLength(3));
+    expect(r.sent[2]!.thread).toEqual({ rootExternalId: "1001_1", chatId: "CT_1-T-77" });
+  });
+
+  it("a thread started in Cliq on a mirrored message is matched by its title and posts into that Room thread", async () => {
+    const r = recording();
+    const t = setup({ adapter: r.a });
+    const root = person(t, { text: "kick off the plan" });
+    t.room.emit("post", root);
+    await vi.waitFor(() => expect(r.sent).toHaveLength(1));
+    const first = t.running!.service.receive(
+      threadMsg({ thread: { parentChatId: "CT_1", title: "Kick off the plan" } }),
+    );
+    expect(first).toMatchObject({ ok: true });
+    expect(t.posted.at(-1)).toMatchObject({ threadOf: root.id });
+    // The second message of the same thread needs no title: the chat id is known.
+    t.running!.service.receive(threadMsg({ messageId: "2001_5", thread: { parentChatId: "CT_1", title: "" } }));
+    expect(t.posted.at(-1)).toMatchObject({ threadOf: root.id });
+  });
+
+  it("a thread opened on a message the Room never saw posts as a main-Room line, not into a wrong thread", async () => {
+    const r = recording();
+    const t = setup({ adapter: r.a });
+    t.room.emit("post", person(t, { text: "something else entirely" }));
+    await vi.waitFor(() => expect(r.sent).toHaveLength(1));
+    const out = t.running!.service.receive(threadMsg({ thread: { parentChatId: "CT_1", title: "kick off the plan" } }));
+    expect(out).toMatchObject({ ok: true });
+    expect(t.posted.at(-1)).not.toHaveProperty("threadOf");
+  });
+
+  it("routes a thread message by its parent channel and ignores one under a channel that is not mirrored", () => {
+    const t = setup();
+    expect(t.running!.service.receive(threadMsg({ thread: { parentChatId: "CT_other", title: "x" } }))).toMatchObject({
+      ok: false,
+      reason: "ignored",
+    });
+    expect(t.posted).toHaveLength(0);
+  });
+
+  it("only the owner is heard in a thread, as in the channel", () => {
+    const t = setup();
+    expect(t.running!.service.receive(threadMsg({ userId: "777" }))).toMatchObject({ ok: false, reason: "not-linked" });
+  });
+
+  it("the host's inbound handler carries a thread's fields through to the service", async () => {
+    const r = recording();
+    const t = setup({ adapter: r.a });
+    t.room.emit("post", person(t, { text: "kick off the plan" }));
+    await vi.waitFor(() => expect(r.sent).toHaveLength(1));
+    const result = handleMirrorInbound(t.running!, {
+      kind: "room",
+      chatId: "CT_1-T-77",
+      messageId: "2000_5",
+      orgId: "org1",
+      userId: OWNER,
+      name: "Sib",
+      text: "in the thread",
+      sentAt: Date.now(),
+      chatType: "thread",
+      parentChatId: "CT_1",
+      title: "kick off the plan",
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect(t.posted.at(-1)).toMatchObject({ text: "in the thread" });
+    expect(t.posted.at(-1)).toHaveProperty("threadOf");
   });
 });

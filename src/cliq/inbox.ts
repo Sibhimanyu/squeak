@@ -24,6 +24,11 @@ export interface CliqInboxRecord {
     name: string;
     messageId: string;
     replyToId: string | null;
+    /** `thread` when the message is inside a Cliq thread (then `chatId` is the thread's chat, `parentChatId` the channel's). */
+    chatType?: string;
+    parentChatId?: string;
+    /** A thread's title: the text of the message it was opened on (clipped). */
+    title?: string;
   };
   /** `joined`: carries `room.chatId` and `room.channelId` only (the bot was added to a channel). */
   /** `result`: the command a bridge result answers (the Incoming Webhook handler's relay fallback). */
@@ -270,6 +275,9 @@ export class CliqRelayInbox {
               name: asString(value.name),
               messageId: canonicalMessageId(asString(value.messageid)) ?? "",
               replyToId: canonicalMessageId(asString(value.replytoid)),
+              chatType: asString(value.chattype),
+              parentChatId: asString(value.parentchatid),
+              title: asString(value.title),
             },
           }
         : {}),

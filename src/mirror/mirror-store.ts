@@ -3,6 +3,14 @@ import type { SharedDb } from "../fleet/fleet-store.js";
 /** `line`: a chat line, sent once with its own sender, never edited. `card`: a milestone card, edited in place. */
 export type MirrorKind = "line" | "card";
 
+/** A Room thread and the outside thread it became: the root post, its outside message, the thread's own chat once known. */
+export interface MirrorThreadRow {
+  rootPostId: string;
+  externalRootId: string;
+  /** Null until the outside platform has said which chat the thread is (its first inbound record). */
+  threadChatId: string | null;
+}
+
 export interface MirrorBinding {
   pondId: string;
   platform: string;
@@ -20,6 +28,18 @@ interface BindingRow {
   target: string;
   enabled: number;
 }
+
+interface ThreadRow {
+  root_post_id: string;
+  external_root_id: string;
+  external_thread_chat_id: string | null;
+}
+
+const toThread = (r: ThreadRow): MirrorThreadRow => ({
+  rootPostId: r.root_post_id,
+  externalRootId: r.external_root_id,
+  threadChatId: r.external_thread_chat_id,
+});
 
 const toBinding = (r: BindingRow): MirrorBinding => ({
   pondId: r.pond_id,
@@ -55,6 +75,17 @@ export class MirrorStore {
         PRIMARY KEY (platform, pond_id, post_id)
       );
       CREATE INDEX IF NOT EXISTS mirror_message_external ON mirror_message (platform, pond_id, external_id);
+
+      CREATE TABLE IF NOT EXISTS mirror_thread (
+        platform TEXT NOT NULL,
+        pond_id TEXT NOT NULL,
+        root_post_id TEXT NOT NULL,
+        external_root_id TEXT NOT NULL,
+        external_thread_chat_id TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (platform, pond_id, root_post_id)
+      );
+      CREATE INDEX IF NOT EXISTS mirror_thread_chat ON mirror_thread (platform, external_thread_chat_id);
     `);
     // A table made before `kind` existed: add it once. Its rows were chat lines.
     const cols = this.db
@@ -148,5 +179,52 @@ export class MirrorStore {
       .prepare(`SELECT post_id FROM mirror_message WHERE platform = ? AND pond_id = ? AND external_id = ?`)
       .get(platform, pondId, externalId) as { post_id: string } | undefined;
     return row?.post_id ?? null;
+  }
+
+  /**
+   * Records (or completes) a thread: a Room root post and the outside message it hangs from. A known thread chat id is
+   * never erased by a later call that does not have it.
+   */
+  setThread(platform: string, pondId: string, rootPostId: string, externalRootId: string, threadChatId?: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO mirror_thread (platform, pond_id, root_post_id, external_root_id, external_thread_chat_id)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(platform, pond_id, root_post_id) DO UPDATE SET
+           external_root_id = excluded.external_root_id,
+           external_thread_chat_id = COALESCE(excluded.external_thread_chat_id, mirror_thread.external_thread_chat_id)`,
+      )
+      .run(platform, pondId, rootPostId, externalRootId, threadChatId ?? null);
+    this.db.prepare(`DELETE FROM mirror_thread WHERE created_at < datetime('now', ?)`).run(`-${MIRROR_KEEP_DAYS} days`);
+  }
+
+  threadByRoot(platform: string, pondId: string, rootPostId: string): MirrorThreadRow | null {
+    const row = this.db
+      .prepare(
+        `SELECT root_post_id, external_root_id, external_thread_chat_id FROM mirror_thread
+         WHERE platform = ? AND pond_id = ? AND root_post_id = ?`,
+      )
+      .get(platform, pondId, rootPostId) as ThreadRow | undefined;
+    return row ? toThread(row) : null;
+  }
+
+  /** The thread an outside thread chat id belongs to, in a Pond. */
+  threadByChat(platform: string, pondId: string, threadChatId: string): MirrorThreadRow | null {
+    const row = this.db
+      .prepare(
+        `SELECT root_post_id, external_root_id, external_thread_chat_id FROM mirror_thread
+         WHERE platform = ? AND pond_id = ? AND external_thread_chat_id = ?`,
+      )
+      .get(platform, pondId, threadChatId) as ThreadRow | undefined;
+    return row ? toThread(row) : null;
+  }
+
+  /** The newest sent posts of a Pond with their outside ids, newest first: where a thread opened outside finds its root. */
+  recentMessages(platform: string, pondId: string, limit: number): Array<{ postId: string; externalId: string }> {
+    const stmt = this.db.prepare(
+      `SELECT post_id, external_id FROM mirror_message
+       WHERE platform = ? AND pond_id = ? AND external_id <> '' ORDER BY rowid DESC LIMIT ?`,
+    ) as unknown as { all(...a: unknown[]): Array<{ post_id: string; external_id: string }> };
+    return stmt.all(platform, pondId, limit).map((r) => ({ postId: r.post_id, externalId: r.external_id }));
   }
 }
