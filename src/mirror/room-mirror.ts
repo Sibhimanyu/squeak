@@ -479,8 +479,24 @@ export class RoomMirror {
       id = await adapter.post(target, op.msg);
     } catch (error) {
       if (error instanceof PostAnswerLost) {
-        // Accepted, answer lost: the post is done. Its id is looked for (best effort); with none, it is recorded without one.
-        id = adapter.findPosted ? await adapter.findPosted(target, op.msg).catch(() => null) : null;
+        // The webhook took the command, but that does not prove Cliq posted (its handler can fail before posting). Look:
+        // not there means not posted, so the failure stands and the send is retried; there means it is this post. Only
+        // when nothing can be looked up either is it taken as posted, without an id, and said once in the log.
+        let looked = false;
+        id = null;
+        if (adapter.findPosted) {
+          try {
+            id = await adapter.findPosted(target, op.msg);
+            looked = true;
+          } catch {
+            looked = false;
+          }
+        }
+        if (looked && !id) throw error;
+        if (!looked)
+          logger.warn("room mirror took a post as sent: Cliq's answer and the read-back were both lost", {
+            platform: adapter.platform,
+          });
         state.posted = true;
         state.id = id;
         this.o.store.outboxPosted(rowId, id);

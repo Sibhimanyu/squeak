@@ -70,7 +70,8 @@ export interface MirrorAdapter {
    */
   /**
    * After a post failed in a way where the platform may still have posted it (a timeout, no answer): the id of that
-   * message when it is among the channel's last few, from the expected sender with the same text. Null: not there.
+   * message when it is among the channel's last few, from the expected sender with the same text. Null: it looked and it is
+   * not there. Throws when it could not look (the read failed too): the caller then knows nothing.
    */
   findPosted?: ((target: string, msg: MirrorMessage) => Promise<string | null>) | undefined;
   resolveId?: ((target: string, sent: MirrorMessage) => Promise<string | null>) | undefined;

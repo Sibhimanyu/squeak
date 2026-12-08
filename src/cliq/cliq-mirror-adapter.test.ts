@@ -205,8 +205,9 @@ describe("CliqMirrorAdapter.findPosted", () => {
       bridge: fakeBridge(() => ({ ok: true, recent: [{ id: "1_1", sender: "Pip", text: "other" }] })),
     });
     expect(await none.findPosted(TARGET, sent)).toBeNull();
+    // A read that fails knows nothing: it throws instead of saying "not there".
     const down = new CliqMirrorAdapter({ bridge: fakeBridge(() => new Error("offline")) });
-    expect(await down.findPosted(TARGET, sent)).toBeNull();
+    await expect(down.findPosted(TARGET, sent)).rejects.toThrow("offline");
   });
 });
 

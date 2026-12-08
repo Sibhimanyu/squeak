@@ -317,16 +317,12 @@ export class CliqMirrorAdapter implements MirrorAdapter {
   /**
    * A post's call failed (a timeout: Cliq's answer comes back through a relay record that may never arrive) but Cliq may
    * have posted: the channel's last messages are read, and a message with this text from this sender is the post. Its id
-   * is claimed so it is not taken twice. Null when it is not there (the failure was real) or the read fails.
+   * is claimed so it is not taken twice. Null when it is not there (the failure was real); throws when the read itself fails (nothing is known then).
    */
   async findPosted(target: string, sent: MirrorMessage): Promise<string | null> {
     const { chatId } = parseCliqTarget(target);
-    let recent: RecentMessage[];
-    try {
-      recent = (await this.o.bridge.run("recent", { chat: sent.thread?.chatId ?? chatId })).recent ?? [];
-    } catch {
-      return null;
-    }
+    const recent: RecentMessage[] =
+      (await this.o.bridge.run("recent", { chat: sent.thread?.chatId ?? chatId })).recent ?? [];
     const name = sent.sender.name.toLowerCase();
     const fromSender = recent.filter((m) => m.sender.toLowerCase() === name);
     const id = pickMessageId(fromSender.length ? fromSender : recent, sent.text, this.claimed);

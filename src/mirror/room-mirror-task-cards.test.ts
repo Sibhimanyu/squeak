@@ -37,6 +37,10 @@ class FakeAdapter implements MirrorAdapter {
   timeoutNext = false;
   /** The next post lands but its answer is lost and the channel read-back cannot see it yet. */
   answerLostNext = false;
+  /** `findPosted` cannot answer (the read-back failed too). */
+  lookupDown = false;
+  /** On an answer lost, the message really is in the channel. */
+  landed = false;
   /** What the channel holds, for `findPosted`. */
   channel: { id: string; sender: string; text: string }[] = [];
   async post(_target: string, msg: MirrorMessage) {
@@ -44,6 +48,7 @@ class FakeAdapter implements MirrorAdapter {
     const id = `ext${++this.n}`;
     if (this.answerLostNext) {
       this.answerLostNext = false;
+      if (this.landed) this.channel.push({ id, sender: msg.sender.name, text: msg.text });
       throw new PostAnswerLost();
     }
     this.channel.push({ id, sender: msg.sender.name, text: msg.text });
@@ -54,6 +59,7 @@ class FakeAdapter implements MirrorAdapter {
     return id;
   }
   async findPosted(_t: string, msg: MirrorMessage) {
+    if (this.lookupDown) throw new Error("offline");
     return this.channel.find((m) => m.sender === msg.sender.name && m.text === msg.text)?.id ?? null;
   }
   async edit(_t: string, id: string, msg: MirrorMessage) {
@@ -281,19 +287,37 @@ describe("Task cards in the Room mirror", () => {
     expect(t.adapter.edits).toHaveLength(0);
   });
 
-  it("accepted but the answer lost: the send is done, recorded without an id, never posted again", async () => {
+  it("answer lost, read-back says it is not there: not posted, so it is retried and nothing is lost", async () => {
     const t = setup({ threadsOn: false });
     t.adapter.answerLostNext = true;
+    runTask(t);
+    await t.mirror.idle();
+    // The first attempt posted nothing real (the fake counts it as a call); the retry posted it for real.
+    expect(t.adapter.channel.filter((m) => m.text === "On it: Fix the footer cutoff")).toHaveLength(1);
+    expect(t.mstore.externalIdOf("cliq", t.POND, "task:t1")).not.toBeNull();
+    expect(t.mstore.outboxCount()).toBe(0);
+  });
+
+  it("answer lost, read-back finds it: adopted, never posted again", async () => {
+    const t = setup({ threadsOn: false });
+    t.adapter.answerLostNext = true;
+    t.adapter.landed = true;
+    runTask(t);
+    await t.mirror.idle();
+    expect(t.adapter.posts.filter((p) => p.text === "On it: Fix the footer cutoff")).toHaveLength(1);
+    expect(t.mstore.externalIdOf("cliq", t.POND, "task:t1")).toBe("ext1");
+  });
+
+  it("answer lost and the read-back down too: taken as posted, no id, never posted again", async () => {
+    const t = setup({ threadsOn: false });
+    t.adapter.answerLostNext = true;
+    t.adapter.lookupDown = true;
     runTask(t);
     await t.mirror.idle();
     expect(t.adapter.posts.filter((p) => p.text === "On it: Fix the footer cutoff")).toHaveLength(1);
     expect(t.mstore.kindOf("cliq", t.POND, "task:t1")).toBe("line");
     expect(t.mstore.externalIdOf("cliq", t.POND, "task:t1")).toBeNull();
-    // Nothing waits in the queue to be retried.
     expect(t.mstore.outboxCount()).toBe(0);
-    finish(t, false);
-    await t.mirror.idle();
-    expect(t.adapter.posts).toHaveLength(2);
   });
 
   it("a post that failed for real (not on the channel) is retried and posted once", async () => {
