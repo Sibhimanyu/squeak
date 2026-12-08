@@ -57,7 +57,7 @@ struct DuckThreadPanel: View {
     }
 
     var body: some View {
-        let rows = DuckThreadPanelPlan.rows(items)
+        let rows = DuckThreadPanelPlan.rows(items, owner: PondsModel.shared.myName)
         VStack(spacing: 0) {
             header
             if let line = ducklings {
@@ -103,7 +103,7 @@ struct DuckThreadPanel: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            DuckAvatar(sessionId: target.sessionId, agent: room.feed.threads.first { $0.sessionId == target.sessionId }?.agent, size: 28)
+            DuckAvatar(session: target.sessionId, agent: room.feed.threads.first { $0.sessionId == target.sessionId }?.agent, size: 28)
             VStack(alignment: .leading, spacing: 0) {
                 Text(verbatim: duckName.isEmpty ? "Duck" : duckName).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
                 Text(verbatim: DuckThreadPanelPlan.statusWords(thread?.chatStatus ?? room.feed.threads.first { $0.sessionId == target.sessionId }?.chatStatus))
@@ -141,7 +141,8 @@ struct DuckThreadPanel: View {
                 first: first,
                 avatar: {
                     switch who {
-                    case .duck: DuckAvatar(sessionId: target.sessionId)
+                    case .duck: DuckAvatar(session: target.sessionId)
+                    case .me: PersonAvatar(name: "You", tintId: RoomPersonLook.of(.me, members: []).tintId)
                     case .person, .room: PersonAvatar(name: name.isEmpty ? "Room" : name)
                     }
                 },

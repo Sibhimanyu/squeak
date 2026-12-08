@@ -43,6 +43,7 @@ struct TasksToolView: View {
                 }
             }
             .background(Theme.bg)
+            .duckLooks(project: workspace.project.id)
             // A Task or its card changed (the feed already follows them): read the lanes again shortly after, and now and then for the Ducks' strip.
             .task(id: TasksViewModel.signature(feed.jobs)) {
                 try? await Task.sleep(for: .milliseconds(store.view == nil ? 0 : 400))
@@ -129,7 +130,7 @@ private struct TasksDuckRowView: View {
 
     var body: some View {
         HStack(spacing: Space.m) {
-            DuckAvatar(sessionId: row.sessionId, size: 24)
+            DuckAvatar(session: row.sessionId, size: 24)
             Text(verbatim: row.name).font(Typo.label).foregroundStyle(Theme.ink).frame(width: 64, alignment: .leading).lineLimit(1)
             mark.frame(width: 14, alignment: .leading)
             words.lineLimit(1)
@@ -250,7 +251,7 @@ private struct TasksCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.s) {
-                if let sid = card.duckSessionId { DuckAvatar(sessionId: sid, size: 16) }
+                if let sid = card.duckSessionId { DuckAvatar(session: sid, size: 16) }
                 Text(verbatim: header).font(Typo.footnote).foregroundStyle(card.state == .waiting ? Theme.subtle : Theme.muted).lineLimit(1)
             }
             Text(verbatim: card.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink)
@@ -393,7 +394,7 @@ private struct TasksPopoutRow: View {
     var body: some View {
         Button { if let sid = card.duckSessionId { actions.openThread(sid) } } label: {
             HStack(alignment: .top, spacing: Space.m) {
-                if let sid = card.duckSessionId { DuckAvatar(sessionId: sid, size: 18) } else { Color.clear.frame(width: 18, height: 18) }
+                if let sid = card.duckSessionId { DuckAvatar(session: sid, size: 18) } else { Color.clear.frame(width: 18, height: 18) }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: card.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
                     Text(verbatim: card.line).font(Typo.footnote)

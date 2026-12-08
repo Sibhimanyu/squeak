@@ -27,7 +27,7 @@ struct RoomDoneRowView: View {
         let openLabel = RoomRowPlan.openMenuLabel(for: RoomMessageAuthor.duck(nil, sessionId: m.sessionId, fallbackName: m.duckName, agent: nil), canOpen: true) ?? "Open Duck"
         RoomRow(
             first: first,
-            avatar: { DuckHitAvatar(target: .duck(m.sessionId), name: m.duckName, hovering: hoverDuck, set: { hoverDuck = $0 }, avatar: AnyView(DuckAvatar(sessionId: m.colourSeed ?? m.sessionId))) },
+            avatar: { DuckHitAvatar(target: .duck(m.sessionId), name: m.duckName, hovering: hoverDuck, set: { hoverDuck = $0 }, avatar: AnyView(DuckAvatar(seed: m.colourSeed, orSession: m.sessionId))) },
             at: m.at, actions: [.copy], perform: { _ in copy(m) },
             openLabel: openLabel, open: { work.openDuck(row.card) },
             id: row.id,

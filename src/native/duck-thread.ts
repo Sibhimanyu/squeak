@@ -13,6 +13,8 @@ export type DuckThreadKind = "person" | "duck" | "room" | "tools" | "ask";
 export interface DuckThreadAuthor {
   kind: "person" | "duck" | "squeak";
   name: string;
+  /** The Owner wrote it, whatever its origin (Mac, web, Cliq): surfaces draw it as "You" and decide nothing. */
+  me?: true;
 }
 
 export interface DuckThreadAsk {
@@ -49,6 +51,8 @@ export interface ThreadPost {
   at: number;
   authorKind: "person" | "duck" | "squeak";
   authorName: string;
+  /** The stored author id; a person's post with none, or "owner", is the Owner's. */
+  authorId?: string | null;
   text: string;
   deleted?: boolean;
 }
@@ -98,12 +102,13 @@ function authorOfEvent(
   a: { name: string; kind?: "person" | "duck" | "room" } | undefined,
   ownerName: string,
 ): DuckThreadAuthor {
-  if (!a) return { kind: "person", name: ownerName };
+  if (!a) return { kind: "person", name: ownerName, me: true };
   return { kind: a.kind === "duck" ? "duck" : a.kind === "room" ? "squeak" : "person", name: a.name };
 }
 
 function postAuthor(p: ThreadPost): DuckThreadAuthor {
-  return { kind: p.authorKind, name: p.authorName };
+  const owner = p.authorKind === "person" && (p.authorId == null || p.authorId === "owner");
+  return { kind: p.authorKind, name: p.authorName, ...(owner ? { me: true as const } : {}) };
 }
 
 const rec = (v: unknown): Record<string, unknown> | null =>

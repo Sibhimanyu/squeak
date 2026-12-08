@@ -44,7 +44,7 @@ struct DuckThreadTests {
         #expect(thread.items.map(\.at) == thread.items.map(\.at).sorted())
 
         let person = thread.items[0]
-        #expect(person.id == "p-t1" && person.text == "fix the bug" && person.author == DuckThreadAuthor(kind: .person, name: "Sam"))
+        #expect(person.id == "p-t1" && person.text == "fix the bug" && person.author == DuckThreadAuthor(kind: .person, name: "Sam", me: true))
         let tools = thread.items[1]
         #expect(tools.count == 2 && tools.text == "ran 2 tools" && tools.author.kind == .duck)
         let quoted = thread.items[4]

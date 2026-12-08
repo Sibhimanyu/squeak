@@ -459,9 +459,9 @@ struct RoomGroupView: View {
         let a = group.author
         if RoomRowPlan.click(.avatar, sender: RoomRowPlan.sender(of: a), canOpen: groupTarget != nil) == .openChat,
            let id = a.sessionId, let t = groupTarget {
-            DuckHitAvatar(target: t, name: a.name, hovering: hoverDuck, set: { hoverDuck = $0 }, avatar: AnyView(DuckAvatar(sessionId: id, agent: a.agent)))
+            DuckHitAvatar(target: t, name: a.name, hovering: hoverDuck, set: { hoverDuck = $0 }, avatar: AnyView(DuckAvatar(session: id, agent: a.agent)))
         } else if a.kind == .duck, let id = a.sessionId {
-            DuckAvatar(sessionId: id, agent: a.agent)
+            DuckAvatar(session: id, agent: a.agent)
         } else if let card {
             RoomProfileTrigger(card: card) { PersonAvatar(name: displayName, tintId: look.tintId) }
         } else {

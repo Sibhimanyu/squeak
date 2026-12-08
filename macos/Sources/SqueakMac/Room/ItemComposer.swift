@@ -160,7 +160,7 @@ struct ItemComposer: View {
         return ComposerToolbarChip {
             Button { chooser.toggle() } label: {
                 HStack(spacing: 6) {
-                    if let duck = target.duck { ThreadDuckView(id: duck.sessionId ?? duck.id, agent: nil, size: 14) }
+                    if let duck = target.duck { ThreadDuckView(id: duck.colourSeed, agent: nil, size: 14, resolvesDuck: false) }
                     Text(verbatim: parts.lead).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1)
                     if let muted = parts.muted { Text(verbatim: "\u{00B7} \(muted)").font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1) }
                     Lucide(.chevronDown, size: 10, color: Theme.muted)
@@ -182,7 +182,7 @@ struct ItemComposer: View {
                     focusToken += 1
                 }) {
                     HStack(spacing: 8) {
-                        ThreadDuckView(id: duck.sessionId ?? duck.id, agent: nil, size: 18)
+                        ThreadDuckView(id: duck.colourSeed, agent: nil, size: 18, resolvesDuck: false)
                         Text(verbatim: duck.name).foregroundStyle(duck.isOpen ? Theme.ink : Theme.muted)
                     }
                 }

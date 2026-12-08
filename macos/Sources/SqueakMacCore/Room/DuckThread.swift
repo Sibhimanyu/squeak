@@ -49,12 +49,15 @@ public struct DuckThreadAuthor: Sendable, Equatable, Decodable {
     public enum Kind: String, Sendable, Equatable { case person, duck, squeak }
     public var kind: Kind
     public var name: String
-    public init(kind: Kind, name: String) { self.kind = kind; self.name = name }
-    private enum CodingKeys: String, CodingKey { case kind, name }
+    /// The daemon says the Owner wrote it, whatever its origin (Mac, web, Cliq): drawn as "You".
+    public var me: Bool
+    public init(kind: Kind, name: String, me: Bool = false) { self.kind = kind; self.name = name; self.me = me }
+    private enum CodingKeys: String, CodingKey { case kind, name, me }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         kind = (try? c.decode(String.self, forKey: .kind)).flatMap(Kind.init(rawValue:)) ?? .person
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
+        me = (try? c.decode(Bool.self, forKey: .me)) ?? false
     }
 }
 
