@@ -116,7 +116,9 @@ const ROUTES = [
     x.cliqLinks.unlinkFromCliq(c.mac, await x.readJson(c.req, 512)),
   ),
   macRoute("/account/cliq/links", "GET", "/account/cliq/links", (x, c) => x.cliqLinks.list(c.mac)),
-  macRoute("/account/cliq/links/<id>", "DELETE", LINK_PATH, (x, c) => x.cliqLinks.unlink(c.mac, LINK_PATH.exec(c.route)[1])),
+  macRoute("/account/cliq/links/<id>", "DELETE", LINK_PATH, (x, c) =>
+    x.cliqLinks.unlink(c.mac, LINK_PATH.exec(c.route)[1]),
+  ),
 ];
 
 module.exports = { ROUTES, csrfOf };

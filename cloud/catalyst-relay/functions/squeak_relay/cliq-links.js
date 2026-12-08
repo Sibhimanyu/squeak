@@ -72,8 +72,10 @@ function createCliqLinks({ store, tenants, now = Date.now }) {
 
   /** A Mac asks for a ticket for a Cliq user its bot just heard. */
   async function issueTicket(mac, body) {
-    if (!onlyKeys(body, ["channel", "cliqUserId", "orgId", "dc", "name"])) return { status: 400, body: { error: "body" } };
-    if (typeof body.channel !== "string" || !CHANNEL.test(body.channel)) return { status: 400, body: { error: "channel" } };
+    if (!onlyKeys(body, ["channel", "cliqUserId", "orgId", "dc", "name"]))
+      return { status: 400, body: { error: "body" } };
+    if (typeof body.channel !== "string" || !CHANNEL.test(body.channel))
+      return { status: 400, body: { error: "channel" } };
     if (typeof body.cliqUserId !== "string" || !CLIQ_ID.test(body.cliqUserId))
       return { status: 400, body: { error: "cliqUserId" } };
     if (typeof body.orgId !== "string" || !CLIQ_ID.test(body.orgId)) return { status: 400, body: { error: "orgId" } };
@@ -132,7 +134,8 @@ function createCliqLinks({ store, tenants, now = Date.now }) {
     if (!(await spend(nonce, ticket))) return { status: 410, body: { error: "expired" } };
     const existing = await userLinks(user.userId);
     const id = linkId(ticket.dc, ticket.orgId, ticket.cliqUserId);
-    if (existing.length >= LINKS_MAX_PER_USER && !existing.includes(id)) return { status: 409, body: { error: "limit" } };
+    if (existing.length >= LINKS_MAX_PER_USER && !existing.includes(id))
+      return { status: 409, body: { error: "limit" } };
     await put(CLIQ_PENDING_PK, nonce, {
       macUserId: ticket.macUserId,
       macId: ticket.macId,
@@ -216,7 +219,13 @@ function createCliqLinks({ store, tenants, now = Date.now }) {
     if (!users || users.length > LOOKUP_MAX) return { status: 400, body: { error: "users" } };
     const links = {};
     for (const u of users) {
-      if (!u || typeof u.orgId !== "string" || !CLIQ_ID.test(u.orgId) || typeof u.userId !== "string" || !CLIQ_ID.test(u.userId))
+      if (
+        !u ||
+        typeof u.orgId !== "string" ||
+        !CLIQ_ID.test(u.orgId) ||
+        typeof u.userId !== "string" ||
+        !CLIQ_ID.test(u.userId)
+      )
         return { status: 400, body: { error: "users" } };
       const row = await read(CLIQ_LINKS_PK, linkId(body.dc, u.orgId, u.userId));
       if (row && row.grants && typeof row.grants[mac.userId] === "number") links[`${u.orgId}:${u.userId}`] = row.userId;

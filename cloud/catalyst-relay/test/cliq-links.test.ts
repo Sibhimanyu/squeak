@@ -38,7 +38,8 @@ function world() {
     put: async (pk: string, doc: string, json: string) => void rows.set(k(pk, doc), json),
     del: async (pk: string, doc: string) => void rows.delete(k(pk, doc)),
     list: async (pk: string) => inPk(pk),
-    claim: async (pk: string, doc: string, json: string) => (rows.has(k(pk, doc)) ? false : (rows.set(k(pk, doc), json), true)),
+    claim: async (pk: string, doc: string, json: string) =>
+      rows.has(k(pk, doc)) ? false : (rows.set(k(pk, doc), json), true),
     range: async (pk: string, after: string | null, limit: number) =>
       inPk(pk)
         .filter((r) => after === null || r.doc > after)
@@ -51,7 +52,11 @@ function world() {
     people: createPeople({ tables: createMemoryTables(schema) }),
     currentUser: async () => state.who,
     store,
-    streams: { channelId: async () => "shared", publish: async () => {}, token: async () => ({ url: "u", key: "k", "wss-id": "w" }) },
+    streams: {
+      channelId: async () => "shared",
+      publish: async () => {},
+      token: async () => ({ url: "u", key: "k", "wss-id": "w" }),
+    },
   };
   return { deps, rows, store, state, clock };
 }
@@ -173,7 +178,10 @@ describe("the connect page", () => {
     expect(page.text).toContain("ann@example.com");
     expect(page.headers["Content-Security-Policy"]).toContain("default-src 'none'");
     // Nothing linked by looking.
-    const lookup = await call(w, "POST", "/account/cliq/lookup", mac, { dc: "in", users: [{ orgId: "60001", userId: "9001" }] });
+    const lookup = await call(w, "POST", "/account/cliq/lookup", mac, {
+      dc: "in",
+      users: [{ orgId: "60001", userId: "9001" }],
+    });
     expect(lookup.json).toEqual({ links: {} });
   });
 
@@ -230,7 +238,11 @@ describe("the Link press", () => {
     const mac = await provision(w, MAC_A, ANN);
     const nonce = (await ticket(w, mac)).json.nonce;
     const page = await call(w, "GET", `/cliq/connect?t=${nonce}`);
-    const r = await call(w, "POST", "/cliq/connect", {}, undefined, { t: nonce, csrf: CSRF_FROM(page.text), do: "cancel" });
+    const r = await call(w, "POST", "/cliq/connect", {}, undefined, {
+      t: nonce,
+      csrf: CSRF_FROM(page.text),
+      do: "cancel",
+    });
     expect(r.text).toContain("Nothing was linked.");
     expect((await call(w, "POST", "/account/cliq/status", mac, { nonce })).json.state).toBe("waiting");
   });
@@ -263,7 +275,9 @@ describe("the Link press", () => {
     const macB = await provision(w, MAC_B, BOB);
     const { nonce } = await linkAs(w, macA, ANN);
     expect((await call(w, "POST", "/account/cliq/status", macB, { nonce })).json).toEqual({ state: "gone" });
-    expect((await call(w, "POST", "/account/cliq/confirm", macB, { nonce, cliqUserId: "9001", answer: "yes" })).status).toBe(410);
+    expect(
+      (await call(w, "POST", "/account/cliq/confirm", macB, { nonce, cliqUserId: "9001", answer: "yes" })).status,
+    ).toBe(410);
   });
 });
 
@@ -275,13 +289,17 @@ describe("the Cliq-side Yes", () => {
       call(w, "POST", "/account/cliq/lookup", mac, { dc: "in", users: [{ orgId: "60001", userId: "9001" }] });
     const { nonce } = await linkAs(w, mac, ANN);
     // Someone else's tap is not an answer, and leaves the pending link alone.
-    expect((await call(w, "POST", "/account/cliq/confirm", mac, { nonce, cliqUserId: "7777", answer: "yes" })).status).toBe(403);
+    expect(
+      (await call(w, "POST", "/account/cliq/confirm", mac, { nonce, cliqUserId: "7777", answer: "yes" })).status,
+    ).toBe(403);
     expect((await lookup()).json).toEqual({ links: {} });
     const yes = await call(w, "POST", "/account/cliq/confirm", mac, { nonce, cliqUserId: "9001", answer: "yes" });
     expect(yes.json).toEqual({ ok: true, linked: true, name: "Sib Dev" });
     expect((await lookup()).json).toEqual({ links: { "60001:9001": "u-ann" } });
     // Spent: a second Yes finds nothing.
-    expect((await call(w, "POST", "/account/cliq/confirm", mac, { nonce, cliqUserId: "9001", answer: "yes" })).status).toBe(410);
+    expect(
+      (await call(w, "POST", "/account/cliq/confirm", mac, { nonce, cliqUserId: "9001", answer: "yes" })).status,
+    ).toBe(410);
   });
 
   it("No deletes the pending link and links nothing", async () => {
@@ -290,7 +308,10 @@ describe("the Cliq-side Yes", () => {
     const { nonce } = await linkAs(w, mac, ANN);
     const no = await call(w, "POST", "/account/cliq/confirm", mac, { nonce, cliqUserId: "9001", answer: "no" });
     expect(no.json).toEqual({ ok: true, linked: false });
-    const lookup = await call(w, "POST", "/account/cliq/lookup", mac, { dc: "in", users: [{ orgId: "60001", userId: "9001" }] });
+    const lookup = await call(w, "POST", "/account/cliq/lookup", mac, {
+      dc: "in",
+      users: [{ orgId: "60001", userId: "9001" }],
+    });
     expect(lookup.json).toEqual({ links: {} });
     expect((await call(w, "POST", "/account/cliq/status", mac, { nonce })).json.state).toBe("gone");
   });
@@ -300,8 +321,13 @@ describe("the Cliq-side Yes", () => {
     const mac = await provision(w, MAC_A, ANN);
     const { nonce } = await linkAs(w, mac, ANN);
     w.clock.t += 5 * MIN + 1;
-    expect((await call(w, "POST", "/account/cliq/confirm", mac, { nonce, cliqUserId: "9001", answer: "yes" })).status).toBe(410);
-    expect((await call(w, "POST", "/account/cliq/lookup", mac, { dc: "in", users: [{ orgId: "60001", userId: "9001" }] })).json).toEqual({ links: {} });
+    expect(
+      (await call(w, "POST", "/account/cliq/confirm", mac, { nonce, cliqUserId: "9001", answer: "yes" })).status,
+    ).toBe(410);
+    expect(
+      (await call(w, "POST", "/account/cliq/lookup", mac, { dc: "in", users: [{ orgId: "60001", userId: "9001" }] }))
+        .json,
+    ).toEqual({ links: {} });
   });
 });
 
@@ -315,7 +341,9 @@ describe("who may look a link up", () => {
     const ask = { dc: "in", users: [{ orgId: "60001", userId: "9001" }] };
     expect((await call(w, "POST", "/account/cliq/lookup", macA, ask)).json.links).toEqual({ "60001:9001": "u-ann" });
     expect((await call(w, "POST", "/account/cliq/lookup", macB, ask)).json.links).toEqual({});
-    expect((await call(w, "POST", "/account/cliq/lookup", macA, { dc: "in", users: Array(51).fill(ask.users[0]) })).status).toBe(400);
+    expect(
+      (await call(w, "POST", "/account/cliq/lookup", macA, { dc: "in", users: Array(51).fill(ask.users[0]) })).status,
+    ).toBe(400);
     expect((await call(w, "POST", "/account/cliq/lookup", macA, { dc: "nope", users: [] })).status).toBe(400);
   });
 });
@@ -338,7 +366,10 @@ describe("re-linking and unlinking", () => {
     const id = list.json.links[0].id;
     expect((await call(w, "DELETE", `/account/cliq/links/${id}`, mac)).json).toEqual({ ok: true });
     expect((await call(w, "GET", "/account/cliq/links", mac)).json.links).toEqual([]);
-    expect((await call(w, "POST", "/account/cliq/lookup", mac, { dc: "in", users: [{ orgId: "60001", userId: "9001" }] })).json.links).toEqual({});
+    expect(
+      (await call(w, "POST", "/account/cliq/lookup", mac, { dc: "in", users: [{ orgId: "60001", userId: "9001" }] }))
+        .json.links,
+    ).toEqual({});
     expect((await call(w, "GET", "/account/cliq/links", mac)).json.audit[0].event).toBe("unlinked");
   });
 
@@ -378,10 +409,12 @@ describe("re-linking and unlinking", () => {
     expect((await call(w, "GET", "/account/cliq/links", macB)).json.links).toHaveLength(1);
     // Ann's Mac no longer resolves that Cliq user to anyone.
     expect(
-      (await call(w, "POST", "/account/cliq/lookup", macA, { dc: "in", users: [{ orgId: "60001", userId: "9001" }] })).json.links,
+      (await call(w, "POST", "/account/cliq/lookup", macA, { dc: "in", users: [{ orgId: "60001", userId: "9001" }] }))
+        .json.links,
     ).toEqual({});
     expect(
-      (await call(w, "POST", "/account/cliq/lookup", macB, { dc: "in", users: [{ orgId: "60001", userId: "9001" }] })).json.links,
+      (await call(w, "POST", "/account/cliq/lookup", macB, { dc: "in", users: [{ orgId: "60001", userId: "9001" }] }))
+        .json.links,
     ).toEqual({ "60001:9001": "u-bob" });
   });
 
