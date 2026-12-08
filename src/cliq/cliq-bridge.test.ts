@@ -56,6 +56,16 @@ describe("parseBridgeResult", () => {
     expect(parseBridgeResult('{"ok":true}')).toEqual({ ok: true });
   });
 
+  it("reads whether the bot was added to the channel and whether threads took", () => {
+    expect(parseBridgeResult('{"ok":true,"bot_added":true,"threads":false}')).toEqual({
+      ok: true,
+      botAdded: true,
+      threads: false,
+    });
+    expect(parseBridgeResult('{"ok":true,"bot_added":"false"}')).toEqual({ ok: true, botAdded: false });
+    expect(parseBridgeResult('{"ok":true}')).not.toHaveProperty("botAdded");
+  });
+
   it("reads ok, the recent list, and a created channel", () => {
     const r = parseBridgeResult(
       JSON.stringify({

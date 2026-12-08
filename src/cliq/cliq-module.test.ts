@@ -97,3 +97,19 @@ describe("cliqModule with Cliq unconfigured", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
+
+describe("cliqModule and the session host's mirror", () => {
+  it("tells the host to look at Cliq's settings again when the daemon starts with two-way set, and not otherwise", async () => {
+    const off = harness();
+    cliqModule(off.deps).start();
+    expect(off.mirrorInbound).not.toHaveBeenCalled();
+
+    // The wizard restarts the daemon after saving a token or owner; the host kept running with no mirror.
+    const on = harness({
+      cliqTwoWay: { relaySecret: "s", ownerId: "9", ownerEmail: "a@b.c", relayId: "r", projectId: null },
+    });
+    cliqModule(on.deps).start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(on.mirrorInbound).toHaveBeenCalledWith({ kind: "reload" });
+  });
+});

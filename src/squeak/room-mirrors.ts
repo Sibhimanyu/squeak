@@ -1,4 +1,15 @@
-import { handleMirrorInbound, pondOfInbound, startCliqMirror, type RunningCliqMirror } from "../cliq/cliq-mirror.js";
+import fs from "node:fs";
+import path from "node:path";
+
+import {
+  CLIQ_PLATFORM,
+  handleMirrorInbound,
+  pondOfInbound,
+  startCliqMirror,
+  type RunningCliqMirror,
+} from "../cliq/cliq-mirror.js";
+import { parseCliqTarget } from "../cliq/cliq-mirror-adapter.js";
+import { CLIQ_MIRROR_STATE_FILE } from "../cliq/mirror-setup.js";
 import type { MirrorMembersPort, RoomMirrorOptions } from "../mirror/room-mirror.js";
 import { DEFAULT_POLICY, type PondPolicy } from "../shared/pond-policy.js";
 import type { Role } from "../shared/pond-wire.js";
@@ -6,10 +17,51 @@ import { MirrorStore } from "../mirror/mirror-store.js";
 import type { Room } from "../native/room.js";
 import type { NativeStore } from "../native/store.js";
 import { logger } from "../utils/logger.js";
-import { loadSqueakConfig } from "./config.js";
+import { registerSecret } from "../utils/log-redact.js";
+import { readEnvValues } from "./channels-setup.js";
+import { resolveSqueakEnvPath } from "./paths.js";
+
+/**
+ * Whether a bound Cliq channel has threads on, from what `create-channel` and `repair` learned (the same
+ * `cliq-mirror-state.json` the Pond popout reads). Unknown (an older channel, or no state yet) counts as on.
+ */
+export function cliqThreadsOn(store: MirrorStore, supportDir: string): (pondId: string, platform: string) => boolean {
+  return (pondId, platform) => {
+    if (platform !== CLIQ_PLATFORM) return true;
+    try {
+      const binding = store.getBinding(pondId, platform);
+      if (!binding) return true;
+      const { chatId } = parseCliqTarget(binding.target);
+      const state = JSON.parse(fs.readFileSync(path.join(supportDir, CLIQ_MIRROR_STATE_FILE), "utf8")) as {
+        threads?: Record<string, boolean>;
+      };
+      return state.threads?.[chatId] !== false;
+    } catch {
+      return true;
+    }
+  };
+}
+
+type CliqSettings = { cliqWebhookUrl: string | null; cliqTwoWay: { relaySecret: string; ownerId: string } | null };
+
+/**
+ * Cliq's settings as the env file says now. `loadSqueakConfig` keeps a value already in `process.env`, so a host that
+ * started before Cliq was set up (or before its secret was regenerated) would never see the new one; this reads the file.
+ */
+export function currentCliqSettings(envPath: string = resolveSqueakEnvPath()): CliqSettings {
+  const env = readEnvValues(envPath);
+  const webhook = env.SQUEAK_CLIQ_WEBHOOK_URL?.trim() || null;
+  const secret = env.SQUEAK_CLIQ_RELAY_SECRET?.trim();
+  const ownerId = env.SQUEAK_CLIQ_OWNER_ID?.trim();
+  const ready = env.SQUEAK_CLIQ_RELAY_ID?.trim() && secret && ownerId && env.SQUEAK_CLIQ_OWNER_EMAIL?.trim();
+  for (const value of [webhook, secret, ownerId]) registerSecret(value);
+  return { cliqWebhookUrl: webhook, cliqTwoWay: ready && secret && ownerId ? { relaySecret: secret, ownerId } : null };
+}
 
 export interface MirrorLink {
-  inbound: ((body: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>) | null;
+  inbound:
+    | ((body: Record<string, unknown>) => Record<string, unknown> | null | Promise<Record<string, unknown> | null>)
+    | null;
 }
 
 /** How long a Member lookup made for one inbound message stands (the message is handled in the same breath). */
@@ -70,11 +122,13 @@ export function startRoomMirrors(d: {
   taskCards?: RoomMirrorOptions["taskCards"];
   /** Who a linked Squeak account is in a Pond (Flotilla's Member documents). Absent: only the Owner can post from Cliq. */
   members?: Parameters<typeof memberPort>[0];
+  /** The support folder (where `cliq-mirror-state.json` lives): per-channel threads state feeds the mirror's `threadsOn`. */
+  supportDir?: string;
   /** Tests pass settings; the host reads the env file's. */
-  settings?: { cliqWebhookUrl: string | null; cliqTwoWay: { relaySecret: string; ownerId: string } | null };
+  settings?: CliqSettings;
 }): RunningCliqMirror | null {
   try {
-    const config = d.settings ?? loadSqueakConfig();
+    const config = d.settings ?? currentCliqSettings();
     if (!config.cliqWebhookUrl || !config.cliqTwoWay) return null;
     const members = d.members ? memberPort(d.members) : null;
     const running = startCliqMirror({
@@ -86,6 +140,7 @@ export function startRoomMirrors(d: {
         image: process.env.SQUEAK_CLIQ_MIRROR_IMAGE?.trim() || undefined,
       },
       store: new MirrorStore(d.store.sharedDb()),
+      ...(d.supportDir ? { threadsOn: cliqThreadsOn(new MirrorStore(d.store.sharedDb()), d.supportDir) } : {}),
       room: d.room,
       feed: { store: d.store, turnsOf: (id) => d.room.turnsOf(id) },
       postById: (id) => d.store.roomPostById(id),
@@ -105,4 +160,58 @@ export function startRoomMirrors(d: {
     logger.warn("room mirror did not start", { error: error instanceof Error ? error.message : String(error) });
     return null;
   }
+}
+
+type RoomMirrorDeps = Parameters<typeof startRoomMirrors>[0];
+
+/**
+ * The host's Room mirror, kept in step with Cliq's settings without a host restart (a restart would stop running chats).
+ * The settings are read again whenever the daemon asks (`{kind: "reload"}`, sent after the wizard saved a token or owner,
+ * after a Pond was linked, and when the daemon starts), on a status ask, and before every inbound message. A mirror that
+ * is not running starts the moment the settings are all there; one whose webhook, secret or owner changed is stopped and
+ * started again with the new ones. Linked Ponds need no help: the mirror reads its bindings per post.
+ */
+export function manageRoomMirrors(d: RoomMirrorDeps): { ensure(): RunningCliqMirror | null; stop(): void } {
+  const inner: MirrorLink = { inbound: null };
+  let running: RunningCliqMirror | null = null;
+  let print = "";
+  const settingsOf = (): string => {
+    try {
+      const config = d.settings ?? currentCliqSettings();
+      if (!config.cliqWebhookUrl || !config.cliqTwoWay) return "";
+      return [config.cliqWebhookUrl, config.cliqTwoWay.relaySecret, config.cliqTwoWay.ownerId].join("\u0000");
+    } catch {
+      return "";
+    }
+  };
+  const ensure = (): RunningCliqMirror | null => {
+    const next = settingsOf();
+    if (next === print && (running !== null || next === "")) return running;
+    if (running) {
+      running.stop();
+      logger.info("room mirror: Cliq settings changed, restarting the mirror");
+    }
+    running = null;
+    inner.inbound = null;
+    print = next;
+    if (next === "") return null;
+    running = startRoomMirrors({ ...d, link: inner });
+    // A start that failed is tried again at the next ask rather than remembered as done.
+    if (!running) print = "";
+    return running;
+  };
+  d.link.inbound = async (body) => {
+    const mirror = ensure();
+    if (body.kind === "reload") return { ok: true, running: mirror !== null };
+    return inner.inbound ? inner.inbound(body) : null;
+  };
+  ensure();
+  return {
+    ensure,
+    stop: () => {
+      running?.stop();
+      running = null;
+      inner.inbound = null;
+    },
+  };
 }

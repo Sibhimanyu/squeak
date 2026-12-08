@@ -102,7 +102,7 @@ private struct CliqPondBody: View {
     private func linked(_ view: CliqPondView) -> some View {
         VStack(alignment: .leading, spacing: Space.m) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: "#\(view.channelName ?? pondName)").font(Typo.label).foregroundStyle(Theme.ink)
+                Text(verbatim: view.channelTitle ?? "#\(view.channelName ?? pondName)").font(Typo.label).foregroundStyle(Theme.ink)
                 if let at = view.lastSyncAt {
                     (Text("Last synced ") + Text(at, style: .relative) + Text(" ago")).font(Typo.footnote).foregroundStyle(Theme.muted)
                 } else {
@@ -163,6 +163,10 @@ private struct CliqPondBody: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: row.label).font(Typo.body).foregroundStyle(Theme.ink)
                 if !row.ok, let fix = row.fix { Text(verbatim: fix).font(Typo.footnote).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true) }
+                if !row.ok, row.repair {
+                    Button(model.working ? CliqPondWords.fixing : CliqPondWords.fix) { Task { await model.repair() } }
+                        .buttonStyle(SecondaryButtonStyle()).disabled(model.working)
+                }
             }
         }
         .accessibilityElement(children: .combine)
