@@ -362,7 +362,7 @@ describe("bind", () => {
       run: vi.fn(async () => ({ ok: true, chatId: "CT_77", uniqueName: "squeakapp" })),
     };
     const made = await bindCliqMirror("pond-1", "app", { bridge, store: mstore });
-    expect(made).toEqual({ unique: "squeakapp", chatId: "CT_77", threads: null });
+    expect(made).toEqual({ unique: "squeakapp", chatId: "CT_77", threads: null, botAdded: null });
     expect(bridge.run).toHaveBeenCalledWith("create-channel", {
       name: "Squeak app",
       description: expect.stringContaining("app"),

@@ -24,6 +24,8 @@ export interface CliqPondView {
   /** Mirroring is switched off for this Pond (the channel stays, nothing is sent). */
   paused: boolean;
   channelName: string | null;
+  /** The channel's name as people read it in Cliq ("Squeak StuTalk"), from the Pond's name; null when unknown. Cliq's own unique name (`channelName`) may carry a letter it added. */
+  channelTitle: string | null;
   /** Where the channel opens in Cliq; null when not linked or the host is unknown. */
   openUrl: string | null;
   botInChannel: boolean;
@@ -35,7 +37,7 @@ export interface CliqPondView {
   /** Who is in the channel, when known. Empty when Squeak cannot tell cheaply. */
   people: Array<{ name: string; via: "linked" | "cliq" }>;
   /** The health rows, worded here (ok or what to fix); empty until linked. The screen draws them as they come. */
-  status: Array<{ id: string; label: string; ok: boolean; fix: string | null }>;
+  status: Array<{ id: string; label: string; ok: boolean; fix: string | null; repair: boolean }>;
   /** The last action's plain-words failure for this Pond; cleared by the next action. */
   error: string | null;
 }
@@ -43,7 +45,7 @@ export interface CliqPondView {
 export interface CliqPondViewsOptions {
   envPath: string;
   supportDir: string;
-  mirrorSetup: Pick<CliqMirrorSetup, "bind" | "unbind">;
+  mirrorSetup: Pick<CliqMirrorSetup, "bind" | "unbind" | "repair">;
 }
 
 const WEBHOOK_KEY = "SQUEAK_CLIQ_WEBHOOK_URL";
@@ -74,6 +76,7 @@ export class CliqPondViews {
       linked: false,
       paused: false,
       channelName: null,
+      channelTitle: null,
       openUrl: null,
       botInChannel: false,
       threadsOn: null,
@@ -103,6 +106,12 @@ export class CliqPondViews {
         return empty;
       }
       const state = this.mirrorState();
+      let pond: { name: string } | undefined;
+      try {
+        pond = db.prepare(`SELECT name FROM projects WHERE id = ?`).get(pondId) as { name: string } | undefined;
+      } catch {
+        // A db without Ponds (a test's): the title stays unknown.
+      }
       const last = db
         .prepare(`SELECT MAX(created_at) AS at FROM mirror_message WHERE platform = ? AND pond_id = ?`)
         .get(CLIQ_PLATFORM, pondId) as { at: string | null };
@@ -116,7 +125,8 @@ export class CliqPondViews {
           id: "bot",
           label: "Squeak bot is in the channel",
           ok: botInChannel,
-          fix: "Open the channel in Cliq and add the Squeak bot from its profile.",
+          fix: "Squeak can add the bot for you.",
+          repair: true,
         },
         ...(threadsOn === null
           ? []
@@ -125,7 +135,8 @@ export class CliqPondViews {
                 id: "threads",
                 label: "Threads are on",
                 ok: threadsOn,
-                fix: "Turn threads on for the channel in Cliq.",
+                fix: "Squeak can turn threads on for you.",
+                repair: true,
               },
             ]),
         {
@@ -133,6 +144,7 @@ export class CliqPondViews {
           label: waiting.n === 0 ? "Nothing waiting to send" : `${waiting.n} waiting to send`,
           ok: waiting.n === 0,
           fix: "Cliq could not be reached. Squeak keeps trying.",
+          repair: false,
         },
       ];
       return {
@@ -141,6 +153,7 @@ export class CliqPondViews {
         linked: true,
         paused: row.enabled !== 1,
         channelName: target.unique,
+        channelTitle: pond?.name ? `Squeak ${pond.name}`.slice(0, 50) : null,
         openUrl: this.channelUrl(target.unique),
         botInChannel,
         threadsOn,
@@ -160,6 +173,11 @@ export class CliqPondViews {
 
   unlink(pondId: string): Promise<CliqPondView> {
     return this.act(pondId, () => this.o.mirrorSetup.unbind(pondId));
+  }
+
+  /** Adds the bot to the linked channel and turns threads on (the popout's Fix button). */
+  repair(pondId: string): Promise<CliqPondView> {
+    return this.act(pondId, () => this.o.mirrorSetup.repair(pondId));
   }
 
   pause(pondId: string, paused: boolean): Promise<CliqPondView> {

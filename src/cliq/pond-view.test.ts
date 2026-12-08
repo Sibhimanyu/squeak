@@ -18,7 +18,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
-function rig(opts: { env?: boolean; bind?: () => MirrorOutcome } = {}) {
+function rig(opts: { env?: boolean; bind?: () => MirrorOutcome; repair?: () => MirrorOutcome } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pond-view-"));
   dirs.push(dir);
   const envPath = path.join(dir, ".env");
@@ -40,6 +40,16 @@ function rig(opts: { env?: boolean; bind?: () => MirrorOutcome } = {}) {
         const outcome = opts.bind?.() ?? { ok: true, message: "made" };
         if (outcome.ok)
           store.setBinding({ pondId: id, platform: CLIQ_PLATFORM, target: "squeakpond1|CT_1", enabled: true });
+        return outcome;
+      },
+      repair: async (id) => {
+        calls.push(`repair ${id}`);
+        const outcome = opts.repair?.() ?? { ok: true, message: "Fixed." };
+        if (outcome.ok)
+          fs.writeFileSync(
+            path.join(dir, "cliq-mirror-state.json"),
+            JSON.stringify({ seen: { CT_1: "2026-12-08T09:05:00.000Z" }, threads: { CT_1: true } }),
+          );
         return outcome;
       },
       unbind: async (id) => {
@@ -120,6 +130,20 @@ describe("a Pond's Cliq view", () => {
     fixture("linked", v);
   });
 
+  it("shows the channel by its name in Cliq and keeps Cliq's own unique name (it may carry a letter Cliq added)", () => {
+    const h = rig();
+    h.db.exec(`CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT)`);
+    h.db.prepare(`INSERT INTO projects (id, name) VALUES (?, ?)`).run(POND, "StuTalk");
+    link(h);
+    h.store.setBinding({ pondId: POND, platform: CLIQ_PLATFORM, target: "squeakstutalkj|CT_1", enabled: true });
+    const v = h.views.view(POND);
+    expect(v).toMatchObject({
+      channelName: "squeakstutalkj",
+      channelTitle: "Squeak StuTalk",
+      openUrl: "https://cliq.zoho.in/channels/squeakstutalkj",
+    });
+  });
+
   it("does not count another Pond's queued sends or a bot that was never heard", () => {
     const h = rig();
     link(h, { seen: false });
@@ -131,6 +155,29 @@ describe("a Pond's Cliq view", () => {
     const v = h.views.view(POND);
     expect(v.waitingToSend).toBe(0);
     expect(v.botInChannel).toBe(false);
+  });
+
+  it("offers Fix on the bot and threads rows only while they are not ok, and Fix answers the repaired view", async () => {
+    const h = rig();
+    link(h, { seen: false });
+    fs.writeFileSync(
+      path.join(h.dir, "cliq-mirror-state.json"),
+      JSON.stringify({ seen: {}, threads: { CT_1: false } }),
+    );
+    const before = h.views.view(POND);
+    expect(before.status.filter((r) => !r.ok && r.repair).map((r) => r.id)).toEqual(["bot", "threads"]);
+    expect(before.status.find((r) => r.id === "queue")?.repair).toBe(false);
+    const after = await h.views.repair(POND);
+    expect(h.calls).toEqual([`repair ${POND}`]);
+    expect(after).toMatchObject({ botInChannel: true, threadsOn: true, error: null });
+    expect(after.status.every((r) => r.ok)).toBe(true);
+  });
+
+  it("a repair Cliq refuses keeps the view and says why", async () => {
+    const h = rig({ repair: () => ({ ok: false, reason: "Cliq would not add the bot." }) });
+    link(h, { seen: false });
+    const v = await h.views.repair(POND);
+    expect(v).toMatchObject({ botInChannel: false, error: "Cliq would not add the bot." });
   });
 
   it("pauses and resumes by the binding's enabled flag, keeping the channel", async () => {

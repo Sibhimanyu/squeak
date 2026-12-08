@@ -62,6 +62,8 @@ export interface ChannelsDeps {
   cliqPondLink?(request: unknown): unknown;
   cliqPondPause?(request: unknown): unknown;
   cliqPondUnlink?(request: unknown): unknown;
+  /** `/repair` (`{ pondId }`): adds the bot to the linked channel and turns threads on. */
+  cliqPondRepair?(request: unknown): unknown;
   /** Which channels are set up and healthy. Never carries a secret. */
   channels?(): unknown;
   /** Chats that messaged the Telegram bot without being allowed. */
@@ -130,6 +132,7 @@ export function registerChannelsRoutes(routes: ControlRoutes<ChannelsDeps>): voi
     "/control/cliq/pond/link": ["POST", "cliqPondLink", true],
     "/control/cliq/pond/pause": ["POST", "cliqPondPause", true],
     "/control/cliq/pond/unlink": ["POST", "cliqPondUnlink", true],
+    "/control/cliq/pond/repair": ["POST", "cliqPondRepair", true],
   } as const;
   for (const [path, [method, key, withBody]] of Object.entries(mirror)) {
     routes.route([method], path, async (c) => {

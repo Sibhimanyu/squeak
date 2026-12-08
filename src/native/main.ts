@@ -16,7 +16,7 @@ import { flotillaEnabled } from "../flotilla/index.js";
 import { agentSdkPresent, prefetchAgentSdk } from "./agent-sdk.js";
 import { backfillSummaries } from "./room-handoff-summary.js";
 import { composeNative } from "./compose.js";
-import { startRoomMirrors, type MirrorLink } from "../cliq/index.js";
+import { manageRoomMirrors, type MirrorLink } from "../cliq/index.js";
 import { startLoopMonitor } from "./loop-monitor.js";
 
 /** `squeak host`: Squeak's own session host. `native.db` (not `squeak.db`, which the daemon's bridge already owns). */
@@ -60,8 +60,9 @@ export async function runHost(supportDir: string): Promise<void> {
     },
     { mirrorInbound: (body) => mirrorLink.inbound?.(body) ?? null },
   );
-  startRoomMirrors({
+  manageRoomMirrors({
     store,
+    supportDir,
     room: graph.room,
     link: mirrorLink,
     taskCards: { watch: (fn) => graph.work.watch(fn), card: (id) => graph.tasks.cardOf(id) },

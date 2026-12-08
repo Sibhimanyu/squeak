@@ -113,6 +113,7 @@ const TABLE_ROUTES = [
   "POST /control/cliq/pond/link token",
   "POST /control/cliq/pond/pause token",
   "POST /control/cliq/pond/unlink token",
+  "POST /control/cliq/pond/repair token",
   "GET /control/cliq/links token",
   "POST /control/cliq/links/unlink token",
   "GET /control/channels token",

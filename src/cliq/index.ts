@@ -27,7 +27,7 @@ export { parseCliqWebhookUrl } from "./client.js";
 export { setEnvValues, runCliqRelay } from "./setup.js";
 export { runCliqMirror } from "./cliq-mirror-cli.js";
 // The session host's side: the Room mirrors start there (src/native/main.ts).
-export { startRoomMirrors, type MirrorLink } from "../squeak/room-mirrors.js";
+export { manageRoomMirrors, startRoomMirrors, type MirrorLink } from "../squeak/room-mirrors.js";
 export type { CliqHandlers } from "./handlers.js";
 export type { CliqMirrorSetup } from "./mirror-setup.js";
 export type { LinkedAccounts } from "./linked-accounts.js";
@@ -89,6 +89,7 @@ export interface CliqControlRoutes {
   cliqPondLink(request: unknown): Promise<CliqPondView>;
   cliqPondPause(request: unknown): Promise<CliqPondView>;
   cliqPondUnlink(request: unknown): Promise<CliqPondView>;
+  cliqPondRepair(request: unknown): Promise<CliqPondView>;
 }
 
 export interface CliqModule {
@@ -143,11 +144,18 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
       deps.restart();
     },
   });
+  /** The session host reads Cliq's settings only when asked: ask it, so its mirror follows without a host restart. */
+  function reloadHostMirror(): void {
+    void Promise.resolve()
+      .then(() => deps.nativeHost.mirrorInbound({ kind: "reload" }))
+      .catch(() => undefined);
+  }
   const mirrorSetup = new CliqMirrorSetup({
     envPath: deps.envPath,
     supportDir: config.supportDir,
     handlers,
     pollNow: () => channel?.wake(),
+    reloadHost: reloadHostMirror,
     hostMirrorRunning: () =>
       deps.nativeHost.mirrorInbound({ kind: "status" }).then(
         () => true,
@@ -200,7 +208,11 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
   }
 
   return {
-    start: () => theChannel()?.start(),
+    start: () => {
+      // A daemon restarted by the wizard (new token or owner) tells the host, which kept running with no mirror.
+      if (config.cliqTwoWay) reloadHostMirror();
+      theChannel()?.start();
+    },
     stop: () => channel?.stop(),
     controlRoutes: {
       cliqHandlers: async () => {
@@ -236,6 +248,7 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
       cliqPondPause: (request) =>
         pondViews.pause(pondIdOf(request), (request as { paused?: unknown } | null)?.paused === true),
       cliqPondUnlink: (request) => pondViews.unlink(pondIdOf(request)),
+      cliqPondRepair: (request) => pondViews.repair(pondIdOf(request)),
     },
     nativeRoutes: { mirrorInbound: (body) => deps.nativeHost.mirrorInbound(body) },
     cli: { relay: runCliqRelay, mirror: runCliqMirror },

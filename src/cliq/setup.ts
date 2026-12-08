@@ -198,7 +198,7 @@ export interface MirrorHandlerSettings {
  * The Incoming Webhook handler's version, carried by every result record as `v`. Bump it when the generated code
  * changes in a way the owner must re-paste; the wizard treats an older (or missing) `v` as not heard yet.
  */
-export const CLIQ_INCOMING_VERSION = 2;
+export const CLIQ_INCOMING_VERSION = 3;
 
 export const CLIQ_MIRROR_CONNECTION = "squeakmirror";
 export const CLIQ_MIRROR_SCOPES = [
@@ -247,6 +247,83 @@ ${postToRelay(settings, `return {"ok":false,"error":"relay"};`)}
   /** An early exit after the signature check still tells the Mac why: post the result record, then return it. */
   const refuse = (error: string, indent: string): string =>
     `result.put("ok",false);\nresult.put("error","${error}");\n${resultRecord}return result;`
+      .split("\n")
+      .map((line) => (line ? indent + line : line))
+      .join("\n");
+  // Adds the bot to the channel named in `wantname`: POST /bots/<bot>/associate {channel_unique_name}
+  // (Channels.UPDATE, 204 on success; an error is a JSON body with "code"). Docs only, not run live.
+  const associate = `associateurl = "${base}/bots/${bot}/associate";
+associatebody = Map();
+associatebody.put("channel_unique_name",wantname);
+associateparams = associatebody.toString();
+associated = invokeurl
+[
+	url :associateurl
+	type :POST
+	parameters:associateparams
+	headers:hdrs
+	connection:"${connection}"
+];
+botadded = true;
+if(associated != null && associated.toString().contains("code"))
+{
+	botadded = false;
+}
+result.put("bot_added",botadded);`;
+  // Turns threads on for the channel: PUT /channels/<channel id> {config:{reply_mode:"threads"}} (v2 names the key
+  // `config`; the v3 `configurations` is ignored by v2). The channel id (P...) is `chanid` when the create answered
+  // it, else found in GET /channels by unique name. Docs only, not run live.
+  const threads = `if(chanid == null)
+{
+	findurl = "${base}/channels?limit=100";
+	listing = invokeurl
+	[
+		url :findurl
+		type :GET
+		connection:"${connection}"
+	];
+	foundlist = null;
+	if(listing != null)
+	{
+		foundlist = listing.get("channels");
+	}
+	if(foundlist != null)
+	{
+		for each fc in foundlist
+		{
+			if(fc.get("unique_name") == wantname)
+			{
+				chanid = fc.get("channel_id");
+			}
+		}
+	}
+}
+threadson = false;
+if(chanid != null)
+{
+	configurl = "${base}/channels/" + chanid;
+	replycfg = Map();
+	replycfg.put("reply_mode","threads");
+	configbody = Map();
+	configbody.put("config",replycfg);
+	configparams = configbody.toString();
+	configured = invokeurl
+	[
+		url :configurl
+		type :PUT
+		parameters:configparams
+		headers:hdrs
+		connection:"${connection}"
+	];
+	threadson = true;
+	if(configured != null && configured.toString().contains("code"))
+	{
+		threadson = false;
+	}
+}
+result.put("threads",threadson);`;
+  const indented = (code: string, indent: string): string =>
+    code
       .split("\n")
       .map((line) => (line ? indent + line : line))
       .join("\n");
@@ -386,9 +463,9 @@ if(op == "create-channel")
 	newchannel.put("name",cmd.get("name"));
 	newchannel.put("description",cmd.get("description"));
 	newchannel.put("level","private");
-	threadsetting = Map();
-	threadsetting.put("reply_mode","threads");
-	newchannel.put("configurations",threadsetting);
+	replycfg = Map();
+	replycfg.put("reply_mode","threads");
+	newchannel.put("config",replycfg);
 	createparams = newchannel.toString();
 	created = invokeurl
 	[
@@ -398,11 +475,9 @@ if(op == "create-channel")
 		headers:hdrs
 		connection:"${connection}"
 	];
-	threadson = true;
 	if(created.get("chat_id") == null)
 	{
-		threadson = false;
-		newchannel.remove("configurations");
+		newchannel.remove("config");
 		plainparams = newchannel.toString();
 		created = invokeurl
 		[
@@ -419,7 +494,21 @@ ${refuse("Cliq refused the channel", "\t\t")}
 	}
 	result.put("chat_id",created.get("chat_id"));
 	result.put("unique_name",created.get("unique_name"));
-	result.put("threads",threadson);
+	wantname = created.get("unique_name");
+	chanid = created.get("channel_id");
+${indented(associate, "\t")}
+${indented(threads, "\t")}
+}
+if(op == "repair")
+{
+	wantname = cmd.get("channel");
+	chanid = null;
+	if(wantname == null)
+	{
+${refuse("repair needs a channel", "\t\t")}
+	}
+${indented(associate, "\t")}
+${indented(threads, "\t")}
 }
 if(needrecent || op == "recent")
 {

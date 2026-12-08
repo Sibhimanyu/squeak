@@ -24,14 +24,19 @@ public struct CliqPondView: Decodable, Sendable, Equatable {
         public var label: String
         public var ok: Bool
         public var fix: String?
-        public init(id: String, label: String, ok: Bool, fix: String? = nil) { self.id = id; self.label = label; self.ok = ok; self.fix = fix }
-        enum CodingKeys: String, CodingKey { case id, label, ok, fix }
+        /// The daemon can fix this row itself (`POST /control/cliq/pond/repair`): the screen shows a Fix button.
+        public var repair: Bool
+        public init(id: String, label: String, ok: Bool, fix: String? = nil, repair: Bool = false) {
+            self.id = id; self.label = label; self.ok = ok; self.fix = fix; self.repair = repair
+        }
+        enum CodingKeys: String, CodingKey { case id, label, ok, fix, repair }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = c.lenient(String.self, .id) ?? ""
             label = c.lenient(String.self, .label) ?? ""
             ok = c.lenient(Bool.self, .ok) ?? false
             fix = c.lenient(String.self, .fix)
+            repair = c.lenient(Bool.self, .repair) ?? false
         }
     }
 
@@ -40,6 +45,8 @@ public struct CliqPondView: Decodable, Sendable, Equatable {
     public var linked: Bool
     public var paused: Bool
     public var channelName: String?
+    /// The channel as people read it in Cliq ("Squeak StuTalk"); `channelName` is Cliq's unique name, which may carry a letter Cliq added.
+    public var channelTitle: String?
     public var openUrl: String?
     public var botInChannel: Bool
     public var threadsOn: Bool?
@@ -51,16 +58,16 @@ public struct CliqPondView: Decodable, Sendable, Equatable {
 
     public init(
         pondId: String = "", setupDone: Bool = false, linked: Bool = false, paused: Bool = false, channelName: String? = nil,
-        openUrl: String? = nil, botInChannel: Bool = false, threadsOn: Bool? = nil, lastSyncAt: Date? = nil, waitingToSend: Int = 0,
+        channelTitle: String? = nil, openUrl: String? = nil, botInChannel: Bool = false, threadsOn: Bool? = nil, lastSyncAt: Date? = nil, waitingToSend: Int = 0,
         people: [Person] = [], status: [Row] = [], error: String? = nil
     ) {
-        self.pondId = pondId; self.setupDone = setupDone; self.linked = linked; self.paused = paused; self.channelName = channelName
+        self.pondId = pondId; self.setupDone = setupDone; self.linked = linked; self.paused = paused; self.channelName = channelName; self.channelTitle = channelTitle
         self.openUrl = openUrl; self.botInChannel = botInChannel; self.threadsOn = threadsOn; self.lastSyncAt = lastSyncAt
         self.waitingToSend = waitingToSend; self.people = people; self.status = status; self.error = error
     }
 
     enum CodingKeys: String, CodingKey {
-        case pondId, setupDone, linked, paused, channelName, openUrl, botInChannel, threadsOn, lastSyncAt, waitingToSend, people, status, error
+        case pondId, setupDone, linked, paused, channelName, channelTitle, openUrl, botInChannel, threadsOn, lastSyncAt, waitingToSend, people, status, error
     }
 
     public init(from decoder: Decoder) throws {
@@ -70,6 +77,7 @@ public struct CliqPondView: Decodable, Sendable, Equatable {
         linked = c.lenient(Bool.self, .linked) ?? false
         paused = c.lenient(Bool.self, .paused) ?? false
         channelName = c.lenient(String.self, .channelName)
+        channelTitle = c.lenient(String.self, .channelTitle)
         openUrl = c.lenient(String.self, .openUrl)
         botInChannel = c.lenient(Bool.self, .botInChannel) ?? false
         threadsOn = c.lenient(Bool.self, .threadsOn)
@@ -87,6 +95,7 @@ public protocol CliqPondAPI: Sendable {
     func cliqPondLink(pondId: String) async throws -> CliqPondView?
     func cliqPondPause(pondId: String, paused: Bool) async throws -> CliqPondView?
     func cliqPondUnlink(pondId: String) async throws -> CliqPondView?
+    func cliqPondRepair(pondId: String) async throws -> CliqPondView?
 }
 
 extension DaemonClient: CliqPondAPI {}
@@ -118,6 +127,8 @@ public enum CliqPondWords {
     public static let removeTitle = "Stop mirroring this Pond?"
     public static let removeBody = "The channel stays in Cliq; delete it there if you no longer want it. You can bring the Pond back any time."
     public static let removeConfirm = "Stop mirroring"
+    public static let fix = "Fix"
+    public static let fixing = "Fixing\u{2026}"
     public static let unreachable = "Squeak couldn't be reached. Try again in a moment."
     public static let outdated = "Squeak needs updating before Cliq can be set up here."
 }
@@ -160,6 +171,7 @@ public final class CliqPondModel {
     public func link() async { await act { try await $0.cliqPondLink(pondId: $1) } }
     public func setPaused(_ paused: Bool) async { await act { try await $0.cliqPondPause(pondId: $1, paused: paused) } }
     public func unlink() async { await act { try await $0.cliqPondUnlink(pondId: $1) } }
+    public func repair() async { await act { try await $0.cliqPondRepair(pondId: $1) } }
 
     private func act(_ call: @Sendable (CliqPondAPI, String) async throws -> CliqPondView?) async {
         guard !working else { return }

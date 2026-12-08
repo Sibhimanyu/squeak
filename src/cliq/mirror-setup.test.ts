@@ -54,6 +54,7 @@ function harness(opts: { env?: boolean; running?: boolean; ponds?: string[]; now
     return answer();
   });
   const now = opts.now ?? { t: Date.UTC(2026, 11, 7, 12) };
+  const counted = { reloads: 0 };
   const setup = new CliqMirrorSetup({
     envPath,
     supportDir: dir,
@@ -61,8 +62,14 @@ function harness(opts: { env?: boolean; running?: boolean; ponds?: string[]; now
     hostMirrorRunning: async () => opts.running !== false,
     fetch: fetchImpl as unknown as typeof fetch,
     now: () => now.t,
+    reloadHost: () => {
+      counted.reloads += 1;
+    },
   });
   return {
+    get reloads() {
+      return counted.reloads;
+    },
     dir,
     envPath,
     ids,
@@ -194,6 +201,75 @@ describe("Check", () => {
     expect(all).not.toContain(SECRET);
     expect(all).not.toContain("KEY123");
     expect((await h.setup.check()).message).not.toContain("KEY123");
+  });
+});
+
+describe("what a create and a repair learn", () => {
+  it("a new channel the handler put the bot in, with threads on, shows both at once and nudges the host", async () => {
+    const h = harness();
+    h.reply(
+      () =>
+        new Response(
+          JSON.stringify({ ok: true, chat_id: "CT_5", unique_name: "squeakalpha", bot_added: true, threads: true }),
+        ),
+    );
+    const bound = await h.setup.bind(h.ids.alpha!);
+    expect(bound.ok && bound.message).toBe("Channel squeakalpha created and the Squeak bot is in it.");
+    const v = await h.setup.view();
+    expect(v.bindings[0]).toMatchObject({ botInChannel: true, threads: true });
+    expect(h.reloads).toBe(1);
+  });
+
+  it("a new channel Cliq would not add the bot to says to add it by hand, and threads that did not take show off", async () => {
+    const h = harness();
+    h.reply(
+      () =>
+        new Response(
+          JSON.stringify({ ok: true, chat_id: "CT_6", unique_name: "squeakalpha", bot_added: false, threads: false }),
+        ),
+    );
+    const bound = await h.setup.bind(h.ids.alpha!);
+    expect(bound.ok && bound.message).toContain("Add the Squeak bot to it");
+    const v = await h.setup.view();
+    expect(v.bindings[0]).toMatchObject({ botInChannel: false, threads: false });
+  });
+
+  it("repair signs a repair for the linked channel and records the bot and threads it learned", async () => {
+    const h = harness();
+    h.reply(
+      () =>
+        new Response(
+          JSON.stringify({ ok: true, chat_id: "CT_7", unique_name: "squeakalpha", bot_added: false, threads: false }),
+        ),
+    );
+    await h.setup.bind(h.ids.alpha!);
+    h.reply(() => new Response(JSON.stringify({ ok: true, bot_added: true, threads: true })));
+    expect(await h.setup.repair(h.ids.alpha!)).toEqual({ ok: true, message: "Fixed." });
+    expect(JSON.parse(h.calls.at(-1)!.box)).toMatchObject({ op: "repair", channel: "squeakalpha", chat: "CT_7" });
+    const v = await h.setup.view();
+    expect(v.bindings[0]).toMatchObject({ botInChannel: true, threads: true });
+  });
+
+  it("repair says which half Cliq refused, and an old handler that does not know the op", async () => {
+    const h = harness();
+    h.reply(() => new Response(JSON.stringify({ ok: true, chat_id: "CT_8", unique_name: "squeakalpha" })));
+    await h.setup.bind(h.ids.alpha!);
+    h.reply(() => new Response(JSON.stringify({ ok: true, bot_added: false, threads: true })));
+    const noBot = await h.setup.repair(h.ids.alpha!);
+    expect(!noBot.ok && noBot.reason).toContain("would not add the bot");
+    h.reply(() => new Response(JSON.stringify({ ok: true, bot_added: true, threads: false })));
+    const noThreads = await h.setup.repair(h.ids.alpha!);
+    expect(!noThreads.ok && noThreads.reason).toContain("would not turn threads on");
+    h.reply(() => new Response(JSON.stringify({ ok: true })));
+    const old = await h.setup.repair(h.ids.alpha!);
+    expect(!old.ok && old.reason).toContain("out of date");
+  });
+
+  it("repair refuses a Pond that is not linked, without calling Cliq", async () => {
+    const h = harness();
+    const before = h.calls.length;
+    expect(await h.setup.repair(h.ids.beta!)).toEqual({ ok: false, reason: "That Pond is not linked." });
+    expect(h.calls).toHaveLength(before);
   });
 });
 

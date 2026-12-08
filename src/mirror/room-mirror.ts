@@ -95,6 +95,8 @@ export interface RoomMirrorOptions {
   now?(): number;
   /** Runs `fn` after `ms` and returns a cancel; the long backoff between rounds of retries. Tests drive it by hand. */
   timer?(fn: () => void, ms: number): () => void;
+  /** Whether a binding's channel has threads on (what the platform's setup learned). Absent: yes, when the adapter has threads. */
+  threadsOn?(pondId: string, platform: string): boolean;
 }
 
 export interface MirrorInbound {

@@ -257,6 +257,8 @@ export interface StartCliqMirrorDeps {
   fetch?: typeof fetch;
   /** Who a linked account is in a Pond. Absent: the Owner only. */
   members?: RoomMirrorOptions["members"];
+  /** Whether a bound channel has threads on, as setup learned it. Absent: yes. */
+  threadsOn?: RoomMirrorOptions["threadsOn"];
 }
 
 export interface RunningCliqMirror {
@@ -330,6 +332,7 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
     ...(d.avatarUrl ? { avatarUrl: d.avatarUrl } : {}),
     ...(d.personAvatarUrl ? { personAvatarUrl: d.personAvatarUrl } : {}),
     ...(d.taskCards ? { taskCards: d.taskCards } : {}),
+    ...(d.threadsOn ? { threadsOn: d.threadsOn } : {}),
   });
   const service = new CliqMirrorService({
     store: d.store,
@@ -353,7 +356,7 @@ export async function bindCliqMirror(
   pondId: string,
   pondName: string,
   d: { bridge: Pick<CliqBridge, "run">; store: MirrorStore },
-): Promise<{ unique: string; chatId: string; threads: boolean | null }> {
+): Promise<{ unique: string; chatId: string; threads: boolean | null; botAdded: boolean | null }> {
   const created = await d.bridge.run("create-channel", {
     name: `Squeak ${pondName}`.slice(0, 50),
     description: `The Room of ${pondName}, mirrored by Squeak.`,
@@ -365,5 +368,10 @@ export async function bindCliqMirror(
     target: cliqTarget(created.uniqueName, created.chatId),
     enabled: true,
   });
-  return { unique: created.uniqueName, chatId: created.chatId, threads: created.threads ?? null };
+  return {
+    unique: created.uniqueName,
+    chatId: created.chatId,
+    threads: created.threads ?? null,
+    botAdded: created.botAdded ?? null,
+  };
 }

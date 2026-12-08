@@ -4,6 +4,7 @@
   "linked": false,
   "paused": false,
   "channelName": null,
+  "channelTitle": null,
   "openUrl": null,
   "botInChannel": false,
   "threadsOn": null,

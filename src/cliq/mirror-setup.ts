@@ -100,7 +100,9 @@ interface StateFile {
   threads?: Record<string, boolean>;
 }
 
-const STATE_FILE = "cliq-mirror-state.json";
+/** The little state beside `cliq-state.json`: chats the bot was seen in, and whether threads took per channel. */
+export const CLIQ_MIRROR_STATE_FILE = "cliq-mirror-state.json";
+const STATE_FILE = CLIQ_MIRROR_STATE_FILE;
 const MAX_SEEN = 200;
 const BOT_SETTINGS =
   "Allow users to add this bot to any channel, Send messages, Listen to messages, Auto-follow threads";
@@ -118,6 +120,8 @@ export interface CliqMirrorSetupOptions {
   transport?: BridgeTransport;
   /** Asks the inbox to poll now: a command is waiting for its relay result. */
   pollNow?: () => void;
+  /** Asks the session host to look at Cliq's settings and bindings again (no restart). */
+  reloadHost?: () => void;
 }
 
 /**
@@ -513,15 +517,16 @@ export class CliqMirrorSetup implements MirrorSetupEvents {
       const store = new MirrorStore(db as never);
       if (store.getBinding(pondId, CLIQ_PLATFORM)) return { ok: false, reason: "That Pond is linked already." };
       const made2 = await bindCliqMirror(pondId, pond.name, { bridge: made.bridge, store });
-      if (made2.threads !== null) {
-        const state = this.readState();
-        this.writeState({ ...state, threads: { ...state.threads, [made2.chatId]: made2.threads } });
-      }
+      this.learn(made2.chatId, made2);
+      this.nudgeHost();
       return {
         ok: true,
         channelName: made2.unique,
         chatId: made2.chatId,
-        message: `Channel ${made2.unique} created. Add the Squeak bot to it: in Cliq open the Squeak bot's profile and choose Add to channel.`,
+        message:
+          made2.botAdded === true
+            ? `Channel ${made2.unique} created and the Squeak bot is in it.`
+            : `Channel ${made2.unique} created. Add the Squeak bot to it: in Cliq open the Squeak bot's profile and choose Add to channel.`,
       };
     } catch (error) {
       logger.warn("cliq mirror bind failed");
@@ -535,6 +540,79 @@ export class CliqMirrorSetup implements MirrorSetupEvents {
     } finally {
       this.binding.delete(pondId);
       db?.close();
+    }
+  }
+
+  /** What a create or a repair learned about a channel: the bot is in it (heard, for the view), and whether threads took. */
+  private learn(chatId: string, found: { threads: boolean | null; botAdded: boolean | null }): void {
+    if (found.botAdded === true) this.see(chatId);
+    if (found.threads !== null) {
+      const state = this.readState();
+      this.writeState({ ...state, threads: { ...state.threads, [chatId]: found.threads } });
+    }
+  }
+
+  /** Tells the session host that Cliq's settings or a binding changed, so its mirror starts or follows without a restart. */
+  private nudgeHost(): void {
+    try {
+      this.o.reloadHost?.();
+    } catch {
+      // The host also looks again at its next inbound or status ask.
+    }
+  }
+
+  /**
+   * Repairs an already linked channel: adds the bot (`POST /bots/<bot>/associate`) and turns threads on
+   * (`PUT /channels/<id>` with `config.reply_mode`), both through the signed `repair` command.
+   */
+  async repair(pondId: string): Promise<MirrorOutcome> {
+    if (!pondId) return { ok: false, reason: "Say which Pond." };
+    const made = (() => {
+      try {
+        return this.bridge();
+      } catch {
+        return null;
+      }
+    })();
+    if (!made)
+      return { ok: false, reason: "Finish the cards setup first: the webhook, your Zoho user id and the handlers." };
+    const db = this.openDb();
+    if (!db) return { ok: false, reason: "That Pond is not linked." };
+    try {
+      const existing = new MirrorStore(db as never).getBinding(pondId, CLIQ_PLATFORM);
+      if (!existing) return { ok: false, reason: "That Pond is not linked." };
+      let target: { unique: string; chatId: string };
+      try {
+        target = parseCliqTarget(existing.target);
+      } catch {
+        return { ok: false, reason: "That channel was linked by hand; Squeak cannot repair it." };
+      }
+      const result = await made.bridge.run("repair", { channel: target.unique, chat: target.chatId });
+      this.learn(target.chatId, { threads: result.threads ?? null, botAdded: result.botAdded ?? null });
+      if (result.botAdded === true && result.threads === true) return { ok: true, message: "Fixed." };
+      if (result.botAdded === undefined)
+        return {
+          ok: false,
+          reason: "Cliq's handler is out of date. Paste Handler 1 again in Settings, then press Fix.",
+        };
+      return {
+        ok: false,
+        reason:
+          result.botAdded !== true
+            ? "Cliq would not add the bot. In Cliq open the channel and add the Squeak bot from its profile, and check the connection has the Channels.UPDATE scope."
+            : "Cliq would not turn threads on. Turn them on for the channel in Cliq.",
+      };
+    } catch (error) {
+      logger.warn("cliq mirror repair failed");
+      return {
+        ok: false,
+        reason:
+          error instanceof BridgeError
+            ? `${error.message}. Press Check to see which step is missing.`
+            : "Could not repair the channel.",
+      };
+    } finally {
+      db.close();
     }
   }
 

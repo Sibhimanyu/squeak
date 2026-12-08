@@ -32,7 +32,7 @@ describe("cliqMirrorHandlerBlocks", () => {
       }
     }
     const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
-    expect(incoming.match(/connection:"squeakmirror"/g)).toHaveLength(6);
+    expect(incoming.match(/connection:"squeakmirror"/g)).toHaveLength(12);
     // The ping asks for one channel through the connection: a cheap call that proves the connection works.
     expect(incoming).toContain('"https://cliq.zoho.in/api/v2/channels?limit=1"');
     expect(incoming).toContain('"https://cliq.zoho.in/api/v2/channels"');
@@ -48,9 +48,48 @@ describe("cliqMirrorHandlerBlocks", () => {
     expect(incoming).toContain('result.put("message_id",sent.get("message_id"))');
     expect(incoming).toContain('"/messages?limit=5"');
     expect(incoming).toContain('newchannel.put("level","private")');
-    // Threads on in the new channel (the documented reply_mode); a refusal retries without it, so a bind never fails on it.
-    expect(incoming).toContain('threadsetting.put("reply_mode","threads")');
-    expect(incoming).toContain('newchannel.remove("configurations")');
+    // Threads on in the new channel: v2 names the key `config` (v3's `configurations` is ignored); a refusal retries without it.
+    expect(incoming).toContain('replycfg.put("reply_mode","threads")');
+    expect(incoming).toContain('newchannel.put("config",replycfg)');
+    expect(incoming).toContain('newchannel.remove("config")');
+    expect(incoming).not.toContain("configurations");
+  });
+
+  it("adds the bot to a new channel and turns threads on after it exists, and answers both", () => {
+    const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    const create = incoming.slice(
+      incoming.indexOf('if(op == "create-channel")'),
+      incoming.indexOf('if(op == "repair")'),
+    );
+    // POST /bots/<bot>/associate {channel_unique_name}, then PUT /channels/<channel id> {config:{reply_mode}}.
+    expect(create).toContain('associateurl = "https://cliq.zoho.in/api/v2/bots/squeakbot/associate"');
+    expect(create).toContain('associatebody.put("channel_unique_name",wantname)');
+    expect(create).toContain('configurl = "https://cliq.zoho.in/api/v2/channels/" + chanid');
+    expect(create).toContain("type :PUT");
+    expect(create).toContain('configbody.put("config",replycfg)');
+    expect(create).toContain('result.put("bot_added",botadded)');
+    expect(create).toContain('result.put("threads",threadson)');
+    // A refused channel still answers (the Mac must not wait out its timeout).
+    expect(create).toContain("Cliq refused the channel");
+  });
+
+  it("the repair op adds the bot and turns threads on for an existing channel, and answers when it has no channel", () => {
+    const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    const repair = incoming.slice(incoming.indexOf('if(op == "repair")'), incoming.indexOf("if(needrecent"));
+    expect(repair).toContain('wantname = cmd.get("channel")');
+    expect(repair).toContain('/bots/squeakbot/associate"');
+    // The channel id (P...) is found by unique name in GET /channels when the op was not given one.
+    expect(repair).toContain('"https://cliq.zoho.in/api/v2/channels?limit=100"');
+    expect(repair).toContain('fc.get("unique_name") == wantname');
+    expect(repair).toContain("type :PUT");
+    expect(repair).toContain('result.put("bot_added",botadded)');
+    expect(repair).toContain('result.put("threads",threadson)');
+    expect(repair).toContain("repair needs a channel");
+    expect(repair.indexOf("repair needs a channel")).toBeLessThan(repair.indexOf("associateurl"));
+  });
+
+  it("asks for a re-paste: the version moved past the one that had no bot or threads step", () => {
+    expect(CLIQ_INCOMING_VERSION).toBeGreaterThanOrEqual(3);
   });
 
   it("a REST post that Cliq refuses falls back to the plain bot post (no thread), a thread post fails loudly", () => {

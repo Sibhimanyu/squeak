@@ -118,6 +118,11 @@ private func fixture(_ name: String) throws -> CliqPondView {
         func cliqPondUnlink(pondId: String) async throws -> CliqPondView? {
             calls.append("unlink"); view = CliqPondView(pondId: pondId, setupDone: true); return view
         }
+        func cliqPondRepair(pondId: String) async throws -> CliqPondView? {
+            calls.append("repair")
+            view.status = view.status.map { CliqPondView.Row(id: $0.id, label: $0.label, ok: true) }
+            return view
+        }
     }
 
     @Test func loadsTheViewAndFollowsTheActions() async {
@@ -132,6 +137,27 @@ private func fixture(_ name: String) throws -> CliqPondView {
         await m.unlink()
         #expect(m.view?.linked == false)
         #expect(api.calls == ["link", "pause true", "unlink"])
+    }
+
+    @Test func aRowTheDaemonCanFixOffersFixAndRepairAnswersTheNewView() async {
+        let api = Fake()
+        api.view.status = [CliqPondView.Row(id: "bot", label: "Squeak bot is in the channel", ok: false, fix: "x", repair: true)]
+        let m = CliqPondModel(api: api, pondId: "p1")
+        await m.load()
+        #expect(m.view?.status.first?.repair == true)
+        await m.repair()
+        #expect(api.calls == ["repair"])
+        #expect(m.view?.status.first?.ok == true)
+    }
+
+    @Test func theChannelTitleIsDecodedBesideCliqsUniqueName() throws {
+        let v = try JSONDecoder().decode(CliqPondView.self, from: Data(#"{"channelName":"squeakstutalkj","channelTitle":"Squeak StuTalk"}"#.utf8))
+        #expect(v.channelName == "squeakstutalkj" && v.channelTitle == "Squeak StuTalk")
+    }
+
+    @Test func repairDecodesFromTheDaemon() throws {
+        let v = try JSONDecoder().decode(CliqPondView.self, from: Data(#"{"status":[{"id":"bot","label":"B","ok":false,"fix":"f","repair":true},{"id":"queue","label":"Q","ok":true}]}"#.utf8))
+        #expect(v.status.map(\.repair) == [true, false])
     }
 
     @Test func anUnreachableDaemonOnAnActionSaysSoAndKeepsTheLastView() async {
