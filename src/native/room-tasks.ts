@@ -681,9 +681,35 @@ export class RoomTasks extends EventEmitter {
   /** The person said "make it a task": a Task from the discussion, never throwing into the post. */
   private fromPhrase(post: RoomPostRow): void {
     try {
-      this.fromMessage(post.projectId, post.id);
+      // The bare phrase ("make that a task") takes up the suggestion the check made for the discussion, not a second Task.
+      const sug = stripTaskPhrase(post.text) ? undefined : this.openSuggestionIn(post);
+      if (sug) this.fromMessage(post.projectId, sug.messageId, undefined, this.memberPosts.get(post.id));
+      else this.fromMessage(post.projectId, post.id);
     } catch (error) {
       logger.warn("make it a task failed", { error: String(error) });
+    }
+  }
+
+  /** The newest open suggestion (proposed, not dropped) whose message is in `post`'s discussion window. */
+  private openSuggestionIn(post: RoomPostRow): RoomTask | undefined {
+    for (const m of [...this.discussionFor(post.projectId, post)].reverse()) {
+      if (m.id === post.id) continue;
+      const row = this.o.store.roomTaskRowByMessage(m.id);
+      const t = row ? (JSON.parse(row.data) as RoomTask) : undefined;
+      if (t?.proposed && t.state !== "dropped") return t;
+    }
+    return undefined;
+  }
+
+  /** A real Task now covers its discussion: every open suggestion for a message in it is dropped, through the move path. */
+  private coverSuggestions(task: RoomTask): void {
+    for (const m of task.discussion) {
+      const row = this.o.store.roomTaskRowByMessage(m.id);
+      const sug = row ? (JSON.parse(row.data) as RoomTask) : undefined;
+      if (!sug || sug.id === task.id || !sug.proposed || sug.state === "dropped") continue;
+      sug.coveredBy = { taskId: task.id, title: task.title };
+      this.writes.spec(sug);
+      this.writes.move(sug, { type: "drop" });
     }
   }
 
@@ -802,6 +828,7 @@ export class RoomTasks extends EventEmitter {
     });
     if (!o.proposed) this.gate(task, o.origin ?? this.memberPosts.get(messageId));
     this.writes.made(projectId, task);
+    if (!o.proposed) this.coverSuggestions(task);
     // A Member's Task without the start permission is routed (so the Owner sees where it would go) but does not start;
     // an @mention still names its Duck (reroute starts nothing while the approval is pending).
     if (o.direct) return this.actions.reroute(projectId, task, o.direct.duckId, o.direct.reason);

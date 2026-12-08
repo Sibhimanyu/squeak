@@ -93,6 +93,7 @@ export const SPEC_KEYS = [
   "splitPaths",
   "hidden",
   "parentTaskId",
+  "coveredBy",
 ] as const satisfies readonly (keyof RoomTask)[];
 export type SpecKey = (typeof SPEC_KEYS)[number];
 /** A field set to a value, or `null` to remove it. */

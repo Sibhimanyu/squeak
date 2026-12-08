@@ -102,6 +102,8 @@ export interface RoomTask {
   /** Only suggested by the check so far: the person has not taken it up, and it does not cut the discussion. */
   proposed?: boolean;
   parentTaskId?: string;
+  /** A suggestion dropped because a real Task from the same discussion covers it ("Covered by <title>"). Additive. */
+  coveredBy?: { taskId: string; title: string };
   /** The Room messages since the previous Task (at most 2 h), as the person trimmed them. */
   discussion: TaskDiscussionMessage[];
   /** How it ended: the Duck's first sentence. */
