@@ -1,0 +1,133 @@
+{
+  "step": "code",
+  "steps": [
+    {
+      "id": "start",
+      "title": "Start",
+      "done": true,
+      "optional": false
+    },
+    {
+      "id": "bot",
+      "title": "Make the bot",
+      "done": true,
+      "optional": false
+    },
+    {
+      "id": "key",
+      "title": "Give Squeak a key",
+      "done": true,
+      "optional": false
+    },
+    {
+      "id": "code",
+      "title": "Paste Squeak's code",
+      "done": false,
+      "optional": false
+    },
+    {
+      "id": "hi",
+      "title": "Say hi",
+      "done": false,
+      "optional": false
+    },
+    {
+      "id": "ponds",
+      "title": "Bring a Pond in",
+      "done": false,
+      "optional": true
+    },
+    {
+      "id": "connected",
+      "title": "Connected",
+      "done": false,
+      "optional": false
+    }
+  ],
+  "cliqHost": "cliq.zoho.in",
+  "cliqHosts": [
+    "cliq.zoho.com",
+    "cliq.zoho.in",
+    "cliq.zoho.eu",
+    "cliq.zoho.com.au",
+    "cliq.zoho.jp",
+    "cliq.zoho.ca",
+    "cliq.zoho.sa",
+    "cliq.zoho.uk"
+  ],
+  "bot": {
+    "name": "Squeak",
+    "description": "Squeak, my coding agents' pager",
+    "uniqueName": "squeak",
+    "openUrl": "https://cliq.zoho.in/bots",
+    "settings": [
+      "Access level: Personal",
+      "Allow users to add this bot to any channel",
+      "Send messages · Listen to messages · Auto-follow threads"
+    ]
+  },
+  "key": {
+    "tokenSaved": true,
+    "tokenUrl": "https://cliq.zoho.in/webhooktokens",
+    "connection": {
+      "name": "squeakmirror",
+      "scopes": [
+        "ZohoCliq.Channels.CREATE",
+        "ZohoCliq.Channels.READ",
+        "ZohoCliq.Webhooks.CREATE",
+        "ZohoCliq.Messages.CREATE",
+        "ZohoCliq.Messages.READ",
+        "ZohoCliq.Chats.READ"
+      ],
+      "openUrl": "https://cliq.zoho.in/connections"
+    }
+  },
+  "pieces": [
+    {
+      "id": "message",
+      "title": "Message handler",
+      "where": "Bots › Squeak › Edit Handlers › Message Handler · replace everything",
+      "code": "// FIXTURE-CODE-message secret=FIXTURE-SECRET",
+      "heard": true,
+      "heardAt": "2026-12-08T10:00:00.000Z"
+    },
+    {
+      "id": "participation",
+      "title": "Participation handler",
+      "where": "Same page › Participation Handler",
+      "code": "// FIXTURE-CODE-participation secret=FIXTURE-SECRET",
+      "heard": true,
+      "heardAt": "2026-12-08T10:00:00.000Z"
+    },
+    {
+      "id": "incoming",
+      "title": "Incoming webhook handler",
+      "where": "Same page › Incoming Webhook Handler",
+      "code": "// FIXTURE-CODE-incoming secret=FIXTURE-SECRET",
+      "heard": false,
+      "heardAt": null
+    },
+    {
+      "id": "button",
+      "title": "Button function",
+      "where": "Functions › Create · name squeakbutton · type Button",
+      "code": "// FIXTURE-CODE-button secret=FIXTURE-SECRET",
+      "heard": false,
+      "heardAt": null
+    },
+    {
+      "id": "reply",
+      "title": "Reply function",
+      "where": "Functions › Create · name squeakreply · type Form",
+      "code": "// FIXTURE-CODE-reply secret=FIXTURE-SECRET",
+      "heard": false,
+      "heardAt": null
+    }
+  ],
+  "heardOwner": null,
+  "owner": null,
+  "ponds": [],
+  "status": [],
+  "busy": null,
+  "error": null
+}
