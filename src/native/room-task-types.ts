@@ -101,6 +101,10 @@ export interface RoomTask {
   hidden?: true;
   /** Only suggested by the check so far: the person has not taken it up, and it does not cut the discussion. */
   proposed?: boolean;
+  /** The suggester's version of this proposed Task (1, then +1 each time the conversation moves it). Additive. */
+  suggestionVersion?: number;
+  /** What a proposed Task was made from: how many messages and whose ("3 messages from Sam and Ana"). Additive. */
+  carries?: { count: number; from: string[] };
   parentTaskId?: string;
   /** A suggestion dropped because a real Task from the same discussion covers it ("Covered by <title>"). Additive. */
   coveredBy?: { taskId: string; title: string };

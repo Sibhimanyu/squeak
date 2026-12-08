@@ -230,7 +230,7 @@ describe("Room posts through the Conversation (21.1b)", () => {
     let asked = 0;
     const r = rig(async () => {
       asked += 1;
-      return '{"job":true,"text":"fix the drift in the timer"}';
+      return '{"task":true,"title":"Fix timer drift","text":"fix the drift in the timer","carries":[1]}';
     });
     r.room.personPost(r.pid, "@Pixel the timer drifts a lot, could you look into it when free?");
     await r.tasks.idle();
@@ -241,7 +241,7 @@ describe("Room posts through the Conversation (21.1b)", () => {
   });
 
   it("a verb-first mention is a Task hand-off whose first turn names the post", async () => {
-    const r = rig(async () => '{"job":false,"text":""}');
+    const r = rig(async () => '{"task":false,"title":"","text":"","carries":[]}');
     const row = r.room.personPost(r.pid, "@Pixel check the clock");
     await r.tasks.idle();
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -252,7 +252,7 @@ describe("Room posts through the Conversation (21.1b)", () => {
   });
 
   it("a verb-first mention of a Duck with no live chat starts a fresh chat whose spec names the post", async () => {
-    const r = rig(async () => '{"job":false,"text":""}');
+    const r = rig(async () => '{"task":false,"title":"","text":"","carries":[]}');
     r.store.setArchivedAt(r.session.id, new Date().toISOString());
     const row = r.room.personPost(r.pid, "@Pixel check the clock");
     await r.tasks.idle();
@@ -263,7 +263,7 @@ describe("Room posts through the Conversation (21.1b)", () => {
   });
 
   it("a Task that no mention made carries no link", async () => {
-    const r = rig(async () => '{"job":false,"text":""}');
+    const r = rig(async () => '{"task":false,"title":"","text":"","carries":[]}');
     r.room.personPost(r.pid, "@Pixel thanks");
     r.room.personPost(r.pid, "make this a task: check the clock");
     await r.tasks.idle();
