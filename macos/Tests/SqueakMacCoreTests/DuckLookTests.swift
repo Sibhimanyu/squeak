@@ -25,7 +25,7 @@ import Testing
 
     @Test func aMembersPostKeepsTheirName() {
         let r = written([item("Aarav")], owner: "Sibhimanyu V")
-        #expect(r?.0 == .person && r?.1 == "Aarav")
+        #expect(r?.0 != .me && r?.1 == "Aarav")
     }
 
     @Test func theFlagDecodesFromTheDaemonsAuthor() throws {

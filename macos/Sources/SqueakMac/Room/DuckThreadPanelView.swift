@@ -25,6 +25,7 @@ struct DuckThreadPanel: View {
     let room: PondRoomModel
     let target: RoomThreadTarget
     @Environment(AppModel.self) private var model
+    @Environment(PondsModel.self) private var pondsModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var focused = false
     @State private var focusToken = 0
@@ -57,7 +58,7 @@ struct DuckThreadPanel: View {
     }
 
     var body: some View {
-        let rows = DuckThreadPanelPlan.rows(items, owner: PondsModel.shared.myName)
+        let rows = DuckThreadPanelPlan.rows(items, owner: pondsModel.myName)
         VStack(spacing: 0) {
             header
             if let line = ducklings {

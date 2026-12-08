@@ -140,7 +140,7 @@ public enum DuckThreadPanelPlan {
                 lastSender = nil
             case .person, .duck, .room:
                 // The Owner's own words read "You" whatever their origin: the daemon's `me`, else the Owner's own name.
-                let mine = item.kind == .person && (item.author.me || RoomRipples.isOwner(RoomTurnAuthor(name: item.author.name, me: false), owner: owner))
+                let mine = item.author.kind == .person && (item.author.me || RoomRipples.isOwner(RoomTurnAuthor(name: item.author.name, me: false), owner: owner))
                 let who: Who = mine ? .me : (item.kind == .duck ? .duck : (item.kind == .room ? .room : .person))
                 let name = mine ? "You" : (item.author.name.isEmpty && who == .room ? "Room" : item.author.name)
                 let first: Bool
