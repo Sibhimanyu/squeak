@@ -1260,8 +1260,11 @@ describe("channel routes, exact answers", () => {
     };
     const control: Partial<IngressControl> = {
       cliqWizard: () => ({ step: "start" }),
+      cliqWizardStart: act("start"),
       cliqWizardHost: act("host"),
       cliqWizardBot: act("bot"),
+      cliqWizardBotSettings: act("bot-settings"),
+      cliqWizardConnection: act("connection"),
       cliqWizardToken: act("token"),
       cliqWizardOwner: act("owner"),
       cliqWizardPondLink: act("link"),
@@ -1272,8 +1275,11 @@ describe("channel routes, exact answers", () => {
     };
     expectJson(await get("/control/cliq/wizard", control), 200, { step: "start" });
     for (const [path, body] of [
+      ["start", "{}"],
       ["host", '{"cliqHost":"cliq.zoho.in"}'],
       ["bot", '{"uniqueName":"squeak"}'],
+      ["bot-settings", '{"done":true}'],
+      ["connection", '{"later":true}'],
       ["token", '{"token":"abc"}'],
       ["owner", '{"confirm":true}'],
       ["pond/link", '{"pondId":"p1"}'],
@@ -1286,6 +1292,8 @@ describe("channel routes, exact answers", () => {
     }
     expect(seen).toContainEqual(["token", { token: "abc" }]);
     expect(seen).toContainEqual(["link", { pondId: "p1" }]);
+    expect(seen).toContainEqual(["bot-settings", { done: true }]);
+    expect(seen).toContainEqual(["connection", { later: true }]);
     expectText(await post("/control/cliq/wizard", "{}", control), 405, NOT_ALLOWED);
     expectText(await get("/control/cliq/wizard/token", control), 405, NOT_ALLOWED);
     expectText(await get("/control/cliq/wizard", {}), 503, "cliq setup unavailable");

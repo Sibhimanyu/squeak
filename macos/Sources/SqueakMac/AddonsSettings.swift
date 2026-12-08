@@ -118,7 +118,7 @@ private struct ExtensionRow: View {
         switch item.kind {
         case .addon: "\(item.name) stops showing in Squeak. Nothing in \(item.name) itself is changed."
         case .telegram: "Squeak stops using the Telegram bot and forgets its token."
-        case .cliq: "Squeak forgets the Cliq webhook and stops sending to it."
+        case .cliq: CliqWizardPage.removeMessage
         case .calls: "Squeak stops calling you. Your setup is kept."
         }
     }

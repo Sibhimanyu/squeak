@@ -352,16 +352,19 @@ public struct DaemonClient: Sendable {
         struct Body: Encodable { var confirm: Bool }
         return try await wizardPost("owner", Body(confirm: confirm))
     }
-    public func cliqWizardLink(pondId: String) async throws -> CliqWizardView? {
-        struct Body: Encodable { var pondId: String }
-        return try await wizardPost("pond/link", Body(pondId: pondId))
+    /// Welcome's Start.
+    public func cliqWizardStart() async throws -> CliqWizardView? {
+        try wizardView(try await post("/control/cliq/wizard/start", timeout: 40))
     }
-    public func cliqWizardUnlink(pondId: String) async throws -> CliqWizardView? {
-        struct Body: Encodable { var pondId: String }
-        return try await wizardPost("pond/unlink", Body(pondId: pondId))
+    /// The two settings on the bot are ticked in Cliq.
+    public func cliqWizardBotSettings(done: Bool) async throws -> CliqWizardView? {
+        struct Body: Encodable { var done: Bool }
+        return try await wizardPost("bot-settings", Body(done: done))
     }
-    public func cliqWizardSkipPonds() async throws -> CliqWizardView? {
-        try wizardView(try await post("/control/cliq/wizard/ponds/skip", timeout: 40))
+    /// Go on before the connection can be checked; the code step verifies it.
+    public func cliqWizardConnectionLater() async throws -> CliqWizardView? {
+        struct Body: Encodable { var later: Bool }
+        return try await wizardPost("connection", Body(later: true))
     }
     public func cliqWizardDisconnect() async throws -> CliqWizardView? {
         try wizardView(try await post("/control/cliq/wizard/disconnect", timeout: 40))

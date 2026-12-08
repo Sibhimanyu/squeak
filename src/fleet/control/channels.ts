@@ -37,12 +37,16 @@ export interface ChannelsDeps {
   cliqUnlink?(request: unknown): unknown;
   /**
    * The Cliq setup wizard: `GET /control/cliq/wizard` (one view: step, pieces with their code, who said hi, Ponds) and
-   * POST actions under `/control/cliq/wizard/`: host, bot, token, owner, pond/link, pond/unlink, ponds/skip, disconnect, check. Each
+   * POST actions under `/control/cliq/wizard/`: start, host, bot, bot-settings, token, connection, owner, pond/link, pond/unlink,
+   * ponds/skip (a no-op kept for old clients), disconnect, check. Each
    * answers the new view. The view holds the signing secret (token-gated, no CORS, never logged).
    */
   cliqWizard?(): unknown;
+  cliqWizardStart?(): unknown;
   cliqWizardHost?(request: unknown): unknown;
   cliqWizardBot?(request: unknown): unknown;
+  cliqWizardBotSettings?(request: unknown): unknown;
+  cliqWizardConnection?(request: unknown): unknown;
   cliqWizardToken?(request: unknown): unknown;
   cliqWizardOwner?(request: unknown): unknown;
   cliqWizardPondLink?(request: unknown): unknown;
@@ -110,8 +114,11 @@ export function registerChannelsRoutes(routes: ControlRoutes<ChannelsDeps>): voi
     "/control/cliq/links": ["GET", "cliqLinks", false],
     "/control/cliq/links/unlink": ["POST", "cliqUnlink", true],
     "/control/cliq/wizard": ["GET", "cliqWizard", false],
+    "/control/cliq/wizard/start": ["POST", "cliqWizardStart", false],
     "/control/cliq/wizard/host": ["POST", "cliqWizardHost", true],
     "/control/cliq/wizard/bot": ["POST", "cliqWizardBot", true],
+    "/control/cliq/wizard/bot-settings": ["POST", "cliqWizardBotSettings", true],
+    "/control/cliq/wizard/connection": ["POST", "cliqWizardConnection", true],
     "/control/cliq/wizard/token": ["POST", "cliqWizardToken", true],
     "/control/cliq/wizard/owner": ["POST", "cliqWizardOwner", true],
     "/control/cliq/wizard/pond/link": ["POST", "cliqWizardPondLink", true],
