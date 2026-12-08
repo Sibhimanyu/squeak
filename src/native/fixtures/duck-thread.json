@@ -13,7 +13,8 @@
       "at": "2026-12-06T10:00:00.000Z",
       "author": {
         "kind": "person",
-        "name": "Sam"
+        "name": "Sam",
+        "me": true
       },
       "text": "fix the bug"
     },
@@ -75,7 +76,8 @@
       "at": "2026-12-06T10:00:06.000Z",
       "author": {
         "kind": "person",
-        "name": "Sam"
+        "name": "Sam",
+        "me": true
       },
       "text": "why?",
       "quote": {

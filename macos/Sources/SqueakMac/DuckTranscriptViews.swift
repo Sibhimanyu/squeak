@@ -48,7 +48,7 @@ struct DuckReplyHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            DuckAvatar(sessionId: duck.colourSeed, agent: duck.agent, size: 22)
+            DuckAvatar(seed: duck.colourSeed, agent: duck.agent, size: 22)
             Text(verbatim: duck.name).font(Typo.label).foregroundStyle(Theme.ink).lineLimit(1)
         }
         .accessibilityElement(children: .ignore)

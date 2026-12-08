@@ -75,7 +75,7 @@ final class RoomCardsStillsTests: XCTestCase {
 
     private func duckRow(_ name: String, session: String, at: Int64, text: String, expanded: Bool = false) -> some View {
         RoomRow(
-            first: true, avatar: { DuckAvatar(sessionId: session) }, at: at, id: name + text,
+            first: true, avatar: { DuckAvatar(session: session) }, at: at, id: name + text,
             header: { RoomNameLine(tag: nil, at: at) { Text(verbatim: name).font(.system(size: CGFloat(RoomRowPlan.nameSize), weight: .semibold)).foregroundStyle(Theme.ink) } },
             content: { RoomTextPart(text: text, tone: .normal, name: name, bubble: true, open: nil) })
             .padding(.top, CGFloat(RoomRowPlan.groupLead))
@@ -150,7 +150,7 @@ final class RoomCardsStillsTests: XCTestCase {
                 duckRow("Bean", session: "bean1", at: clock(12, 9), text: long)
                 label("Expanded: still bounded, then it hands off to the thread")
                 RoomRow(
-                    first: true, avatar: { DuckAvatar(sessionId: "bean1") }, at: clock(12, 9), id: "open",
+                    first: true, avatar: { DuckAvatar(session: "bean1") }, at: clock(12, 9), id: "open",
                     header: { RoomNameLine(tag: nil, at: clock(12, 9)) { Text(verbatim: "Bean").font(.system(size: CGFloat(RoomRowPlan.nameSize), weight: .semibold)).foregroundStyle(Theme.ink) } },
                     content: { DuckBubble(text: open, name: "Bean", startsExpanded: true).padding(.top, 3) })
                     .padding(.top, CGFloat(RoomRowPlan.groupLead))
@@ -208,7 +208,7 @@ final class RoomCardsStillsTests: XCTestCase {
                     header: { RoomNameLine(tag: nil, at: clock(9, 2)) { Text(verbatim: "Sibhimanyu").font(.system(size: CGFloat(RoomRowPlan.nameSize), weight: .semibold)).foregroundStyle(Theme.ink) } },
                     content: { RoomRowBody(text: "Hi") })
                 RoomRow(
-                    first: true, avatar: { DuckAvatar(sessionId: "hazel7") }, at: clock(9, 3), actions: [.reply, .openThread, .copy], openLabel: "Open Hazel", open: {},
+                    first: true, avatar: { DuckAvatar(session: "hazel7") }, at: clock(9, 3), actions: [.reply, .openThread, .copy], openLabel: "Open Hazel", open: {},
                     id: "h", forceHover: true,
                     header: { RoomNameLine(tag: nil, at: clock(9, 3)) { Text(verbatim: "Hazel").font(.system(size: CGFloat(RoomRowPlan.nameSize), weight: .semibold)).foregroundStyle(Theme.ink) } },
                     content: {

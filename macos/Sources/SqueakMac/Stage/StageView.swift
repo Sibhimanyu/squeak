@@ -264,7 +264,7 @@ private struct StageHeader: View {
                 let last = index == crumb.segments.count - 1
                 if index > 0 { Text("/").font(.system(size: 14)).foregroundStyle(Theme.subtle) }
                 if index == 1, crumb.duckName != nil, let session {
-                    DuckAvatar(sessionId: NativeAdapter.nativeId(session) ?? session.key.hostSessionId, size: 20)
+                    DuckAvatar(session: NativeAdapter.nativeId(session) ?? session.key.hostSessionId, size: 20).duckLooks(project: workspace.project.id)
                 }
                 Text(verbatim: text).font(.system(size: 14, weight: last ? .semibold : .regular))
                     .foregroundStyle(last ? Theme.ink : Theme.muted).lineLimit(1).truncationMode(.middle)

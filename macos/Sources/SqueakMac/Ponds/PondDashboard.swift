@@ -432,7 +432,7 @@ struct PondHomeView: View {
                     if i > 0 { Divider().overlay(Theme.line) }
                     Button { if let r = ducks.open.first(where: { $0.id == row.id }) { open(r) } } label: {
                         HStack(alignment: .center, spacing: 12) {
-                            DuckAvatar(sessionId: row.colourSeed, size: 32).accessibilityHidden(true)
+                            DuckAvatar(seed: row.colourSeed, size: 32).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 8) {
                                     Text(verbatim: row.duckName).font(Typo.label).foregroundStyle(Theme.ink).lineLimit(1)
@@ -471,7 +471,7 @@ struct PondHomeView: View {
                     if i > 0 { Divider().overlay(Theme.line) }
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .top, spacing: 12) {
-                            DuckAvatar(sessionId: row.colourSeed, size: 32).accessibilityHidden(true)
+                            DuckAvatar(seed: row.colourSeed, size: 32).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(verbatim: row.headline).font(Typo.body).foregroundStyle(Theme.ink).lineLimit(2).multilineTextAlignment(.leading)
                                 HStack(spacing: 8) {
@@ -643,7 +643,7 @@ struct PondHomeView: View {
             }
             Spacer(minLength: 6)
             HStack(spacing: -4) {
-                ForEach(row.avatars) { a in DuckAvatar(sessionId: a.colourSeed, size: 18).overlay(RoundedRectangle(cornerRadius: 18 * 0.3, style: .continuous).strokeBorder(Theme.surface, lineWidth: 1.5)) }
+                ForEach(row.avatars) { a in DuckAvatar(seed: a.colourSeed, size: 18).overlay(RoundedRectangle(cornerRadius: 18 * 0.3, style: .continuous).strokeBorder(Theme.surface, lineWidth: 1.5)) }
                 if row.moreAvatars > 0 { Text(verbatim: "+\(row.moreAvatars)").font(Typo.meta).foregroundStyle(Theme.muted).padding(.leading, 8) }
             }
             .accessibilityHidden(true)

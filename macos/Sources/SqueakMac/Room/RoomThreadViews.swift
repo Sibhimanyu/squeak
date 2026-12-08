@@ -46,7 +46,7 @@ struct RoomRepliesLine: View {
             // The approved mock (still 06): the replying Duck's small avatar, "2 replies" in `info`, then "\u{00B7} Hazel".
             Button { ctx.open(postId) } label: {
                 HStack(spacing: 6) {
-                    if let sid = ctx.replier(postId) { DuckAvatar(sessionId: sid, size: 16).accessibilityHidden(true) }
+                    if let sid = ctx.replier(postId) { DuckAvatar(session: sid, size: 16).accessibilityHidden(true) }
                     else { Lucide(.messageSquare, size: 13, color: Theme.muted).accessibilityHidden(true) }
                     Text(verbatim: parts[0]).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.info)
                     if parts.count > 1 { Text(verbatim: "\u{00B7} " + parts.dropFirst().joined(separator: " \u{00B7} ")).font(.system(size: 12)).foregroundStyle(Theme.muted) }

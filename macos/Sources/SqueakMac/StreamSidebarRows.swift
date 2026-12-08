@@ -138,7 +138,7 @@ private struct StreamRowView: View {
 
     @ViewBuilder private var avatars: some View {
         HStack(spacing: -4) {
-            ForEach(row.shownAvatars) { a in DuckAvatar(sessionId: a.colourSeed, size: 16) }
+            ForEach(row.shownAvatars) { a in DuckAvatar(seed: a.colourSeed, size: 16) }
             if row.moreAvatars > 0 { Text(verbatim: "+\(row.moreAvatars)").font(.system(size: 11)).foregroundStyle(Theme.muted).padding(.leading, 8) }
         }
         .accessibilityHidden(true)

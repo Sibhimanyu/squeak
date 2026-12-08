@@ -366,7 +366,7 @@ private struct MemoryRowView: View {
         case .you: PersonAvatar(name: "You", size: 16)
         case .duck(let name, let id):
             let duck = roster.first { $0.id == id } ?? roster.first { $0.name.lowercased() == name.lowercased() }
-            DuckAvatar(sessionId: duck?.colourSeed ?? id ?? name, size: 16)
+            DuckAvatar(seed: duck?.colourSeed ?? id ?? name, size: 16)
         case .earlier:
             Image(systemName: "clock.arrow.circlepath").font(.system(size: 9)).foregroundStyle(Theme.muted)
                 .frame(width: 16, height: 16)
