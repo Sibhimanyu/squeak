@@ -103,6 +103,7 @@ export function mirrorHooks(
         name: room.name,
         text: record.body,
         sentAt: record.sentAt,
+        ...(room.action ? { action: room.action } : {}),
         ...(accountId ? { accountId } : {}),
         ...(room.chatType === "thread"
           ? { chatType: "thread", parentChatId: room.parentChatId, title: room.title }

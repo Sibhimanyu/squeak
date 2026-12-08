@@ -97,6 +97,11 @@ export class PeopleBook {
     const key = name.trim().toLowerCase();
     if (key && cliqUserId) this.byName.set(key, cliqUserId);
   }
+  /** The name a user id was heard under (as typed), or null. */
+  nameOf(cliqUserId: string): string | null {
+    for (const [name, id] of this.byName) if (id === cliqUserId) return name;
+    return null;
+  }
   /** Names longest first, so "Ann Lee" is tried before "Ann". */
   names(): Array<{ name: string; id: string }> {
     return [...this.byName].map(([name, id]) => ({ name, id })).sort((a, b) => b.name.length - a.name.length);

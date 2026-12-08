@@ -22,6 +22,9 @@ export interface MirrorRoomPort {
   on(event: "post" | "post-updated", listener: (row: RoomPostRow) => void): unknown;
   off(event: "post" | "post-updated", listener: (row: RoomPostRow) => void): unknown;
   post(input: NewRoomPost): RoomPostRow;
+  /** The author changes their own post's text / deletes it (a tombstone). Refused unless `actor` wrote it. */
+  editPost(postId: string, actor: { kind: "person" | "agent"; id: string }, newText: unknown): RoomPostRow;
+  deletePost(postId: string, actor: { kind: "person" | "agent"; id: string }): RoomPostRow;
   /** How a reply to a post is posted: a thread reply, or the comment path for a card. */
   replyRef(projectId: string, id: string): { replyTo: string } | { threadOf: string };
   senderName(row: RoomPostRow): string;
@@ -355,9 +358,11 @@ export class RoomMirror {
    * An outside message from a person the relay already matched to a Squeak account. It becomes one Room post by that
    * Member, once: the post id comes from the outside message id, so a redelivery finds the first and posts nothing.
    */
-  receive(m: MirrorInbound): MirrorInboundResult {
-    const { store, room } = this.o;
-    const binding = store.getBinding(m.pondId, m.platform);
+  /** Who an outside user is in the Pond and whether the policy lets them write: the one check for a post, an edit and a delete. */
+  private authorize(
+    m: Pick<MirrorInbound, "platform" | "pondId" | "externalUser">,
+  ): { ok: true; member: { memberId: string; role: Role } } | Extract<MirrorInboundResult, { ok: false }> {
+    const binding = this.o.store.getBinding(m.pondId, m.platform);
     if (!binding?.enabled) return { ok: false, reason: "not-bound", message: "This Pond is not mirrored here." };
     const accountId =
       this.o.accounts.accountOf(m.platform, m.externalUser.orgId, m.externalUser.userId) ?? m.externalUser.accountId;
@@ -371,6 +376,51 @@ export class RoomMirror {
       this.o.members.policyOf(m.pondId),
     );
     if (!verdict.ok) return { ok: false, reason: "refused", message: verdict.reason };
+    return { ok: true, member };
+  }
+
+  /** The Room post an outside message became, only when it came from outside (a Squeak post is never changed from there). */
+  private cameFromOutside(m: { platform: string; pondId: string; externalMessageId: string }): string | null {
+    const id = `${MIRROR_ID_PREFIX}${m.platform}:${m.externalMessageId}`;
+    return this.o.postById(id) ? id : null;
+  }
+
+  /**
+   * The outside author edited a message that came from outside: the same Room post takes the new text. Only its own
+   * author (the Room's edit rule), only a message Squeak first heard from outside, and the same membership check as a post.
+   */
+  edit(m: MirrorInbound): MirrorInboundResult {
+    const who = this.authorize(m);
+    if (!who.ok) return who;
+    const id = this.cameFromOutside(m);
+    if (!id) return { ok: false, reason: "rejected", message: "That message did not come from here." };
+    try {
+      const row = this.o.room.editPost(id, { kind: "person", id: who.member.memberId }, m.text);
+      return { ok: true, postId: row.id, duplicate: false };
+    } catch (error) {
+      return { ok: false, reason: "rejected", message: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  /** The outside author deleted a message that came from outside: the Room post becomes a tombstone (replies keep their parent). */
+  remove(m: Omit<MirrorInbound, "text">): MirrorInboundResult {
+    const who = this.authorize(m);
+    if (!who.ok) return who;
+    const id = this.cameFromOutside(m);
+    if (!id) return { ok: false, reason: "rejected", message: "That message did not come from here." };
+    try {
+      const row = this.o.room.deletePost(id, { kind: "person", id: who.member.memberId });
+      return { ok: true, postId: row.id, duplicate: false };
+    } catch (error) {
+      return { ok: false, reason: "rejected", message: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  receive(m: MirrorInbound): MirrorInboundResult {
+    const { store, room } = this.o;
+    const who = this.authorize(m);
+    if (!who.ok) return who;
+    const member = who.member;
 
     const id = `${MIRROR_ID_PREFIX}${m.platform}:${m.externalMessageId}`;
     if (this.o.postById(id)) return { ok: true, postId: id, duplicate: true };

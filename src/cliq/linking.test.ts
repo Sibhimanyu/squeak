@@ -219,7 +219,8 @@ describe("handleLinkRecord", () => {
 
   it("asks for the newer handlers when the record carries no organisation", async () => {
     const c = connectFake();
-    const { orgId: _orgId, ...noOrg } = message("connect");
+    const noOrg = message("connect");
+    delete noOrg.orgId;
     expect(await handleLinkRecord(c, noOrg)).toBe(true);
     expect(c.say).toHaveBeenCalledWith("9002", NEEDS_NEW_HANDLERS);
     expect(c.offer).not.toHaveBeenCalled();

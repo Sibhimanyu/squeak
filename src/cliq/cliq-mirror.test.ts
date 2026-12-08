@@ -81,6 +81,18 @@ function setup(opts: { bind?: boolean; adapter?: MirrorAdapter; members?: Mirror
       return row;
     },
     replyRef: (_projectId: string, id: string) => ({ threadOf: id }),
+    editPost: (id: string, actor: { id: string }, text: unknown) => {
+      const r = store.roomPostById(id)!;
+      if ((r.authorId ?? "owner") !== actor.id) throw new Error("You can only change your own posts.");
+      store.editRoomPost(id, String(text), Date.now());
+      return store.roomPostById(id)!;
+    },
+    deletePost: (id: string, actor: { id: string }) => {
+      const r = store.roomPostById(id)!;
+      if ((r.authorId ?? "owner") !== actor.id) throw new Error("You can only change your own posts.");
+      store.tombstoneRoomPost(id, Date.now());
+      return store.roomPostById(id)!;
+    },
     senderName: (r: RoomPostRow) => r.authorName,
   });
   const running = startCliqMirror({
@@ -597,7 +609,11 @@ describe("the Owner's echo and the people book", () => {
     const received: unknown[] = [];
     const service = new CliqMirrorService({
       store: t.mstore,
-      mirror: { receive: (m) => (received.push(m), { ok: true, postId: "x", duplicate: false }) },
+      mirror: {
+        receive: (m) => (received.push(m), { ok: true, postId: "x", duplicate: false }),
+        edit: () => ({ ok: true, postId: "x", duplicate: false }),
+        remove: () => ({ ok: true, postId: "x", duplicate: false }),
+      },
       ownerId: OWNER,
       postById: () => null,
       echoes,
@@ -660,5 +676,148 @@ describe("person posts out, and replies back", () => {
     const out = t.running!.service.receive(msg({ replyToId: "2002_1", messageId: "6_1", text: "agreed" }));
     expect(out).toMatchObject({ ok: true });
     expect(t.posted.at(-1)).toMatchObject({ threadOf: asha.id, text: "agreed" });
+  });
+});
+
+describe("edits, deletes and mentions from Cliq", () => {
+  const members: MirrorMembersPort = {
+    memberOf: (_p, account) =>
+      account === "owner"
+        ? { memberId: "owner", role: "owner" }
+        : account === "u-sam"
+          ? { memberId: "m-sam", role: "member" }
+          : account === "u-vik"
+            ? { memberId: "m-vik", role: "viewer" }
+            : null,
+    policyOf: () => DEFAULT_POLICY,
+  };
+  const sam = (over: Partial<CliqRoomMessage> = {}) =>
+    msg({ userId: "9002", name: "Sam", accountId: "u-sam", ...over });
+  const text = (t: ReturnType<typeof setup>, id: string) => t.store.roomPostById(id)!;
+
+  it("an edit in Cliq edits the same Room post, for its own author only", () => {
+    const t = setup({ members });
+    t.running!.service.receive(sam({ messageId: "1_1", text: "first" }));
+    const id = "mx:cliq:1_1";
+    expect(t.running!.service.receive(sam({ messageId: "1_1", text: "better", action: "edited" }))).toMatchObject({
+      ok: true,
+    });
+    expect(text(t, id).text).toBe("better");
+    // Another linked Member editing Sam's message in Cliq (Cliq lets only the author, but never trust it): refused.
+    const other = t.running!.service.receive(
+      msg({ userId: "9003", name: "Vik", accountId: "u-x", messageId: "1_1", text: "hijack", action: "edited" }),
+    );
+    expect(other).toMatchObject({ ok: false });
+    expect(text(t, id).text).toBe("better");
+    // The Owner's own account cannot rewrite Sam's post through an edit either.
+    const owner = t.running!.service.receive(msg({ messageId: "1_1", text: "mine now", action: "edited" }));
+    expect(owner).toMatchObject({ ok: false, reason: "rejected" });
+    expect(text(t, id).text).toBe("better");
+  });
+
+  it("a delete in Cliq makes the Room post a tombstone, and replies keep their parent", () => {
+    const t = setup({ members });
+    t.running!.service.receive(sam({ messageId: "2_1", text: "oops" }));
+    expect(t.running!.service.receive(sam({ messageId: "2_1", text: "", action: "deleted" }))).toMatchObject({
+      ok: true,
+    });
+    const row = text(t, "mx:cliq:2_1");
+    expect(row.deletedAt).not.toBeNull();
+    expect(row.text).toBe("");
+    // Deleting twice is a no-op, not an error.
+    expect(t.running!.service.receive(sam({ messageId: "2_1", text: "", action: "deleted" }))).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it("only messages that came from Cliq can be changed from there", () => {
+    const t = setup({ members });
+    const squeaks = t.store.addRoomPost({
+      projectId: t.project.id,
+      authorKind: "person",
+      authorId: "owner",
+      authorName: "Sib",
+      sessionId: null,
+      kind: "message",
+      level: "room",
+      text: "typed in the Mac",
+      toSessionId: null,
+      at: Date.now(),
+    });
+    t.mstore.setMessage("cliq", t.project.id, squeaks.id, "3_1");
+    expect(t.running!.service.receive(msg({ messageId: "3_1", text: "x", action: "edited" }))).toMatchObject({
+      ok: false,
+    });
+    expect(t.running!.service.receive(msg({ messageId: "3_1", text: "", action: "deleted" }))).toMatchObject({
+      ok: false,
+    });
+    expect(text(t, squeaks.id).text).toBe("typed in the Mac");
+  });
+
+  it("edits from someone not linked, or a Viewer, change nothing", () => {
+    const t = setup({ members });
+    t.running!.service.receive(sam({ messageId: "4_1", text: "mine" }));
+    expect(
+      t.running!.service.receive(msg({ userId: "555", messageId: "4_1", text: "x", action: "edited" })),
+    ).toMatchObject({
+      ok: false,
+      reason: "not-linked",
+    });
+    expect(
+      t.running!.service.receive(
+        msg({ userId: "556", accountId: "u-vik", messageId: "4_1", text: "x", action: "edited" }),
+      ),
+    ).toMatchObject({ ok: false, reason: "refused" });
+    expect(text(t, "mx:cliq:4_1").text).toBe("mine");
+  });
+
+  it("the host's inbound handler carries the action", () => {
+    const t = setup({ members });
+    handleMirrorInbound(t.running!, {
+      kind: "room",
+      chatId: "CT_1",
+      messageId: "5_1",
+      orgId: "o",
+      userId: "9002",
+      name: "Sam",
+      text: "one",
+      sentAt: Date.now(),
+      accountId: "u-sam",
+    });
+    const out = handleMirrorInbound(t.running!, {
+      kind: "room",
+      chatId: "CT_1",
+      messageId: "5_1",
+      orgId: "o",
+      userId: "9002",
+      name: "Sam",
+      text: "two",
+      sentAt: Date.now(),
+      accountId: "u-sam",
+      action: "edited",
+    });
+    expect(out).toMatchObject({ ok: true });
+    expect(text(t, "mx:cliq:5_1").text).toBe("two");
+  });
+
+  it("a Cliq mention of a person Squeak has heard becomes the Room's @Name; Duck names stay as typed", () => {
+    const people = new PeopleBook();
+    people.remember("Asha", "777");
+    const received: string[] = [];
+    const t = setup();
+    const service = new CliqMirrorService({
+      store: t.mstore,
+      mirror: {
+        receive: (m) => (received.push(m.text), { ok: true, postId: "x", duplicate: false }),
+        edit: (m) => (received.push(m.text), { ok: true, postId: "x", duplicate: false }),
+        remove: () => ({ ok: true, postId: "x", duplicate: false }),
+      },
+      ownerId: OWNER,
+      postById: () => null,
+      people,
+    });
+    service.receive(msg({ messageId: "6_1", text: "{@777} look, and @Pip too, {@000} as well" }));
+    service.receive(msg({ messageId: "6_2", text: "{@777} again", action: "edited" }));
+    expect(received).toEqual(["@asha look, and @Pip too, @someone as well", "@asha again"]);
   });
 });

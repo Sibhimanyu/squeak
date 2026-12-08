@@ -65,6 +65,14 @@ describe("cliqMirrorHandlerBlocks", () => {
     expect(incoming).toContain('if(needrecent || op == "recent")');
   });
 
+  it("the participation handler also forwards an edit and a delete with their action, and a delete needs no text", () => {
+    const { participation } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    expect(participation).toContain('operation == "message_edited"');
+    expect(participation).toContain('operation == "message_deleted"');
+    expect(participation).toContain('record.put("action",action)');
+    expect(participation).toContain('if(action != "deleted" && text == "")');
+  });
+
   it("the participation handler tells a thread from a channel message", () => {
     const { participation } = cliqMirrorHandlerBlocks(catalyst, mirror);
     expect(participation).toContain('record.put("chattype",chattype)');
@@ -92,12 +100,12 @@ describe("cliqMirrorHandlerBlocks", () => {
     expect(participation).toContain("https://relay.example/server/doc?path=channels/");
     expect(participation).toContain('"x-squeak-cliq":"CK"');
     // Not for other operations.
-    expect(participation.indexOf('operation != "message_sent"')).toBeLessThan(
+    expect(participation.indexOf('operation != "message_sent" && operation != "message_edited"')).toBeLessThan(
       participation.lastIndexOf("record = Map()"),
     );
     // The bot being added to a channel is forwarded as `joined`, before the message_sent gate.
     expect(participation.indexOf('operation == "added"')).toBeLessThan(
-      participation.indexOf('operation != "message_sent"'),
+      participation.indexOf('operation != "message_sent" && operation != "message_edited"'),
     );
     expect(participation).toContain('record.put("kind","joined")');
   });

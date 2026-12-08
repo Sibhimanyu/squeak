@@ -28,6 +28,8 @@ export interface CliqInboxRecord {
     messageId: string;
     replyToId: string | null;
     /** `thread` when the message is inside a Cliq thread (then `chatId` is the thread's chat, `parentChatId` the channel's). */
+    /** `edited` or `deleted` for a message heard before (the Participation handler's message_edited / message_deleted). */
+    action?: string;
     chatType?: string;
     parentChatId?: string;
     /** A thread's title: the text of the message it was opened on (clipped). */
@@ -280,6 +282,7 @@ export class CliqRelayInbox {
               name: asString(value.name),
               messageId: canonicalMessageId(asString(value.messageid)) ?? "",
               replyToId: canonicalMessageId(asString(value.replytoid)),
+              ...(value.action === "edited" || value.action === "deleted" ? { action: value.action } : {}),
               chatType: asString(value.chattype),
               parentChatId: asString(value.parentchatid),
               title: asString(value.title),

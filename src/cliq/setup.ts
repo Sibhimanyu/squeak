@@ -454,16 +454,33 @@ ${resultRecord}return result;`;
 ${postToRelay(settings, "return Map();").replace(/^/gm, "	")}
 	return Map();
 }
-if(operation != "message_sent")
+if(operation != "message_sent" && operation != "message_edited" && operation != "message_deleted")
 {
 	return Map();
+}
+action = "sent";
+if(operation == "message_edited")
+{
+	action = "edited";
+}
+if(operation == "message_deleted")
+{
+	action = "deleted";
 }
 message = data.get("message");
-if(message == null || message.get("text") == null)
+if(message == null)
 {
 	return Map();
 }
-text = message.get("text");
+text = "";
+if(message.get("text") != null)
+{
+	text = message.get("text");
+}
+if(action != "deleted" && text == "")
+{
+	return Map();
+}
 if(text.length() > ${CLIQ_MAX_MESSAGE_CHARS})
 {
 	text = text.subString(0,${CLIQ_MAX_MESSAGE_CHARS});
@@ -479,6 +496,7 @@ if(user.get("last_name") != null)
 }
 record = Map();
 record.put("kind","room");
+record.put("action",action);
 record.put("chatid",chat.get("id"));
 record.put("channelid",chat.get("channel_id"));
 record.put("orgid",user.get("organization_id"));

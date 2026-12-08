@@ -77,6 +77,8 @@ function setup() {
   const room = Object.assign(new EventEmitter(), {
     post: () => ({}) as RoomPostRow,
     replyRef: (_p: string, id: string) => ({ threadOf: id }),
+    editPost: () => ({}) as RoomPostRow,
+    deletePost: () => ({}) as RoomPostRow,
     senderName: () => "Pip",
   });
   const adapter = new FakeAdapter();

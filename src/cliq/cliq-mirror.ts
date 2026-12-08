@@ -37,6 +37,8 @@ export interface CliqRoomMessage {
   name: string;
   text: string;
   sentAt?: number | null;
+  /** `edited`: new text for a message heard before. `deleted`: it is gone. Absent: a new message. */
+  action?: "edited" | "deleted";
   /** The Squeak account this user is linked to (the daemon looked it up on the relay); never the owner's. */
   accountId?: string;
   /** Set when the message is inside a Cliq thread: `chatId` is then the thread's chat. */
@@ -58,11 +60,11 @@ export type CliqRoomResult = MirrorInboundResult | { ok: false; reason: "ignored
 
 export interface CliqMirrorServiceOptions {
   store: MirrorStore;
-  mirror: Pick<RoomMirror, "receive">;
+  mirror: Pick<RoomMirror, "receive" | "edit" | "remove">;
   /** The Owner's own connection posts, expected back as echoes (dropped). */
   echoes?: Pick<EchoGuard, "consume">;
   /** Who has spoken in the channel, by name, so a Room @mention can become a real Cliq mention. */
-  people?: Pick<PeopleBook, "remember">;
+  people?: Pick<PeopleBook, "remember" | "nameOf">;
   /** A Room post by id (a thread's root is read to match its title). */
   postById(id: string): { text: string } | null;
   /** The Zoho user id (zuid) of the Owner: the only person heard from Cliq in this step (SQUEAK_CLIQ_OWNER_ID). */
@@ -129,9 +131,35 @@ export class CliqMirrorService {
     return null;
   }
 
+  /** An edit or a delete of a message that came from Cliq: the same Room post follows it. */
+  private change(m: CliqRoomMessage, pondId: string): CliqRoomResult {
+    const base = {
+      platform: CLIQ_PLATFORM,
+      pondId,
+      externalMessageId: m.messageId,
+      externalUser: {
+        orgId: m.orgId,
+        userId: m.userId,
+        name: m.name || "Cliq",
+        ...(m.accountId && m.userId !== this.o.ownerId ? { accountId: m.accountId } : {}),
+      },
+    };
+    if (m.action === "deleted") return this.o.mirror.remove({ ...base });
+    return this.o.mirror.edit({ ...base, text: this.mentionsToRoom(m.text) });
+  }
+
+  /** Cliq's `{@<user id>}` mention becomes the Room's `@Name` for a person heard in the channel; Duck `@names` are plain text already. */
+  private mentionsToRoom(text: string): string {
+    return text.replace(/\{@([A-Za-z0-9_.-]+)\}/g, (_all, id: string) => {
+      const name = this.o.people?.nameOf(id);
+      return name ? `@${name}` : "@someone";
+    });
+  }
+
   receive(m: CliqRoomMessage): CliqRoomResult {
     const ignored = (message: string): CliqRoomResult => ({ ok: false, reason: "ignored", message });
-    if (!m.userId || !m.messageId || !m.chatId || m.text.trim() === "") return ignored("not a person's message");
+    if (!m.userId || !m.messageId || !m.chatId || (m.text.trim() === "" && m.action !== "deleted"))
+      return ignored("not a person's message");
     if (m.sentAt) {
       const age = this.now() - m.sentAt;
       if (age > MAX_AGE_MS || age < -MAX_CLOCK_SKEW_MS) return ignored("too old");
@@ -144,6 +172,7 @@ export class CliqMirrorService {
     // A message Squeak posted itself, should Cliq ever report it back: its id is one we stored when sending.
     const known = this.o.store.postIdOf(CLIQ_PLATFORM, pondId, m.messageId);
     if (known && !known.startsWith(MIRROR_ID_PREFIX)) return ignored("our own message");
+    if (m.action) return this.change(m, pondId);
     const root = m.thread ? this.rootOfThread(pondId, m.chatId, m.thread.title) : null;
     return this.o.mirror.receive({
       platform: CLIQ_PLATFORM,
@@ -155,7 +184,7 @@ export class CliqMirrorService {
         name: m.name || "Cliq",
         ...(m.accountId && m.userId !== this.o.ownerId ? { accountId: m.accountId } : {}),
       },
-      text: m.text,
+      text: this.mentionsToRoom(m.text),
       ...(m.replyToId ? { replyToExternalId: m.replyToId } : {}),
       ...(root ? { threadRootPostId: root } : {}),
     });
@@ -255,6 +284,7 @@ export function handleMirrorInbound(
     name: str(body.name),
     text: str(body.text),
     sentAt,
+    ...(body.action === "edited" || body.action === "deleted" ? { action: body.action } : {}),
     ...(str(body.accountId) ? { accountId: str(body.accountId) } : {}),
     ...(body.chatType === "thread" ? { thread: { parentChatId: str(body.parentChatId), title: str(body.title) } } : {}),
   });

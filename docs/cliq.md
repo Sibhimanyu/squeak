@@ -293,6 +293,15 @@ blocks it, and every link says it was verified by "Signed in to Squeak, then con
 `cliq-links`, `cliq-user-links`, `cliq-audit`; the two short-lived ones are swept by `upkeep.js`). The message handler now
 also writes the sender's `orgid` and `name`; an older pasted handler gets "ask the owner to paste the newer handlers".
 
+Edits, deletes and mentions from Cliq: the Participation handler also forwards `message_edited` and `message_deleted`
+(a `room` record with `action: "edited" | "deleted"`; a delete carries no text). Only a message that Squeak first heard
+from Cliq (its Room post id starts `mx:cliq:`) is changed, only by its own author through the same account and
+membership check as a post (a Viewer or an unlinked person changes nothing), and through the Room's own edit and delete
+(`Room.editPost` / `deletePost`: the author only; a delete leaves a tombstone so replies keep their parent). A Cliq
+`{@<user id>}` mention becomes the Room's `@Name` when Squeak has heard that person (else `@someone`); `@Duck` text is
+unchanged. Unverified live: the exact fields Cliq sends for an edit and a delete (the handler reads the same
+`data.message` as a new message), and the mention markup.
+
 Who a Room post appears as in Cliq:
 
 - The Owner's own messages: their real Cliq identity (the connection posts with no bot, `asUser`). That post is heard
