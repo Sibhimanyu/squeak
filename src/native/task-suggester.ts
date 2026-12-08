@@ -14,7 +14,7 @@
 import { logger } from "../utils/logger.js";
 import { TITLE_TIMEOUT_MS } from "./auto-title.js";
 import { looksImperative, parseSuggestion, SUGGEST_SYSTEM, taskTitle, tokens, wordCount } from "./room-task-text.js";
-import { MIN_WORDS, TASK_CHECK_PER_HOUR } from "./room-task-types.js";
+import { carriedAuthors, MIN_WORDS, TASK_CHECK_PER_HOUR, type CarriedAuthor } from "./room-task-types.js";
 
 /** Quiet time after the last person post before the conversation is checked. */
 export const SUGGEST_QUIET_MS = 20_000;
@@ -26,6 +26,8 @@ export interface SuggesterMessage {
   /** The author's display name as the Room has it ("You" for the owner is a surface concern). */
   author: string;
   authorKind: "person" | "agent";
+  /** The Pond owner wrote it (from the Room post's author id, never from the name). */
+  byOwner?: true;
   text: string;
   at: number;
 }
@@ -40,7 +42,7 @@ export interface Suggestion {
   text: string;
   /** The messages that make it up, oldest first. */
   carried: string[];
-  carries: { count: number; from: string[] };
+  carries: { count: number; from: CarriedAuthor[] };
   goesTo?: GoesTo;
 }
 
@@ -228,7 +230,7 @@ export class TaskSuggester {
       title,
       text,
       carried: carriedIds,
-      carries: { count: cited.length, from: [...new Set(cited.map((m) => m.author))] },
+      carries: { count: cited.length, from: carriedAuthors(cited) },
       ...(goesTo ? { goesTo } : {}),
     };
     if (current) {

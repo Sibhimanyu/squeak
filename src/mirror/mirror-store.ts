@@ -322,6 +322,14 @@ export class MirrorStore {
     return true;
   }
 
+  /** The states marked for a Task on a binding (`markTaskState`), for a family that keeps one per version. */
+  taskStates(platform: string, pondId: string, taskId: string): string[] {
+    const stmt = this.db.prepare(
+      `SELECT state FROM mirror_task_state WHERE platform = ? AND pond_id = ? AND task_id = ?`,
+    ) as unknown as { all(...a: unknown[]): Array<{ state: string }> };
+    return stmt.all(platform, pondId, taskId).map((r) => r.state);
+  }
+
   // ---- the durable outbound queue --------------------------------------------------------------------------------
 
   /**

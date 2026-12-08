@@ -68,6 +68,7 @@ function setup(
     notify?: NotifyFilter;
     onOwnerRecord?: () => void;
     onRoom?: (record: CliqInboxRecord) => void;
+    onRoomCard?: (record: CliqInboxRecord) => void;
     onResult?: (record: CliqInboxRecord) => void;
     onLink?: (record: CliqInboxRecord) => Promise<boolean>;
     roomMoments?: { decide(handle: number, approve: boolean): Promise<string> };
@@ -130,6 +131,7 @@ function setup(
     ownerEmail: "owner@example.com",
     ...(options.onOwnerRecord ? { onOwnerRecord: options.onOwnerRecord } : {}),
     ...(options.onRoom ? { onRoom: options.onRoom } : {}),
+    ...(options.onRoomCard ? { onRoomCard: options.onRoomCard } : {}),
     ...(options.onResult ? { onResult: options.onResult } : {}),
     ...(options.onLink ? { onLink: options.onLink } : {}),
     hookStatus: () => "**Hooks: installed**",
@@ -214,6 +216,35 @@ describe("CliqChannel linking records", () => {
     t.records.push(record({ kind: "message", body: "connect", userId: "someone-else" }));
     await t.channel.pollOnce();
     expect(t.webhook.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("CliqChannel Room-card taps", () => {
+  it("hands a tap on a Room card's button to the card seam whoever tapped, with no ten-minute limit and no owner check", async () => {
+    const onRoomCard = vi.fn();
+    const owner = vi.fn();
+    const t = setup({ onRoomCard, onOwnerRecord: owner });
+    t.records.push(
+      record({
+        kind: "button",
+        arg: "rc:s:g:t1:2",
+        userId: "a-member",
+        msgid: "5_5",
+        sentAt: now - 3 * 24 * 3_600_000,
+      }),
+    );
+    await t.channel.pollOnce();
+    expect(onRoomCard).toHaveBeenCalledOnce();
+    expect(owner).not.toHaveBeenCalled();
+    expect(t.webhook.post).not.toHaveBeenCalled();
+  });
+
+  it("a push card's own button still needs the owner and the ten minutes", async () => {
+    const onRoomCard = vi.fn();
+    const t = setup({ onRoomCard });
+    t.records.push(record({ kind: "button", arg: "pick:A", userId: "a-member", msgid: "5_5" }));
+    await t.channel.pollOnce();
+    expect(onRoomCard).not.toHaveBeenCalled();
   });
 });
 

@@ -159,6 +159,23 @@ export class CliqWebhook {
   }
 }
 
+/** Cliq's JSON for a message's buttons: the one place a button becomes its wire shape (cards and the Room mirror). */
+export function cliqButtonsPayload(buttons: CliqAnyButton[]): Array<Record<string, unknown>> {
+  return buttons.map((button) =>
+    "url" in button
+      ? { label: button.label, type: "+", action: { type: "open.url", data: { web: button.url } } }
+      : {
+          label: button.label,
+          type: "+",
+          key: button.key,
+          // Cliq documents the key both on the button and as its argument; the
+          // handler reads either.
+          arguments: { key: button.key },
+          action: { type: "invoke.function", data: { name: button.function.name, owner: button.function.owner } },
+        },
+  );
+}
+
 /** `sync_message` is what makes Cliq return the new message's id. */
 function messagePayload(
   text: string,
@@ -167,21 +184,7 @@ function messagePayload(
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = { text, sync_message: true };
   if (userIds && userIds.length > 0) payload.userids = userIds.join(",");
-  if (buttons && buttons.length > 0) {
-    payload.buttons = buttons.map((button) =>
-      "url" in button
-        ? { label: button.label, type: "+", action: { type: "open.url", data: { web: button.url } } }
-        : {
-            label: button.label,
-            type: "+",
-            key: button.key,
-            // Cliq documents the key both on the button and as its argument; the
-            // handler reads either.
-            arguments: { key: button.key },
-            action: { type: "invoke.function", data: { name: button.function.name, owner: button.function.owner } },
-          },
-    );
-  }
+  if (buttons && buttons.length > 0) payload.buttons = cliqButtonsPayload(buttons);
   return payload;
 }
 

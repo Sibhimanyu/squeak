@@ -27,6 +27,7 @@ import {
   type Scored,
 } from "./room-task-text.js";
 import {
+  carriedAuthors,
   TASK_CLAIMS_PER_HOUR,
   TASK_LISTED_MS,
   TASK_MATCH_WINDOW_MS,
@@ -537,6 +538,7 @@ export class RoomTasks extends EventEmitter {
       id: m.id,
       author: m.author,
       authorKind: m.authorKind,
+      ...(m.byOwner ? { byOwner: true as const } : {}),
       text: m.text,
       at: m.at,
     }));
@@ -578,7 +580,7 @@ export class RoomTasks extends EventEmitter {
           title: t.title,
           text: t.text,
           carried: t.discussion.map((m) => m.id),
-          carries: t.carries ?? { count: t.discussion.length, from: [...new Set(t.discussion.map((m) => m.author))] },
+          carries: t.carries ?? { count: t.discussion.length, from: carriedAuthors(t.discussion) },
         },
       });
     }
@@ -615,7 +617,14 @@ export class RoomTasks extends EventEmitter {
     const carried = s.carried
       .map((id) => byId.get(id))
       .filter((m): m is SuggesterMessage => !!m)
-      .map((m) => ({ id: m.id, author: m.author, authorKind: m.authorKind, text: m.text, at: m.at }));
+      .map((m) => ({
+        id: m.id,
+        author: m.author,
+        authorKind: m.authorKind,
+        ...(m.byOwner ? { byOwner: true as const } : {}),
+        text: m.text,
+        at: m.at,
+      }));
     task.text = s.text;
     task.title = s.title;
     if (carried.length > 0) task.discussion = carried;

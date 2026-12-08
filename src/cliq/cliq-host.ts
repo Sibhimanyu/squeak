@@ -70,6 +70,8 @@ export function mirrorHooks(
   },
 ): {
   onRoom: (record: CliqInboxRecord) => Promise<void>;
+  /** A tap on a Room card's button (kind `button`, key `rc:...`): forwarded to the host's one tap seam. */
+  onRoomCard: (record: CliqInboxRecord) => Promise<void>;
   onResult: (record: CliqInboxRecord) => void;
   onJoined: (record: CliqInboxRecord) => void;
 } {
@@ -114,6 +116,30 @@ export function mirrorHooks(
           : {}),
       });
       if (people && answer?.reason === "not-linked" && room.orgId) await people.nudge(person).catch(() => undefined);
+    },
+    onRoomCard: async (record) => {
+      // The same link lookup as a message: the owner needs none, anyone else is a Member only through a linked account.
+      // The button handler carries the tapper's organisation (Cliq handlers v4); an older one does not, and then only
+      // the owner can tap.
+      let accountId: string | null = null;
+      if (people && record.userId && record.userId !== people.ownerId && record.orgId) {
+        const person: CliqPerson = { cliqUserId: record.userId, orgId: record.orgId, name: record.name ?? "" };
+        accountId = await people.accountOf(person).catch((error) => {
+          logger.warn("cliq link lookup failed", { error: String(error) });
+          return null;
+        });
+      }
+      await forward({
+        kind: "tap",
+        recordId: record.id,
+        key: record.arg,
+        messageId: record.msgid,
+        orgId: record.orgId ?? "",
+        userId: record.userId,
+        name: record.name ?? "",
+        sentAt: record.sentAt,
+        ...(accountId ? { accountId } : {}),
+      });
     },
     onResult: (record) => {
       // The daemon's own Check waits for its result here; the session host's bridge gets the rest.

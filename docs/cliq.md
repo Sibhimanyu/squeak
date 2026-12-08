@@ -414,3 +414,19 @@ botInChannel, threadsOn, lastSyncAt, waitingToSend, people, status[{id,label,ok,
   Cliq). A failure's plain sentence stays in `error` until the next action. Token-gated, no CORS.
 - Fixtures for the Mac: `macos/Tests/SqueakMacCoreTests/Fixtures/cliq-pond/*.json`, written by `pond-view.test.ts`
   (`UPDATE_FIXTURES=1`).
+
+## Room cards and their buttons
+
+A Suggested Task shows in the bound channel as one Squeak-sender card (title, "Carries N messages from A and B",
+"Goes to: <Duck>" or "a new Duck") with Go, New Duck and Drop. The card is drawn from the daemon's live Suggestion
+(`taskCards.suggestion`, from RoomTasks), never from a Room post. A new version posts a new card and edits the old one
+to "Replaced"; the names are always real names, the Mac alone says "You" (`carries.from[].kind`).
+
+Every Room-card button id is `rc:<family>:<action>:<taskId>:<ref>` (under 100 characters; `ref` is the Suggestion's
+version). A tap travels: `squeakbutton` -> relay record -> `CliqChannel` (`isCardKey`, no owner check, no ten-minute
+window) -> `mirrorHooks.onRoomCard` (adds the linked account) -> the host's `RoomCardTaps` (`src/mirror/room-card-taps.ts`):
+dedupe by record id, who tapped (owner, or a linked Member under the Pond policy), then the card family acts through
+RoomTasks and Squeak replies in the card's thread (or quoting the title when threads are off). A card whose version is no
+longer live answers "This changed; use the newer card." and changes nothing. New card kinds add a `CardFamily`.
+
+The button function now sends `orgid` and `name`: paste it again (`CLIQ_INCOMING_VERSION` 4). Without it only the owner can tap.

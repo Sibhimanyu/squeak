@@ -137,6 +137,42 @@ describe("mirrorHooks with linked people", () => {
     expect(accountOf).toHaveBeenCalledTimes(1);
   });
 
+  it("forwards a Room-card tap with the record id, the card and the linked account (never for the owner)", async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const accountOf = vi.fn(async () => "u-sam");
+    const hooks = mirrorHooks(async (b) => (sent.push(b), { ok: true }), undefined, {
+      ownerId: OWNER,
+      accountOf,
+      nudge: async () => undefined,
+    });
+    const tap = (userId: string): CliqInboxRecord => ({
+      id: "rec-7",
+      kind: "button",
+      arg: "rc:s:g:t1:2",
+      msgid: "5_5",
+      body: "",
+      userId,
+      orgId: "60001",
+      name: "Sam",
+      sentAt: 9,
+    });
+    await hooks.onRoomCard(tap("9002"));
+    await hooks.onRoomCard(tap(OWNER));
+    expect(sent[0]).toEqual({
+      kind: "tap",
+      recordId: "rec-7",
+      key: "rc:s:g:t1:2",
+      messageId: "5_5",
+      orgId: "60001",
+      userId: "9002",
+      name: "Sam",
+      sentAt: 9,
+      accountId: "u-sam",
+    });
+    expect(sent[1]).not.toHaveProperty("accountId");
+    expect(accountOf).toHaveBeenCalledTimes(1);
+  });
+
   it("offers Connect when the host said not linked, and only then", async () => {
     const nudge = vi.fn(async () => undefined);
     const answers = [{ ok: false, reason: "not-linked" }, { ok: true }, { ok: false, reason: "not-member" }];

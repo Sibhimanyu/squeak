@@ -15,6 +15,13 @@ import {
   taskStartText,
   taskWaitingText,
 } from "./task-card-text.js";
+import {
+  REPLACED_TEXT,
+  suggestionButtons,
+  suggestionPostId,
+  suggestionText,
+  type SuggestionFacts,
+} from "./suggestion-card.js";
 import { MirrorStore, OUTBOX_WINDOW_MS, type MirrorKind, type OutboxRow } from "./mirror-store.js";
 import {
   PostAnswerLost,
@@ -75,6 +82,11 @@ export interface MirrorTaskCardsPort {
   watch: WorkReader["watch"];
   /** The Task's card now, or null/undefined when it has none (a thread turn, a proposed or sub-Task). */
   card(taskId: string): WorkCard | null | undefined;
+  /**
+   * The Task's live Suggestion (proposed, waiting, not dropped or taken up) as the daemon holds it, or null/undefined: it
+   * has none. Gives the Suggested card (`suggestion-card.ts`); a Suggestion has no work card until a person takes it up.
+   */
+  suggestion?(taskId: string): SuggestionFacts | null | undefined;
 }
 
 export interface RoomMirrorOptions {
@@ -275,6 +287,7 @@ export class RoomMirror {
   private taskCard(pondId: string, taskId: string): void {
     const bindings = this.o.store.enabledBindings(pondId);
     if (bindings.length === 0) return;
+    this.suggestionCard(pondId, taskId);
     const card = this.o.taskCards?.card(taskId);
     if (!card) return;
     const seed = card.duck.colourSeed ?? card.duck.duckId;
@@ -320,6 +333,82 @@ export class RoomMirror {
           break;
       }
     }
+  }
+
+  /** The last text queued for each Suggested card post (per binding), so a change in its words is an edit and a repeat is nothing. */
+  private readonly suggestionSent = new Map<string, string>();
+
+  /**
+   * A Suggestion stands (or moved). Each version is ONE Squeak card (the platform's own identity, so it can be edited in
+   * place) with Go / New Duck / Drop. A new version posts its card first, then edits every earlier version's card to
+   * "Replaced" and takes their buttons off where the platform lets (a tap on an old card is refused by the version in its
+   * button id either way). The same version whose words changed (its "Goes to" was picked after it was posted) is an edit.
+   * The state read is the daemon's (`taskCards.suggestion`), never a Room post.
+   */
+  private suggestionCard(pondId: string, taskId: string): void {
+    const s = this.o.taskCards?.suggestion?.(taskId);
+    if (!s) return;
+    const text = suggestionText(s);
+    const sender: MirrorSender = { kind: "room", name: CARD_SENDER_NAME };
+    for (const b of this.o.store.enabledBindings(pondId)) {
+      const adapter = this.byPlatform.get(b.platform);
+      if (!adapter) continue;
+      const post = suggestionPostId(taskId, s.version);
+      const key = `${b.platform}\u0000${pondId}\u0000${post}`;
+      const version = (state: string): number => Number(state.slice("suggest:v".length));
+      if (this.o.store.markTaskState(b.platform, pondId, taskId, `suggest:v${s.version}`)) {
+        const older = this.o.store
+          .taskStates(b.platform, pondId, taskId)
+          .filter((st) => /^suggest:v\d+$/.test(st) && version(st) < s.version)
+          .map(version);
+        this.suggestionSent.set(key, text);
+        const msg: MirrorMessage = { pondId, postId: post, text, sender, buttons: suggestionButtons(s) };
+        this.enqueue(adapter, { kind: "post", as: "card", postId: post, msg });
+        for (const v of older) {
+          const prior = suggestionPostId(taskId, v);
+          this.suggestionSent.delete(`${b.platform}\u0000${pondId}\u0000${prior}`);
+          const gone: MirrorMessage = { pondId, postId: prior, text: REPLACED_TEXT, sender, buttons: [] };
+          this.enqueue(adapter, { kind: "edit", as: "card", postId: prior, msg: gone });
+        }
+      } else if (this.suggestionSent.has(key) && this.suggestionSent.get(key) !== text) {
+        this.suggestionSent.set(key, text);
+        const msg: MirrorMessage = { pondId, postId: post, text, sender, buttons: suggestionButtons(s) };
+        this.enqueue(adapter, { kind: "edit", as: "card", postId: post, msg });
+      }
+    }
+  }
+
+  /**
+   * Squeak says `text` under a card: a reply in the card's thread when the platform has threads on for the channel, else a
+   * channel line quoting `quote` (the card's title). Sent through the same durable queue as every other post; `id` makes it
+   * one post however many times it is asked (a redelivered tap).
+   */
+  say(o: {
+    platform: string;
+    pondId: string;
+    id: string;
+    cardMessageId: string | null;
+    text: string;
+    quote?: string | null;
+  }): void {
+    const adapter = this.byPlatform.get(o.platform);
+    if (!adapter || !this.o.store.getBinding(o.pondId, o.platform)?.enabled) return;
+    const threads = adapter.capabilities.threads === true && (this.o.threadsOn?.(o.pondId, o.platform) ?? true);
+    const root = o.cardMessageId ? this.o.store.postIdOf(o.platform, o.pondId, o.cardMessageId) : null;
+    const known = root ? this.o.store.threadByRoot(o.platform, o.pondId, root) : null;
+    const inThread = threads && o.cardMessageId !== null;
+    const quoted = !inThread && o.quote ? `> ${o.quote}\n${o.text}` : o.text;
+    const postId = `say:${o.id}`;
+    const msg: MirrorMessage = {
+      pondId: o.pondId,
+      postId,
+      text: quoted,
+      sender: { kind: "room", name: CARD_SENDER_NAME },
+      ...(inThread
+        ? { thread: { rootExternalId: o.cardMessageId as string, chatId: known?.threadChatId ?? null } }
+        : {}),
+    };
+    this.enqueue(adapter, { kind: "post", as: "line", postId, msg });
   }
 
   /**

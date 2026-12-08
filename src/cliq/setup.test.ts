@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { cliqHandlerScripts, runCliqRelay, setEnvValues } from "./setup.js";
+import { cliqHandlerBlocks, cliqHandlerScripts, runCliqRelay, setEnvValues } from "./setup.js";
 
 function tempEnv(contents: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "squeak-env-"));
@@ -143,5 +143,19 @@ describe("cliqHandlerScripts on Catalyst", () => {
     expect(text).not.toContain("x-squeak-relay");
     expect(text).not.toContain("R".repeat(43));
     expect(() => runCliqRelay(tempEnv(""), {}, [], null)).toThrow(/SQUEAK_REMOTE_DATABASE_URL/);
+  });
+});
+
+describe("the button function and Room cards", () => {
+  it("carries the tapper's organisation and name, and passes any button key on (Room cards use rc:... keys)", () => {
+    const { squeakbutton } = cliqHandlerBlocks({
+      projectId: "p",
+      relayId: "r",
+      secret: "s",
+      catalyst: { relayUrl: "https://relay.example", cliqKey: "k" },
+    });
+    expect(squeakbutton).toContain('record.put("orgid",user.get("organization_id"))');
+    expect(squeakbutton).toContain('record.put("name",user.get("first_name"))');
+    expect(squeakbutton).toContain('record.put("arg",key)');
   });
 });

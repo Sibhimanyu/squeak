@@ -43,9 +43,9 @@ function rig(
     },
     quietMs: SUGGEST_QUIET_MS,
   });
-  const say = (text: string, author = "Sam", authorKind: "person" | "agent" = "person") => {
+  const say = (text: string, author = "Sam", authorKind: "person" | "agent" = "person", byOwner = false) => {
     clock += 1_000;
-    const m = { id: `m${++ids}`, author, authorKind, text, at: clock };
+    const m = { id: `m${++ids}`, author, authorKind, ...(byOwner ? { byOwner: true as const } : {}), text, at: clock };
     msgs.push(m);
     if (authorKind === "person") s.onPost({ id: m.id, projectId: POND, text });
     return m;
@@ -93,8 +93,30 @@ describe("TaskSuggester", () => {
     expect(r.open()).toHaveLength(1);
     expect(r.open()[0]).toMatchObject({
       anchorId: "m3",
-      suggestion: { version: 1, title: "Dark mode toggle", carries: { count: 3, from: ["Sam", "Priya"] } },
+      suggestion: {
+        version: 1,
+        title: "Dark mode toggle",
+        carries: {
+          count: 3,
+          from: [
+            { name: "Sam", kind: "person" },
+            { name: "Priya", kind: "person" },
+          ],
+        },
+      },
     });
+  });
+
+  it("says who the owner is, once, oldest first, whatever the name", async () => {
+    const r = rig(() => yes("Dark mode toggle", "Add a dark mode toggle to settings", [1, 2, 3]));
+    r.say("the settings page feels bright at night", "Sibhi", "person", true);
+    r.say("yeah a dark theme would help a lot", "Priya");
+    r.say("so we need a dark mode toggle in settings then", "Sibhi", "person", true);
+    await r.wait(SUGGEST_QUIET_MS);
+    expect(r.open()[0]!.suggestion.carries.from).toEqual([
+      { name: "Sibhi", kind: "owner" },
+      { name: "Priya", kind: "person" },
+    ]);
   });
 
   it("waits for a quiet window while people post; a clear order goes at once", async () => {
@@ -123,7 +145,10 @@ describe("TaskSuggester", () => {
     );
     r.say("add dark mode to the settings page please", "Sam");
     await r.wait(SUGGEST_QUIET_MS);
-    expect(r.open()[0]!.suggestion).toMatchObject({ version: 1, carries: { count: 1, from: ["Sam"] } });
+    expect(r.open()[0]!.suggestion).toMatchObject({
+      version: 1,
+      carries: { count: 1, from: [{ name: "Sam", kind: "person" }] },
+    });
     step = 1;
     r.say("and let people pick an accent colour too", "Priya");
     r.say("good idea, put both under a theme section", "Lee");
@@ -132,7 +157,14 @@ describe("TaskSuggester", () => {
     expect(r.open()[0]!.suggestion).toMatchObject({
       version: 2,
       title: "Dark mode and theme",
-      carries: { count: 3, from: ["Sam", "Priya", "Lee"] },
+      carries: {
+        count: 3,
+        from: [
+          { name: "Sam", kind: "person" },
+          { name: "Priya", kind: "person" },
+          { name: "Lee", kind: "person" },
+        ],
+      },
     });
   });
 

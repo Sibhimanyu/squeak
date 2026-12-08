@@ -140,7 +140,7 @@ describe("the Task suggester through RoomTasks", () => {
         state: "waiting",
         proposed: true,
         suggestionVersion: 1,
-        carries: { count: 1, from: ["Sam"] },
+        carries: { count: 1, from: [{ name: "Sam", kind: "owner" }] },
       },
     ]);
     expect(seen.length).toBeGreaterThanOrEqual(2);
@@ -216,7 +216,7 @@ describe("the Task suggester through RoomTasks", () => {
       messageId: last.id,
       title: "Cache the export dialog",
       suggestionVersion: 1,
-      carries: { count: 3, from: ["Sam"] },
+      carries: { count: 3, from: [{ name: "Sam", kind: "owner" }] },
     });
     expect(all[0]!.discussion.map((m) => m.text)).toEqual([
       "the export dialog is slow to open",
