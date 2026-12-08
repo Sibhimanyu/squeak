@@ -4,9 +4,11 @@ import { DEFAULT_POLICY } from "../shared/pond-policy.js";
 import {
   MIRROR_ID_PREFIX,
   RoomMirror,
+  TASK_CARD_ID_PREFIX,
   type MirrorInboundResult,
   type RoomMirrorOptions,
 } from "../mirror/room-mirror.js";
+import { taskStartText } from "../mirror/task-card-text.js";
 import type { MirrorAdapter } from "../mirror/mirror-types.js";
 import type { MirrorStore } from "../mirror/mirror-store.js";
 import {
@@ -338,7 +340,11 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
     store: d.store,
     mirror,
     ownerId: d.env.ownerId,
-    postById: d.postById,
+    // A Task's "On it:" line is no Room post: its text is the card's, so a thread opened on it matches by title.
+    postById: (id) => {
+      const card = /^task:[^#]+$/.test(id) ? d.taskCards?.card(id.slice(TASK_CARD_ID_PREFIX.length)) : null;
+      return card ? { text: taskStartText(card) } : d.postById(id);
+    },
     echoes: parts.echoes,
     people: parts.people,
   });
