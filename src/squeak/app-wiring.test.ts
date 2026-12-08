@@ -105,7 +105,8 @@ beforeEach(() => {
   // The gateway mode asks its relay where the pin stands at construction; nothing may leave the machine.
   vi.stubGlobal("fetch", (input: unknown, init?: unknown) => {
     const url = String(input instanceof Request ? input.url : input);
-    return url.startsWith("http://127.0.0.1:")
+    // The owner's live session host (8479) is never reached from a test.
+    return url.startsWith("http://127.0.0.1:") && !url.startsWith("http://127.0.0.1:8479")
       ? realFetch(input as string, init as RequestInit)
       : Promise.reject(new Error("offline"));
   });
@@ -389,15 +390,66 @@ describe("Telegram routing", () => {
 describe("Cliq", () => {
   it("is off without a webhook, and off (not a crash) with a bad one", async () => {
     const none = await make();
-    expect((none.app as unknown as { cliq: unknown }).cliq).toBeNull();
+    expect((none.app as unknown as { cliq: { active(): boolean } }).cliq.active()).toBe(false);
     const bad = await make(() => ({ cliqWebhookUrl: "not a url" }));
-    expect((bad.app as unknown as { cliq: unknown }).cliq).toBeNull();
+    expect((bad.app as unknown as { cliq: { active(): boolean } }).cliq.active()).toBe(false);
   });
 
   it("is a channel with a good webhook, and the one-way status says so", async () => {
     const h = await make(() => ({ cliqWebhookUrl: "https://cliq.zoho.in/api/v2/bots/squeak/incoming?zapikey=k" }));
-    expect((h.app as unknown as { cliq: unknown }).cliq).not.toBeNull();
+    expect((h.app as unknown as { cliq: { active(): boolean } }).cliq.active()).toBe(true);
     expect((await get(h, "/control/channels")).body).toMatchObject({ cliq: { oneWay: true, twoWay: false } });
+  });
+});
+
+describe("Cliq secrets on the wire", () => {
+  const SECRETS = {
+    relaySecret: "wire-test-relay-secret-0123456789abcdef",
+    zapikey: "wire-test-zapikey-0123456789",
+    ownerId: "wire-test-owner-8800112233",
+    ownerEmail: "wire.owner@example.invalid",
+  };
+
+  it("keeps the secrets out of /state and every unauthenticated answer, and out of the logs on the token-gated ones", async () => {
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => void logs.push(args.join(" ")));
+    const h = await make(() => ({
+      cliqWebhookUrl: `https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=${SECRETS.zapikey}`,
+      cliqTwoWay: {
+        projectId: null,
+        relayId: "wire-test-relay-id",
+        relaySecret: SECRETS.relaySecret,
+        ownerId: SECRETS.ownerId,
+        ownerEmail: SECRETS.ownerEmail,
+      },
+    }));
+    const bodies: string[] = [];
+    for (const route of [
+      "/state",
+      "/control/channels",
+      "/control/cliq/handlers",
+      "/control/cliq/mirror",
+      "/control/cliq/links",
+    ]) {
+      // No token: refused, and the refusal says nothing about Cliq.
+      const bare = await realFetch(h.base + route);
+      bodies.push(await bare.text());
+      // /state is open on loopback by design (no secrets in it); every /control route needs the token.
+      expect(route === "/state" ? [200] : [401, 403], route).toContain(bare.status);
+      expect(bare.headers.get("access-control-allow-origin"), route).toBeNull();
+    }
+    // With the token the setup routes may show their own text (the owner pasting it); /state and /control/channels never do.
+    for (const route of ["/state", "/control/channels"]) {
+      const res = await realFetch(h.base + route, { headers: h.auth });
+      bodies.push(await res.text());
+    }
+    spy.mockRestore();
+    const wire = bodies.join("\n");
+    const logged = logs.join("\n");
+    for (const value of Object.values(SECRETS)) {
+      expect(wire).not.toContain(value);
+      expect(logged).not.toContain(value);
+    }
   });
 });
 

@@ -16,7 +16,7 @@ import { GatewayLogReader } from "./gateway-log.js";
 import { GatewayStatusReader, gatewayRouteView } from "./gateway-status.js";
 import { isNewer } from "./gateway-update.js";
 import { GatewayVersionCheck } from "./gateway-version-check.js";
-import { setEnvValues } from "../cliq/setup.js";
+import { setEnvValues } from "../cliq/index.js";
 import { resolveSqueakEnvPath } from "../squeak/paths.js";
 import { logger } from "../utils/logger.js";
 import type { SqueakConfig } from "../squeak/config.js";

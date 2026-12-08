@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-import { setEnvValues } from "../cliq/setup.js";
+import { setEnvValues } from "../cliq/index.js";
 
 /**
  * `squeak voice-relay`: makes the channel id and key the Mac and the Home Assistant gateway share, saves

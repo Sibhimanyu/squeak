@@ -16,7 +16,7 @@ import { flotillaEnabled } from "../flotilla/index.js";
 import { agentSdkPresent, prefetchAgentSdk } from "./agent-sdk.js";
 import { backfillSummaries } from "./room-handoff-summary.js";
 import { composeNative } from "./compose.js";
-import { startRoomMirrors, type MirrorLink } from "../squeak/room-mirrors.js";
+import { startRoomMirrors, type MirrorLink } from "../cliq/index.js";
 import { startLoopMonitor } from "./loop-monitor.js";
 
 /** `squeak host`: Squeak's own session host. `native.db` (not `squeak.db`, which the daemon's bridge already owns). */

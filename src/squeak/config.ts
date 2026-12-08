@@ -4,6 +4,7 @@ import { ZodError, z } from "zod";
 
 import { readVoiceConfig, readVoiceRelayConfig, type VoiceConfig, type VoiceRelayConfig } from "../voice/config.js";
 import { logger } from "../utils/logger.js";
+import { CLIQ_SECRET_ENV_KEYS, registerSecret } from "../utils/log-redact.js";
 import { flag, initFlags } from "./flags.js";
 import { defaultSqueakDbPath, expandHome, resolveSqueakEnvPath } from "./paths.js";
 
@@ -99,6 +100,8 @@ const schema = z.object({
    * the one Zoho user allowed to act. Needs SQUEAK_REMOTE_PROJECT too on Firebase; not on Catalyst.
    */
   SQUEAK_CLIQ_RELAY_ID: z.string().optional(),
+  /** Hosted Macs: this Mac's write-only key for the relay's Cliq route. Read here only so it can be redacted from logs. */
+  SQUEAK_CLIQ_KEY: z.string().optional(),
   SQUEAK_CLIQ_RELAY_SECRET: z.string().optional(),
   SQUEAK_CLIQ_OWNER_ID: z.string().optional(),
   SQUEAK_CLIQ_OWNER_EMAIL: z.string().optional(),
@@ -234,7 +237,7 @@ export function loadSqueakConfig(): SqueakConfig {
   if (legacyShared) {
     logger.info("SQUEAK_REMOTE_SHARED is retired and ignored: sign in to Squeak to move this Mac to the hosted relay");
   }
-  return {
+  const config: SqueakConfig = {
     botToken: parsed.SQUEAK_BOT_TOKEN?.trim() || null,
     allowedChatIds,
     dbPath: parsed.SQUEAK_DB_PATH ? resolve(parsed.SQUEAK_DB_PATH) : defaultSqueakDbPath(),
@@ -274,6 +277,10 @@ export function loadSqueakConfig(): SqueakConfig {
     codexQuotaWarnPercent: parsed.FLEET_CODEX_QUOTA_WARN_PERCENT,
     envFilePath,
   };
+  // The config holds what Cliq needs. Squeak's own Claude and Codex chats, and every command they run, inherit
+  // `process.env`, so the Cliq secrets must not stay in it (docs/agents/cliq-secrets.md). A later load reads the file again.
+  for (const key of CLIQ_SECRET_ENV_KEYS) delete process.env[key];
+  return config;
 }
 
 /** A pinned port for the direct phone path, or 0 (a free one) when unset or not a valid port. */
@@ -324,12 +331,31 @@ function voiceRelayConfig(parsed: z.infer<typeof schema>): VoiceRelayConfig | nu
   }
 }
 
+function zapikeyOf(webhook: string | undefined): string | null {
+  try {
+    return webhook ? new URL(webhook.trim()).searchParams.get("zapikey") : null;
+  } catch {
+    return null;
+  }
+}
+
 function cliqTwoWay(parsed: z.infer<typeof schema>): SqueakConfig["cliqTwoWay"] {
   const projectId = parsed.SQUEAK_REMOTE_PROJECT?.trim();
   const relayId = parsed.SQUEAK_CLIQ_RELAY_ID?.trim();
   const relaySecret = parsed.SQUEAK_CLIQ_RELAY_SECRET?.trim();
   const ownerId = parsed.SQUEAK_CLIQ_OWNER_ID?.trim();
   const ownerEmail = parsed.SQUEAK_CLIQ_OWNER_EMAIL?.trim();
+  // Never logged: the logger replaces these exact values wherever they turn up (docs/agents/cliq-secrets.md).
+  for (const secret of [
+    relayId,
+    relaySecret,
+    parsed.SQUEAK_CLIQ_KEY,
+    parsed.SQUEAK_CLIQ_WEBHOOK_URL,
+    zapikeyOf(parsed.SQUEAK_CLIQ_WEBHOOK_URL),
+    ownerId,
+    ownerEmail,
+  ])
+    registerSecret(secret);
   return relayId && relaySecret && ownerId && ownerEmail
     ? { projectId: projectId || null, relayId, relaySecret, ownerId, ownerEmail }
     : null;

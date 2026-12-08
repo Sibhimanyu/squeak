@@ -63,3 +63,60 @@ describe("loadSqueakEnv", () => {
     }
   });
 });
+
+describe("Cliq secrets in the environment", () => {
+  const KEYS = [
+    "SQUEAK_ENV_PATH",
+    "SQUEAK_CLIQ_RELAY_ID",
+    "SQUEAK_CLIQ_RELAY_SECRET",
+    "SQUEAK_CLIQ_KEY",
+    "SQUEAK_CLIQ_WEBHOOK_URL",
+    "SQUEAK_CLIQ_OWNER_ID",
+    "SQUEAK_CLIQ_OWNER_EMAIL",
+  ] as const;
+
+  it("reads them into the config, then drops them from process.env so agents and their commands never inherit them", async () => {
+    const { loadSqueakConfig } = await import("./config.js");
+    const { redactLogString, forgetSecrets } = await import("../utils/log-redact.js");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "squeak-config-cliq-"));
+    const saved = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]));
+    try {
+      const envPath = path.join(dir, ".env");
+      fs.writeFileSync(
+        envPath,
+        [
+          "SQUEAK_CLIQ_RELAY_ID=relay-id-for-config-test",
+          "SQUEAK_CLIQ_RELAY_SECRET=secret-for-config-test-0123456789",
+          "SQUEAK_CLIQ_KEY=key-for-config-test-0123456789",
+          "SQUEAK_CLIQ_WEBHOOK_URL=https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=zap-for-config-test-0123",
+          "SQUEAK_CLIQ_OWNER_ID=owner-for-config-test",
+          "SQUEAK_CLIQ_OWNER_EMAIL=owner@config-test.example",
+          "",
+        ].join("\n"),
+      );
+      for (const key of KEYS) delete process.env[key];
+      process.env.SQUEAK_ENV_PATH = envPath;
+
+      const first = loadSqueakConfig();
+      expect(first.cliqTwoWay).toMatchObject({ relaySecret: "secret-for-config-test-0123456789" });
+      expect(first.cliqWebhookUrl).toContain("zap-for-config-test-0123");
+      for (const key of KEYS.slice(1)) expect(process.env[key], key).toBeUndefined();
+
+      // A later load (the session host reads the config too) finds them again in the file.
+      expect(loadSqueakConfig().cliqTwoWay).toMatchObject({ relaySecret: "secret-for-config-test-0123456789" });
+
+      // And the logger now knows them: the secret and the key inside the webhook URL.
+      const line = redactLogString(
+        "x secret-for-config-test-0123456789 y zap-for-config-test-0123 z owner@config-test.example",
+      );
+      expect(line).toBe("x [REDACTED] y [REDACTED] z [REDACTED]");
+    } finally {
+      for (const key of KEYS) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+      forgetSecrets();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
