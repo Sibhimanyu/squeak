@@ -4,6 +4,7 @@ import path from "node:path";
 
 import type { CloudLocation } from "../cloud/location.js";
 import { databaseUrl as remoteDatabaseUrl } from "../squeak/config.js";
+import { registerSecret } from "../utils/log-redact.js";
 
 /** Longest message a handler forwards; the relay's rules cap a record at 12000 characters. */
 export const CLIQ_MAX_MESSAGE_CHARS = 4000;
@@ -591,6 +592,8 @@ export function writeCliqRelay(
   const keep = !options.cliqKey && !rotateKey && Boolean(env.SQUEAK_CLIQ_KEY);
   const cliqKey = options.cliqKey ?? (keep ? env.SQUEAK_CLIQ_KEY! : randomBytes(32).toString("base64url"));
   const catalyst = cloud?.provider === "catalyst" ? { relayUrl: cloud.relayUrl, cliqKey } : null;
+  registerSecret(secret);
+  registerSecret(cliqKey);
   setEnvValues(envPath, {
     SQUEAK_CLIQ_RELAY_ID: relayId,
     SQUEAK_CLIQ_RELAY_SECRET: secret,

@@ -1,3 +1,5 @@
+import { redactLogString } from "./log-redact.js";
+
 type LogLevel = "debug" | "info" | "warn" | "error";
 
 const rank: Record<LogLevel, number> = {
@@ -10,14 +12,7 @@ const rank: Record<LogLevel, number> = {
 const configured = (process.env.LOG_LEVEL ?? "info") as LogLevel;
 const minLevel = rank[configured] ?? rank.info;
 
-function sanitizeLogString(value: string): string {
-  return value
-    .replace(/\b\d{6,}:[A-Za-z0-9_-]{20,}\b/g, "[REDACTED_TELEGRAM_BOT_TOKEN]")
-    .replace(/(TELEGRAM_BOT_TOKEN=)\S+/g, "$1[REDACTED]")
-    .replace(/(zapikey=)[^&\s"']+/gi, "$1[REDACTED]")
-    .replace(/\b100\d\.[0-9a-f]{16,}\.[0-9a-f]{16,}\b/g, "[REDACTED_ZOHO_TOKEN]")
-    .replace(/\/Users\/[^/\s]+/g, "/Users/[REDACTED]");
-}
+const sanitizeLogString = redactLogString;
 
 function sanitizeLogValue(value: unknown, depth = 0): unknown {
   if (depth > 5) {
@@ -53,10 +48,10 @@ function log(level: LogLevel, message: string, meta?: unknown): void {
   }
   const prefix = `[${new Date().toISOString()}] ${level.toUpperCase()}`;
   if (meta === undefined) {
-    console.log(prefix, message);
+    console.log(prefix, sanitizeLogString(message));
     return;
   }
-  console.log(prefix, message, sanitizeLogValue(meta));
+  console.log(prefix, sanitizeLogString(message), sanitizeLogValue(meta));
 }
 
 export const logger = {

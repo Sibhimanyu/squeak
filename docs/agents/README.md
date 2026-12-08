@@ -15,6 +15,7 @@ Read only the file for the area you are touching. `AGENTS.md` at the root is the
 - `misc.md` — Telegram formatting, one fleet process, lint configs, ask-format, call voices
 - `people-journey.md` — the People and remote journey: the CI test on the relay double and the daily smoke on the dev relay
 - `testing.md` — tests never touch the live machine: the vitest safety guard, injecting a runner, the Swift sandbox helper
+- `cliq-secrets.md` — each Cliq secret, every path it travels, where it is redacted, the tests and the log canary
 - `cleanup.md` — code-health backlog and conventions
 - `issue-tracker.md`, `triage-labels.md`, `domain.md` — config for the mattpocock engineering skills (GitHub issues, triage labels, glossary/ADR rules)
 

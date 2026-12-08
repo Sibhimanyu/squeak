@@ -98,8 +98,12 @@ function failureLine(route, e) {
   const clean = String(route).replace(/[^/]{20,}/g, "*");
   const name = (e && e.name) || "Error";
   const code = (e && (e.statusCode || e.status || e.code)) || "";
+  // A store or SDK error can echo the row key it failed on (a Connect ticket, a token): long id-like runs and key/value
+  // pairs are masked before the clip, the same way route ids are.
   const msg = String((e && e.message) || "")
     .replace(/\s+/g, " ")
+    .replace(/\b(zapikey|auth|access_token|token|ticket|nonce|key|secret)=[^&\s"']+/gi, "$1=*")
+    .replace(/[A-Za-z0-9_-]{20,}/g, "*")
     .slice(0, 120);
   return `request failed: ${clean} ${name} ${code} ${msg}`.trimEnd();
 }

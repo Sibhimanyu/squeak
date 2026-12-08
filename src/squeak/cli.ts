@@ -296,7 +296,7 @@ export async function main(argv: string[]): Promise<void> {
       return;
     }
     case "cliq-relay": {
-      const { runCliqRelay } = await import("../cliq/setup.js");
+      const { runCliqRelay } = await import("../cliq/index.js");
       const { activeLocation, readCloudConfig } = await import("../cloud/config.js");
       const envPath = resolveSqueakEnvPath();
       const values = readValues(envPath);
@@ -307,7 +307,7 @@ export async function main(argv: string[]): Promise<void> {
       return;
     }
     case "cliq-mirror": {
-      const { runCliqMirror } = await import("../cliq/cliq-mirror-cli.js");
+      const { runCliqMirror } = await import("../cliq/index.js");
       const { activeLocation, readCloudConfig } = await import("../cloud/config.js");
       const envPath = resolveSqueakEnvPath();
       const values = readValues(envPath);

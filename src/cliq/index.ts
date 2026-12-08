@@ -1,0 +1,202 @@
+// The ONE door into Zoho Cliq (docs/agents/cliq-secrets.md, docs/cliq.md). Everything outside src/cliq and src/mirror
+// imports from here and nowhere deeper: the daemon (`SqueakApp`), the control table, the config-writing helpers, the
+// CLI and the session host. With Cliq unconfigured the module builds nothing, opens no table, makes no request and
+// registers no timer (`cliq-module.test.ts` pins it).
+//
+// Not under addons/: Telegram and Cliq share channel plumbing (src/channels/); a later move is noted in docs/agents/layout.md.
+import type { CliqChannel } from "./channel.js";
+import type { CliqWebhook } from "./client.js";
+import { buildCliqLinks, createCliqChannel, type CliqHostDeps } from "./cliq-host.js";
+import type { CliqLinks } from "./cliq-links.js";
+import { CliqStore } from "./cliq-store.js";
+import { CliqHandlers } from "./handlers.js";
+import { LinkedAccounts } from "./linked-accounts.js";
+import { CliqMirrorSetup } from "./mirror-setup.js";
+import { runCliqMirror } from "./cliq-mirror-cli.js";
+import { runCliqRelay } from "./setup.js";
+import type { CloudLocation } from "../cloud/location.js";
+import type { RoomMomentKind, RoomMomentSink } from "../fleet/room-moments.js";
+import type { SqueakConfig } from "../squeak/config.js";
+import { logger } from "../utils/logger.js";
+
+// Shared helpers other setup code uses (the `.env` writer and the webhook rule): same functions, one import path.
+export { parseCliqWebhookUrl } from "./client.js";
+export { setEnvValues, runCliqRelay } from "./setup.js";
+export { runCliqMirror } from "./cliq-mirror-cli.js";
+// The session host's side: the Room mirrors start there (src/native/main.ts).
+export { startRoomMirrors, type MirrorLink } from "../squeak/room-mirrors.js";
+export type { CliqHandlers } from "./handlers.js";
+export type { CliqMirrorSetup } from "./mirror-setup.js";
+export type { LinkedAccounts } from "./linked-accounts.js";
+
+/** What the module needs from the daemon. Everything the fleet owns is a thunk: it is read when Cliq first needs it. */
+export interface CliqModuleDeps {
+  config: SqueakConfig;
+  envPath: string;
+  /** The active cloud location (for the handlers' key registration and the link routes). */
+  location: () => CloudLocation | null;
+  /** The signed-in account's page, offered to someone linking (null: signed out). */
+  accountUrl: () => string | null;
+  /** The relay inbox's store on Catalyst. */
+  cloud: CliqHostDeps["cloud"];
+  /** The session host: where the Room lives. `mirrorInbound` hands it what a relay record carried. */
+  nativeHost: { mirrorInbound(body: Record<string, unknown>): Promise<unknown> };
+  /** After handlers are regenerated: the daemon restarts to verify with the new secret. */
+  restart: () => void;
+  monitor: CliqHostDeps["monitor"];
+  store: CliqHostDeps["store"];
+  router: CliqHostDeps["router"];
+  claudeLimits: CliqHostDeps["claudeLimits"];
+  hookStatus: CliqHostDeps["hookStatus"];
+  notifySettings: () => CliqHostDeps["notifySettings"];
+  pushCounter: () => CliqHostDeps["pushCounter"];
+  roomMoments: () => CliqHostDeps["roomMoments"];
+  assistant: () => CliqHostDeps["assistant"];
+}
+
+/** The `/control/cliq/*` handlers, by the names `src/fleet/control/channels.ts` looks them up. */
+export interface CliqControlRoutes {
+  cliqHandlers(): Promise<unknown>;
+  cliqRetry(): Promise<unknown>;
+  cliqRegenerate(): unknown;
+  cliqMirror(): unknown;
+  cliqMirrorCheck(): unknown;
+  cliqMirrorBind(request: unknown): unknown;
+  cliqMirrorUnbind(request: unknown): unknown;
+  cliqLinks(): unknown;
+  cliqUnlink(request: unknown): unknown;
+}
+
+export interface CliqModule {
+  /** Starts the channel's push subscription and inbox watch. A no-op when Cliq is not configured. */
+  start(): void;
+  stop(): void;
+  controlRoutes: CliqControlRoutes;
+  /** What the daemon answers the session host about the Room mirror. */
+  nativeRoutes: { mirrorInbound(body: Record<string, unknown>): Promise<unknown> };
+  /** The `squeak cliq-relay` and `squeak cliq-mirror` commands. They print for the owner's terminal, never to a log. */
+  cli: { relay: typeof runCliqRelay; mirror: typeof runCliqMirror };
+  /** The two booleans `/state` and the channel settings show. Never a URL, id or secret. */
+  state(): { oneWay: boolean; twoWay: boolean };
+  /** A Room moment sink for `RoomMomentNotifier`; `allowed` is the notify-settings rule for a kind. */
+  roomSink(allowed: (kind: RoomMomentKind) => boolean): RoomMomentSink;
+  /** A one-off note through the bot's webhook (an awake session's end). A no-op when Cliq is not configured. */
+  post(text: string): void;
+  handlers: CliqHandlers;
+  mirrorSetup: CliqMirrorSetup;
+  linked: LinkedAccounts;
+  /** True when Cliq is configured and its settings are valid (this builds the channel on first use). */
+  active(): boolean;
+}
+
+export function cliqModule(deps: CliqModuleDeps): CliqModule {
+  const { config } = deps;
+  let links: CliqLinks | null = null;
+  let linksBuilt = false;
+  let store: CliqStore | null = null;
+  let channel: CliqChannel | null = null;
+  let built = false;
+  let webhook: CliqWebhook | null = null;
+
+  function cliqLinks(): CliqLinks | null {
+    if (!linksBuilt) {
+      linksBuilt = true;
+      links = buildCliqLinks({ config, cloud: deps.location, accountUrl: deps.accountUrl });
+    }
+    return links;
+  }
+
+  const handlers = new CliqHandlers({
+    envPath: deps.envPath,
+    supportDir: config.supportDir,
+    cloud: deps.location,
+    restart: () => {
+      logger.info("cliq handlers regenerated; restarting to verify with the new secret");
+      deps.restart();
+    },
+  });
+  const mirrorSetup = new CliqMirrorSetup({
+    envPath: deps.envPath,
+    supportDir: config.supportDir,
+    handlers,
+    hostMirrorRunning: () =>
+      deps.nativeHost.mirrorInbound({ kind: "status" }).then(
+        () => true,
+        () => false,
+      ),
+  });
+  const linked = new LinkedAccounts(cliqLinks);
+
+  /** Built on first need, once. Null (and nothing else touched) when no webhook is set. */
+  function theChannel(): CliqChannel | null {
+    if (built) return channel;
+    built = true;
+    if (!config.cliqWebhookUrl) return null;
+    channel = createCliqChannel({
+      links: cliqLinks(),
+      config,
+      cloud: deps.cloud,
+      monitor: deps.monitor,
+      store: deps.store,
+      cliqStore: () => (store ??= new CliqStore(deps.store().sharedDb())),
+      router: deps.router,
+      claudeLimits: deps.claudeLimits,
+      notifySettings: deps.notifySettings(),
+      pushCounter: deps.pushCounter(),
+      roomMoments: deps.roomMoments(),
+      cliqHandlers: handlers,
+      mirrorInbound: (body) => deps.nativeHost.mirrorInbound(body),
+      mirrorSetup,
+      assistant: deps.assistant(),
+      hookStatus: deps.hookStatus,
+      onWebhook: (w) => {
+        webhook = w;
+      },
+    });
+    return channel;
+  }
+
+  return {
+    start: () => theChannel()?.start(),
+    stop: () => channel?.stop(),
+    controlRoutes: {
+      cliqHandlers: async () => {
+        await handlers.ensure();
+        return handlers.view();
+      },
+      cliqRetry: async () => {
+        await handlers.ensure(true);
+        return handlers.view();
+      },
+      cliqRegenerate: () => handlers.regenerate(),
+      cliqMirror: () => mirrorSetup.view(),
+      cliqMirrorCheck: () => mirrorSetup.check(),
+      cliqMirrorBind: (request) => mirrorSetup.bind(pondIdOf(request)),
+      cliqMirrorUnbind: (request) => mirrorSetup.unbind(pondIdOf(request)),
+      cliqLinks: () => linked.view(),
+      cliqUnlink: (request) => linked.unlink(request),
+    },
+    nativeRoutes: { mirrorInbound: (body) => deps.nativeHost.mirrorInbound(body) },
+    cli: { relay: runCliqRelay, mirror: runCliqMirror },
+    state: () => ({ oneWay: Boolean(config.cliqWebhookUrl), twoWay: Boolean(config.cliqTwoWay) }),
+    roomSink: (allowed) => ({
+      channel: "cliq",
+      allowed: (kind) => theChannel() !== null && allowed(kind),
+      push: (card) => theChannel()!.pushRoomCard(card.text, card.buttons),
+    }),
+    post: (text) => {
+      theChannel();
+      void webhook?.post(text).catch(() => null);
+    },
+    handlers,
+    mirrorSetup,
+    linked,
+    active: () => theChannel() !== null,
+  };
+}
+
+/** `{ pondId }` from a mirror route's body; anything else is an empty id, which the setup refuses. */
+function pondIdOf(request: unknown): string {
+  const id = (request as { pondId?: unknown } | null)?.pondId;
+  return typeof id === "string" ? id.slice(0, 200) : "";
+}
