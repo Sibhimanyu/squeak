@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.53.0
+
+**A guided Cliq setup, and Cliq that keeps up when you're away.**
+
+- Setting up Room in Cliq is now a step-by-step wizard in Settings › Extensions › Zoho Cliq, replacing the old cards.
+- Messages sent in Cliq while your Mac is off arrive in the Room when it's back, for up to 7 days, in order and with their original times.
+- Messages going to Cliq wait in a queue when Cliq can't be reached, and never post twice.
+- Fixed the generated Cliq webhook handler, which had an error that stopped Cliq from accepting it.
+
 ## 2.52.0
 
 **The Room in Cliq, both ways.**
