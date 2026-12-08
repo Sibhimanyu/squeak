@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.52.0
+
+**The Room in Cliq, both ways.**
+
+- Threads now work in both directions between a Pond's Room and its Cliq channel. Edits, deletes and mentions made in Cliq reach the Room.
+- Your messages appear in Cliq as you. Other people's show as "Name · via Squeak".
+- Teammates can link their own Cliq account with "Connect Squeak". Linked accounts are listed in Settings › Account.
+- Tighter secrets: Squeak's logs mask keys and tokens, and Squeak's own Ducks can no longer read the Cliq keys.
+
 ## 2.51.0
 
 **One card per piece of work, Streams you can see, and the Room in Cliq.**

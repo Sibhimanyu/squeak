@@ -25,6 +25,8 @@ final class ChannelsModel {
     let demo: Bool
     /// Room in Cliq, guided (its own model: the steps come from the daemon).
     let cliqMirror: CliqMirrorModel
+    /// Settings › Account › Linked accounts: the Cliq users linked to this account.
+    let cliqLinked: CliqLinkedAccountsModel
 
     // What the daemon says. nil until the first answer.
     private(set) var channels: ChannelsStatus?
@@ -78,6 +80,7 @@ final class ChannelsModel {
         self.env = env
         self.service = service
         self.cliqMirror = CliqMirrorModel(api: client)
+        self.cliqLinked = CliqLinkedAccountsModel(api: client)
         if demo { seedDemo() } else { reloadEnv() }
     }
 

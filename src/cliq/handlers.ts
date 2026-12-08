@@ -6,6 +6,7 @@ import path from "node:path";
 import type { CloudLocation } from "../cloud/location.js";
 import { databaseUrl as remoteDatabaseUrl } from "../squeak/config.js";
 import { logger } from "../utils/logger.js";
+import { registerSecret } from "../utils/log-redact.js";
 import { readEnvValues } from "../squeak/channels-setup.js";
 import { cliqHandlerBlocks, setEnvValues, writeCliqRelay, type RelaySettings } from "./setup.js";
 
@@ -114,6 +115,7 @@ export class CliqHandlers {
       return;
     }
     const token = randomBytes(32).toString("base64url");
+    registerSecret(token);
     if (!(await this.register(relayId, token))) {
       this.registerError = REGISTER_FAILED;
       this.failedAt = (this.options.now ?? Date.now)();
@@ -260,6 +262,7 @@ export class CliqHandlers {
   private async regenerateHosted(): Promise<RegenerateOutcome> {
     const relayId = randomBytes(32).toString("base64url");
     const token = randomBytes(32).toString("base64url");
+    registerSecret(token);
     if (!(await this.register(relayId, token))) {
       this.registerError = REGISTER_FAILED;
       this.failedAt = (this.options.now ?? Date.now)();

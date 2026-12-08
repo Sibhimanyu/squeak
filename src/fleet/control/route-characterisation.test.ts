@@ -1215,12 +1215,20 @@ describe("channel routes, exact answers", () => {
         return { ok: true };
       },
       cliqMirrorUnbind: () => ({ ok: true }),
+      cliqLinks: () => ({ enabled: true, links: [], history: [] }),
+      cliqUnlink: (request: unknown) => ({ ok: true, request }),
     };
     expectJson(await get("/control/cliq/mirror", control), 200, { steps: [] });
     expectJson(await post("/control/cliq/mirror/check", "", control), 200, { ok: true });
     expectJson(await post("/control/cliq/mirror/bind", '{"pondId":"p1"}', control), 200, { ok: true });
     expect(bound).toEqual([{ pondId: "p1" }]);
     expectJson(await post("/control/cliq/mirror/unbind", '{"pondId":"p1"}', control), 200, { ok: true });
+    expectJson(await get("/control/cliq/links", control), 200, { enabled: true, links: [], history: [] });
+    expectJson(await post("/control/cliq/links/unlink", '{"id":"abc"}', control), 200, {
+      ok: true,
+      request: { id: "abc" },
+    });
+    expectText(await post("/control/cliq/links", "{}", control), 405, NOT_ALLOWED);
     expectText(await post("/control/cliq/mirror", "{}", control), 405, NOT_ALLOWED);
     expectText(await get("/control/cliq/mirror/bind", control), 405, NOT_ALLOWED);
     expectText(await get("/control/cliq/mirror", {}), 503, "cliq setup unavailable");

@@ -8,7 +8,7 @@ import { signCliqBox } from "./inbox.js";
  * Incoming Webhook handler, which runs the Cliq work in Deluge (`cliqMirrorHandlerBlocks` in setup.ts). The command is
  * `{box, sig}`: `box` is the JSON text, `sig` its HMAC with the relay secret, the same signing the other handlers use.
  */
-export type BridgeOp = "ping" | "line" | "card" | "recent" | "edit" | "create-channel";
+export type BridgeOp = "ping" | "send" | "line" | "card" | "recent" | "edit" | "create-channel";
 
 /** One message of a channel's recent list, as the handler read it back (text clipped). */
 export interface RecentMessage {
@@ -23,6 +23,10 @@ export interface BridgeResult {
   recent?: RecentMessage[];
   chatId?: string;
   uniqueName?: string;
+  /** `send`: the new handler answered (an older pasted one ignores the op and answers a bare ok). */
+  rest?: boolean;
+  /** `send`: the id Cliq gave the message (`sync_message`), as it wrote it. */
+  messageId?: string;
   /** `ping`: the one cheap call through the Cliq connection worked. */
   connection?: boolean;
 }
@@ -104,10 +108,14 @@ export function parseBridgeResult(raw: unknown): BridgeResult {
   const chatId = asString(obj.chat_id);
   const uniqueName = asString(obj.unique_name);
   const error = asString(obj.error);
+  const rest = obj.rest === true || obj.rest === "true";
+  const messageId = asString(obj.message_id);
   const connection = "connection" in obj ? obj.connection === true || obj.connection === "true" : undefined;
   return {
     ok,
     ...(connection === undefined ? {} : { connection }),
+    ...(rest ? { rest } : {}),
+    ...(messageId ? { messageId } : {}),
     ...(error ? { error } : {}),
     ...(recent ? { recent } : {}),
     ...(chatId ? { chatId } : {}),

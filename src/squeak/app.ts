@@ -9,10 +9,7 @@ import { ProjectInference, readKnownPonds } from "../fleet/project-inference.js"
 import { fileURLToPath } from "node:url";
 import { startupPhase } from "./startup.js";
 import { appOwnsSignals, shutdownOnSignals } from "./early-listen.js";
-import { CliqChannel } from "../cliq/channel.js";
-import { CliqWebhook } from "../cliq/client.js";
-import { CliqHandlers } from "../cliq/handlers.js";
-import { CliqMirrorSetup } from "../cliq/mirror-setup.js";
+import { cliqModule, type CliqModule } from "../cliq/index.js";
 import { claudeCliRunner, FleetAssistant } from "../fleet/assistant.js";
 import { ClaudeLimitsStore } from "../fleet/claude-limits.js";
 import { ClaudeLimitsRefresher } from "../fleet/claude-limits-refresh.js";
@@ -59,8 +56,6 @@ import { NotificationChoicesStore, noticeWanted } from "../native/notification-c
 import { TelegramAvatar } from "../telegram/avatar.js";
 import { TelegramStatus } from "./telegram-status.js";
 import { TelegramHost } from "../telegram/telegram-host.js";
-import { createCliqChannel } from "../cliq/cliq-host.js";
-import { CliqStore } from "../cliq/cliq-store.js";
 import { hookStatus } from "./hook-status.js";
 import { VoiceHost } from "../voice/voice-host.js";
 import { MachineHost } from "./machine-host.js";
@@ -108,10 +103,8 @@ export class SqueakApp {
   private readonly telegramStatus: TelegramStatus;
   /** Telegram and Cliq setup (channels-setup.ts); the phone's signed `telegram` and `cliq` commands end in it. */
   private readonly channelsSetup: ChannelsSetup;
-  /** The in-app Cliq setup: the handlers to paste and when the first tap arrived (`/control/cliq/handlers`). */
-  private readonly cliqHandlers: CliqHandlers;
-  /** Room in Cliq, guided (`/control/cliq/mirror`). */
-  private readonly cliqMirror: CliqMirrorSetup;
+  /** Everything Cliq: setup, the channel, the mirror, the links (src/cliq/index.ts is the only import). */
+  private readonly cliq: CliqModule;
   /** What Telegram and Cliq may push (notify-settings.json), edited from the Mac app and the phone. */
   private readonly notifySettings: NotifySettingsStore;
   private readonly projectInference: ProjectInference;
@@ -151,11 +144,7 @@ export class SqueakApp {
   private readonly hosted: HostedCloud;
   /** The direct same-Wi-Fi path to a paired phone (remote/local-channel.ts); null when off. */
   private readonly localChannel: LocalChannelServer | null;
-  private readonly cliq: CliqChannel | null;
-  private cliqStore: CliqStore | null = null;
   private readonly roomMoments: RoomMomentNotifier;
-  /** The Cliq webhook the channel posts through, for one-off notes (an awake session's end). */
-  private cliqWebhook: CliqWebhook | null = null;
   /** Everything voice: calls, the call-in inbox, the realistic voice, the gateway (src/voice/voice-host.ts). */
   private readonly voiceHost: VoiceHost;
   /** Plain-language questions from Cliq, answered through the Mac's own `claude`. */
@@ -227,31 +216,33 @@ export class SqueakApp {
       envPath: resolveSqueakEnvPath(),
       namesPath: path.join(config.supportDir, "telegram-chats.json"),
       status: this.telegramStatus,
-      live: () => ({ cliqOneWay: Boolean(config.cliqWebhookUrl), cliqTwoWay: Boolean(config.cliqTwoWay) }),
+      live: () => {
+        const { oneWay, twoWay } = this.cliq.state();
+        return { cliqOneWay: oneWay, cliqTwoWay: twoWay };
+      },
       // launchd's KeepAlive starts the daemon again, now with the saved settings.
       restart: () => {
         logger.info("channel settings changed; restarting to use them");
         process.exit(0);
       },
     });
-    this.cliqHandlers = new CliqHandlers({
+    this.cliq = cliqModule({
+      config,
       envPath: resolveSqueakEnvPath(),
-      supportDir: config.supportDir,
-      cloud: () => activeLocation(readCloudConfig(config.supportDir), config.remoteDatabaseUrl),
-      restart: () => {
-        logger.info("cliq handlers regenerated; restarting to verify with the new secret");
-        setTimeout(() => process.exit(0), RESTART_DELAY_MS).unref();
-      },
-    });
-    this.cliqMirror = new CliqMirrorSetup({
-      envPath: resolveSqueakEnvPath(),
-      supportDir: config.supportDir,
-      handlers: this.cliqHandlers,
-      hostMirrorRunning: () =>
-        this.nativeHost.mirrorInbound({ kind: "status" }).then(
-          () => true,
-          () => false,
-        ),
+      location: () => activeLocation(readCloudConfig(config.supportDir), config.remoteDatabaseUrl),
+      accountUrl: () => this.hosted.view().accountUrl ?? null,
+      cloud: () => this.cloud,
+      nativeHost: { mirrorInbound: (body) => this.nativeHost.mirrorInbound(body) },
+      restart: () => setTimeout(() => process.exit(0), RESTART_DELAY_MS).unref(),
+      monitor: () => this.runtime.monitor,
+      store: () => this.runtime.store,
+      router: () => this.router,
+      claudeLimits: () => this.claudeLimits.latest(),
+      hookStatus: () => hookStatus(config),
+      notifySettings: () => this.notifySettings,
+      pushCounter: () => this.pushCounter,
+      roomMoments: () => this.roomMoments,
+      assistant: () => this.assistant,
     });
     startupPhase("database");
     this.projectInference = new ProjectInference({
@@ -527,8 +518,7 @@ export class SqueakApp {
         chatPresets: this.chatPresets,
         applyPresets: (request) => this.applyPresets(request),
         telegramAvatar: this.telegramAvatar,
-        cliqHandlers: this.cliqHandlers,
-        cliqMirror: this.cliqMirror,
+        cliq: this.cliq.controlRoutes,
         voice: this.voiceHost.control(),
         hooks: this.hooksSetup(),
       }),
@@ -557,33 +547,8 @@ export class SqueakApp {
             shouldPushRoomMomentTo("telegram", kind, this.notifySettings.settings, Date.now()),
           push: (card) => this.controller.pushRoomCard(card.text, card.buttons),
         },
-        {
-          channel: "cliq",
-          allowed: (kind) =>
-            this.cliq !== null && shouldPushRoomMomentTo("cliq", kind, this.notifySettings.settings, Date.now()),
-          push: (card) => this.cliq!.pushRoomCard(card.text, card.buttons),
-        },
+        this.cliq.roomSink((kind) => shouldPushRoomMomentTo("cliq", kind, this.notifySettings.settings, Date.now())),
       ],
-    });
-    this.cliq = createCliqChannel({
-      config,
-      cloud: () => this.cloud,
-      monitor: () => this.runtime.monitor,
-      store: () => this.runtime.store,
-      cliqStore: () => (this.cliqStore ??= new CliqStore(this.runtime.store.sharedDb())),
-      router: () => this.router,
-      claudeLimits: () => this.claudeLimits.latest(),
-      notifySettings: this.notifySettings,
-      pushCounter: this.pushCounter,
-      roomMoments: this.roomMoments,
-      cliqHandlers: this.cliqHandlers,
-      mirrorInbound: (body) => this.nativeHost.mirrorInbound(body),
-      mirrorSetup: this.cliqMirror,
-      assistant: this.assistant,
-      hookStatus: () => hookStatus(config),
-      onWebhook: (webhook) => {
-        this.cliqWebhook = webhook;
-      },
     });
     this.voiceHost.init();
 
@@ -637,7 +602,7 @@ export class SqueakApp {
       });
     });
     // Before the controller, which starts the monitor: the first push must reach Cliq too.
-    this.cliq?.start();
+    this.cliq.start();
     this.roomMoments.start();
     this.voiceHost.start();
     if (this.config.caffeinate) this.machine.watchFleet(this.runtime.monitor);
@@ -712,7 +677,7 @@ export class SqueakApp {
       { name: "remote", run: () => this.remote?.stop() },
       { name: "hosted", run: () => this.hosted.stop() },
       { name: "local channel", run: () => this.localChannel?.stop() },
-      { name: "cliq", run: () => this.cliq?.stop() },
+      { name: "cliq", run: () => this.cliq.stop() },
       { name: "room moments", run: () => this.roomMoments.stop() },
       ...this.voiceHost.stopSteps(),
       { name: "add-ons", run: () => this.addons.stop() },
@@ -829,14 +794,14 @@ export class SqueakApp {
     for (const chatId of this.config.allowedChatIds ?? []) {
       void this.telegram?.sendMessage(chatId, text).catch(() => undefined);
     }
-    void this.cliqWebhook?.post(text).catch(() => null);
+    this.cliq.post(text);
   }
 
   /** One short text to one channel only (Telegram's allowed chats, or Cliq), counted like a card. */
   private pushToChannel(channel: NotifyChannel, text: string): void {
     this.pushCounter.record(channel);
     if (channel === "cliq") {
-      void this.cliqWebhook?.post(text).catch(() => null);
+      this.cliq.post(text);
       return;
     }
     for (const chatId of this.config.allowedChatIds ?? []) {

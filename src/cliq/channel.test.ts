@@ -69,6 +69,7 @@ function setup(
     onOwnerRecord?: () => void;
     onRoom?: (record: CliqInboxRecord) => void;
     onResult?: (record: CliqInboxRecord) => void;
+    onLink?: (record: CliqInboxRecord) => Promise<boolean>;
     roomMoments?: { decide(handle: number, approve: boolean): Promise<string> };
   } = {},
 ) {
@@ -130,6 +131,7 @@ function setup(
     ...(options.onOwnerRecord ? { onOwnerRecord: options.onOwnerRecord } : {}),
     ...(options.onRoom ? { onRoom: options.onRoom } : {}),
     ...(options.onResult ? { onResult: options.onResult } : {}),
+    ...(options.onLink ? { onLink: options.onLink } : {}),
     hookStatus: () => "**Hooks: installed**",
     ask: options.ask ?? null,
     sessions: () => [session()],
@@ -180,6 +182,38 @@ describe("CliqChannel owner records", () => {
     t.records.push(record({ kind: "button", arg: "pick:B", msgid: "m1" }));
     await t.channel.pollOnce();
     expect(seen).toHaveBeenCalledOnce();
+  });
+});
+
+describe("CliqChannel linking records", () => {
+  it("offers a message or a button from anyone to the link handler first, and stops there when it was about linking", async () => {
+    const onLink = vi.fn(async (r: CliqInboxRecord) => r.body === "connect" || r.arg.startsWith("link:"));
+    const owner = vi.fn();
+    const t = setup({ onLink, onOwnerRecord: owner });
+    t.records.push(record({ kind: "message", body: "connect", userId: "someone-else" }));
+    t.records.push(record({ id: "r2", kind: "button", arg: "link:yes:abc", userId: "someone-else" }));
+    await t.channel.pollOnce();
+    expect(onLink).toHaveBeenCalledTimes(2);
+    // Heard from a stranger, and neither a card command nor an owner record.
+    expect(owner).not.toHaveBeenCalled();
+    expect(t.webhook.post).not.toHaveBeenCalled();
+  });
+
+  it("falls through to the owner rules when the handler says it was not about linking", async () => {
+    const owner = vi.fn();
+    const t = setup({ onLink: async () => false, onOwnerRecord: owner });
+    t.records.push(record({ kind: "message", body: "radar", userId: "someone-else" }));
+    t.records.push(record({ id: "r2", kind: "message", body: "radar" }));
+    await t.channel.pollOnce();
+    // The stranger is dropped as before; the owner is answered.
+    expect(owner).toHaveBeenCalledOnce();
+  });
+
+  it("without a link handler a stranger's message is dropped exactly as before", async () => {
+    const t = setup();
+    t.records.push(record({ kind: "message", body: "connect", userId: "someone-else" }));
+    await t.channel.pollOnce();
+    expect(t.webhook.post).not.toHaveBeenCalled();
   });
 });
 

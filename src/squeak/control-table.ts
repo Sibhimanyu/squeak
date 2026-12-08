@@ -3,8 +3,7 @@
 // src/fleet/control/ (token-gated, no CORS header).
 import os from "node:os";
 import type { AddonHost } from "../addon-host.js";
-import type { CliqHandlers } from "../cliq/handlers.js";
-import type { CliqMirrorSetup } from "../cliq/mirror-setup.js";
+import type { CliqControlRoutes } from "../cliq/index.js";
 import type { CloudControl } from "../cloud/control.js";
 import type { HostedCloud } from "../cloud/hosted.js";
 import type { SwitchableStore } from "../cloud/switchable-store.js";
@@ -72,8 +71,7 @@ export interface ControlTableInput {
   chatPresets: { snapshot(): unknown };
   applyPresets: Setting["apply"];
   telegramAvatar: TelegramAvatar;
-  cliqHandlers: CliqHandlers;
-  cliqMirror: CliqMirrorSetup;
+  cliq: CliqControlRoutes;
   voice: ReturnType<VoiceHost["control"]>;
   hooks: NonNullable<HooksDeps["hooks"]>;
 }
@@ -211,19 +209,7 @@ export function controlTable(d: ControlTableInput): IngressDeps {
     },
     presets: { read: () => d.chatPresets.snapshot(), apply: (request) => d.applyPresets(request) },
     telegramAvatar: (request) => d.telegramAvatar.apply(request),
-    cliqHandlers: async () => {
-      await d.cliqHandlers.ensure();
-      return d.cliqHandlers.view();
-    },
-    cliqRetry: async () => {
-      await d.cliqHandlers.ensure(true);
-      return d.cliqHandlers.view();
-    },
-    cliqRegenerate: () => d.cliqHandlers.regenerate(),
-    cliqMirror: () => d.cliqMirror.view(),
-    cliqMirrorCheck: () => d.cliqMirror.check(),
-    cliqMirrorBind: (request) => d.cliqMirror.bind(pondIdOf(request)),
-    cliqMirrorUnbind: (request) => d.cliqMirror.unbind(pondIdOf(request)),
+    ...d.cliq,
     fanRule: () => {
       const rule = fansSudoersRule(os.userInfo().username);
       return rule ? { path: FANS_SUDOERS_PATH, rule, helperPath: FANS_HELPER_PRIVILEGED } : null;
@@ -304,10 +290,4 @@ export function controlTable(d: ControlTableInput): IngressDeps {
       );
     },
   };
-}
-
-/** `{ pondId }` from a mirror route's body; anything else is an empty id, which the setup refuses. */
-function pondIdOf(request: unknown): string {
-  const id = (request as { pondId?: unknown } | null)?.pondId;
-  return typeof id === "string" ? id.slice(0, 200) : "";
 }

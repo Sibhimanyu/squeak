@@ -12,8 +12,17 @@ import type { NewRoomPost } from "../native/room.js";
 import { NativeStore, type RoomPostRow } from "../native/store.js";
 import { signCliqBox } from "./inbox.js";
 import { CliqRelayInbox } from "./inbox.js";
-import { bindCliqMirror, handleMirrorInbound, startCliqMirror, type CliqRoomMessage } from "./cliq-mirror.js";
-import { cliqTarget } from "./cliq-mirror-adapter.js";
+import type { MirrorMessage } from "../mirror/mirror-types.js";
+import type { MirrorMembersPort } from "../mirror/room-mirror.js";
+import { DEFAULT_POLICY } from "../shared/pond-policy.js";
+import {
+  bindCliqMirror,
+  CliqMirrorService,
+  handleMirrorInbound,
+  startCliqMirror,
+  type CliqRoomMessage,
+} from "./cliq-mirror.js";
+import { cliqTarget, EchoGuard, PeopleBook } from "./cliq-mirror-adapter.js";
 import { mirrorHooks } from "./cliq-host.js";
 import { runCliqMirror } from "./cliq-mirror-cli.js";
 
@@ -38,7 +47,7 @@ const adapter: MirrorAdapter = {
   edit: async () => true,
 };
 
-function setup(opts: { bind?: boolean } = {}) {
+function setup(opts: { bind?: boolean; adapter?: MirrorAdapter; members?: MirrorMembersPort } = {}) {
   const store = new NativeStore(":memory:");
   const project = store.createProject({ name: "app", rootPath: tmp(), defaultBranch: "main", kind: "folder" });
   const mstore = new MirrorStore(new Database(":memory:"));
@@ -65,10 +74,24 @@ function setup(opts: { bind?: boolean } = {}) {
         level: input.level ?? "room",
         text: input.text,
         toSessionId: null,
+        ...(input.threadOf ? { threadOf: input.threadOf } : {}),
         at: Date.now(),
       });
       room.emit("post", row);
       return row;
+    },
+    replyRef: (_projectId: string, id: string) => ({ threadOf: id }),
+    editPost: (id: string, actor: { id: string }, text: unknown) => {
+      const r = store.roomPostById(id)!;
+      if ((r.authorId ?? "owner") !== actor.id) throw new Error("You can only change your own posts.");
+      store.editRoomPost(id, String(text), Date.now());
+      return store.roomPostById(id)!;
+    },
+    deletePost: (id: string, actor: { id: string }) => {
+      const r = store.roomPostById(id)!;
+      if ((r.authorId ?? "owner") !== actor.id) throw new Error("You can only change your own posts.");
+      store.tombstoneRoomPost(id, Date.now());
+      return store.roomPostById(id)!;
     },
     senderName: (r: RoomPostRow) => r.authorName,
   });
@@ -78,7 +101,8 @@ function setup(opts: { bind?: boolean } = {}) {
     room,
     feed: { store, turnsOf: () => [] },
     postById: (id) => store.roomPostById(id),
-    adapter,
+    adapter: opts.adapter ?? adapter,
+    ...(opts.members ? { members: opts.members } : {}),
   });
   return { store, project, mstore, room, posted, running };
 }
@@ -251,6 +275,29 @@ describe("the daemon's side: relay records to the host", () => {
     });
     expect(sent[0]).toMatchObject({ kind: "room", chatId: "CT_1", messageId: "1_2", userId: OWNER, text: "hi" });
 
+    const threaded = mirrorHooks(async (b) => void sent.push(b));
+    await threaded.onRoom({
+      id: "e",
+      kind: "room",
+      arg: "",
+      msgid: null,
+      body: "hi",
+      userId: OWNER,
+      sentAt: 5,
+      room: {
+        chatId: "CT_1-T-9",
+        channelId: "",
+        orgId: "o",
+        name: "Sib",
+        messageId: "1_3",
+        replyToId: null,
+        chatType: "thread",
+        parentChatId: "CT_1",
+        title: "kick off",
+      },
+    });
+    expect(sent[1]).toMatchObject({ chatType: "thread", parentChatId: "CT_1", title: "kick off" });
+
     const none = mirrorHooks(async () => {
       throw Object.assign(new Error("not found"), { status: 404 });
     });
@@ -350,5 +397,427 @@ describe("squeak cliq-mirror (CLI)", () => {
     });
     expect(out[0]).toContain("No Pond");
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("Cliq threads, both ways", () => {
+  /** An adapter that answers each post with the next Cliq id and keeps what it was asked to send. */
+  function recording() {
+    const sent: MirrorMessage[] = [];
+    let n = 0;
+    const a: MirrorAdapter = {
+      platform: "cliq",
+      capabilities: { edit: true, customSender: true },
+      post: async (_t, msg) => {
+        sent.push(msg);
+        return `${1000 + ++n}_1`;
+      },
+      edit: async () => true,
+    };
+    return { sent, a };
+  }
+  const person = (t: ReturnType<typeof setup>, over: Partial<Parameters<NativeStore["addRoomPost"]>[0]>) =>
+    t.store.addRoomPost({
+      projectId: t.project.id,
+      authorKind: "person",
+      authorId: "owner",
+      authorName: "Sib",
+      sessionId: null,
+      kind: "message",
+      level: "room",
+      text: "x",
+      toSessionId: null,
+      at: Date.now(),
+      ...over,
+    });
+  const threadMsg = (over: Partial<CliqRoomMessage> = {}): CliqRoomMessage => ({
+    ...msg({ chatId: "CT_1-T-77", messageId: "2000_5" }),
+    thread: { parentChatId: "CT_1", title: "kick off the plan" },
+    ...over,
+  });
+
+  it("a thread started in the Room goes to the root's Cliq message, then the chat is learned from the first reply in Cliq", async () => {
+    const r = recording();
+    const t = setup({ adapter: r.a });
+    const root = person(t, { text: "kick off the plan" });
+    t.room.emit("post", root);
+    await vi.waitFor(() => expect(r.sent).toHaveLength(1));
+    // A reply in the thread in the Room: sent under the root's Cliq id (1001_1), chat not known yet.
+    const reply = person(t, { text: "first reply", threadOf: root.id });
+    t.room.emit("post", reply);
+    await vi.waitFor(() => expect(r.sent).toHaveLength(2));
+    expect(r.sent[1]!.thread).toEqual({ rootExternalId: "1001_1", chatId: null });
+    expect(t.mstore.threadByRoot("cliq", t.project.id, root.id)).toMatchObject({
+      externalRootId: "1001_1",
+      threadChatId: null,
+    });
+
+    // Someone answers inside the thread in Cliq: it lands in the Room as a reply in that thread, and the chat id is kept.
+    const heard = t.running!.service.receive(threadMsg());
+    expect(heard).toMatchObject({ ok: true, duplicate: false });
+    expect(t.posted.at(-1)).toMatchObject({ threadOf: root.id, text: "hello Room" });
+    expect(t.mstore.threadByChat("cliq", t.project.id, "CT_1-T-77")?.rootPostId).toBe(root.id);
+
+    // Later Room replies go into the thread's own chat.
+    t.room.emit("post", person(t, { text: "second reply", threadOf: root.id }));
+    await vi.waitFor(() => expect(r.sent).toHaveLength(3));
+    expect(r.sent[2]!.thread).toEqual({ rootExternalId: "1001_1", chatId: "CT_1-T-77" });
+  });
+
+  it("a thread started in Cliq on a mirrored message is matched by its title and posts into that Room thread", async () => {
+    const r = recording();
+    const t = setup({ adapter: r.a });
+    const root = person(t, { text: "kick off the plan" });
+    t.room.emit("post", root);
+    await vi.waitFor(() => expect(r.sent).toHaveLength(1));
+    const first = t.running!.service.receive(
+      threadMsg({ thread: { parentChatId: "CT_1", title: "Kick off the plan" } }),
+    );
+    expect(first).toMatchObject({ ok: true });
+    expect(t.posted.at(-1)).toMatchObject({ threadOf: root.id });
+    // The second message of the same thread needs no title: the chat id is known.
+    t.running!.service.receive(threadMsg({ messageId: "2001_5", thread: { parentChatId: "CT_1", title: "" } }));
+    expect(t.posted.at(-1)).toMatchObject({ threadOf: root.id });
+  });
+
+  it("a thread opened on a message the Room never saw posts as a main-Room line, not into a wrong thread", async () => {
+    const r = recording();
+    const t = setup({ adapter: r.a });
+    t.room.emit("post", person(t, { text: "something else entirely" }));
+    await vi.waitFor(() => expect(r.sent).toHaveLength(1));
+    const out = t.running!.service.receive(threadMsg({ thread: { parentChatId: "CT_1", title: "kick off the plan" } }));
+    expect(out).toMatchObject({ ok: true });
+    expect(t.posted.at(-1)).not.toHaveProperty("threadOf");
+  });
+
+  it("routes a thread message by its parent channel and ignores one under a channel that is not mirrored", () => {
+    const t = setup();
+    expect(t.running!.service.receive(threadMsg({ thread: { parentChatId: "CT_other", title: "x" } }))).toMatchObject({
+      ok: false,
+      reason: "ignored",
+    });
+    expect(t.posted).toHaveLength(0);
+  });
+
+  it("only the owner is heard in a thread, as in the channel", () => {
+    const t = setup();
+    expect(t.running!.service.receive(threadMsg({ userId: "777" }))).toMatchObject({ ok: false, reason: "not-linked" });
+  });
+
+  it("the host's inbound handler carries a thread's fields through to the service", async () => {
+    const r = recording();
+    const t = setup({ adapter: r.a });
+    t.room.emit("post", person(t, { text: "kick off the plan" }));
+    await vi.waitFor(() => expect(r.sent).toHaveLength(1));
+    const result = handleMirrorInbound(t.running!, {
+      kind: "room",
+      chatId: "CT_1-T-77",
+      messageId: "2000_5",
+      orgId: "org1",
+      userId: OWNER,
+      name: "Sib",
+      text: "in the thread",
+      sentAt: Date.now(),
+      chatType: "thread",
+      parentChatId: "CT_1",
+      title: "kick off the plan",
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect(t.posted.at(-1)).toMatchObject({ text: "in the thread" });
+    expect(t.posted.at(-1)).toHaveProperty("threadOf");
+  });
+});
+
+describe("Cliq inbound, linked Members", () => {
+  const members = (role: "member" | "viewer" | null): MirrorMembersPort => ({
+    memberOf: (_pond, account) =>
+      account === "owner"
+        ? { memberId: "owner", role: "owner" }
+        : account === "u-sam" && role
+          ? { memberId: "m-sam", role }
+          : null,
+    policyOf: () => DEFAULT_POLICY,
+  });
+  const sam = (over: Partial<CliqRoomMessage> = {}) =>
+    msg({ userId: "9002", name: "Sam", accountId: "u-sam", ...over });
+
+  it("posts a linked Member's message as that Member", () => {
+    const t = setup({ members: members("member") });
+    expect(t.running!.service.receive(sam())).toMatchObject({ ok: true, duplicate: false });
+    expect(t.posted[0]).toMatchObject({ text: "hello Room", author: { kind: "person", id: "m-sam", name: "Sam" } });
+  });
+
+  it("refuses a Viewer, and a linked account that is not a Member of this Pond", () => {
+    const viewer = setup({ members: members("viewer") });
+    expect(viewer.running!.service.receive(sam())).toMatchObject({ ok: false, reason: "refused" });
+    expect(viewer.posted).toHaveLength(0);
+    const outsider = setup({ members: members(null) });
+    expect(outsider.running!.service.receive(sam())).toMatchObject({ ok: false, reason: "not-member" });
+    expect(outsider.posted).toHaveLength(0);
+  });
+
+  it("an unlinked person (no account came with the message) is not linked, and posts nothing", () => {
+    const t = setup({ members: members("member") });
+    expect(t.running!.service.receive(sam({ accountId: undefined as never }))).toMatchObject({
+      ok: false,
+      reason: "not-linked",
+    });
+    expect(t.posted).toHaveLength(0);
+  });
+
+  it("the Owner is the Owner whatever account a message claims", () => {
+    const t = setup({ members: members(null) });
+    t.running!.service.receive(msg({ accountId: "u-sam" }));
+    expect(t.posted[0]).toMatchObject({ author: { id: "owner" } });
+  });
+
+  it("carries the account the daemon found through the host's inbound handler", () => {
+    const t = setup({ members: members("member") });
+    const out = handleMirrorInbound(t.running!, {
+      kind: "room",
+      chatId: "CT_1",
+      messageId: "3000_1",
+      orgId: "org1",
+      userId: "9002",
+      name: "Sam",
+      text: "from Sam",
+      sentAt: Date.now(),
+      accountId: "u-sam",
+    });
+    expect(out).toMatchObject({ ok: true });
+    expect(t.posted.at(-1)).toMatchObject({ author: { id: "m-sam" } });
+    // Without it the same sender is not linked.
+    const again = handleMirrorInbound(t.running!, {
+      kind: "room",
+      chatId: "CT_1",
+      messageId: "3000_2",
+      orgId: "org1",
+      userId: "9002",
+      name: "Sam",
+      text: "again",
+      sentAt: Date.now(),
+    });
+    expect(again).toMatchObject({ ok: false, reason: "not-linked" });
+  });
+});
+
+describe("the Owner's echo and the people book", () => {
+  it("drops the Owner's own post when it comes back, once, and hears the same words typed later", () => {
+    const t = setup();
+    const echoes = new EchoGuard();
+    const people = new PeopleBook();
+    const received: unknown[] = [];
+    const service = new CliqMirrorService({
+      store: t.mstore,
+      mirror: {
+        receive: (m) => (received.push(m), { ok: true, postId: "x", duplicate: false }),
+        edit: () => ({ ok: true, postId: "x", duplicate: false }),
+        remove: () => ({ ok: true, postId: "x", duplicate: false }),
+      },
+      ownerId: OWNER,
+      postById: () => null,
+      echoes,
+      people,
+    });
+    echoes.expect("**ship** it");
+    expect(service.receive(msg({ text: "*ship* it", messageId: "5_1" }))).toMatchObject({
+      ok: false,
+      reason: "ignored",
+    });
+    expect(received).toHaveLength(0);
+    // Spent: the same words from the Owner now are a new message.
+    expect(service.receive(msg({ text: "*ship* it", messageId: "5_2" }))).toMatchObject({ ok: true });
+    // Someone else saying the same words is never taken for the echo.
+    echoes.expect("hello Room");
+    service.receive(msg({ userId: "777", accountId: "u-x", name: "Asha", text: "hello Room", messageId: "5_3" }));
+    expect(received).toHaveLength(2);
+    // The Owner and a linked person are remembered by name for mentions; an unlinked one is not.
+    service.receive(msg({ userId: "888", name: "Stranger", messageId: "5_4" }));
+    expect(
+      people
+        .names()
+        .map((p) => p.name)
+        .sort(),
+    ).toEqual(["asha", "sib"]);
+  });
+});
+
+describe("person posts out, and replies back", () => {
+  it("the Owner's Room message goes out as themselves, a linked Member's as '<Name> via Squeak', and a reply to it threads", async () => {
+    const sent: MirrorMessage[] = [];
+    let n = 0;
+    const a: MirrorAdapter = {
+      platform: "cliq",
+      capabilities: { edit: true, customSender: true },
+      post: async (_t, m) => (sent.push(m), `${2000 + ++n}_1`),
+      edit: async () => true,
+    };
+    const t = setup({ adapter: a });
+    const mk = (authorId: string, authorName: string, text: string) =>
+      t.store.addRoomPost({
+        projectId: t.project.id,
+        authorKind: "person",
+        authorId,
+        authorName,
+        sessionId: null,
+        kind: "message",
+        level: "room",
+        text,
+        toSessionId: null,
+        at: Date.now(),
+      });
+    t.room.emit("post", mk("owner", "Sib", "from the owner"));
+    const asha = mk("m-asha", "Asha", "from asha");
+    t.room.emit("post", asha);
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[0]!.sender).toEqual({ kind: "person", name: "Sib", self: true });
+    expect(sent[1]!.sender).toEqual({ kind: "person", name: "Asha \u00b7 via Squeak" });
+    // Someone answers Asha's message in Cliq: the answer lands as a reply in her thread, not to a Duck.
+    const out = t.running!.service.receive(msg({ replyToId: "2002_1", messageId: "6_1", text: "agreed" }));
+    expect(out).toMatchObject({ ok: true });
+    expect(t.posted.at(-1)).toMatchObject({ threadOf: asha.id, text: "agreed" });
+  });
+});
+
+describe("edits, deletes and mentions from Cliq", () => {
+  const members: MirrorMembersPort = {
+    memberOf: (_p, account) =>
+      account === "owner"
+        ? { memberId: "owner", role: "owner" }
+        : account === "u-sam"
+          ? { memberId: "m-sam", role: "member" }
+          : account === "u-vik"
+            ? { memberId: "m-vik", role: "viewer" }
+            : null,
+    policyOf: () => DEFAULT_POLICY,
+  };
+  const sam = (over: Partial<CliqRoomMessage> = {}) =>
+    msg({ userId: "9002", name: "Sam", accountId: "u-sam", ...over });
+  const text = (t: ReturnType<typeof setup>, id: string) => t.store.roomPostById(id)!;
+
+  it("an edit in Cliq edits the same Room post, for its own author only", () => {
+    const t = setup({ members });
+    t.running!.service.receive(sam({ messageId: "1_1", text: "first" }));
+    const id = "mx:cliq:1_1";
+    expect(t.running!.service.receive(sam({ messageId: "1_1", text: "better", action: "edited" }))).toMatchObject({
+      ok: true,
+    });
+    expect(text(t, id).text).toBe("better");
+    // Another linked Member editing Sam's message in Cliq (Cliq lets only the author, but never trust it): refused.
+    const other = t.running!.service.receive(
+      msg({ userId: "9003", name: "Vik", accountId: "u-x", messageId: "1_1", text: "hijack", action: "edited" }),
+    );
+    expect(other).toMatchObject({ ok: false });
+    expect(text(t, id).text).toBe("better");
+    // The Owner's own account cannot rewrite Sam's post through an edit either.
+    const owner = t.running!.service.receive(msg({ messageId: "1_1", text: "mine now", action: "edited" }));
+    expect(owner).toMatchObject({ ok: false, reason: "rejected" });
+    expect(text(t, id).text).toBe("better");
+  });
+
+  it("a delete in Cliq makes the Room post a tombstone, and replies keep their parent", () => {
+    const t = setup({ members });
+    t.running!.service.receive(sam({ messageId: "2_1", text: "oops" }));
+    expect(t.running!.service.receive(sam({ messageId: "2_1", text: "", action: "deleted" }))).toMatchObject({
+      ok: true,
+    });
+    const row = text(t, "mx:cliq:2_1");
+    expect(row.deletedAt).not.toBeNull();
+    expect(row.text).toBe("");
+    // Deleting twice is a no-op, not an error.
+    expect(t.running!.service.receive(sam({ messageId: "2_1", text: "", action: "deleted" }))).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it("only messages that came from Cliq can be changed from there", () => {
+    const t = setup({ members });
+    const squeaks = t.store.addRoomPost({
+      projectId: t.project.id,
+      authorKind: "person",
+      authorId: "owner",
+      authorName: "Sib",
+      sessionId: null,
+      kind: "message",
+      level: "room",
+      text: "typed in the Mac",
+      toSessionId: null,
+      at: Date.now(),
+    });
+    t.mstore.setMessage("cliq", t.project.id, squeaks.id, "3_1");
+    expect(t.running!.service.receive(msg({ messageId: "3_1", text: "x", action: "edited" }))).toMatchObject({
+      ok: false,
+    });
+    expect(t.running!.service.receive(msg({ messageId: "3_1", text: "", action: "deleted" }))).toMatchObject({
+      ok: false,
+    });
+    expect(text(t, squeaks.id).text).toBe("typed in the Mac");
+  });
+
+  it("edits from someone not linked, or a Viewer, change nothing", () => {
+    const t = setup({ members });
+    t.running!.service.receive(sam({ messageId: "4_1", text: "mine" }));
+    expect(
+      t.running!.service.receive(msg({ userId: "555", messageId: "4_1", text: "x", action: "edited" })),
+    ).toMatchObject({
+      ok: false,
+      reason: "not-linked",
+    });
+    expect(
+      t.running!.service.receive(
+        msg({ userId: "556", accountId: "u-vik", messageId: "4_1", text: "x", action: "edited" }),
+      ),
+    ).toMatchObject({ ok: false, reason: "refused" });
+    expect(text(t, "mx:cliq:4_1").text).toBe("mine");
+  });
+
+  it("the host's inbound handler carries the action", () => {
+    const t = setup({ members });
+    handleMirrorInbound(t.running!, {
+      kind: "room",
+      chatId: "CT_1",
+      messageId: "5_1",
+      orgId: "o",
+      userId: "9002",
+      name: "Sam",
+      text: "one",
+      sentAt: Date.now(),
+      accountId: "u-sam",
+    });
+    const out = handleMirrorInbound(t.running!, {
+      kind: "room",
+      chatId: "CT_1",
+      messageId: "5_1",
+      orgId: "o",
+      userId: "9002",
+      name: "Sam",
+      text: "two",
+      sentAt: Date.now(),
+      accountId: "u-sam",
+      action: "edited",
+    });
+    expect(out).toMatchObject({ ok: true });
+    expect(text(t, "mx:cliq:5_1").text).toBe("two");
+  });
+
+  it("a Cliq mention of a person Squeak has heard becomes the Room's @Name; Duck names stay as typed", () => {
+    const people = new PeopleBook();
+    people.remember("Asha", "777");
+    const received: string[] = [];
+    const t = setup();
+    const service = new CliqMirrorService({
+      store: t.mstore,
+      mirror: {
+        receive: (m) => (received.push(m.text), { ok: true, postId: "x", duplicate: false }),
+        edit: (m) => (received.push(m.text), { ok: true, postId: "x", duplicate: false }),
+        remove: () => ({ ok: true, postId: "x", duplicate: false }),
+      },
+      ownerId: OWNER,
+      postById: () => null,
+      people,
+    });
+    service.receive(msg({ messageId: "6_1", text: "{@777} look, and @Pip too, {@000} as well" }));
+    service.receive(msg({ messageId: "6_2", text: "{@777} again", action: "edited" }));
+    expect(received).toEqual(["@asha look, and @Pip too, @someone as well", "@asha again"]);
   });
 });

@@ -16,7 +16,7 @@ import { flotillaEnabled } from "../flotilla/index.js";
 import { agentSdkPresent, prefetchAgentSdk } from "./agent-sdk.js";
 import { backfillSummaries } from "./room-handoff-summary.js";
 import { composeNative } from "./compose.js";
-import { startRoomMirrors } from "../squeak/room-mirrors.js";
+import { startRoomMirrors, type MirrorLink } from "../cliq/index.js";
 import { startLoopMonitor } from "./loop-monitor.js";
 
 /** `squeak host`: Squeak's own session host. `native.db` (not `squeak.db`, which the daemon's bridge already owns). */
@@ -46,7 +46,7 @@ export async function runHost(supportDir: string): Promise<void> {
   // The one graph, built in `compose.ts` the same way the tests build it. Ponds: on for everyone (local ponds need no
   // cloud); SQUEAK_FLOTILLA=off constructs nothing from src/flotilla.
   // The Room mirror's inbound, answered once the mirror is up (only when a Pond is bound to Cliq).
-  const mirrorLink: { inbound: ((body: Record<string, unknown>) => Record<string, unknown>) | null } = {
+  const mirrorLink: MirrorLink = {
     inbound: null,
   };
   const graph = composeNative(
@@ -65,6 +65,10 @@ export async function runHost(supportDir: string): Promise<void> {
     room: graph.room,
     link: mirrorLink,
     taskCards: { watch: (fn) => graph.work.watch(fn), card: (id) => graph.tasks.cardOf(id) },
+    // A linked Cliq person is a Member by their Squeak account: the Owner's Mac reads the Pond's Member documents.
+    members: {
+      memberFor: (projectId, accountId) => graph.flotilla?.service?.memberForAccount(projectId, accountId) ?? null,
+    },
   });
   const { host, workspaces } = graph;
   // The one-time move of Pond folders into `~/squeak/<pond>/main` and `/streams` (flag `pondFolderMigration`, off until the

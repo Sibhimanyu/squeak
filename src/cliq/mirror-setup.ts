@@ -422,7 +422,7 @@ export class CliqMirrorSetup implements MirrorSetupEvents {
         return finish({
           ok: true,
           connection: false,
-          message: `The handler answered, but the ${this.connectionName(this.env())} connection did not work. Check its name, that it is connected, and its five scopes.`,
+          message: `The handler answered, but the ${this.connectionName(this.env())} connection did not work. Check its name, that it is connected, and its six scopes.`,
         });
       }
       return finish({

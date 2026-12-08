@@ -1,8 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { parseCliqWebhookUrl } from "../cliq/client.js";
-import { setEnvValues } from "../cliq/setup.js";
+import { parseCliqWebhookUrl, setEnvValues } from "../cliq/index.js";
 import { logger } from "../utils/logger.js";
 import type { TelegramStatus } from "./telegram-status.js";
 

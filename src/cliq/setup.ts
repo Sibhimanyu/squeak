@@ -4,6 +4,7 @@ import path from "node:path";
 
 import type { CloudLocation } from "../cloud/location.js";
 import { databaseUrl as remoteDatabaseUrl } from "../squeak/config.js";
+import { registerSecret } from "../utils/log-redact.js";
 
 /** Longest message a handler forwards; the relay's rules cap a record at 12000 characters. */
 export const CLIQ_MAX_MESSAGE_CHARS = 4000;
@@ -101,6 +102,8 @@ export function cliqHandlerBlocks(settings: RelaySettings): {
 record.put("kind","message");
 record.put("body",message);
 record.put("userid",user.get("id"));
+record.put("orgid",user.get("organization_id"));
+record.put("name",user.get("first_name"));
 record.put("sentat",zoho.currenttime.toLong());
 if(message_details != null && message_details.get("message") != null)
 {
@@ -189,6 +192,8 @@ export const CLIQ_MIRROR_SCOPES = [
   "Channels.UPDATE",
   "Messages.READ",
   "Messages.UPDATE",
+  // Posts through the REST message API: returns the message id and can start or join a thread.
+  "Webhooks.CREATE",
 ];
 
 /** A Deluge string literal's content: the names the generator fills in never carry a quote or a backslash. */
@@ -251,9 +256,90 @@ if(op == "ping")
 	];
 	result.put("connection",pinged != null && pinged.get("code") == null);
 }
+needrecent = false;
+if(op == "send")
+{
+	result.put("rest",true);
+	sendbody = Map();
+	sendbody.put("text",cmd.get("text"));
+	sendbody.put("sync_message",true);
+	if(cmd.get("name") != null && cmd.get("asUser") == null)
+	{
+		sendbot = Map();
+		sendbot.put("name",cmd.get("name"));
+		if(cmd.get("image") != null)
+		{
+			sendbot.put("image",cmd.get("image"));
+		}
+		sendbody.put("bot",sendbot);
+	}
+	sendurl = "${base}/channelsbyname/" + cmd.get("channel") + "/message?bot_unique_name=${bot}";
+	if(cmd.get("threadChat") != null)
+	{
+		sendurl = "${base}/chats/" + cmd.get("threadChat") + "/message?bot_unique_name=${bot}";
+	}
+	if(cmd.get("asUser") != null)
+	{
+		sendurl = "${base}/channelsbyname/" + cmd.get("channel") + "/message";
+		if(cmd.get("threadChat") != null)
+		{
+			sendurl = "${base}/chats/" + cmd.get("threadChat") + "/message";
+		}
+	}
+	else if(cmd.get("thread") != null)
+	{
+		sendbody.put("thread_message_id",cmd.get("thread"));
+	}
+	sendparams = sendbody.toString();
+	sent = invokeurl
+	[
+		url :sendurl
+		type :POST
+		parameters:sendparams
+		headers:hdrs
+		connection:"${connection}"
+	];
+	if(sent != null && sent.get("message_id") != null)
+	{
+		result.put("message_id",sent.get("message_id"));
+	}
+	else if(cmd.get("asUser") != null)
+	{
+		return {"ok":false,"error":"Cliq refused the post as you"};
+	}
+	else if(cmd.get("thread") != null || cmd.get("threadChat") != null)
+	{
+		return {"ok":false,"error":"Cliq refused the thread post"};
+	}
+	else
+	{
+		fallback = Map();
+		fallback.put("text",cmd.get("text"));
+		if(cmd.get("name") != null)
+		{
+			fallback.put("bot",sendbot);
+		}
+		zoho.cliq.postToChannelAsBot(cmd.get("channel"),"${bot}",fallback);
+		needrecent = true;
+	}
+}
 if(op == "line" || op == "card")
 {
+	needrecent = true;
 	msg = Map();
+	msg.put("text",cmd.get("text"));
+	if(op == "line")
+	{
+		botinfo = Map();
+		botinfo.put("name",cmd.get("name"));
+		if(cmd.get("image") != null)
+		{
+			botinfo.put("image",cmd.get("image"));
+		}
+		msg.put("bot",botinfo);
+	}
+	zoho.cliq.postToChannelAsBot(cmd.get("channel"),"${bot}",msg);
+}
 	msg.put("text",cmd.get("text"));
 	if(op == "line")
 	{
@@ -289,6 +375,9 @@ if(op == "create-channel")
 	newchannel.put("name",cmd.get("name"));
 	newchannel.put("description",cmd.get("description"));
 	newchannel.put("level","private");
+	threadsetting = Map();
+	threadsetting.put("reply_mode","threads");
+	newchannel.put("configurations",threadsetting);
 	createparams = newchannel.toString();
 	created = invokeurl
 	[
@@ -300,12 +389,25 @@ if(op == "create-channel")
 	];
 	if(created.get("chat_id") == null)
 	{
+		newchannel.remove("configurations");
+		plainparams = newchannel.toString();
+		created = invokeurl
+		[
+			url :createurl
+			type :POST
+			parameters:plainparams
+			headers:hdrs
+			connection:"${connection}"
+		];
+	}
+	if(created.get("chat_id") == null)
+	{
 		return {"ok":false,"error":"Cliq refused the channel"};
 	}
 	result.put("chat_id",created.get("chat_id"));
 	result.put("unique_name",created.get("unique_name"));
 }
-if(op == "line" || op == "card" || op == "recent")
+if(needrecent || op == "recent")
 {
 	listurl = "${base}/chats/" + cmd.get("chat") + "/messages?limit=5";
 	listed = invokeurl
@@ -353,16 +455,33 @@ ${resultRecord}return result;`;
 ${postToRelay(settings, "return Map();").replace(/^/gm, "	")}
 	return Map();
 }
-if(operation != "message_sent")
+if(operation != "message_sent" && operation != "message_edited" && operation != "message_deleted")
 {
 	return Map();
+}
+action = "sent";
+if(operation == "message_edited")
+{
+	action = "edited";
+}
+if(operation == "message_deleted")
+{
+	action = "deleted";
 }
 message = data.get("message");
-if(message == null || message.get("text") == null)
+if(message == null)
 {
 	return Map();
 }
-text = message.get("text");
+text = "";
+if(message.get("text") != null)
+{
+	text = message.get("text");
+}
+if(action != "deleted" && text == "")
+{
+	return Map();
+}
 if(text.length() > ${CLIQ_MAX_MESSAGE_CHARS})
 {
 	text = text.subString(0,${CLIQ_MAX_MESSAGE_CHARS});
@@ -378,6 +497,7 @@ if(user.get("last_name") != null)
 }
 record = Map();
 record.put("kind","room");
+record.put("action",action);
 record.put("chatid",chat.get("id"));
 record.put("channelid",chat.get("channel_id"));
 record.put("orgid",user.get("organization_id"));
@@ -391,6 +511,26 @@ if(replied != null)
 {
 	record.put("replytoid",replied.get("id"));
 }
+chattype = chat.get("chat_type");
+if(chattype != null)
+{
+	record.put("chattype",chattype);
+}
+parent = chat.get("parent_resource");
+if(parent != null)
+{
+	record.put("parentchatid",parent.get("id"));
+}
+title = "";
+if(chat.get("title") != null)
+{
+	title = chat.get("title");
+}
+if(title.length() > 200)
+{
+	title = title.subString(0,200);
+}
+record.put("title",title);
 ${postToRelay(settings, "return Map();")}
 return Map();`;
 
@@ -452,6 +592,8 @@ export function writeCliqRelay(
   const keep = !options.cliqKey && !rotateKey && Boolean(env.SQUEAK_CLIQ_KEY);
   const cliqKey = options.cliqKey ?? (keep ? env.SQUEAK_CLIQ_KEY! : randomBytes(32).toString("base64url"));
   const catalyst = cloud?.provider === "catalyst" ? { relayUrl: cloud.relayUrl, cliqKey } : null;
+  registerSecret(secret);
+  registerSecret(cliqKey);
   setEnvValues(envPath, {
     SQUEAK_CLIQ_RELAY_ID: relayId,
     SQUEAK_CLIQ_RELAY_SECRET: secret,

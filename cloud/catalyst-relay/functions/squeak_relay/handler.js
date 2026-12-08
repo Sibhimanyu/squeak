@@ -64,6 +64,8 @@
 //                      history in the cloud (kind "hist", docs/remote-channel.md "History cache" Layer 2): only a request carrying it
 //                      as x-squeak-hist may PUT or DELETE there (403 otherwise); 413 {error:"cap"} past 50 MB / 4000 documents per
 //                      account; GET by id works with the channel's key, /list is 403. A Mac's own key registers or rotates it (409 for another Mac's)
+//   GET|POST /cliq/connect (the person's browser session only; function only): the "Connect Squeak" confirm screen and its form (CSRF token bound to the session and ticket)
+//   POST   /account/cliq/{ticket,status,confirm,lookup,unlink-cliq} and GET|DELETE /account/cliq/links[/<id>] (the Mac's own key): linking Cliq people to accounts (cliq-links.js)
 //   DELETE /account/macs/<macId> (cookie or x-squeak-account, the owner) -> 204: revokes that key
 //   with header x-squeak-mac-key (a per-Mac key, tenants.js; /token gives the shared stream, whose hosted notices are opaque tags) instead of the relay key: /doc, /list, /ping, /token,
 //   /pond-token, /pond-revoke, /account/link, /account/unlink and GET /account/avatar?userId= for that Mac's own channels
@@ -85,6 +87,7 @@ const { createBlobs, BLOB_ID } = require("./blobs");
 const { withShortLived } = require("./short-lived");
 const mailing = require("./mail");
 const { createTenants, HEADER: MAC_HEADER } = require("./tenants");
+const { createCliqLinks } = require("./cliq-links");
 const { createClientGate, UPDATE_MESSAGE } = require("./client-gate");
 const { isTransient, failureLine } = require("./retry");
 // The route ladder, one file per family (docs/architecture/relay.md): each exports ROUTES, entries { id, stage, match, run }.
@@ -95,6 +98,7 @@ const ROUTE_FAMILIES = [
   require("./routes-devices"),
   require("./routes-avatar"),
   require("./routes-zoho"),
+  require("./routes-cliq"),
   require("./routes-blobs"),
   require("./routes-pond-store"),
   require("./routes-stream"),
@@ -243,6 +247,8 @@ const readBytes = (req, max) =>
     req.on("end", () => resolve(Buffer.concat(chunks)));
     req.on("error", reject);
   });
+/** A small urlencoded form body (the Connect page's own form) as URLSearchParams. */
+const readForm = async (req, max) => new URLSearchParams(await readBody(req, max));
 const readJson = async (req, max) => {
   const raw = await readBody(req, max);
   try {
@@ -282,6 +288,7 @@ function createRelay(rawDeps) {
     usageCache: deps.usageCache,
     ownerCache: deps.ownerCache,
   });
+  const cliqLinks = createCliqLinks({ store: deps.store, tenants, now: deps.now });
 
   /**
    * Wakes the watchers after a write. Self-hosted: {"p":"channels/<id>/<kind>"}. Hosted (SQUEAK_RELAY_HOSTED=1, one shared
@@ -1954,6 +1961,8 @@ function createRelay(rawDeps) {
     deps,
     send,
     readJson,
+    readForm,
+    cliqLinks,
     NO_STORE,
     VERSION,
     USER_ID,

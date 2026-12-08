@@ -9,7 +9,7 @@ import type { WorkCard } from "../native/room-work-card.js";
 import type { WorkReader } from "../native/work-state/index.js";
 import { taskCardText } from "./task-card-text.js";
 import { MirrorStore, type MirrorKind } from "./mirror-store.js";
-import type { MirrorAdapter, MirrorMessage, MirrorSender } from "./mirror-types.js";
+import type { MirrorAdapter, MirrorMessage, MirrorSender, MirrorThreadRef } from "./mirror-types.js";
 
 /**
  * Every post the mirror writes into the Room from outside has an id that starts with this. It is the echo marker: the
@@ -22,6 +22,11 @@ export interface MirrorRoomPort {
   on(event: "post" | "post-updated", listener: (row: RoomPostRow) => void): unknown;
   off(event: "post" | "post-updated", listener: (row: RoomPostRow) => void): unknown;
   post(input: NewRoomPost): RoomPostRow;
+  /** The author changes their own post's text / deletes it (a tombstone). Refused unless `actor` wrote it. */
+  editPost(postId: string, actor: { kind: "person" | "agent"; id: string }, newText: unknown): RoomPostRow;
+  deletePost(postId: string, actor: { kind: "person" | "agent"; id: string }): RoomPostRow;
+  /** How a reply to a post is posted: a thread reply, or the comment path for a card. */
+  replyRef(projectId: string, id: string): { replyTo: string } | { threadOf: string };
   senderName(row: RoomPostRow): string;
 }
 
@@ -71,6 +76,8 @@ export interface RoomMirrorOptions {
   postById(id: string): RoomPostRow | null;
   /** A Duck's picture, a public https URL. Absent: none. */
   avatarUrl?(pondId: string, row: RoomPostRow): string | undefined;
+  /** A linked person's Squeak photo, only when it is a public https URL. Absent: none. */
+  personAvatarUrl?(pondId: string, row: RoomPostRow): string | undefined;
   /** Waits between retries; tests pass an instant one. */
   sleep?(ms: number): Promise<void>;
 }
@@ -79,10 +86,15 @@ export interface MirrorInbound {
   platform: string;
   pondId: string;
   externalMessageId: string;
-  /** The outside user: Cliq zuid and org id. The mirror resolves the Squeak account through `accounts`. */
-  externalUser: { orgId: string; userId: string; name: string };
+  /**
+   * The outside user: Cliq zuid and org id. The mirror resolves the Squeak account through `accounts`, unless the caller
+   * already did (`accountId`: the link the relay holds for this user, found by the trusted caller, never by the user).
+   */
+  externalUser: { orgId: string; userId: string; name: string; accountId?: string };
   text: string;
   replyToExternalId?: string;
+  /** The Room post whose thread this message is in (the platform's thread was matched to it). Absent: a main-Room post. */
+  threadRootPostId?: string;
 }
 
 export type MirrorInboundResult =
@@ -156,7 +168,12 @@ export class RoomMirror {
       const avatarUrl = this.o.avatarUrl?.(row.projectId, row);
       return { kind: "duck", name, ...(avatarUrl ? { avatarUrl } : {}) };
     }
-    if (row.authorKind === "person") return { kind: "person", name };
+    if (row.authorKind === "person") {
+      // The Owner speaks as themselves; anyone else is spoken for by the bot, named as who they are and how.
+      if ((row.authorId ?? "owner") === "owner") return { kind: "person", name, self: true };
+      const avatarUrl = this.o.personAvatarUrl?.(row.projectId, row);
+      return { kind: "person", name: `${name} \u00b7 via Squeak`, ...(avatarUrl ? { avatarUrl } : {}) };
+    }
     return { kind: "room", name: isPondLine(row) ? "Squeak" : name };
   }
 
@@ -184,7 +201,8 @@ export class RoomMirror {
       } else if (!adapter.capabilities.customSender && who.kind !== "room") {
         text = `**${who.name}:** ${row.text}`;
       }
-      const msg: MirrorMessage = { pondId: row.projectId, postId: row.id, text, sender };
+      const thread = this.threadRefOf(b.platform, b.pondId, row);
+      const msg: MirrorMessage = { pondId: row.projectId, postId: row.id, text, sender, ...(thread ? { thread } : {}) };
       const known = this.o.store.externalIdOf(b.platform, b.pondId, row.id);
       // No mapping yet (even for an update): this is the first send.
       if (!sent) {
@@ -196,6 +214,18 @@ export class RoomMirror {
       const kind = adapter.capabilities.edit && known ? "edit" : "post";
       this.enqueue(lane, adapter, b.target, { kind, as, postId: row.id, msg });
     }
+  }
+
+  /**
+   * The outside thread a reply belongs to: the root's outside message (and the thread's chat once known). Null for a
+   * post that is not a reply, or whose root never reached the platform (it then goes to the channel as a plain line).
+   */
+  private threadRefOf(platform: string, pondId: string, row: RoomPostRow): MirrorThreadRef | null {
+    if (!row.threadOf) return null;
+    const known = this.o.store.threadByRoot(platform, pondId, row.threadOf);
+    const rootExternal = known?.externalRootId ?? this.o.store.externalIdOf(platform, pondId, row.threadOf);
+    if (!rootExternal) return null;
+    return { rootExternalId: rootExternal, chatId: known?.threadChatId ?? null };
   }
 
   /**
@@ -302,6 +332,10 @@ export class RoomMirror {
     if (!id && adapter.resolveId) id = await adapter.resolveId(target, op.msg).catch(() => null);
     // Even with no id the kind is kept, so a later update of this post is not taken for a first send.
     this.o.store.setMessage(adapter.platform, op.msg.pondId, op.postId, id ?? "", op.as);
+    // A reply into a thread whose chat is not known yet: the pair is kept so the thread's first inbound record finds it.
+    const thread = op.msg.thread;
+    const root = thread ? this.o.postById(op.postId)?.threadOf : undefined;
+    if (thread && root) this.o.store.setThread(adapter.platform, op.msg.pondId, root, thread.rootExternalId);
   }
 
   private remember(k: string, text: string): void {
@@ -324,11 +358,14 @@ export class RoomMirror {
    * An outside message from a person the relay already matched to a Squeak account. It becomes one Room post by that
    * Member, once: the post id comes from the outside message id, so a redelivery finds the first and posts nothing.
    */
-  receive(m: MirrorInbound): MirrorInboundResult {
-    const { store, room } = this.o;
-    const binding = store.getBinding(m.pondId, m.platform);
+  /** Who an outside user is in the Pond and whether the policy lets them write: the one check for a post, an edit and a delete. */
+  private authorize(
+    m: Pick<MirrorInbound, "platform" | "pondId" | "externalUser">,
+  ): { ok: true; member: { memberId: string; role: Role } } | Extract<MirrorInboundResult, { ok: false }> {
+    const binding = this.o.store.getBinding(m.pondId, m.platform);
     if (!binding?.enabled) return { ok: false, reason: "not-bound", message: "This Pond is not mirrored here." };
-    const accountId = this.o.accounts.accountOf(m.platform, m.externalUser.orgId, m.externalUser.userId);
+    const accountId =
+      this.o.accounts.accountOf(m.platform, m.externalUser.orgId, m.externalUser.userId) ?? m.externalUser.accountId;
     if (!accountId) return { ok: false, reason: "not-linked", message: "Connect Squeak first." };
     const member = this.o.members.memberOf(m.pondId, accountId);
     if (!member) return { ok: false, reason: "not-member", message: "Only members of this Pond can post here." };
@@ -339,6 +376,51 @@ export class RoomMirror {
       this.o.members.policyOf(m.pondId),
     );
     if (!verdict.ok) return { ok: false, reason: "refused", message: verdict.reason };
+    return { ok: true, member };
+  }
+
+  /** The Room post an outside message became, only when it came from outside (a Squeak post is never changed from there). */
+  private cameFromOutside(m: { platform: string; pondId: string; externalMessageId: string }): string | null {
+    const id = `${MIRROR_ID_PREFIX}${m.platform}:${m.externalMessageId}`;
+    return this.o.postById(id) ? id : null;
+  }
+
+  /**
+   * The outside author edited a message that came from outside: the same Room post takes the new text. Only its own
+   * author (the Room's edit rule), only a message Squeak first heard from outside, and the same membership check as a post.
+   */
+  edit(m: MirrorInbound): MirrorInboundResult {
+    const who = this.authorize(m);
+    if (!who.ok) return who;
+    const id = this.cameFromOutside(m);
+    if (!id) return { ok: false, reason: "rejected", message: "That message did not come from here." };
+    try {
+      const row = this.o.room.editPost(id, { kind: "person", id: who.member.memberId }, m.text);
+      return { ok: true, postId: row.id, duplicate: false };
+    } catch (error) {
+      return { ok: false, reason: "rejected", message: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  /** The outside author deleted a message that came from outside: the Room post becomes a tombstone (replies keep their parent). */
+  remove(m: Omit<MirrorInbound, "text">): MirrorInboundResult {
+    const who = this.authorize(m);
+    if (!who.ok) return who;
+    const id = this.cameFromOutside(m);
+    if (!id) return { ok: false, reason: "rejected", message: "That message did not come from here." };
+    try {
+      const row = this.o.room.deletePost(id, { kind: "person", id: who.member.memberId });
+      return { ok: true, postId: row.id, duplicate: false };
+    } catch (error) {
+      return { ok: false, reason: "rejected", message: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  receive(m: MirrorInbound): MirrorInboundResult {
+    const { store, room } = this.o;
+    const who = this.authorize(m);
+    if (!who.ok) return who;
+    const member = who.member;
 
     const id = `${MIRROR_ID_PREFIX}${m.platform}:${m.externalMessageId}`;
     if (this.o.postById(id)) return { ok: true, postId: id, duplicate: true };
@@ -352,6 +434,24 @@ export class RoomMirror {
         if (!mentions(text, duck)) text = `@${duck} ${text}`;
       }
     }
+    let reply: ReturnType<MirrorRoomPort["replyRef"]> | null = null;
+    // A reply to a person's message (what the bot posted for them) stays in that message's thread, never goes to a Duck.
+    if (!m.threadRootPostId && m.replyToExternalId) {
+      const repliedTo = store.postIdOf(m.platform, m.pondId, m.replyToExternalId);
+      const row = repliedTo ? this.o.postById(repliedTo) : null;
+      if (row?.authorKind === "person" && row.level === "room") reply = room.replyRef(m.pondId, row.id);
+    }
+    if (m.threadRootPostId) {
+      const root = this.o.postById(m.threadRootPostId);
+      if (root && root.projectId === m.pondId) {
+        reply = room.replyRef(m.pondId, root.id);
+        // A thread opened on a Duck's message is a thread with that Duck: it is called by name, like a reply to it.
+        if (root.authorKind === "agent" && root.sessionId) {
+          const duck = room.senderName(root);
+          if (!mentions(text, duck)) text = `@${duck} ${text}`;
+        }
+      }
+    }
     try {
       // The mapping goes in first: the Room announces the post synchronously, and a reply to it must resolve.
       store.setMessage(m.platform, m.pondId, id, m.externalMessageId);
@@ -362,6 +462,7 @@ export class RoomMirror {
         level: "room",
         text,
         id,
+        ...(reply ?? {}),
       });
       return { ok: true, postId: row.id, duplicate: false };
     } catch (error) {
