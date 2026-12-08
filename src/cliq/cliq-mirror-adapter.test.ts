@@ -181,3 +181,31 @@ describe("CliqMirrorAdapter.edit", () => {
     await expect(down.edit(TARGET, "5_1", duck)).rejects.toThrow("500");
   });
 });
+
+describe("CliqMirrorAdapter.findPosted", () => {
+  const sent: MirrorMessage = { ...duck, text: "On it: write a file" };
+
+  it("finds the message a timed-out post left in the channel, from the same sender, and claims it once", async () => {
+    const bridge = fakeBridge(() => ({
+      ok: true,
+      recent: [
+        { id: "9_1", sender: "Ann", text: "On it: write a file" },
+        { id: "8_1", sender: "Pip", text: "On it: write a file" },
+      ],
+    }));
+    const a = new CliqMirrorAdapter({ bridge });
+    expect(await a.findPosted(TARGET, sent)).toBe("8_1");
+    // The same message is never adopted for a second post.
+    expect(await a.findPosted(TARGET, sent)).toBeNull();
+    expect(bridge.calls[0]).toEqual({ op: "recent", fields: { chat: "CT_1" } });
+  });
+
+  it("is null when the text is not there or the read fails", async () => {
+    const none = new CliqMirrorAdapter({
+      bridge: fakeBridge(() => ({ ok: true, recent: [{ id: "1_1", sender: "Pip", text: "other" }] })),
+    });
+    expect(await none.findPosted(TARGET, sent)).toBeNull();
+    const down = new CliqMirrorAdapter({ bridge: fakeBridge(() => new Error("offline")) });
+    expect(await down.findPosted(TARGET, sent)).toBeNull();
+  });
+});

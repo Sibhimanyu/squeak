@@ -4,6 +4,8 @@ export interface MirrorSender {
   kind: MirrorSenderKind;
   name: string;
   avatarUrl?: string;
+  /** A Duck's colour seed (the daemon's `colourSeed`, never the session id): what its picture's colour comes from. */
+  colourSeed?: string;
   /**
    * A person who is the Pond's Owner, posting as themselves: the platform's connection speaks as them (their real
    * identity), not a bot. EXTENSION POINT: a later opt-in "Post as me" for a linked Member would add a second flag here
@@ -27,6 +29,11 @@ export interface MirrorMessage {
   sender: MirrorSender;
   /** Set when the post is a reply in a Room thread whose root is on the platform: send it into that thread. */
   thread?: MirrorThreadRef;
+  /**
+   * A reply under another mirrored post (a Task's first line), by that post's id; the thread is found when this is sent,
+   * because the first line may still be in flight when the reply is queued. No thread known: it goes to the channel.
+   */
+  threadUnder?: string;
 }
 
 export interface MirrorCapabilities {
@@ -34,6 +41,8 @@ export interface MirrorCapabilities {
   edit: boolean;
   /** The platform shows the sender's own name and picture; false means the text carries a `**Name:**` prefix. */
   customSender: boolean;
+  /** The platform has threads under a message (a reply can carry `thread`). Absent: no. */
+  threads?: boolean;
 }
 
 /** One chat platform. The core knows nothing else about it. */
@@ -48,5 +57,10 @@ export interface MirrorAdapter {
    * For a platform whose post returns no id: finds the id of the message just sent (Cliq reads the channel's recent
    * messages). Null when it cannot be found; the card then posts a new line on its next update instead of editing.
    */
+  /**
+   * After a post failed in a way where the platform may still have posted it (a timeout, no answer): the id of that
+   * message when it is among the channel's last few, from the expected sender with the same text. Null: not there.
+   */
+  findPosted?: ((target: string, msg: MirrorMessage) => Promise<string | null>) | undefined;
   resolveId?: ((target: string, sent: MirrorMessage) => Promise<string | null>) | undefined;
 }

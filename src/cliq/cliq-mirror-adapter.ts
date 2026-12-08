@@ -142,7 +142,7 @@ const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms)
  */
 export class CliqMirrorAdapter implements MirrorAdapter {
   readonly platform = "cliq";
-  readonly capabilities = { edit: true, customSender: true } as const;
+  readonly capabilities = { edit: true, customSender: true, threads: true } as const;
   /** The newest read-back of the last post per target, so `resolveId` needs no second call when it already has it. */
   private readonly lastRecent = new Map<string, RecentMessage[]>();
   private readonly claimed = new Set<string>();
@@ -219,6 +219,27 @@ export class CliqMirrorAdapter implements MirrorAdapter {
       if (attempt < RESOLVE_TRIES) await sleep(700);
     }
     return null;
+  }
+
+  /**
+   * A post's call failed (a timeout: Cliq's answer comes back through a relay record that may never arrive) but Cliq may
+   * have posted: the channel's last messages are read, and a message with this text from this sender is the post. Its id
+   * is claimed so it is not taken twice. Null when it is not there (the failure was real) or the read fails.
+   */
+  async findPosted(target: string, sent: MirrorMessage): Promise<string | null> {
+    const { chatId } = parseCliqTarget(target);
+    let recent: RecentMessage[];
+    try {
+      recent = (await this.o.bridge.run("recent", { chat: sent.thread?.chatId ?? chatId })).recent ?? [];
+    } catch {
+      return null;
+    }
+    const name = sent.sender.name.toLowerCase();
+    const fromSender = recent.filter((m) => m.sender.toLowerCase() === name);
+    const id = pickMessageId(fromSender.length ? fromSender : recent, sent.text, this.claimed);
+    if (!id) return null;
+    this.claimed.add(id);
+    return id;
   }
 
   async edit(target: string, externalId: string, msg: MirrorMessage): Promise<boolean> {
