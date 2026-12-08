@@ -318,6 +318,19 @@ export class RoomMirror {
     }
   }
 
+  /**
+   * The Room post a mirrored thread hangs from. A Task's "On it:" line is kept under `task:<id>` and is no Room post:
+   * its thread is the Task's own, rooted at the message the Task grew from (the card's `postId`), which is where the
+   * Room routes a reply to the Duck holding the Task.
+   */
+  private threadRootPost(id: string): RoomPostRow | null {
+    if (/^task:[^#]+$/.test(id)) {
+      const card = this.o.taskCards?.card(id.slice(TASK_CARD_ID_PREFIX.length));
+      return card ? this.o.postById(card.postId) : null;
+    }
+    return this.o.postById(id);
+  }
+
   private now(): number {
     return (this.o.now ?? Date.now)();
   }
@@ -605,7 +618,7 @@ export class RoomMirror {
       if (row?.authorKind === "person" && row.level === "room") reply = room.replyRef(m.pondId, row.id);
     }
     if (m.threadRootPostId) {
-      const root = this.o.postById(m.threadRootPostId);
+      const root = this.threadRootPost(m.threadRootPostId);
       if (root && root.projectId === m.pondId) {
         reply = room.replyRef(m.pondId, root.id);
         // A thread opened on a Duck's message is a thread with that Duck: it is called by name, like a reply to it.
