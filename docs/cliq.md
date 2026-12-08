@@ -183,13 +183,24 @@ answers within a second. `grep -i cliq ~/Library/Logs/squeak/squeak.log` shows a
 
 ## Setup wizard (Settings > Extensions > Zoho Cliq)
 
-One guided flow replaces the separate Owner, Bot logo, Replies and Room in Cliq cards: Start, Make the bot, Give Squeak a
-key, Paste Squeak's code, Say hi, Bring a Pond in, Connected. The daemon owns all of it (`src/cliq/wizard.ts`): `GET
-/control/cliq/wizard` is the one view (step, steps, pieces with their code, who said hi, Ponds, status) and POST actions
-under `/control/cliq/wizard/` (`host`, `bot`, `token`, `owner`, `pond/link`, `pond/unlink`, `ponds/skip`, `disconnect`, `check`) each
-answer the new view. The wire shape is `.context/room-mirror/wizard-contract.md`; the Mac's fixtures are real views,
+One guided flow, one task per screen, replaces the separate Owner, Bot logo, Replies and Room in Cliq cards. Nine steps in a
+fixed order: Welcome, Your Cliq (data centre), Create the bot, Bot settings (the two ticks), Webhook token, Connection,
+Handlers (five pieces, one per sub-step: message, incoming, participation, button, reply), Is this you?, Done. The daemon
+owns all of it (`src/cliq/wizard.ts`): `GET /control/cliq/wizard` is the one view (`step` = the first step not done, `piece` =
+the first piece to do, `steps`, pieces with their code, real `lines` and copy, `connection`, who said hi, `status` rows for
+Done) and POST actions under `/control/cliq/wizard/` (`start`, `host`, `bot`, `bot-settings`, `token`, `connection`, `owner`,
+`disconnect`, `check`; `pond/link`, `pond/unlink` and `ponds/skip` stay for old clients, `ponds/skip` is a no-op) each answer
+the new view. The Mac keeps its own place (Back, Continue) but never goes past the daemon's `step`. Ponds are linked from
+the Pond's side-rail Cliq tool (`/control/cliq/pond/*`), not here; the Done screen says so. The Mac's fixtures are real views,
 written by `src/cliq/wizard.test.ts` into `macos/Tests/SqueakMacCoreTests/Fixtures/cliq-wizard/`.
 
+- The connection step is verified for real: a signed `ping` through the Incoming webhook handler (op `ping` answers
+  `connection: true` when the squeakmirror connection works; the result comes back by the relay). It needs no owner, runs
+  only once the handler has been heard, at most every 10 s while the connection or code step is open (60 s on Done), and
+  never two at once. Before the handler is pasted the view says `connection.waitingForCode`; Continue then posts
+  `connection {later: true}` so the order does not deadlock, and the first ping that succeeds later marks it verified.
+- Remove in Settings > Extensions goes through `POST /control/cliq/wizard/disconnect` (webhook, owner and Pond links go; the
+  relay id and secret stay, so handlers already pasted stay valid on a re-setup), after a confirm dialog.
 - The webhook address is built by the daemon from the data centre and the bot's unique name; the person pastes only the
   token. State (data centre, bot name, which piece was heard when, who said hi) is `cliq-wizard.json` (0600). An install
   made before the wizard gets a state of "everything done" the first time the view is read.
@@ -203,7 +214,7 @@ written by `src/cliq/wizard.test.ts` into `macos/Tests/SqueakMacCoreTests/Fixtur
   `SQUEAK_CLIQ_OWNER_ID` from the signed record's id (never from the request, never from the email alone) and restarts.
 - The Button and Reply functions tick from a setup test card (a webhook post with two buttons, `setup-test` and Reply) the
   daemon sends once the Message handler is heard, at most every 90 s. The Participation handler ticks when the bot is
-  added to a channel or hears one; Cliq has no earlier event for it, so it does not gate the code step. After hi the flow holds at the Ponds step until a Pond is linked or the owner skips (`pondsSkipped`).
+  added to a channel or hears one; Cliq has no earlier event for it, so it does not gate the handlers (the person may skip it forward).
 - `create-channel` reports `threads`: whether Cliq took the thread setting (Squeak asks for it in the create call), shown per
   linked Pond.
 - Fix in this change: the generated Incoming Webhook handler had a stray duplicate of the `line`/`card` block after its

@@ -72,8 +72,11 @@ export interface CliqControlRoutes {
   cliqUnlink(request: unknown): unknown;
   /** The setup wizard (cliq/wizard.ts): one view, and an action per route. Each action answers the new view. */
   cliqWizard(): Promise<WizardView>;
+  cliqWizardStart(): Promise<WizardView>;
   cliqWizardHost(request: unknown): Promise<WizardView>;
   cliqWizardBot(request: unknown): Promise<WizardView>;
+  cliqWizardBotSettings(request: unknown): Promise<WizardView>;
+  cliqWizardConnection(request: unknown): Promise<WizardView>;
   cliqWizardToken(request: unknown): Promise<WizardView>;
   cliqWizardOwner(request: unknown): Promise<WizardView>;
   cliqWizardPondLink(request: unknown): Promise<WizardView>;
@@ -157,7 +160,6 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
     supportDir: config.supportDir,
     handlers,
     mirrorSetup,
-    linked,
     cloudUrl: () => {
       const cloud = deps.location();
       return cloud?.provider === "catalyst" ? cloud.relayUrl : null;
@@ -217,8 +219,11 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
       cliqLinks: () => linked.view(),
       cliqUnlink: (request) => linked.unlink(request),
       cliqWizard: () => wizard.view(),
+      cliqWizardStart: () => wizard.start(),
       cliqWizardHost: (request) => wizard.host(request),
       cliqWizardBot: (request) => wizard.bot(request),
+      cliqWizardBotSettings: (request) => wizard.botSettings(request),
+      cliqWizardConnection: (request) => wizard.connection(request),
       cliqWizardToken: (request) => wizard.token(request),
       cliqWizardOwner: (request) => wizard.owner(request),
       cliqWizardPondLink: (request) => wizard.pondLink(request),
