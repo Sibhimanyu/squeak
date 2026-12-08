@@ -414,6 +414,25 @@ export class CliqMirrorSetup implements MirrorSetupEvents {
   }
 
   /**
+   * A bare signed `ping`, for the setup wizard's connection step: it needs no owner yet (setup confirms the owner after
+   * the handlers) and writes no state. `connection` is the handler's own word on the squeakmirror connection.
+   */
+  async ping(): Promise<{ ok: boolean; connection?: boolean; error?: string }> {
+    try {
+      const made = this.bridge(false);
+      if (!made) return { ok: false, error: "not set up" };
+      const result = await made.transport.execute(made.bridge.sign("ping", {}));
+      return {
+        ok: result.ok,
+        ...(result.connection !== undefined ? { connection: result.connection } : {}),
+        ...(result.error ? { error: result.error } : {}),
+      };
+    } catch {
+      return { ok: false, error: "unreachable" };
+    }
+  }
+
+  /**
    * Sends a `ping` through the bot's Incoming Webhook handler. The handler answering proves the handler is pasted with
    * this Mac's secret; its `connection` field proves one call through the Cliq connection worked.
    */

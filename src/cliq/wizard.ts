@@ -8,8 +8,7 @@ import { botNameFrom } from "./cliq-bridge.js";
 import { CliqWebhook, parseCliqWebhookUrl } from "./client.js";
 import type { CliqHandlers } from "./handlers.js";
 import type { CliqInboxRecord } from "./inbox.js";
-import type { LinkedAccounts } from "./linked-accounts.js";
-import type { CliqMirrorSetup, MirrorView } from "./mirror-setup.js";
+import type { CliqMirrorSetup } from "./mirror-setup.js";
 import {
   CLIQ_MIRROR_CONNECTION,
   CLIQ_MIRROR_SCOPES,
@@ -25,9 +24,20 @@ import {
  * The pieces' code holds the signing secret: it travels only on the token-gated control routes and is never logged.
  */
 
-export const WIZARD_STEPS = ["start", "bot", "key", "code", "hi", "ponds", "connected"] as const;
+export const WIZARD_STEPS = [
+  "welcome",
+  "cliq",
+  "bot",
+  "botSettings",
+  "token",
+  "connection",
+  "code",
+  "you",
+  "done",
+] as const;
 export type WizardStepId = (typeof WIZARD_STEPS)[number];
-export const PIECE_IDS = ["message", "participation", "incoming", "button", "reply"] as const;
+/** In the order the screen shows them. The Participation handler is third but never gates: it ticks when the bot joins a channel. */
+export const PIECE_IDS = ["message", "incoming", "participation", "button", "reply"] as const;
 export type PieceId = (typeof PIECE_IDS)[number];
 
 /** The data centres as the screen names them; Canada's Cliq lives on `cliq.zohocloud.ca`. */
@@ -48,14 +58,44 @@ const shownHost = (real: string): string => (real === "cliq.zohocloud.ca" ? "cli
 export interface WizardPiece {
   id: PieceId;
   title: string;
+  /** The breadcrumb as one line (older clients). */
   where: string;
+  /** The same path, one entry per crumb. */
+  crumbs: string[];
+  /** One sentence: what to do with the code. */
+  lede: string;
+  /** A sentence under the breadcrumb: how to find the place. */
+  caption: string;
+  /** The code. Contains the signing secret: never logged. */
   code: string;
+  /** The real number of lines in `code`. */
+  lines: number;
+  /** A function piece names the function to create: label and value, each with its own Copy. */
+  fields: Array<{ label: string; value: string }>;
+  /** What ticks this piece, in a sentence. */
+  tick: string;
+  /** What the green check says once it is heard. */
+  heardText: string;
+  /** True for the Participation handler: the person may carry on before it ticks. */
+  optional: boolean;
   heard: boolean;
   heardAt: string | null;
 }
 
+export interface WizardConnection {
+  /** One call through the squeakmirror connection worked. */
+  verified: boolean;
+  checkedAt: string | null;
+  error: string | null;
+  /** The Incoming webhook handler is not pasted yet, so Squeak cannot check; the code step verifies it. */
+  waitingForCode: boolean;
+}
+
 export interface WizardView {
+  /** The first step not done; "done" when all are. */
   step: WizardStepId;
+  /** Index into `pieces` of the first piece to do (the code step); the Participation handler never counts. */
+  piece: number;
   steps: Array<{ id: WizardStepId; title: string; done: boolean; optional: boolean }>;
   cliqHost: string;
   cliqHosts: string[];
@@ -65,9 +105,11 @@ export interface WizardView {
     tokenUrl: string;
     connection: { name: string; scopes: string[]; openUrl: string };
   };
+  connection: WizardConnection;
   pieces: WizardPiece[];
   heardOwner: { name: string; email: string; org: string; cliqUserId: string; at: string } | null;
   owner: { name: string; email: string; cliqUserId: string } | null;
+  /** Ponds are linked from the Pond's side rail now; kept for older clients. */
   ponds: Array<{
     pondId: string;
     pondName: string;
@@ -76,7 +118,8 @@ export interface WizardView {
     botInChannel: boolean;
     threadsOn: boolean | null;
   }>;
-  status: Array<{ id: string; label: string; ok: boolean; fix: string | null }>;
+  /** The Done screen's rows: label ("Bot", "You", "Handlers", "Connection"), a sentence, and a fix when not ok. */
+  status: Array<{ id: string; label: string; detail: string; ok: boolean; fix: string | null }>;
   busy: string | null;
   error: string | null;
 }
@@ -91,8 +134,14 @@ interface HeardOwner {
 }
 
 interface WizardState {
+  /** The Welcome screen's Start was pressed. */
+  welcomed?: boolean;
+  /** Older state files: the data centre or bot name was set. */
   started?: boolean;
+  hostPicked?: boolean;
   botMade?: boolean;
+  /** The owner ticked the bot's two settings in Cliq. */
+  botSettingsDone?: boolean;
   host?: string;
   uniqueName?: string;
   heard?: Partial<Record<PieceId, string>>;
@@ -102,18 +151,24 @@ interface WizardState {
   testCard?: string;
   testCardAt?: number;
   helloAt?: number;
+  /** The last `ping` through the squeakmirror connection. */
+  connection?: { verified: boolean; checkedAt: string | null; error: string | null };
+  pingAt?: number;
+  /** The owner went on before the connection could be checked: the code step verifies it. */
+  connectionLater?: boolean;
   /** The version of the Incoming Webhook handler last heard (`CLIQ_INCOMING_VERSION`); none means the old code. */
   incomingV?: number;
   /** An install made before the wizard: its code step counts as done. */
   legacy?: boolean;
-  /** The owner chose to bring a Pond in later: the Ponds step stops holding the flow. */
-  pondsSkipped?: boolean;
 }
 
 const STATE_FILE = "cliq-wizard.json";
 const TEST_TAP = "setup-test";
 const TEST_CARD_EVERY_MS = 90_000;
 const HELLO_EVERY_MS = 15_000;
+/** How often the connection is pinged while a setup step wants it; a ping can take a while to come back by the relay. */
+const PING_EVERY_MS = 10_000;
+const PING_IDLE_EVERY_MS = 60_000;
 const BOT_NAME = /^[a-z0-9]{1,50}$/;
 const TOKEN = /^[A-Za-z0-9._-]{8,300}$/;
 const WEBHOOK_KEY = "SQUEAK_CLIQ_WEBHOOK_URL";
@@ -123,27 +178,81 @@ const CONNECTION_KEY = "SQUEAK_CLIQ_MIRROR_CONNECTION";
 const RESTARTING = "Restarting the Squeak service…";
 
 const TITLES: Record<WizardStepId, string> = {
-  start: "Start",
-  bot: "Make the bot",
-  key: "Give Squeak a key",
-  code: "Paste Squeak's code",
-  hi: "Say hi",
-  ponds: "Bring a Pond in",
-  connected: "Connected",
+  welcome: "Welcome",
+  cliq: "Your Cliq",
+  bot: "Create the bot",
+  botSettings: "Bot settings",
+  token: "Webhook token",
+  connection: "Connection",
+  code: "Handlers",
+  you: "Is this you?",
+  done: "Done",
 };
 
-const PIECES: Record<PieceId, { title: string; where: string }> = {
+const HANDLERS_PLACE = ["Bots & Tools", "Bots", "Squeak", "Edit Handlers"];
+const FUNCTION_PLACE = ["Bots & Tools", "Functions", "Create Function"];
+
+interface PieceCopy {
+  title: string;
+  crumbs: string[];
+  lede: string;
+  caption: string;
+  fields?: Array<{ label: string; value: string }>;
+  tick: string;
+  heardText: string;
+  optional?: boolean;
+}
+
+const PIECES: Record<PieceId, PieceCopy> = {
   message: {
     title: "Message handler",
-    where: "Bots › Squeak › Edit Handlers › Message Handler · replace everything",
+    crumbs: [...HANDLERS_PLACE, "Message Handler"],
+    lede: "Paste it into the Message Handler of your Squeak bot, replacing what is there.",
+    caption: "Open the bot, choose Edit Handlers, then pick Message Handler. Clear the box before pasting.",
+    tick: "Send the bot “hi” in Cliq.",
+    heardText: "Heard your hi",
   },
-  participation: { title: "Participation handler", where: "Same page › Participation Handler" },
-  incoming: { title: "Incoming webhook handler", where: "Same page › Incoming Webhook Handler" },
+  incoming: {
+    title: "Incoming webhook handler",
+    crumbs: [...HANDLERS_PLACE, "Incoming Webhook Handler"],
+    lede: "Paste it into the Incoming Webhook Handler on the same page, then save.",
+    caption: "Same Edit Handlers page as before; it is the next handler in the list.",
+    tick: "Squeak sends the bot a test message when you save.",
+    heardText: "Test message arrived",
+  },
+  participation: {
+    title: "Participation handler",
+    crumbs: [...HANDLERS_PLACE, "Participation Handler"],
+    lede: "Paste it into the Participation Handler on the same page, then save.",
+    caption: "Same Edit Handlers page; it is the handler for joining channels.",
+    tick: "Ticks later, when the bot joins a channel. You can carry on.",
+    heardText: "The bot joined a channel",
+    optional: true,
+  },
   button: {
     title: "Button function",
-    where: "Bots & Tools › Functions › Create · name squeakbutton · type Button",
+    crumbs: FUNCTION_PLACE,
+    lede: "Create a function with the name and type below, then paste the code.",
+    caption: "Choose Create Function at the top right, then fill in the name and type.",
+    fields: [
+      { label: "Function name", value: "squeakbutton" },
+      { label: "Type", value: "Button" },
+    ],
+    tick: "Tap Yes on the test card Squeak just sent you.",
+    heardText: "Heard your tap",
   },
-  reply: { title: "Reply function", where: "Functions › Create · name squeakreply · type Form" },
+  reply: {
+    title: "Reply function",
+    crumbs: FUNCTION_PLACE,
+    lede: "Create one more function with the name and type below, then paste the code.",
+    caption: "Same place as the last function. Pick the Form type this time.",
+    fields: [
+      { label: "Function name", value: "squeakreply" },
+      { label: "Type", value: "Form" },
+    ],
+    tick: "Tap Reply on the test card, type anything and send it.",
+    heardText: "Heard your reply",
+  },
 };
 
 /** Which piece wrote a record: its own `src` when it has one, else by the record's kind (handlers pasted before `src`). */
@@ -202,8 +311,7 @@ export interface CliqWizardOptions {
   envPath: string;
   supportDir: string;
   handlers: Pick<CliqHandlers, "relaySettings" | "ensure" | "regenerate" | "view">;
-  mirrorSetup: Pick<CliqMirrorSetup, "view" | "bind" | "unbind" | "check" | "hello" | "legacyEvidence">;
-  linked: Pick<LinkedAccounts, "view">;
+  mirrorSetup: Pick<CliqMirrorSetup, "view" | "bind" | "unbind" | "ping" | "hello" | "legacyEvidence">;
   /** The Mac's cloud address, to guess the data centre from. */
   cloudUrl: () => string | null;
   /** The daemon restarts a moment after this (it reads `.env` only at start). */
@@ -215,7 +323,7 @@ export interface CliqWizardOptions {
 export class CliqWizard {
   private error: string | null = null;
   private restarting = false;
-  private teammates: { at: number; count: number; names: string[] } | null = null;
+  private pinging = false;
 
   constructor(private readonly o: CliqWizardOptions) {}
 
@@ -246,7 +354,14 @@ export class CliqWizard {
         ...(evidence.participationAt ? { participation: evidence.participationAt } : {}),
         ...(evidence.checkOk ? { incoming: new Date(this.now()).toISOString() } : {}),
       };
-      const state: WizardState = { started: true, botMade: true, legacy: true, pondsSkipped: true, heard };
+      const state: WizardState = {
+        welcomed: true,
+        hostPicked: true,
+        botMade: true,
+        botSettingsDone: true,
+        legacy: true,
+        heard,
+      };
       this.writeState(state);
       return state;
     }
@@ -336,7 +451,7 @@ export class CliqWizard {
     const state = this.readState();
     const host = this.currentHost(env, state);
     const unique = this.uniqueName(env, state);
-    const connection = this.connectionName(env);
+    const connectionName = this.connectionName(env);
     const tokenSaved = Boolean(env[WEBHOOK_KEY]?.trim());
     const ownerId = env[OWNER_ID_KEY]?.trim() ?? "";
     const ownerEmail = env[OWNER_EMAIL_KEY]?.trim() ?? "";
@@ -347,7 +462,11 @@ export class CliqWizard {
     if (settings) {
       try {
         const own = cliqHandlerBlocks(settings);
-        const mirror = cliqMirrorHandlerBlocks(settings, { bot: unique, connection, cliqHost: realHost(host) });
+        const mirror = cliqMirrorHandlerBlocks(settings, {
+          bot: unique,
+          connection: connectionName,
+          cliqHost: realHost(host),
+        });
         code = {
           message: own.message,
           participation: mirror.participation,
@@ -363,25 +482,55 @@ export class CliqWizard {
       // The Incoming Webhook code changed (results now travel on the relay): a handler heard before that must be pasted again.
       const stale = id === "incoming" && (state.incomingV ?? 0) < CLIQ_INCOMING_VERSION;
       const at = stale ? null : (state.heard?.[id] ?? null);
-      return { id, ...PIECES[id], code: code[id], heard: at !== null, heardAt: at };
+      const copy = PIECES[id];
+      return {
+        id,
+        title: copy.title,
+        where: copy.crumbs.join(" › "),
+        crumbs: [...copy.crumbs],
+        lede: copy.lede,
+        caption: copy.caption,
+        code: code[id],
+        lines: code[id] ? code[id].split("\n").length : 0,
+        fields: (copy.fields ?? []).map((f) => ({ ...f })),
+        tick: copy.tick,
+        heardText: copy.heardText,
+        optional: copy.optional === true,
+        heard: at !== null,
+        heardAt: at,
+      };
     });
-    // The Participation handler cannot be heard before the bot is in a channel (step 6), so it does not gate this step.
-    const allHeard = pieces.filter((p) => p.id !== "participation").every((p) => p.heard);
+    // The Participation handler cannot be heard before the bot is in a channel, so it never gates the code step.
+    const gating = pieces.filter((p) => !p.optional);
+    const allHeard = gating.every((p) => p.heard);
+    const firstToDo = pieces.findIndex((p) => !p.optional && !p.heard);
+    const pieceIndex = firstToDo === -1 ? pieces.length - 1 : firstToDo;
 
+    const incomingOk = this.incomingHeard(state);
+    const conn = state.connection ?? { verified: false, checkedAt: null, error: null };
     const done: Record<WizardStepId, boolean> = {
-      start: Boolean(state.started) || tokenSaved,
+      welcome: Boolean(state.welcomed || state.started) || tokenSaved,
+      cliq: Boolean(state.hostPicked || state.started) || tokenSaved,
       bot: Boolean(state.botMade) || tokenSaved,
-      key: tokenSaved,
+      botSettings: Boolean(state.botSettingsDone) || tokenSaved,
+      token: tokenSaved,
+      connection: conn.verified || Boolean(state.connectionLater) || Boolean(state.legacy),
       code: allHeard || Boolean(state.legacy),
-      hi: ownerSet,
-      ponds: false,
-      connected: false,
+      you: ownerSet,
+      done: false,
     };
+    const order = WIZARD_STEPS.filter((id) => id !== "done");
+    done.done = order.every((id) => done[id]);
+    const step: WizardStepId = order.find((id) => !done[id]) ?? "done";
+
+    if (tokenSaved && (step === "connection" || step === "code")) this.listen(state);
+    if (tokenSaved && incomingOk && !conn.verified && ["connection", "code", "you", "done"].includes(step)) {
+      this.pingSoon(state, step === "connection" || step === "code" ? PING_EVERY_MS : PING_IDLE_EVERY_MS);
+    }
 
     let ponds: WizardView["ponds"] = [];
-    let mirror: MirrorView | null = null;
     if (ownerSet) {
-      mirror = await this.o.mirrorSetup.view().catch(() => null);
+      const mirror = await this.o.mirrorSetup.view().catch(() => null);
       if (mirror) {
         ponds = [
           ...mirror.bindings.map((b) => ({
@@ -403,12 +552,6 @@ export class CliqWizard {
         ];
       }
     }
-    done.ponds = ponds.some((p) => p.linked) || Boolean(state.pondsSkipped);
-    const required: WizardStepId[] = ["start", "bot", "key", "code", "hi", "ponds"];
-    done.connected = required.every((id) => done[id]);
-    const step: WizardStepId = required.find((id) => !done[id]) ?? "connected";
-
-    if (step === "code") this.listen(state, tokenSaved);
 
     const heardOwner = state.heardOwner
       ? {
@@ -421,7 +564,8 @@ export class CliqWizard {
       : null;
     return {
       step,
-      steps: WIZARD_STEPS.map((id) => ({ id, title: TITLES[id], done: done[id], optional: id === "ponds" })),
+      piece: pieceIndex,
+      steps: WIZARD_STEPS.map((id) => ({ id, title: TITLES[id], done: done[id], optional: false })),
       cliqHost: host,
       cliqHosts: [...WIZARD_HOSTS],
       bot: {
@@ -429,22 +573,24 @@ export class CliqWizard {
         description: "Squeak, my coding agents' pager",
         uniqueName: unique,
         openUrl: `https://${realHost(host)}`,
-        settings: [
-          "Access level: Personal",
-          "Allow users to add this bot to any channel",
-          "Send messages, Listen to messages, Auto-follow threads",
-        ],
+        settings: ["Listen to messages", "Allow users to add this bot to any channel"],
       },
       key: {
         tokenSaved,
         tokenUrl: "Cliq › Bots & Tools › Webhook Tokens › Generate",
-        connection: { name: connection, scopes: [...CLIQ_MIRROR_SCOPES], openUrl: `https://${realHost(host)}` },
+        connection: { name: connectionName, scopes: [...CLIQ_MIRROR_SCOPES], openUrl: `https://${realHost(host)}` },
+      },
+      connection: {
+        verified: conn.verified,
+        checkedAt: conn.checkedAt,
+        error: conn.verified ? null : conn.error,
+        waitingForCode: !incomingOk && !conn.verified,
       },
       pieces,
       heardOwner: !ownerSet ? heardOwner : null,
       owner: ownerSet ? { name: state.ownerName ?? "", email: ownerEmail, cliqUserId: ownerId } : null,
       ponds,
-      status: await this.status({ tokenSaved, host, unique, pieces, ownerSet, ownerEmail, state, ponds, mirror }),
+      status: this.status({ tokenSaved, host, pieces, ownerSet, ownerEmail, state, conn, connectionName }),
       busy: this.restarting ? RESTARTING : null,
       error: this.error,
     };
@@ -455,9 +601,8 @@ export class CliqWizard {
     return name && /^[A-Za-z0-9._-]+$/.test(name) ? name : CLIQ_MIRROR_CONNECTION;
   }
 
-  /** While the code step is open: ask the Incoming Webhook handler to say hello, and send the button and reply test card. */
-  private listen(state: WizardState, tokenSaved: boolean): void {
-    if (!tokenSaved) return;
+  /** While the connection or code step is open: ask the Incoming Webhook handler to say hello, and send the button and reply test card. */
+  private listen(state: WizardState): void {
     const now = this.now();
     if (!this.incomingHeard(state) && now - (state.helloAt ?? 0) > HELLO_EVERY_MS) {
       this.update((s) => ({ ...s, helloAt: now }));
@@ -466,6 +611,47 @@ export class CliqWizard {
       });
     }
     if (state.heard?.message && (!state.heard.button || !state.heard.reply)) void this.testCard(state);
+  }
+
+  /**
+   * Verifies the squeakmirror connection for real: a signed `ping` through the Incoming Webhook handler (the result comes
+   * back by the relay). Never more often than `every`, and never two at once; the answer lands in the state file.
+   */
+  private pingSoon(state: WizardState, every: number): void {
+    if (this.pinging || this.now() - (state.pingAt ?? 0) < every) return;
+    void this.pingNow();
+  }
+
+  private async pingNow(): Promise<void> {
+    if (this.pinging) return;
+    this.pinging = true;
+    this.update((s) => ({ ...s, pingAt: this.now() }));
+    const name = this.connectionName(readEnvValues(this.o.envPath));
+    let verified: boolean | null = null;
+    let error: string | null = null;
+    try {
+      const result = await this.o.mirrorSetup.ping();
+      if (result.ok && result.connection === true) verified = true;
+      else if (result.ok && result.connection === false) {
+        verified = false;
+        error = `The handler answered, but the ${name} connection did not work. Check its name, that it is connected, and its six scopes.`;
+      } else if (result.ok) {
+        error = "The handler answered, but not about the connection. Paste the Incoming webhook handler again.";
+      } else {
+        error = "Squeak could not reach the Incoming webhook handler. Check that it is pasted and saved.";
+      }
+    } catch {
+      error = "Squeak could not reach the Incoming webhook handler. Check that it is pasted and saved.";
+    } finally {
+      this.pinging = false;
+    }
+    const at = new Date(this.now()).toISOString();
+    this.update((s) => {
+      const was = s.connection?.verified === true;
+      // A verified connection stays verified unless the handler itself says it stopped working.
+      const nowVerified = verified === null ? was : verified;
+      return { ...s, connection: { verified: nowVerified, checkedAt: at, error: nowVerified ? null : error } };
+    });
   }
 
   private incomingHeard(state: WizardState): boolean {
@@ -505,65 +691,61 @@ export class CliqWizard {
     }
   }
 
-  private async status(d: {
+  private status(d: {
     tokenSaved: boolean;
     host: string;
-    unique: string;
     pieces: WizardPiece[];
     ownerSet: boolean;
     ownerEmail: string;
     state: WizardState;
-    ponds: WizardView["ponds"];
-    mirror: MirrorView | null;
-  }): Promise<WizardView["status"]> {
-    const missing = d.pieces.filter((p) => !p.heard).map((p) => p.title.toLowerCase());
+    conn: { verified: boolean; error: string | null };
+    connectionName: string;
+  }): WizardView["status"] {
+    const gating = d.pieces.filter((p) => !p.optional);
+    const missing = gating.filter((p) => !p.heard).map((p) => p.title.toLowerCase());
     const handlers = this.o.handlers.view();
+    const heardCount = d.pieces.filter((p) => p.heard).length;
     const out: WizardView["status"] = [];
-    const botOk = d.tokenSaved && missing.length === 0;
     out.push({
       id: "bot",
-      label: `Squeak bot · ${d.host}`,
-      ok: botOk,
+      label: "Bot",
+      detail: `Squeak on ${d.host}`,
+      ok: d.tokenSaved,
       fix: !d.tokenSaved
-        ? "Paste the bot's webhook token in step 3."
+        ? "Paste the bot's webhook token (step 5)."
         : handlers.registerError
           ? "Squeak's cloud could not set up Cliq. Open the setup again in a moment."
-          : missing.length > 0
-            ? `Squeak has not heard the ${missing.join(", ")} lately. Paste it again from step 4.`
-            : null,
+          : null,
     });
     out.push({
       id: "you",
-      label: d.state.ownerName || d.ownerEmail || "You",
+      label: "You",
+      detail: d.ownerSet ? [d.state.ownerName, d.ownerEmail].filter(Boolean).join(", ") : "Not confirmed yet",
       ok: d.ownerSet,
-      fix: d.ownerSet ? null : "Send the bot hi in Cliq, then confirm it is you.",
+      fix: d.ownerSet ? null : "Send the bot hi in Cliq, then confirm it is you (step 8).",
     });
-    const linked = d.ponds.filter((p) => p.linked);
-    const waiting = linked.filter((p) => !p.botInChannel);
+    const participationHeard = d.pieces.find((p) => p.id === "participation")?.heard === true;
     out.push({
-      id: "ponds",
-      label:
-        linked.length > 0 ? `Ponds in Cliq: ${linked.map((p) => p.pondName).join(", ")}` : "Ponds in Cliq: none yet",
-      ok: waiting.length === 0,
+      id: "handlers",
+      label: "Handlers",
+      detail: `${heardCount} of ${d.pieces.length} ticked.${participationHeard ? "" : " The last ticks when the bot joins a channel."}`,
+      ok: missing.length === 0,
       fix:
-        waiting.length > 0
-          ? `Add the Squeak bot to ${waiting.map((p) => `#${p.channelName ?? p.pondName}`).join(", ")} in Cliq.`
-          : d.mirror && linked.length > 0 && !d.mirror.mirrorRunning
-            ? "Restart Squeak so it can mirror the Room."
-            : null,
+        missing.length > 0
+          ? `Squeak has not heard the ${missing.join(", ")} lately. Paste it again from step 7.`
+          : null,
     });
-    const teammates = await this.teammateCount();
-    out.push({ id: "teammates", label: `Teammates linked: ${teammates.count}`, ok: true, fix: null });
+    out.push({
+      id: "connection",
+      label: "Connection",
+      detail: d.connectionName,
+      ok: d.conn.verified,
+      fix: d.conn.verified
+        ? null
+        : (d.conn.error ??
+          "Squeak has not checked the connection yet. It does once the Incoming webhook handler is pasted."),
+    });
     return out;
-  }
-
-  private async teammateCount(): Promise<{ count: number }> {
-    const cached = this.teammates;
-    if (cached && this.now() - cached.at < 30_000) return cached;
-    const view = await this.o.linked.view().catch(() => null);
-    const next = { at: this.now(), count: view?.links.length ?? 0, names: view?.links.map((l) => l.name) ?? [] };
-    this.teammates = next;
-    return next;
   }
 
   // ---- actions ------------------------------------------------------------------------------------------------------
@@ -592,7 +774,7 @@ export class CliqWizard {
         this.error = `Squeak already has a token for ${this.currentHost(env, this.readState())}. Disconnect Cliq first to change the data centre.`;
         return;
       }
-      this.update((s) => ({ ...s, host: value, started: true }));
+      this.update((s) => ({ ...s, host: value, hostPicked: true, welcomed: true }));
     });
   }
 
@@ -606,7 +788,7 @@ export class CliqWizard {
       }
       const env = readEnvValues(this.o.envPath);
       const hook = env[WEBHOOK_KEY]?.trim();
-      this.update((s) => ({ ...s, uniqueName: name, botMade: true, started: true }));
+      this.update((s) => ({ ...s, uniqueName: name, botMade: true, welcomed: true, hostPicked: true }));
       if (hook && this.uniqueName(env, {}) !== name) {
         // The token is kept; only the bot's name in the address changes.
         const url = parseCliqWebhookUrl(hook);
@@ -638,7 +820,7 @@ export class CliqWizard {
       registerSecret(token);
       registerSecret(url);
       setEnvValues(this.o.envPath, { [WEBHOOK_KEY]: url });
-      this.update((s) => ({ ...s, started: true, botMade: true }));
+      this.update((s) => ({ ...s, welcomed: true, hostPicked: true, botMade: true, botSettingsDone: true }));
       await this.o.handlers.ensure(true);
       const relayed = readEnvValues(this.o.envPath);
       if (relayed.SQUEAK_CLIQ_RELAY_ID?.trim() && relayed.SQUEAK_CLIQ_RELAY_SECRET?.trim()) {
@@ -700,8 +882,30 @@ export class CliqWizard {
     });
   }
 
+  /** The old "Bring a Pond in" step is gone (Ponds link from the Pond's side rail); this only answers old clients. */
   pondsSkip(): Promise<WizardView> {
-    return this.act(() => this.update((s) => ({ ...s, pondsSkipped: true })));
+    return this.act(() => undefined);
+  }
+
+  /** Welcome's Start. */
+  start(): Promise<WizardView> {
+    return this.act(() => this.update((s) => ({ ...s, welcomed: true })));
+  }
+
+  /** The owner ticked the bot's two settings in Cliq (`{ done: true }`; `false` takes it back). */
+  botSettings(request: unknown): Promise<WizardView> {
+    return this.act(() => {
+      const done = (request as { done?: unknown } | null)?.done !== false;
+      this.update((s) => ({ ...s, botSettingsDone: done }));
+    });
+  }
+
+  /** The owner went on before the connection could be checked (`{ later: true }`): the code step verifies it. */
+  connection(request: unknown): Promise<WizardView> {
+    return this.act(() => {
+      const later = (request as { later?: unknown } | null)?.later !== false;
+      this.update((s) => ({ ...s, connectionLater: later }));
+    });
   }
 
   check(): Promise<WizardView> {
@@ -711,6 +915,7 @@ export class CliqWizard {
       if (state.heard?.message && (!state.heard.button || !state.heard.reply)) {
         await this.testCard({ ...state, testCardAt: 0 });
       }
+      if (this.incomingHeard(this.readState())) await this.pingNow();
     });
   }
 
@@ -720,7 +925,6 @@ export class CliqWizard {
       for (const binding of mirror?.bindings ?? []) await this.o.mirrorSetup.unbind(binding.pondId);
       removeEnvKeys(this.o.envPath, [WEBHOOK_KEY, OWNER_ID_KEY, OWNER_EMAIL_KEY]);
       fs.rmSync(this.statePath(), { force: true });
-      this.teammates = null;
       this.restartSoon();
     });
   }

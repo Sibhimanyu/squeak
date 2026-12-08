@@ -1003,17 +1003,23 @@ final class ChannelsModel {
         await restartAndRefresh()
     }
 
-    /// Removes Zoho Cliq entirely: the webhook (one-way) and the relay and owner (two-way). Clearing the webhook alone
-    /// left two-way on, so the card still read "Added" after Remove.
+    /// Removes Zoho Cliq: the daemon forgets the webhook and the owner and stops mirroring Ponds (its own
+    /// `POST /control/cliq/wizard/disconnect`; the Mac edits no settings file). The relay id and secret stay, so the
+    /// handlers already pasted in Cliq stay valid when it is set up again. The daemon restarts itself after answering.
     func removeCliq() async {
         if demo { webhookSet = false; return }
-        guard write([
-            Keys.cliqWebhook: nil, Keys.cliqRelayId: nil, Keys.cliqRelaySecret: nil, Keys.cliqEmail: nil, Keys.cliqId: nil,
-        ]) else { return }
+        await cliqWizard.disconnect()
+        if cliqWizard.outdated { notice = "Update Squeak's service to remove Zoho Cliq from here."; return }
+        if let problem = cliqWizard.notice ?? cliqWizard.view?.error { notice = problem; return }
         webhookDraft = ""
         changingWebhook = false
         AppLog.info("cliq removed")
-        await restartAndRefresh()
+        // The daemon takes a moment to restart and read its settings again.
+        for _ in 0..<8 {
+            try? await Task.sleep(for: .seconds(1))
+            await refresh()
+            if daemonReachable, channels != nil, !webhookSet { break }
+        }
     }
 
     // MARK: iPhone
