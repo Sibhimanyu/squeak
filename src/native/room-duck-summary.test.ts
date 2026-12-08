@@ -46,7 +46,7 @@ function rig(writers: SummaryWriterPort[] = []) {
     newThread: async () => {
       throw new Error("unused");
     },
-    call: async () => '{"job":false,"text":""}',
+    call: async () => '{"task":false,"title":"","text":"","carries":[]}',
   });
   const tools = new AgentTools({
     store,

@@ -4,6 +4,7 @@
   "linked": true,
   "paused": true,
   "channelName": "squeakpond1",
+  "channelTitle": null,
   "openUrl": "https://cliq.zoho.in/channels/squeakpond1",
   "botInChannel": true,
   "threadsOn": true,
@@ -15,19 +16,22 @@
       "id": "bot",
       "label": "Squeak bot is in the channel",
       "ok": true,
-      "fix": "Open the channel in Cliq and add the Squeak bot from its profile."
+      "fix": "Squeak can add the bot for you.",
+      "repair": true
     },
     {
       "id": "threads",
       "label": "Threads are on",
       "ok": true,
-      "fix": "Turn threads on for the channel in Cliq."
+      "fix": "Squeak can turn threads on for you.",
+      "repair": true
     },
     {
       "id": "queue",
       "label": "Nothing waiting to send",
       "ok": true,
-      "fix": "Cliq could not be reached. Squeak keeps trying."
+      "fix": "Cliq could not be reached. Squeak keeps trying.",
+      "repair": false
     }
   ],
   "error": null

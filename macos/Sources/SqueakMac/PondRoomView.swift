@@ -450,6 +450,7 @@ struct PondRoomView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.roomSideInset, CGFloat(compact ? RoomChannel.narrowInset : RoomChannel.wideInset))
         .environment(\.roomPaneWidth, paneWidth)
+        .duckLooks(project: projectId)
         .background(GeometryReader { g in
             Color.clear.onAppear { compact = g.size.width < CGFloat(RoomChannel.narrowBelow); paneWidth = g.size.width.rounded(.down) }
                 .onChange(of: g.size.width.rounded(.down)) { _, w in paneWidth = w }

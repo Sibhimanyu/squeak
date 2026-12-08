@@ -97,6 +97,8 @@ public struct NativeSession: Sendable, Equatable, Decodable, Identifiable {
     /// `duckId`, so the host's list is where the Mac learns it.
     public var branch: String?
     public var duckId: String?
+    /// The chat's Duck's colour seed; nil for a chat with no Duck.
+    public var colourSeed: String?
     /// While the chat is failed: when the person opened or dismissed that failure (the host's `errorSeenAt`); nil until then.
     public var errorSeenAt: Date?
     /// The failure's own words (`needsYou.text`, the host's one rule); nil when the host sent none.
@@ -107,7 +109,7 @@ public struct NativeSession: Sendable, Equatable, Decodable, Identifiable {
     public var chatStatus: ChatStatus?
 
     enum CodingKeys: String, CodingKey {
-        case branch, duckId, errorSeenAt, needsYou, chatStatus, caption
+        case branch, duckId, colourSeed, errorSeenAt, needsYou, chatStatus, caption
         case id, workspaceId, cwd, agent, agentSessionId, title, model, effort, permissionMode, status
         case createdAt, updatedAt, lastTurnEndedAt, prunedThrough, background, context, ducklings, archivedAt, helpersWorking, large, retryable, autoCompactAt, streamMissing
     }
@@ -136,6 +138,7 @@ public struct NativeSession: Sendable, Equatable, Decodable, Identifiable {
         archivedAt = c.lenient(String.self, .archivedAt).flatMap(DaemonDate.parse)
         branch = c.lenient(String.self, .branch)
         duckId = c.lenient(String.self, .duckId)
+        colourSeed = c.lenient(String.self, .colourSeed)
         errorSeenAt = c.lenient(String.self, .errorSeenAt).flatMap(DaemonDate.parse)
         failureText = c.lenient(NeedsYouNote.self, .needsYou)?.text
         chatStatus = c.lenient(ChatStatus.self, .chatStatus)

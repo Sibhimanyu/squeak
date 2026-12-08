@@ -192,6 +192,32 @@ public struct RoomTaskPlanMode: Sendable, Equatable, Decodable {
     }
 }
 
+/// What a suggested Task carries: how many Room messages and who wrote them (display names as the Room has them).
+public struct RoomTaskCarries: Sendable, Equatable, Decodable {
+    /// One author as the daemon names them: `owner` is the signed-in person (drawn "You"). A plain string is read as a name.
+    public struct Author: Sendable, Equatable, Decodable {
+        public var name: String
+        public var isOwner: Bool
+        public init(name: String, isOwner: Bool = false) { self.name = name; self.isOwner = isOwner }
+        private enum CodingKeys: String, CodingKey { case name, kind }
+        public init(from decoder: Decoder) throws {
+            if let plain = try? decoder.singleValueContainer().decode(String.self) { name = plain; isOwner = false; return }
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = (try? c.decode(String.self, forKey: .name)) ?? ""
+            isOwner = (try? c.decode(String.self, forKey: .kind)) == "owner"
+        }
+    }
+    public var count: Int
+    public var from: [Author]
+    public init(count: Int, from: [Author] = []) { self.count = count; self.from = from }
+    private enum CodingKeys: String, CodingKey { case count, from }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        count = max(0, try c.decode(Int.self, forKey: .count))
+        from = ((try? c.decode([Failable<Author>].self, forKey: .from)) ?? []).compactMap(\.value)
+    }
+}
+
 public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
     public var id: String
     public var messageId: String
@@ -205,6 +231,10 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
     /// The Room messages since the previous Task (at most 2 h) the Task carries.
     public var discussion: [RoomTaskMessage]
     public var suggestion: RoomTaskTarget?
+    /// What a proposed Task would carry (the daemon's count and author names); nil from a daemon that sends none.
+    public var carries: RoomTaskCarries?
+    /// Bumps when the daemon re-reads what the suggestion carries; nil from a daemon that sends none.
+    public var suggestionVersion: Int?
     public var candidates: [RoomTaskTarget]
     public var routing: RoomTaskRouting?
     /// Chosen by the host; absent in a plain-folder pond (no streams).
@@ -260,7 +290,7 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, messageId, text, title, state, proposed, parentTaskId, discussion, suggestion, candidates, routing, place, claim, handedTo, result
+        case id, messageId, text, title, state, proposed, parentTaskId, discussion, suggestion, carries, suggestionVersion, candidates, routing, place, claim, handedTo, result
         case createdAt, updatedAt, approval, needsApproval, stopped, replyCount, paused, failures, needsYou, files, plan, planMode
         case milestoneCard, card, work
     }
@@ -282,6 +312,8 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
         parentTaskId = (try? c.decode(String.self, forKey: .parentTaskId)).flatMap { $0.isEmpty ? nil : $0 }
         discussion = ((try? c.decode([Failable<RoomTaskMessage>].self, forKey: .discussion)) ?? []).compactMap(\.value)
         suggestion = try? c.decode(RoomTaskTarget.self, forKey: .suggestion)
+        carries = try? c.decode(RoomTaskCarries.self, forKey: .carries)
+        suggestionVersion = try? c.decode(Int.self, forKey: .suggestionVersion)
         candidates = ((try? c.decode([Failable<RoomTaskTarget>].self, forKey: .candidates)) ?? []).compactMap(\.value)
         routing = try? c.decode(RoomTaskRouting.self, forKey: .routing)
         place = try? c.decode(RoomTaskPlace.self, forKey: .place)
@@ -770,6 +802,10 @@ public struct RoomTaskCard: Sendable, Equatable, Identifiable {
     public var milestonePoints: [String] = []
     public var milestoneDetails: String? = nil
 
+    /// A Suggested card only: what it carries, and the Duck it goes to ("Goes to: Pixel" or "Goes to: a new Duck"). Both nil otherwise.
+    public var carries: RoomTaskCarries? = nil
+    public var goesTo: String? = nil
+
     public var trimmable: Bool { !discussion.isEmpty }
     /// "3 of 5 messages".
     public var discussionSummary: String {
@@ -819,6 +855,10 @@ extension RoomTasks {
         card.failureLine = failureLine(for: task)
         card.needsYou = task.needsYouReason != nil && task.state != .done && task.state != .dropped
         card.filesLine = filesLine(for: task)
+        if task.proposed && task.state == .waiting {
+            card.carries = task.carries.flatMap { $0.count > 0 ? $0 : nil }
+            card.goesTo = goesToLine(suggestionTitle: task.suggestion?.title)
+        }
         card.milestonePoints = task.milestonePoints
         card.milestoneDetails = task.milestoneDetails
         if task.state == .waiting, !task.proposed, approval == nil, let m = task.planMode, !memberView {
@@ -826,6 +866,32 @@ extension RoomTasks {
             if m.first { card.planNote = m.reason.isEmpty ? "Plans first" : "Plans first (\(m.reason))" }
         }
         return card
+    }
+
+    /// "Goes to: Pixel", or "Goes to: a new Duck" when no Duck was suggested.
+    public static func goesToLine(suggestionTitle: String?) -> String {
+        let t = suggestionTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return "Goes to: " + (t.isEmpty ? "a new Duck" : t)
+    }
+
+    /// "Carries 3 messages from You and Ravi"; nil with no messages. An author of kind owner reads "You"; at most three names
+    /// are listed ("A, B and 2 others" beyond that); no names leaves "Carries 2 messages".
+    public static func carriesLine(_ carries: RoomTaskCarries?) -> String? {
+        guard let carries, carries.count > 0 else { return nil }
+        var names: [String] = []
+        for a in carries.from {
+            let n = a.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let shown = a.isOwner ? "You" : n
+            if shown.isEmpty { continue }
+            if !names.contains(shown) { names.append(shown) }
+        }
+        let head = "Carries \(carries.count == 1 ? "1 message" : "\(carries.count) messages")"
+        switch names.count {
+        case 0: return head
+        case 1: return "\(head) from \(names[0])"
+        case 2, 3: return "\(head) from \(names.dropLast().joined(separator: ", ")) and \(names[names.count - 1])"
+        default: return "\(head) from \(names[0]), \(names[1]) and \(names.count - 2) others"
+        }
     }
 
     /// "Failed once", "Failed twice", or the host's reason once three in a row need a person; nil with no failure.

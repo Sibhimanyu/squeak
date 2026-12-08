@@ -138,6 +138,15 @@ export class MirrorStore {
       );
       CREATE INDEX IF NOT EXISTS mirror_thread_chat ON mirror_thread (platform, external_thread_chat_id);
 
+      CREATE TABLE IF NOT EXISTS mirror_task_state (
+        platform TEXT NOT NULL,
+        pond_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        state TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (platform, pond_id, task_id, state)
+      );
+
       CREATE TABLE IF NOT EXISTS mirror_outbox (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         platform TEXT NOT NULL,
@@ -248,6 +257,15 @@ export class MirrorStore {
     return row?.post_id ?? null;
   }
 
+  /** The post a platform message was sent as, and its Pond, when a card's own message is all that is known of it. */
+  cardOfMessage(platform: string, externalId: string): { pondId: string; postId: string } | null {
+    if (!externalId) return null;
+    const row = this.db
+      .prepare(`SELECT pond_id, post_id FROM mirror_message WHERE platform = ? AND external_id = ?`)
+      .get(platform, externalId) as { pond_id: string; post_id: string } | undefined;
+    return row ? { pondId: row.pond_id, postId: row.post_id } : null;
+  }
+
   /**
    * Records (or completes) a thread: a Room root post and the outside message it hangs from. A known thread chat id is
    * never erased by a later call that does not have it.
@@ -293,6 +311,32 @@ export class MirrorStore {
        WHERE platform = ? AND pond_id = ? AND external_id <> '' ORDER BY rowid DESC LIMIT ?`,
     ) as unknown as { all(...a: unknown[]): Array<{ post_id: string; external_id: string }> };
     return stmt.all(platform, pondId, limit).map((r) => ({ postId: r.post_id, externalId: r.external_id }));
+  }
+
+  /**
+   * Marks a Task state as sent (queued) on a binding. True the first time, false when it was marked before: each state
+   * of a Task goes out at most once, across restarts.
+   */
+  markTaskState(platform: string, pondId: string, taskId: string, state: string): boolean {
+    const seen = this.db
+      .prepare(`SELECT 1 AS n FROM mirror_task_state WHERE platform = ? AND pond_id = ? AND task_id = ? AND state = ?`)
+      .get(platform, pondId, taskId, state);
+    if (seen) return false;
+    this.db
+      .prepare(`INSERT INTO mirror_task_state (platform, pond_id, task_id, state) VALUES (?, ?, ?, ?)`)
+      .run(platform, pondId, taskId, state);
+    this.db
+      .prepare(`DELETE FROM mirror_task_state WHERE created_at < datetime('now', ?)`)
+      .run(`-${MIRROR_KEEP_DAYS} days`);
+    return true;
+  }
+
+  /** The states marked for a Task on a binding (`markTaskState`), for a family that keeps one per version. */
+  taskStates(platform: string, pondId: string, taskId: string): string[] {
+    const stmt = this.db.prepare(
+      `SELECT state FROM mirror_task_state WHERE platform = ? AND pond_id = ? AND task_id = ?`,
+    ) as unknown as { all(...a: unknown[]): Array<{ state: string }> };
+    return stmt.all(platform, pondId, taskId).map((r) => r.state);
   }
 
   // ---- the durable outbound queue --------------------------------------------------------------------------------

@@ -7,9 +7,32 @@ import { readerRows, type FeedRuleDeps } from "../native/room-view.js";
 import type { RoomPostRow } from "../native/store.js";
 import type { WorkCard } from "../native/room-work-card.js";
 import type { WorkReader } from "../native/work-state/index.js";
-import { taskCardText } from "./task-card-text.js";
+import {
+  taskDoneLineText,
+  taskFailedText,
+  taskNeedText,
+  taskResultText,
+  taskStartText,
+  taskWaitingText,
+} from "./task-card-text.js";
+import {
+  REPLACED_TEXT,
+  suggestionButtons,
+  suggestionOutcomeText,
+  suggestionPostId,
+  suggestionText,
+  type SuggestionFacts,
+  type SuggestionOutcome,
+} from "./suggestion-card.js";
+import { askButtons, askEndedText, askPostId, askText, type AskFacts, type AskResolution } from "./ask-card.js";
 import { MirrorStore, OUTBOX_WINDOW_MS, type MirrorKind, type OutboxRow } from "./mirror-store.js";
-import type { MirrorAdapter, MirrorMessage, MirrorSender, MirrorThreadRef } from "./mirror-types.js";
+import {
+  PostAnswerLost,
+  type MirrorAdapter,
+  type MirrorMessage,
+  type MirrorSender,
+  type MirrorThreadRef,
+} from "./mirror-types.js";
 
 /**
  * Every post the mirror writes into the Room from outside has an id that starts with this. It is the echo marker: the
@@ -28,6 +51,8 @@ export interface MirrorRoomPort {
   /** How a reply to a post is posted: a thread reply, or the comment path for a card. */
   replyRef(projectId: string, id: string): { replyTo: string } | { threadOf: string };
   senderName(row: RoomPostRow): string;
+  /** The colour seed of the Duck that wrote a post, or null/absent when unknown. */
+  colourSeedOf?(row: RoomPostRow): string | null;
 }
 
 /** Who a Pond's Members are, and what the Owner allowed them: the Owner's Mac answers both. */
@@ -41,7 +66,7 @@ export interface MirrorAccountsPort {
   accountOf(platform: string, orgId: string, userId: string): string | null;
 }
 
-/** The name an updatable card is posted under, since an edit cannot keep a custom sender. */
+/** The name an updatable (Room) card is posted under, since an edit cannot keep a custom sender. Tasks never use it. */
 export const CARD_SENDER_NAME = "Squeak";
 
 /** A post the Room updates in place (a milestone card). Everything else is a chat line: sent once, never edited. */
@@ -49,7 +74,7 @@ export function isUpdatableCard(row: RoomPostRow): boolean {
   return row.card !== null;
 }
 
-/** The post id a Task's mirrored card is kept under: not a Room post, so it never collides with one. */
+/** The post id a Task's first line is kept under (its later lines add `#<state>`): not a Room post, so it never collides with one. */
 export const TASK_CARD_ID_PREFIX = "task:";
 
 /**
@@ -60,11 +85,24 @@ export interface MirrorTaskCardsPort {
   watch: WorkReader["watch"];
   /** The Task's card now, or null/undefined when it has none (a thread turn, a proposed or sub-Task). */
   card(taskId: string): WorkCard | null | undefined;
+  /**
+   * The Task's live Suggestion (proposed, waiting, not dropped or taken up) as the daemon holds it, or null/undefined: it
+   * has none. Gives the Suggested card (`suggestion-card.ts`); a Suggestion has no work card until a person takes it up.
+   */
+  suggestion?(taskId: string): SuggestionFacts | null | undefined;
+  /** How a Suggestion left (taken up, dropped, covered), so its card does not stay live. Absent: the card is left as it was. */
+  suggestionOutcome?(taskId: string): SuggestionOutcome | null | undefined;
+  /** The Task's open question or approval while it waits (`ask-card.ts`): gives the card with its buttons under the Duck's line. */
+  ask?(taskId: string): AskFacts | null | undefined;
+  /** How an ask ended and by whom, once the Task stamped it; null before that. */
+  askResolved?(taskId: string, requestId: string): AskResolution | null | undefined;
 }
 
 export interface RoomMirrorOptions {
   /** Absent: Task cards are not mirrored (the Room's chat lines still are). */
   taskCards?: MirrorTaskCardsPort;
+  /** A Duck's picture for chat, from its `colourSeed` (what the Mac colours it from), a public https URL. Absent: none. */
+  duckImageUrl?(colourSeed: string): string | undefined;
   room: MirrorRoomPort;
   /** The feed rule's inputs: the same rule a person's Room page reads through (`readerRows`). */
   feed: FeedRuleDeps;
@@ -74,8 +112,6 @@ export interface RoomMirrorOptions {
   /** Resolves an outside user (never by email) to the Squeak account they linked, or null: not linked. */
   accounts: MirrorAccountsPort;
   postById(id: string): RoomPostRow | null;
-  /** A Duck's picture, a public https URL. Absent: none. */
-  avatarUrl?(pondId: string, row: RoomPostRow): string | undefined;
   /** A linked person's Squeak photo, only when it is a public https URL. Absent: none. */
   personAvatarUrl?(pondId: string, row: RoomPostRow): string | undefined;
   /** Waits between the quick retries of one send; tests pass an instant one. */
@@ -84,6 +120,8 @@ export interface RoomMirrorOptions {
   now?(): number;
   /** Runs `fn` after `ms` and returns a cancel; the long backoff between rounds of retries. Tests drive it by hand. */
   timer?(fn: () => void, ms: number): () => void;
+  /** Whether a binding's channel has threads on (what the platform's setup learned). Absent: yes, when the adapter has threads. */
+  threadsOn?(pondId: string, platform: string): boolean;
 }
 
 export interface MirrorInbound {
@@ -135,8 +173,6 @@ export class RoomMirror {
   private readonly lanes = new Map<string, Lane>();
   /** The text last sent per binding and post, so a reaction's no-change update does not edit. */
   private readonly sentText = new Map<string, string>();
-  /** Task cards whose first post is queued or in flight, per binding and post: a change meanwhile is an edit, not a new post. */
-  private readonly opening = new Set<string>();
   private readonly byPlatform: Map<string, MirrorAdapter>;
 
   constructor(private readonly o: RoomMirrorOptions) {
@@ -180,11 +216,16 @@ export class RoomMirror {
     return readerRows(this.o.feed, [row]).length === 1;
   }
 
+  /** A Duck as a sender: its picture comes only from its own colour seed, through `duckImageUrl`. */
+  private duckSender(name: string, seed: string | null): MirrorSender {
+    const image = seed ? this.o.duckImageUrl?.(seed) : undefined;
+    return { kind: "duck", name, ...(seed ? { colourSeed: seed } : {}), ...(image ? { avatarUrl: image } : {}) };
+  }
+
   private senderOf(row: RoomPostRow): MirrorSender {
     const name = this.o.room.senderName(row);
     if (row.authorKind === "agent") {
-      const avatarUrl = this.o.avatarUrl?.(row.projectId, row);
-      return { kind: "duck", name, ...(avatarUrl ? { avatarUrl } : {}) };
+      return this.duckSender(name, this.o.room.colourSeedOf?.(row) ?? null);
     }
     if (row.authorKind === "person") {
       // The Owner speaks as themselves; anyone else is spoken for by the bot, named as who they are and how.
@@ -247,45 +288,238 @@ export class RoomMirror {
   }
 
   /**
-   * A Task moved: its one card goes out the first time, then is edited in place as the Task changes. The card is the
-   * projection's, so a Task with none (a thread turn) mirrors nothing, and no Room post stands in for it.
+   * A Task moved. It never goes out as an edited card: the Duck says it in its own name and picture, each state at most
+   * once (kept in the store, so a restart does not repeat it). The first line is "On it: <title>"; later states are lines
+   * in a thread under it (threads on) or plain channel lines (threads off); the result is the Duck's words, in the thread
+   * with a one-line "Done: <title>" in the channel, or one line in the channel when threads are off.
    */
   private taskCard(pondId: string, taskId: string): void {
     const bindings = this.o.store.enabledBindings(pondId);
     if (bindings.length === 0) return;
+    this.suggestionCard(pondId, taskId);
     const card = this.o.taskCards?.card(taskId);
     if (!card) return;
-    const postId = `${TASK_CARD_ID_PREFIX}${taskId}`;
-    // An edit cannot keep a custom sender: the card goes out as Squeak, the Duck named in its text.
-    const msg: MirrorMessage = {
-      pondId,
-      postId,
-      text: taskCardText(card),
-      sender: { kind: "room", name: CARD_SENDER_NAME },
-    };
+    const seed = card.duck.colourSeed ?? card.duck.duckId;
+    const sender = this.duckSender(card.duck.name, seed);
+    const root = `${TASK_CARD_ID_PREFIX}${taskId}`;
     for (const b of bindings) {
       const adapter = this.byPlatform.get(b.platform);
       if (!adapter) continue;
-      const lane = `${b.platform}\u0000${b.pondId}`;
-      const sent = this.o.store.kindOf(b.platform, pondId, postId);
-      const key = `${lane}\u0000${postId}`;
-      if (!sent && !this.opening.has(key)) {
-        this.opening.add(key);
-        this.enqueue(adapter, { kind: "post", as: "card", postId, msg });
-        continue;
+      const threads = adapter.capabilities.threads === true && (this.o.threadsOn?.(b.pondId, b.platform) ?? true);
+      const put = (postId: string, text: string, under: boolean): void => {
+        const msg: MirrorMessage = {
+          pondId,
+          postId,
+          text: !adapter.capabilities.customSender ? `**${sender.name}:** ${text}` : text,
+          sender,
+          ...(under && threads ? { threadUnder: root } : {}),
+        };
+        this.enqueue(adapter, { kind: "post", as: "line", postId, msg });
+      };
+      const fresh = (state: string): boolean => this.o.store.markTaskState(b.platform, b.pondId, taskId, state);
+      if (fresh("started")) put(root, taskStartText(card), false);
+      switch (card.status) {
+        case "asking": {
+          const rid = card.need && "requestId" in card.need ? card.need.requestId : "";
+          const key = `asking:${rid}`;
+          if (fresh(key)) put(`${root}#${key}`, taskNeedText(card), true);
+          break;
+        }
+        case "waiting":
+          // Only a wait with a reason is news: a Task just handed over is "waiting" for a moment too.
+          if (card.need && fresh("waiting")) put(`${root}#waiting`, taskWaitingText(card), true);
+          break;
+        case "failed":
+          if (fresh("failed")) put(`${root}#failed`, taskFailedText(card), true);
+          break;
+        case "done":
+          if (fresh("done")) {
+            put(`${root}#done`, taskResultText(card), true);
+            if (threads) put(`${root}#done-line`, taskDoneLineText(card), false);
+          }
+          break;
+        default:
+          break;
       }
-      // The first send may still be in flight (a Task moves faster than a chat platform answers): this is an edit queued
-      // behind it, found by id when it runs, never a second post.
-      if (sent) this.opening.delete(key);
-      else {
-        this.enqueue(adapter, { kind: "edit", as: "card", postId, msg });
-        continue;
-      }
-      if (this.sentText.get(`${lane}\u0000${postId}`) === msg.text) continue;
-      const known = this.o.store.externalIdOf(b.platform, b.pondId, postId);
-      const kind = adapter.capabilities.edit && known ? "edit" : "post";
-      this.enqueue(adapter, { kind, as: "card", postId, msg });
     }
+    this.askCards(pondId, taskId, root);
+  }
+
+  /**
+   * What the Task's Duck waits on (a question or a permission request) is ONE Squeak card in the Task's thread, under the
+   * Duck's own line: a button per option and Reply, or Allow and Deny. It posts once per request; once the request is over
+   * the card is edited to who decided ("Allowed by Asha") and its buttons come off. A request nobody stamped (answered in
+   * the chat, withdrawn) ends as a plain "Answered" and is named later if the Task stamps it.
+   */
+  private askCards(pondId: string, taskId: string, root: string): void {
+    const ask = this.o.taskCards?.ask?.(taskId);
+    const sender: MirrorSender = { kind: "room", name: CARD_SENDER_NAME };
+    for (const b of this.o.store.enabledBindings(pondId)) {
+      const adapter = this.byPlatform.get(b.platform);
+      if (!adapter) continue;
+      const threads = adapter.capabilities.threads === true && (this.o.threadsOn?.(b.pondId, b.platform) ?? true);
+      if (
+        ask &&
+        !ask.requestId.includes(":") &&
+        this.o.store.markTaskState(
+          b.platform,
+          pondId,
+          taskId,
+          `ask:${ask.kind === "question" ? "q" : "p"}:${ask.requestId}`,
+        )
+      ) {
+        const post = askPostId(taskId, ask.requestId);
+        const msg: MirrorMessage = {
+          pondId,
+          postId: post,
+          text: askText(ask),
+          sender,
+          buttons: askButtons(ask),
+          ...(threads ? { threadUnder: root } : {}),
+        };
+        this.enqueue(adapter, { kind: "post", as: "card", postId: post, msg });
+      }
+      const states = this.o.store.taskStates(b.platform, pondId, taskId);
+      for (const st of states) {
+        const m = /^ask:([qp]):(.+)$/.exec(st);
+        if (!m || m[2] === ask?.requestId) continue;
+        const [, letter, rid] = m as unknown as [string, string, string];
+        if (states.includes(`askby:${rid}`)) continue;
+        const done = this.o.taskCards?.askResolved?.(taskId, rid) ?? null;
+        // Named once the Task has stamped who decided; until then (or if it never does) a plain ending, once.
+        if (!this.o.store.markTaskState(b.platform, pondId, taskId, done ? `askby:${rid}` : `askend:${rid}`)) continue;
+        const post = askPostId(taskId, rid);
+        const text = askEndedText(letter === "q" ? "question" : "approval", done);
+        this.enqueue(adapter, {
+          kind: "edit",
+          as: "card",
+          postId: post,
+          msg: { pondId, postId: post, text, sender, buttons: [] },
+        });
+      }
+    }
+  }
+
+  /** The last text queued for each Suggested card post (per binding), so a change in its words is an edit and a repeat is nothing. */
+  private readonly suggestionSent = new Map<string, string>();
+
+  /**
+   * A Suggestion stands (or moved). Each version is ONE Squeak card (the platform's own identity, so it can be edited in
+   * place) with Go / New Duck / Drop. A new version posts its card first, then edits every earlier version's card to
+   * "Replaced" and takes their buttons off where the platform lets (a tap on an old card is refused by the version in its
+   * button id either way). The same version whose words changed (its "Goes to" was picked after it was posted) is an edit.
+   * The state read is the daemon's (`taskCards.suggestion`), never a Room post.
+   */
+  private suggestionCard(pondId: string, taskId: string): void {
+    const s = this.o.taskCards?.suggestion?.(taskId);
+    if (!s) {
+      this.suggestionLeft(pondId, taskId);
+      return;
+    }
+    const text = suggestionText(s);
+    const sender: MirrorSender = { kind: "room", name: CARD_SENDER_NAME };
+    for (const b of this.o.store.enabledBindings(pondId)) {
+      const adapter = this.byPlatform.get(b.platform);
+      if (!adapter) continue;
+      const post = suggestionPostId(taskId, s.version);
+      const key = `${b.platform}\u0000${pondId}\u0000${post}`;
+      const version = (state: string): number => Number(state.slice("suggest:v".length));
+      if (this.o.store.markTaskState(b.platform, pondId, taskId, `suggest:v${s.version}`)) {
+        const older = this.o.store
+          .taskStates(b.platform, pondId, taskId)
+          .filter((st) => /^suggest:v\d+$/.test(st) && version(st) < s.version)
+          .map(version);
+        this.suggestionSent.set(key, text);
+        const msg: MirrorMessage = { pondId, postId: post, text, sender, buttons: suggestionButtons(s) };
+        this.enqueue(adapter, { kind: "post", as: "card", postId: post, msg });
+        for (const v of older) {
+          const prior = suggestionPostId(taskId, v);
+          this.suggestionSent.delete(`${b.platform}\u0000${pondId}\u0000${prior}`);
+          const gone: MirrorMessage = { pondId, postId: prior, text: REPLACED_TEXT, sender, buttons: [] };
+          this.enqueue(adapter, { kind: "edit", as: "card", postId: prior, msg: gone });
+        }
+      } else if (this.suggestionSent.has(key) && this.suggestionSent.get(key) !== text) {
+        this.suggestionSent.set(key, text);
+        const msg: MirrorMessage = { pondId, postId: post, text, sender, buttons: suggestionButtons(s) };
+        this.enqueue(adapter, { kind: "edit", as: "card", postId: post, msg });
+      }
+    }
+  }
+
+  /**
+   * The Suggestion is gone (taken up on the Mac, dropped, covered by another Task): its newest card must not stay live. It is
+   * edited, once, to the outcome with the buttons off; a tap on it would be refused anyway (its version is no longer live).
+   */
+  private suggestionLeft(pondId: string, taskId: string): void {
+    const outcome = this.o.taskCards?.suggestionOutcome?.(taskId);
+    if (!outcome) return;
+    const sender: MirrorSender = { kind: "room", name: CARD_SENDER_NAME };
+    for (const b of this.o.store.enabledBindings(pondId)) {
+      const adapter = this.byPlatform.get(b.platform);
+      if (!adapter) continue;
+      const states = this.o.store.taskStates(b.platform, pondId, taskId);
+      const versions = states
+        .filter((st) => /^suggest:v\d+$/.test(st))
+        .map((st) => Number(st.slice("suggest:v".length)));
+      if (versions.length === 0) continue;
+      const latest = Math.max(...versions);
+      if (!this.o.store.markTaskState(b.platform, pondId, taskId, `suggest:left:v${latest}`)) continue;
+      const post = suggestionPostId(taskId, latest);
+      this.suggestionSent.delete(`${b.platform}\u0000${pondId}\u0000${post}`);
+      const text = suggestionOutcomeText(outcome);
+      this.enqueue(adapter, {
+        kind: "edit",
+        as: "card",
+        postId: post,
+        msg: { pondId, postId: post, text, sender, buttons: [] },
+      });
+    }
+  }
+
+  /**
+   * Squeak says `text` under a card: a reply in the card's thread when the platform has threads on for the channel, else a
+   * channel line quoting `quote` (the card's title). Sent through the same durable queue as every other post; `id` makes it
+   * one post however many times it is asked (a redelivered tap).
+   */
+  say(o: {
+    platform: string;
+    pondId: string;
+    id: string;
+    cardMessageId: string | null;
+    text: string;
+    quote?: string | null;
+  }): void {
+    const adapter = this.byPlatform.get(o.platform);
+    if (!adapter || !this.o.store.getBinding(o.pondId, o.platform)?.enabled) return;
+    const threads = adapter.capabilities.threads === true && (this.o.threadsOn?.(o.pondId, o.platform) ?? true);
+    const root = o.cardMessageId ? this.o.store.postIdOf(o.platform, o.pondId, o.cardMessageId) : null;
+    const known = root ? this.o.store.threadByRoot(o.platform, o.pondId, root) : null;
+    const inThread = threads && o.cardMessageId !== null;
+    const quoted = !inThread && o.quote ? `> ${o.quote}\n${o.text}` : o.text;
+    const postId = `say:${o.id}`;
+    const msg: MirrorMessage = {
+      pondId: o.pondId,
+      postId,
+      text: quoted,
+      sender: { kind: "room", name: CARD_SENDER_NAME },
+      ...(inThread
+        ? { thread: { rootExternalId: o.cardMessageId as string, chatId: known?.threadChatId ?? null } }
+        : {}),
+    };
+    this.enqueue(adapter, { kind: "post", as: "line", postId, msg });
+  }
+
+  /**
+   * The Room post a mirrored thread hangs from. A Task's "On it:" line is kept under `task:<id>` and is no Room post:
+   * its thread is the Task's own, rooted at the message the Task grew from (the card's `postId`), which is where the
+   * Room routes a reply to the Duck holding the Task.
+   */
+  private threadRootPost(id: string): RoomPostRow | null {
+    if (/^task:[^#]+$/.test(id)) {
+      const card = this.o.taskCards?.card(id.slice(TASK_CARD_ID_PREFIX.length));
+      return card ? this.o.postById(card.postId) : null;
+    }
+    return this.o.postById(id);
   }
 
   private now(): number {
@@ -327,6 +561,14 @@ export class RoomMirror {
     lane.cancelTimer = null;
     lane.running = this.drain(lane, adapter, pondId, force).finally(() => {
       lane.running = null;
+      // A send queued while the drain was finishing (after it saw an empty queue, before it was marked done) is not lost: a
+      // head that is due is drained now. A head waiting out a backoff has its own timer.
+      try {
+        const head = this.o.store.outboxHead(platform, pondId);
+        if (head && head.nextAt <= this.now() && !lane.cancelTimer) this.kick(platform, pondId, false);
+      } catch {
+        // The queue is unreadable: the next send or the restart picks it up, as in `drain`.
+      }
     });
   }
 
@@ -398,8 +640,14 @@ export class RoomMirror {
 
   private async send(key: string, adapter: MirrorAdapter, target: string, row: OutboxRow): Promise<void> {
     const msg = JSON.parse(row.msg) as MirrorMessage;
-    const op: Op = { kind: row.op, as: row.as, postId: row.postId, msg };
     const pondId = msg.pondId;
+    if (msg.threadUnder && !msg.thread) {
+      const known = this.o.store.threadByRoot(adapter.platform, pondId, msg.threadUnder);
+      const rootExternal =
+        known?.externalRootId ?? this.o.store.externalIdOf(adapter.platform, pondId, msg.threadUnder);
+      if (rootExternal) msg.thread = { rootExternalId: rootExternal, chatId: known?.threadChatId ?? null };
+    }
+    const op: Op = { kind: row.op, as: row.as, postId: row.postId, msg };
     const sleep = this.o.sleep ?? instant;
     const state = { posted: row.posted, id: row.postedId };
     for (let attempt = 1; ; attempt++) {
@@ -433,7 +681,41 @@ export class RoomMirror {
     rowId: number,
     state: { posted: boolean; id: string | null },
   ): Promise<void> {
-    let id = await adapter.post(target, op.msg);
+    let id: string | null;
+    try {
+      id = await adapter.post(target, op.msg);
+    } catch (error) {
+      if (error instanceof PostAnswerLost) {
+        // The webhook took the command, but that does not prove Cliq posted (its handler can fail before posting). Look:
+        // not there means not posted, so the failure stands and the send is retried; there means it is this post. Only
+        // when nothing can be looked up either is it taken as posted, without an id, and said once in the log.
+        let looked = false;
+        id = null;
+        if (adapter.findPosted) {
+          try {
+            id = await adapter.findPosted(target, op.msg);
+            looked = true;
+          } catch {
+            looked = false;
+          }
+        }
+        if (looked && !id) throw error;
+        if (!looked)
+          logger.warn("room mirror took a post as sent: Cliq's answer and the read-back were both lost", {
+            platform: adapter.platform,
+          });
+        state.posted = true;
+        state.id = id;
+        this.o.store.outboxPosted(rowId, id);
+        this.rememberPost(adapter, op, id);
+        return;
+      }
+      // The call failed, but the platform may have taken the post (a timeout, an answer that never came): look before a
+      // retry posts it again. Found: it is this post. Not found, or no way to look: the failure stands and is retried.
+      const found = adapter.findPosted ? await adapter.findPosted(target, op.msg).catch(() => null) : null;
+      if (!found) throw error;
+      id = found;
+    }
     // Kept before anything else can fail (in memory for the quick retries, in the queue for a later round or a restart):
     // a retry from here on never posts this message again.
     state.posted = true;
@@ -450,6 +732,8 @@ export class RoomMirror {
     this.o.store.setMessage(adapter.platform, op.msg.pondId, op.postId, id ?? "", op.as);
     // A reply into a thread whose chat is not known yet: the pair is kept so the thread's first inbound record finds it.
     const thread = op.msg.thread;
+    // A Task's first line opens the thread its later lines go into.
+    if (id && /^task:[^#]+$/.test(op.postId)) this.o.store.setThread(adapter.platform, op.msg.pondId, op.postId, id);
     const root = thread ? this.o.postById(op.postId)?.threadOf : undefined;
     if (thread && root) this.o.store.setThread(adapter.platform, op.msg.pondId, root, thread.rootExternalId);
   }
@@ -558,7 +842,7 @@ export class RoomMirror {
       if (row?.authorKind === "person" && row.level === "room") reply = room.replyRef(m.pondId, row.id);
     }
     if (m.threadRootPostId) {
-      const root = this.o.postById(m.threadRootPostId);
+      const root = this.threadRootPost(m.threadRootPostId);
       if (root && root.projectId === m.pondId) {
         reply = room.replyRef(m.pondId, root.id);
         // A thread opened on a Duck's message is a thread with that Duck: it is called by name, like a reply to it.

@@ -107,7 +107,7 @@ const mentionable = (store: NativeStore, room: Room) =>
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
     send: async () => undefined,
     newThread: async () => ({}) as SessionRow,
-    call: async () => '{"job":false,"text":""}',
+    call: async () => '{"task":false,"title":"","text":"","carries":[]}',
     enabled: () => false,
   });
 

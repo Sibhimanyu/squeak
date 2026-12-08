@@ -46,7 +46,7 @@ function rig() {
     },
     interrupt: async (id) => void interrupted.push(id),
     settings: () => rules,
-    call: async () => '{"job":false,"text":""}',
+    call: async () => '{"task":false,"title":"","text":"","carries":[]}',
   });
   const log = new TimelineLog(rawDbForTests(store));
   let n = 0;

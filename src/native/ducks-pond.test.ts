@@ -83,7 +83,7 @@ function rig(mode: "routing" | "folder" | "git" = "routing") {
       },
       newBranch: (p, t) => (mode === "git" ? g.starter.newBranch(p, t) : kind === "git" ? "sq/task" : null),
       checkBranch: (p, b) => (mode === "git" ? g.starter.checkBranch(p, b) : b),
-      call: async () => '{"job":false,"text":""}',
+      call: async () => '{"task":false,"title":"","text":"","carries":[]}',
     },
   });
   const { store, host, workspaces, room, tasks, server: srv } = g;

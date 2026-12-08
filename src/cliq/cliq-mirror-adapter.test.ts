@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { BridgeError, type BridgeOp, type BridgeResult } from "./cliq-bridge.js";
 import { CliqMirrorAdapter, cliqTarget, parseCliqTarget, pickMessageId } from "./cliq-mirror-adapter.js";
-import type { MirrorMessage } from "../mirror/mirror-types.js";
+import { PostAnswerLost, type MirrorMessage } from "../mirror/mirror-types.js";
 
 const TARGET = cliqTarget("squeakpond", "CT_1");
 
@@ -179,5 +179,165 @@ describe("CliqMirrorAdapter.edit", () => {
     expect(await refused.edit(TARGET, "5_1", duck)).toBe(false);
     const down = new CliqMirrorAdapter({ bridge: fakeBridge(() => new BridgeError("Cliq returned 500")) });
     await expect(down.edit(TARGET, "5_1", duck)).rejects.toThrow("500");
+  });
+});
+
+describe("CliqMirrorAdapter.findPosted", () => {
+  const sent: MirrorMessage = { ...duck, text: "On it: write a file" };
+
+  it("finds the message a timed-out post left in the channel, from the same sender, and claims it once", async () => {
+    const bridge = fakeBridge(() => ({
+      ok: true,
+      recent: [
+        { id: "9_1", sender: "Ann", text: "On it: write a file" },
+        { id: "8_1", sender: "Pip", text: "On it: write a file" },
+      ],
+    }));
+    const a = new CliqMirrorAdapter({ bridge });
+    expect(await a.findPosted(TARGET, sent)).toBe("8_1");
+    // The same message is never adopted for a second post.
+    expect(await a.findPosted(TARGET, sent)).toBeNull();
+    expect(bridge.calls[0]).toEqual({ op: "recent", fields: { chat: "CT_1" } });
+  });
+
+  it("is null when the text is not there or the read fails", async () => {
+    const none = new CliqMirrorAdapter({
+      bridge: fakeBridge(() => ({ ok: true, recent: [{ id: "1_1", sender: "Pip", text: "other" }] })),
+    });
+    expect(await none.findPosted(TARGET, sent)).toBeNull();
+    // A read that fails knows nothing: it throws instead of saying "not there".
+    const down = new CliqMirrorAdapter({ bridge: fakeBridge(() => new Error("offline")) });
+    await expect(down.findPosted(TARGET, sent)).rejects.toThrow("offline");
+  });
+});
+
+describe("CliqMirrorAdapter direct bot post", () => {
+  const WEBHOOK = "https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=SECRETTOKEN123";
+  const reply = (status: number, body: unknown) => async () =>
+    new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+  function make(fetchImpl: typeof fetch, bridge = fakeBridge(() => restOk("9_9"))) {
+    const a = new CliqMirrorAdapter({ bridge, direct: { webhookUrl: WEBHOOK, botName: "squeak", fetch: fetchImpl } });
+    return { a, bridge };
+  }
+
+  it("posts to the channel endpoint as the Duck and takes the synchronous id; the relay is not used", async () => {
+    const seen: { url: string; body: Record<string, unknown> }[] = [];
+    const f = (async (url: URL, init: RequestInit) => {
+      seen.push({ url: String(url), body: JSON.parse(String(init.body)) });
+      return new Response('{"message_id":"1796693689711%2061526902127"}', { status: 200 });
+    }) as unknown as typeof fetch;
+    const { a, bridge } = make(f);
+    expect(await a.post(TARGET, duck)).toBe("1796693689711_61526902127");
+    expect(bridge.calls).toHaveLength(0);
+    expect(seen[0]!.url).toContain("/api/v2/channelsbyname/squeakpond/message?bot_unique_name=squeak&zapikey=");
+    expect(seen[0]!.body).toMatchObject({
+      sync_message: true,
+      bot: { name: "Pip", image: "https://img/pip.png" },
+    });
+  });
+
+  it("a card's buttons go out as Cliq's invoke.function buttons, only with a button function, and the card is the bot's own", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const f = (async (_url: URL, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return new Response('{"message_id":"1_2"}', { status: 200 });
+    }) as unknown as typeof fetch;
+    const card: MirrorMessage = {
+      pondId: "p",
+      postId: "suggest:t1:v1",
+      text: "**Fix**",
+      sender: { kind: "room", name: "Squeak" },
+      buttons: [{ label: "Go", key: "rc:s:g:t1:1" }],
+    };
+    const bridge = fakeBridge(() => restOk("9_9"));
+    const withFn = new CliqMirrorAdapter({
+      bridge,
+      direct: {
+        webhookUrl: WEBHOOK,
+        botName: "squeak",
+        fetch: f,
+        buttonFunction: { name: "squeakbutton", owner: "o@x.in" },
+      },
+    });
+    await withFn.post(TARGET, card);
+    expect(bodies[0]!.bot).toBeUndefined();
+    expect(bodies[0]!.buttons).toEqual([
+      {
+        label: "Go",
+        type: "+",
+        key: "rc:s:g:t1:1",
+        arguments: { key: "rc:s:g:t1:1" },
+        action: { type: "invoke.function", data: { name: "squeakbutton", owner: "o@x.in" } },
+      },
+    ]);
+    await make(f).a.post(TARGET, card);
+    expect(bodies[1]!.buttons).toBeUndefined();
+  });
+
+  it("a thread reply carries thread_message_id; with a thread chat it posts to that chat", async () => {
+    const urls: string[] = [];
+    const bodies: Record<string, unknown>[] = [];
+    const f = (async (url: URL, init: RequestInit) => {
+      urls.push(url.pathname);
+      bodies.push(JSON.parse(String(init.body)));
+      return new Response('{"message_id":"1_2"}', { status: 200 });
+    }) as unknown as typeof fetch;
+    const { a } = make(f);
+    await a.post(TARGET, { ...duck, thread: { rootExternalId: "5_5", chatId: null } });
+    await a.post(TARGET, { ...duck, text: "two", thread: { rootExternalId: "5_5", chatId: "CT_T" } });
+    expect(urls).toEqual(["/api/v2/channelsbyname/squeakpond/message", "/api/v2/chats/CT_T/message"]);
+    expect(bodies[0]!.thread_message_id).toBe("5_5");
+    expect(bodies[1]!.thread_message_id).toBeUndefined();
+  });
+
+  it("falls back to the relay on a network error, a 5xx and an auth refusal (nothing on the channel to adopt)", async () => {
+    for (const f of [
+      (async () => {
+        throw new Error("down");
+      }) as unknown as typeof fetch,
+      reply(502, "bad gateway") as unknown as typeof fetch,
+      reply(403, "no") as unknown as typeof fetch,
+    ]) {
+      const { a, bridge } = make(
+        f,
+        fakeBridge((op) => (op === "recent" ? { ok: true, recent: [] } : restOk("7_7"))),
+      );
+      expect(await a.post(TARGET, duck)).toBe("7_7");
+      expect(bridge.calls.some((c) => c.op === "send")).toBe(true);
+    }
+  });
+
+  it("adopts a message that landed before a 5xx instead of posting it again", async () => {
+    const bridge = fakeBridge(() => ({ ok: true, recent: [{ id: "4_4", sender: "Pip", text: "*Pip* is done" }] }));
+    const { a } = make(reply(504, "") as unknown as typeof fetch, bridge);
+    expect(await a.post(TARGET, duck)).toBe("4_4");
+    expect(bridge.calls.map((c) => c.op)).toEqual(["recent"]);
+  });
+
+  it("a Cliq refusal (bot not a member) is an error with the code only, never the URL", async () => {
+    const { a } = make(reply(400, { code: "bot_not_member" }) as unknown as typeof fetch);
+    const error = await a.post(TARGET, duck).catch((e: Error) => e);
+    expect((error as Error).message).toBe("Cliq refused the post (400 bot_not_member)");
+    expect((error as Error).message).not.toContain("SECRETTOKEN123");
+  });
+});
+
+describe("CliqMirrorAdapter relay answer lost", () => {
+  it("a relay command the webhook took but nobody answered is PostAnswerLost, not a failure to retry", async () => {
+    const bridge = fakeBridge(() => new BridgeError("Cliq did not answer in time", { answerLost: true }));
+    await expect(new CliqMirrorAdapter({ bridge }).post(TARGET, duck)).rejects.toBeInstanceOf(PostAnswerLost);
+    expect(bridge.calls).toHaveLength(1);
+  });
+
+  it("an Owner post whose answer is lost is not re-sent as the bot under their name", async () => {
+    const bridge = fakeBridge(() => new BridgeError("Cliq did not answer in time", { answerLost: true }));
+    const self = { ...duck, sender: { kind: "person" as const, name: "Sibhi", self: true as const } };
+    await expect(new CliqMirrorAdapter({ bridge }).post(TARGET, self)).rejects.toBeInstanceOf(PostAnswerLost);
+    expect(bridge.calls).toHaveLength(1);
+  });
+
+  it("a plain failure still throws as itself", async () => {
+    const bridge = fakeBridge(() => new BridgeError("Cliq returned 500"));
+    await expect(new CliqMirrorAdapter({ bridge }).post(TARGET, duck)).rejects.toThrow("Cliq returned 500");
   });
 });

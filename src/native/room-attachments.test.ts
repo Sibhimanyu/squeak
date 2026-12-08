@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RoomError } from "./room.js";
 import {
@@ -53,7 +53,7 @@ function rig() {
       },
       call: async (i) => {
         checks.push(i.prompt);
-        return '{"job":false,"text":""}';
+        return '{"task":false,"title":"","text":"","carries":[]}';
       },
     },
   });
@@ -163,14 +163,20 @@ describe("a room message with attachments", () => {
     ).toThrow(/Only a person/);
   });
 
-  it("the job check hears the count, never the bytes", async () => {
-    const r = rig();
-    r.tasks.attach(r.room as any);
-    r.room.personPost(r.pid, "please fix the spacing in the layout builder", "room", [img(), img(JPG), doc()]);
-    await r.tasks.idle();
-    expect(r.checks).toHaveLength(1);
-    expect(r.checks[0]).toContain("(+2 images, 1 file)");
-    expect(r.checks[0]).not.toContain(b64(PNG));
+  it("the suggester hears the count, never the bytes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const r = rig();
+      r.tasks.attach(r.room as any);
+      r.room.personPost(r.pid, "please fix the spacing in the layout builder", "room", [img(), img(JPG), doc()]);
+      await vi.advanceTimersByTimeAsync(25_000);
+      await r.tasks.idle();
+      expect(r.checks).toHaveLength(1);
+      expect(r.checks[0]).toContain("(+2 images, 1 file)");
+      expect(r.checks[0]).not.toContain(b64(PNG));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

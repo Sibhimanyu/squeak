@@ -44,7 +44,7 @@ struct DucklingsRow: View {
 
     private func ling(_ item: WorkCardPresentation.DucklingsLine.Item) -> some View {
         HStack(spacing: 5) {
-            DuckAvatar(sessionId: item.name, size: 14)
+            DuckAvatar(seed: item.name, size: 14)
             Text(verbatim: item.name).foregroundStyle(item.done ? Theme.ink : Theme.muted)
             switch item.state {
             case .done: Lucide(.check, size: 12, color: Theme.success)

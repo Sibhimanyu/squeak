@@ -36,7 +36,7 @@ function rig() {
     interrupt: async (id) => void interrupted.push(id),
     onTaskDone: (id) => void titled.push(id),
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
-    call: async () => '{"job":false,"text":""}',
+    call: async () => '{"task":false,"title":"","text":"","carries":[]}',
   });
   room.react = (_m: string, _w: string, emoji: string) => (reacted.push(emoji), true);
   const rows = (): RoomTask[] => store.roomTaskRows(project.id).map((r) => JSON.parse(r.data) as RoomTask);

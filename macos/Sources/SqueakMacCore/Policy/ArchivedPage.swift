@@ -39,6 +39,8 @@ public struct ArchivedEntry: Identifiable, Sendable, Equatable {
     public var title: String
     public var pond: String
     public var agent: String?
+    /// The Duck's colour seed the daemon sent on the chat; nil for a shared thread.
+    public var colourSeed: String? = nil
     public var archivedAt: Date
     public var target: Target
 }
@@ -65,7 +67,7 @@ public enum ArchivedPage {
         let mine = sessions.compactMap { s -> ArchivedEntry? in
             guard let at = s.archivedAt else { return nil }
             return ArchivedEntry(
-                id: "session:" + s.key.stringValue, title: title(s), pond: pondName(pondOf(s)), agent: s.agent, archivedAt: at,
+                id: "session:" + s.key.stringValue, title: title(s), pond: pondName(pondOf(s)), agent: s.agent, colourSeed: s.colourSeed, archivedAt: at,
                 target: .session(s.key))
         }
         let others = shared.map {

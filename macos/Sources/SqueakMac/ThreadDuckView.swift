@@ -11,7 +11,12 @@ struct ThreadDuckView: View {
     var size: CGFloat = 18
     /// A Conductor chat's own marker, at the top-right corner (the agent badge has the bottom-right).
     var hostBadge = false
+    /// True: `id` is a chat's id and the colour is its Duck's seed (`DuckLookBook`). False: `id` already is a seed.
+    var resolvesDuck = true
+    /// The Duck's seed as the daemon sent it on the chat (`HostSession.colourSeed`); wins over everything, nil keeps the old look.
+    var seed: String?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.duckLooks) private var looks
 
     @MainActor private static var image: NSImage? = {
         guard let i = BrandAssets.image("duckThread.png") else { return nil }
@@ -20,7 +25,7 @@ struct ThreadDuckView: View {
     }()
 
     var body: some View {
-        let rgb = ThreadDuck.rgb(for: id, dark: scheme == .dark)
+        let rgb = ThreadDuck.rgb(for: seed ?? (resolvesDuck ? looks.seed(forSession: id) : id), dark: scheme == .dark)
         Group {
             if let image = Self.image {
                 Image(nsImage: image).renderingMode(.template).resizable().interpolation(.high).scaledToFit()
@@ -52,6 +57,15 @@ struct ThreadDuckView: View {
     }
 }
 
+private struct DuckLooksKey: EnvironmentKey { static let defaultValue = DuckLookBook.empty }
+extension EnvironmentValues {
+    /// Which seed each chat's Duck is drawn from; set where the Room's threads are known.
+    var duckLooks: DuckLookBook {
+        get { self[DuckLooksKey.self] }
+        set { self[DuckLooksKey.self] = newValue }
+    }
+}
+
 /// A subagent: a smaller duck in its parent thread's colour (no agent badge).
 struct DucklingView: View {
     let parentId: String
@@ -59,4 +73,16 @@ struct DucklingView: View {
     var body: some View {
         ThreadDuckView(id: parentId, size: ThreadDuck.ducklingSize(parent: parentSize))
     }
+}
+
+/// Gives the views below the Pond's Duck looks: each chat's Duck seed, from the Room's threads and the Pond's Duck list.
+private struct DuckLooksModifier: ViewModifier {
+    let projectId: String
+    @Environment(PondRoomStore.self) private var rooms
+    func body(content: Content) -> some View {
+        content.environment(\.duckLooks, DuckLookBook(threads: rooms.model(for: projectId).feed.threads, roster: RoomRosterStore.shared.model(for: projectId).list))
+    }
+}
+extension View {
+    func duckLooks(project projectId: String) -> some View { modifier(DuckLooksModifier(projectId: projectId)) }
 }

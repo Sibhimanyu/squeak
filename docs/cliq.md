@@ -215,8 +215,15 @@ written by `src/cliq/wizard.test.ts` into `macos/Tests/SqueakMacCoreTests/Fixtur
 - The Button and Reply functions tick from a setup test card (a webhook post with two buttons, `setup-test` and Reply) the
   daemon sends once the Message handler is heard, at most every 90 s. The Participation handler ticks when the bot is
   added to a channel or hears one; Cliq has no earlier event for it, so it does not gate the handlers (the person may skip it forward).
-- `create-channel` reports `threads`: whether Cliq took the thread setting (Squeak asks for it in the create call), shown per
-  linked Pond.
+- `create-channel` and `repair` (handler version 3) add the bot to the channel and turn threads on, and report `bot_added`
+  and `threads` (shown per linked Pond; the Pond popout's Fix button sends `repair`). Both are from Cliq's REST v2 docs,
+  not yet run live (verify on the first real create): `POST /api/v2/bots/<bot>/associate {channel_unique_name}`
+  (`Channels.UPDATE`, 204) and `PUT /api/v2/channels/<channel id> {config:{reply_mode:"threads"}}` (`Channels.UPDATE`).
+  v2 names the key `config` (v3 says `configurations`, which v2 ignores: why threads stayed off). The channel id (`P...`)
+  is read from the create answer, else found in `GET /api/v2/channels?limit=100` by unique name. No new scope.
+- The host's mirror follows Cliq's settings without a host restart (`manageRoomMirrors`, src/squeak/room-mirrors.ts): it
+  re-reads the env file on `{kind:"reload"}` (sent by the daemon at start and after a Pond is linked), on a status ask
+  and before each inbound message, starting, restarting (changed secret/owner) or stopping the mirror.
 - Fix in this change: the generated Incoming Webhook handler had a stray duplicate of the `line`/`card` block after its
   closing brace (a Deluge syntax error); it is gone.
 
@@ -235,7 +242,7 @@ How it works, in short:
   handlers) to the bot's Incoming Webhook (`.../bots/<bot>/incoming?zapikey=`, made from the one-way webhook URL). The
   handler does the Cliq work: post a line or card through Cliq's REST message API (`op: "send"`, through the connection,
   scope `Webhooks.CREATE`; with `sync_message` Cliq returns the message's id, so no read-back), edit a card, create the
-  private channel (with `configurations.reply_mode: "threads"`, retried without it if Cliq refuses), and read the
+  private channel (with `config.reply_mode: "threads"`, retried without it if Cliq refuses), and read the
   channel's last five messages only for a post that gave no id. A handler pasted before `send` existed answers a bare
   ok; the Mac then sends the old `line`/`card` op, so an old paste keeps working without threads or ids.
 - Threads (probe, `.context/room-mirror/probe-results.md`): a Room reply goes under its root's Cliq message
@@ -276,7 +283,7 @@ button. The owner does this once:
    Handler (both replace everything). Press Check: the app sends a signed `ping`, the handler answers, and the step
    ticks. The answer also says whether one call through the connection worked (`GET /api/v2/channels?limit=1`).
 5. Pick a Pond under Link a Pond. Squeak makes a private channel for it ("Channel <name> created") and records the
-   link. Add the Squeak bot to that channel in Cliq (the bot's profile, Add to channel). The row says "The bot is in the
+   link and adds the bot (if Cliq refuses, add it from the bot's profile, Add to channel; the popout's Fix retries). The row says "The bot is in the
    channel" once the Participation handler reports it. Unlink stops mirroring and drops the link; it does not delete the
    Cliq channel.
 
@@ -399,7 +406,7 @@ Settings keeps only the one-time setup wizard. Nothing else in the app links, pa
   webhook is saved (`cliqModule().railAddon()`); `ready` is true when the webhook, the owner's Zoho id and the relay secret
   are all saved. The Mac (`RailTool.cliq`, after the built-in tools, Pond pages only) draws one icon per entry it knows.
 - `GET /control/cliq/pond?pondId=` (`src/cliq/pond-view.ts`): `{ pondId, setupDone, linked, paused, channelName, openUrl,
-  botInChannel, threadsOn, lastSyncAt, waitingToSend, people, status[{id,label,ok,fix}], error }`. `status` is worded by the
+botInChannel, threadsOn, lastSyncAt, waitingToSend, people, status[{id,label,ok,fix}], error }`. `status` is worded by the
   daemon; `people` is empty until Squeak can tell cheaply; `openUrl` is `https://<cliq host>/channels/<unique name>`
   (not checked against a real org: Cliq's own deep link may need the org id). Actions, each answering the new view:
   `POST /control/cliq/pond/link {pondId}` (the wizard's `CliqMirrorSetup.bind`), `/pause {pondId, paused}` (the binding's
@@ -407,3 +414,34 @@ Settings keeps only the one-time setup wizard. Nothing else in the app links, pa
   Cliq). A failure's plain sentence stays in `error` until the next action. Token-gated, no CORS.
 - Fixtures for the Mac: `macos/Tests/SqueakMacCoreTests/Fixtures/cliq-pond/*.json`, written by `pond-view.test.ts`
   (`UPDATE_FIXTURES=1`).
+
+## Room cards and their buttons
+
+A Suggested Task shows in the bound channel as one Squeak-sender card (title, "Carries N messages from A and B",
+"Goes to: <Duck>" or "a new Duck") with Go, New Duck and Drop. The card is drawn from the daemon's live Suggestion
+(`taskCards.suggestion`, from RoomTasks), never from a Room post. A new version posts a new card and edits the old one
+to "Replaced"; the names are always real names, the Mac alone says "You" (`carries.from[].kind`).
+
+Every Room-card button id is `rc:<family>:<action>:<taskId>:<ref>` (under 100 characters; `ref` is the Suggestion's
+version). A tap travels: `squeakbutton` -> relay record -> `CliqChannel` (`isCardKey`, no owner check, no ten-minute
+window) -> `mirrorHooks.onRoomCard` (adds the linked account) -> the host's `RoomCardTaps` (`src/mirror/room-card-taps.ts`):
+dedupe by record id, who tapped (owner, or a linked Member under the Pond policy), then the card family acts through
+RoomTasks and Squeak replies in the card's thread (or quoting the title when threads are off). A card whose version is no
+longer live answers "This changed; use the newer card." and changes nothing. New card kinds add a `CardFamily`.
+
+The button function now sends `orgid` and `name`: paste it again (`CLIQ_INCOMING_VERSION` 4). Without it only the owner can tap.
+
+A Suggested card whose Suggestion leaves without a Cliq tap (taken up or dropped on the Mac, covered by another Task) is
+edited, once, from the same WorkState change feed to "Started by <name>", "Dropped" or "Covered by <title>", buttons off.
+
+**Questions and permission requests** (family `q`, `src/mirror/ask-card.ts`, `ask-port.ts`). When a Task's Duck waits on a
+person, its own line ("Needs you: ...") stays a plain Duck line, never edited, and ONE Squeak card goes under it in the Task's
+thread: a button per option (four at most; the Duck's line lists them all) and Reply for a question, Allow and Deny for a
+permission request. `ref` is the request id, so a tap on a request that was answered or replaced answers "This changed". A
+tap decides through `RoomTasks.act` (answer, allow, deny) as the tapper: the Owner, or a linked Member whose stamp names them;
+a Viewer is refused by the Pond policy, and RoomTasks' own refusals ("Already answered by Ravi") are passed on. Reply opens
+the same `squeakreply` form (the button function opens it for `rc:q:r:` keys as well as `reply`); the form's record now carries
+`orgid` and `name` (still handler version 4), and the daemon forwards a reply on a message that is no push card as
+`kind: "card-reply"` (`mirrorHooks.onRoomReply`). The host finds the card by its message id (`MirrorStore.cardOfMessage`) and
+answers the request with the typed text. When the request ends the card is edited to "Answered / Allowed / Denied by <name>",
+buttons off ("Answered" or "Resolved" alone when nobody was stamped, named later if the Task stamps it).

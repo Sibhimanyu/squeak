@@ -392,6 +392,11 @@ public struct DaemonClient: Sendable {
         return try await pondPost("unlink", Body(pondId: pondId))
     }
 
+    public func cliqPondRepair(pondId: String) async throws -> CliqPondView? {
+        struct Body: Encodable { var pondId: String }
+        return try await pondPost("repair", Body(pondId: pondId))
+    }
+
     private func pondPost<B: Encodable>(_ action: String, _ body: B) async throws -> CliqPondView? {
         try pondView(try await post("/control/cliq/pond/\(action)", body: try JSONEncoder().encode(body), timeout: 40))
     }

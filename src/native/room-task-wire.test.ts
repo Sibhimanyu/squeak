@@ -1,5 +1,5 @@
 // 05.8 characterisation: what the `task` -> `task` code rename must never change. A Task's stored and feed JSON keys
-// carry no `task` key, the model's check reply is still `{"task": boolean}`, the agent tools keep their names and the
+// carry no `task` key, the agent tools keep their names and the
 // `jobId` input, and the flag keeps its `roomJobs` / SQUEAK_ROOM_JOBS name.
 import fs from "node:fs";
 import os from "node:os";
@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import { handleMcpMessage, type AgentTools } from "./agent-tools.js";
 import { Room } from "./room.js";
-import { parseTaskCheck, RoomTasks } from "./room-tasks.js";
+import { RoomTasks } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
 import { FLAGS } from "../squeak/flags.js";
 
@@ -26,7 +26,7 @@ function rig() {
       throw new Error("not used");
     },
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
-    call: async () => '{"job":false,"text":""}',
+    call: async () => '{"task":false,"title":"","text":"","carries":[]}',
   });
   return { store, project, room, tasks };
 }
@@ -41,11 +41,6 @@ describe("room task wire shapes (05.8)", () => {
     expect(stored).toMatchObject({ id: made.id, messageId: post.id, state: "waiting" });
     expect(Object.keys(stored)).toEqual(expect.arrayContaining(["id", "messageId", "text", "title", "state"]));
     expect(Object.keys(r.tasks.item(made))).not.toContain("job");
-  });
-
-  it("the model's check reply is still keyed `job`, mapped to the Task answer", () => {
-    expect(parseTaskCheck('{"job":true,"text":"Fix the bar"}')).toMatchObject({ text: "Fix the bar" });
-    expect(parseTaskCheck('{"job":"yes"}')).toBeNull();
   });
 
   it("the agent tools keep open_jobs / claim_job and the jobId input", async () => {

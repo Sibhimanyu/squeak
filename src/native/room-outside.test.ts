@@ -33,7 +33,7 @@ function rig(isPrivate?: (sessionId: string) => boolean) {
     send: async () => undefined,
     newThread: async () => session,
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
-    call: async () => '{"job":false,"text":""}',
+    call: async () => '{"task":false,"title":"","text":"","carries":[]}',
     ...(isPrivate ? { isPrivate: (sid: string) => isPrivate(sid) } : {}),
   });
   const host = new EventEmitter();

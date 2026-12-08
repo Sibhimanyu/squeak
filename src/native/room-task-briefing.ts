@@ -58,6 +58,7 @@ export function discussionFor(
       id: p.id,
       author: p.authorName,
       authorKind: p.authorKind as "person" | "agent",
+      ...(p.authorKind === "person" && (p.authorId ?? "owner") === "owner" ? { byOwner: true as const } : {}),
       text: p.text,
       at: p.at,
     }));

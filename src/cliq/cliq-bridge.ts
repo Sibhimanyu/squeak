@@ -8,7 +8,7 @@ import { signCliqBox } from "./inbox.js";
  * Incoming Webhook handler, which runs the Cliq work in Deluge (`cliqMirrorHandlerBlocks` in setup.ts). The command is
  * `{box, sig}`: `box` is the JSON text, `sig` its HMAC with the relay secret, the same signing the other handlers use.
  */
-export type BridgeOp = "hello" | "ping" | "send" | "line" | "card" | "recent" | "edit" | "create-channel";
+export type BridgeOp = "hello" | "ping" | "send" | "line" | "card" | "recent" | "edit" | "create-channel" | "repair";
 
 /** One message of a channel's recent list, as the handler read it back (text clipped). */
 export interface RecentMessage {
@@ -29,6 +29,8 @@ export interface BridgeResult {
   messageId?: string;
   /** `create-channel`: Cliq took the channel's thread setting (Squeak turned threads on itself). */
   threads?: boolean;
+  /** `create-channel` and `repair`: the handler added the bot to the channel (`POST /bots/<bot>/associate`). */
+  botAdded?: boolean;
   /** Which of Squeak's pasted pieces answered (`incoming` for the Incoming Webhook handler). */
   src?: string;
   /** `ping`: the one cheap call through the Cliq connection worked. */
@@ -51,9 +53,12 @@ export interface BridgeTransport {
 }
 
 export class BridgeError extends Error {
-  constructor(message: string) {
+  /** The webhook took the command but the handler's result never came back: the command may well have run. */
+  readonly answerLost: boolean;
+  constructor(message: string, o: { answerLost?: boolean } = {}) {
     super(message);
     this.name = "BridgeError";
+    this.answerLost = o.answerLost === true;
   }
 }
 
@@ -116,12 +121,14 @@ export function parseBridgeResult(raw: unknown): BridgeResult {
   const rest = obj.rest === true || obj.rest === "true";
   const messageId = asString(obj.message_id);
   const threads = "threads" in obj ? obj.threads === true || obj.threads === "true" : undefined;
+  const botAdded = "bot_added" in obj ? obj.bot_added === true || obj.bot_added === "true" : undefined;
   const src = asString(obj.src);
   const connection = "connection" in obj ? obj.connection === true || obj.connection === "true" : undefined;
   return {
     ok,
     ...(connection === undefined ? {} : { connection }),
     ...(threads === undefined ? {} : { threads }),
+    ...(botAdded === undefined ? {} : { botAdded }),
     ...(src ? { src } : {}),
     ...(rest ? { rest } : {}),
     ...(messageId ? { messageId } : {}),
@@ -158,7 +165,7 @@ export class ResultWaiter {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.waiting.delete(id);
-        reject(new BridgeError("Cliq did not answer in time"));
+        reject(new BridgeError("Cliq did not answer in time", { answerLost: true }));
       }, timeoutMs);
       this.waiting.set(id, (r) => {
         clearTimeout(timer);

@@ -16,7 +16,9 @@ import { flotillaEnabled } from "../flotilla/index.js";
 import { agentSdkPresent, prefetchAgentSdk } from "./agent-sdk.js";
 import { backfillSummaries } from "./room-handoff-summary.js";
 import { composeNative } from "./compose.js";
-import { startRoomMirrors, type MirrorLink } from "../cliq/index.js";
+import { manageRoomMirrors, type MirrorLink } from "../cliq/index.js";
+import { asksPort } from "../mirror/ask-port.js";
+import { suggestionPort } from "../mirror/suggestion-port.js";
 import { startLoopMonitor } from "./loop-monitor.js";
 
 /** `squeak host`: Squeak's own session host. `native.db` (not `squeak.db`, which the daemon's bridge already owns). */
@@ -60,11 +62,16 @@ export async function runHost(supportDir: string): Promise<void> {
     },
     { mirrorInbound: (body) => mirrorLink.inbound?.(body) ?? null },
   );
-  startRoomMirrors({
+  manageRoomMirrors({
     store,
+    supportDir,
     room: graph.room,
     link: mirrorLink,
     taskCards: { watch: (fn) => graph.work.watch(fn), card: (id) => graph.tasks.cardOf(id) },
+    // The Suggested Task card and its Go / New Duck / Drop buttons act through RoomTasks, like the Mac's.
+    suggestions: suggestionPort(graph.tasks, { ownerName: () => graph.room.ownerName() }),
+    // The question and Allow / Deny cards decide through RoomTasks too.
+    asks: asksPort(graph.tasks, { ownerName: () => graph.room.ownerName() }),
     // A linked Cliq person is a Member by their Squeak account: the Owner's Mac reads the Pond's Member documents.
     members: {
       memberFor: (projectId, accountId) => graph.flotilla?.service?.memberForAccount(projectId, accountId) ?? null,

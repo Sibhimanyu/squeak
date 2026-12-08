@@ -56,6 +56,16 @@ describe("parseBridgeResult", () => {
     expect(parseBridgeResult('{"ok":true}')).toEqual({ ok: true });
   });
 
+  it("reads whether the bot was added to the channel and whether threads took", () => {
+    expect(parseBridgeResult('{"ok":true,"bot_added":true,"threads":false}')).toEqual({
+      ok: true,
+      botAdded: true,
+      threads: false,
+    });
+    expect(parseBridgeResult('{"ok":true,"bot_added":"false"}')).toEqual({ ok: true, botAdded: false });
+    expect(parseBridgeResult('{"ok":true}')).not.toHaveProperty("botAdded");
+  });
+
   it("reads ok, the recent list, and a created channel", () => {
     const r = parseBridgeResult(
       JSON.stringify({
@@ -154,9 +164,12 @@ describe("RelayResultTransport (the fallback)", () => {
         (async () => new Response("{}")) as unknown as typeof fetch,
         500,
       );
-      const result = t.execute({ id: "c3", box: "{}", sig: "ab" }).catch((e: Error) => e.message);
+      const result = t.execute({ id: "c3", box: "{}", sig: "ab" }).catch((e: Error) => e);
       await vi.advanceTimersByTimeAsync(600);
-      expect(await result).toBe("Cliq did not answer in time");
+      const error = (await result) as BridgeError;
+      expect(error.message).toBe("Cliq did not answer in time");
+      // The webhook took the command: the answer is lost, not the command.
+      expect(error.answerLost).toBe(true);
     } finally {
       vi.useRealTimers();
     }

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { Room } from "./room.js";
 import { RoomTasks } from "./room-tasks.js";
@@ -47,7 +47,7 @@ function rig(opts: { askBeforeStarting?: boolean; call?: () => Promise<string> }
       sent.push(s.id);
       return s;
     },
-    call: opts.call ?? (async () => '{"job":false,"text":""}'),
+    call: opts.call ?? (async () => '{"task":false,"title":"","text":"","carries":[]}'),
   });
   tasks.attach(room as never);
   return { store, project, room, tasks, duck, delivered, sent, pid: project.id };
@@ -76,7 +76,8 @@ describe("the wake rule", () => {
   it("the decider's pick starts that Duck's Task, and wakes nobody through the Room", async () => {
     const r = rig({
       askBeforeStarting: false,
-      call: async () => '{"job":true,"text":"make the layout builder spacing consistent"}',
+      call: async () =>
+        '{"task":true,"title":"Layout spacing","text":"make the layout builder spacing consistent","carries":[1]}',
     });
     const layout = r.duck("Layout builder");
     r.duck("Other");
@@ -97,8 +98,11 @@ describe("the wake rule", () => {
       at: iso(10),
     });
     log.append(layout.s.id, { type: "turn.ended", turnId: "t1", outcome: "done", at: iso(10) } as never);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const post = r.room.personPost(r.pid, "the layout builder spacing needs to be consistent, can someone do it");
+    await vi.advanceTimersByTimeAsync(25_000);
     await r.tasks.idle();
+    vi.useRealTimers();
     const task = r.tasks.list(r.pid).find((t) => t.messageId === post.id)!;
     await r.tasks.routed(task.id);
     await r.tasks.idle();

@@ -4,6 +4,8 @@ export interface MirrorSender {
   kind: MirrorSenderKind;
   name: string;
   avatarUrl?: string;
+  /** A Duck's colour seed (the daemon's `colourSeed`, never the session id): what its picture's colour comes from. */
+  colourSeed?: string;
   /**
    * A person who is the Pond's Owner, posting as themselves: the platform's connection speaks as them (their real
    * identity), not a bot. EXTENSION POINT: a later opt-in "Post as me" for a linked Member would add a second flag here
@@ -19,6 +21,12 @@ export interface MirrorThreadRef {
   chatId: string | null;
 }
 
+/** A button on a card: the platform shows `label` and sends `key` back on a tap (see `room-card-taps.ts`). */
+export interface MirrorButton {
+  label: string;
+  key: string;
+}
+
 /** What goes out: one Room post, as text, with who said it. */
 export interface MirrorMessage {
   pondId: string;
@@ -27,6 +35,13 @@ export interface MirrorMessage {
   sender: MirrorSender;
   /** Set when the post is a reply in a Room thread whose root is on the platform: send it into that thread. */
   thread?: MirrorThreadRef;
+  /**
+   * A reply under another mirrored post (a Task's first line), by that post's id; the thread is found when this is sent,
+   * because the first line may still be in flight when the reply is queued. No thread known: it goes to the channel.
+   */
+  threadUnder?: string;
+  /** Buttons whose tap comes back as a record carrying the button's `key`. Only a card the platform takes buttons on. */
+  buttons?: MirrorButton[];
 }
 
 export interface MirrorCapabilities {
@@ -34,6 +49,19 @@ export interface MirrorCapabilities {
   edit: boolean;
   /** The platform shows the sender's own name and picture; false means the text carries a `**Name:**` prefix. */
   customSender: boolean;
+  /** The platform has threads under a message (a reply can carry `thread`). Absent: no. */
+  threads?: boolean;
+}
+
+/**
+ * Thrown by an adapter's `post` when the platform accepted the command but its answer (the message id) never came back.
+ * The post is done: the core records it without an id and never posts it again.
+ */
+export class PostAnswerLost extends Error {
+  constructor(message = "The platform took the post but its answer was lost") {
+    super(message);
+    this.name = "PostAnswerLost";
+  }
 }
 
 /** One chat platform. The core knows nothing else about it. */
@@ -48,5 +76,11 @@ export interface MirrorAdapter {
    * For a platform whose post returns no id: finds the id of the message just sent (Cliq reads the channel's recent
    * messages). Null when it cannot be found; the card then posts a new line on its next update instead of editing.
    */
+  /**
+   * After a post failed in a way where the platform may still have posted it (a timeout, no answer): the id of that
+   * message when it is among the channel's last few, from the expected sender with the same text. Null: it looked and it is
+   * not there. Throws when it could not look (the read failed too): the caller then knows nothing.
+   */
+  findPosted?: ((target: string, msg: MirrorMessage) => Promise<string | null>) | undefined;
   resolveId?: ((target: string, sent: MirrorMessage) => Promise<string | null>) | undefined;
 }

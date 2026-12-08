@@ -119,7 +119,7 @@ struct QuickSendSurface<Field: View>: View {
     private var taskHeader: some View {
         HStack(spacing: 10) {
             if let t = state.task {
-                DuckAvatar(sessionId: t.colourSeed ?? t.sessionId, size: 28)
+                DuckAvatar(seed: t.colourSeed, orSession: t.sessionId, size: 28)
                 Text(verbatim: t.duckName).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink)
                 Text(verbatim: t.subtitle).font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
             }
@@ -378,7 +378,7 @@ struct QuickSendSurface<Field: View>: View {
     private func mentionRow(_ row: QuickSendMentions.Row, selected: Bool) -> some View {
         Button { actions.pickMention(row) } label: {
             HStack(spacing: 9) {
-                if row.kind == .duck { DuckAvatar(sessionId: row.colourSeed ?? row.name, size: 20) }
+                if row.kind == .duck { DuckAvatar(seed: row.colourSeed ?? row.name, size: 20) }
                 else { PersonAvatar(name: row.name, size: 20, tintId: PersonTint.id(forName: row.name, in: []), round: true) }
                 Text(verbatim: row.name).font(.system(size: 13)).foregroundStyle(Theme.ink)
                 Spacer(minLength: 8)

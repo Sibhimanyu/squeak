@@ -32,7 +32,7 @@ function rig(kind: "folder" | "git" = "folder") {
     newThread: async (_p, _t, title) =>
       store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title }),
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
-    call: async () => '{"job":false,"text":""}',
+    call: async () => '{"task":false,"title":"","text":"","carries":[]}',
     board,
     files,
   });

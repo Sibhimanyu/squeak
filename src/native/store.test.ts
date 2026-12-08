@@ -498,5 +498,20 @@ describe("NativeStore", () => {
       expect(store.duckRow(duck.id)!.branch).toBe("feat/login");
       expect(store.ducksInStream(ws.id).map((d) => d.id)).toEqual([duck.id]);
     });
+
+    it("a Duck's chat carries the Duck's colourSeed in the session list; a chat with no Duck carries none", () => {
+      const store = new NativeStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "native-store-")), "native.db"));
+      const project = store.createProject({ name: "p", rootPath: "/p", defaultBranch: "main" });
+      const mk = () => store.createSession({ cwd: "/p", agent: "claude", model: "m", permissionMode: "default" });
+      const withDuck = mk();
+      const plain = mk();
+      const duck = store.createDuck({ projectId: project.id, colourSeed: "seed-teal", currentSessionId: withDuck.id });
+      store.attachSessionToDuck(duck.id, withDuck.id);
+      const listed = new Map(store.listSessions().map((s) => [s.id, s] as const));
+      expect(listed.get(withDuck.id)!.colourSeed).toBe("seed-teal");
+      expect(store.getSession(withDuck.id)!.colourSeed).toBe("seed-teal");
+      expect(listed.get(plain.id)).not.toHaveProperty("colourSeed");
+      store.close();
+    });
   });
 });
