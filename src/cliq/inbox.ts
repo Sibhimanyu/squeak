@@ -48,6 +48,18 @@ export interface CliqInboxRecord {
 }
 
 /**
+ * The version of the Deluge piece that wrote a record. Incoming Webhook records carry `v`. The Button and Reply
+ * functions (`squeakbutton`, `squeakreply`) did not before v4, so a record without `v` that carries `orgid` (added in
+ * v4) is v4 and one without is older (0).
+ * NOTE: the next Deluge change should add an explicit `v` to the squeakbutton/squeakreply records; then this fallback
+ * can go.
+ */
+export function pieceVersionOf(record: Pick<CliqInboxRecord, "v" | "orgId">): number {
+  if (record.v !== undefined) return record.v;
+  return record.orgId ? 4 : 0;
+}
+
+/**
  * Cliq spells one message id three ways: `1790492118179%2033850494115` from
  * the post API, a space once that is decoded, and `1606715211110_614577765734`
  * in handler payloads. Keyed on the digits alone, all three are one card.
