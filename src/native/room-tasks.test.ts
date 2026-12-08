@@ -552,6 +552,67 @@ describe("tasks", () => {
     expect(r.tasks.fromMessage(r.pid, sug.id).proposed).toBeUndefined();
   });
 
+  describe("a phrase and the suggestion before it", () => {
+    const suggest = () => rig({ call: async () => '{"job":true,"text":"Write a text file saying hi"}' });
+
+    it("'make that a task' takes up the open suggestion instead of making a second Task", async () => {
+      const r = suggest();
+      r.tasks.attach(r.room as any);
+      const sug = r.say("write a text file saying hi");
+      await r.tasks.idle();
+      expect(r.tasks.list(r.pid)).toHaveLength(1);
+      r.say("make that a task");
+      const all = r.tasks.list(r.pid);
+      expect(all).toHaveLength(1);
+      expect(all[0]).toMatchObject({ messageId: sug.id, state: "waiting" });
+      expect(all[0]!.proposed).toBeUndefined();
+    });
+
+    it("the same when the phrase comes from a Cliq member's inbound post", async () => {
+      const r = suggest();
+      r.tasks.attach(r.room as any);
+      const sug = r.say("write a text file saying hi");
+      await r.tasks.idle();
+      r.room.post({
+        projectId: r.pid,
+        author: { kind: "person", id: "m-acct-o1-u1", name: "Ana" },
+        kind: "message",
+        level: "room",
+        text: "make that a task",
+        id: "mx:cliq:m2",
+      });
+      const all = r.tasks.list(r.pid);
+      expect(all).toHaveLength(1);
+      expect(all[0]).toMatchObject({ messageId: sug.id });
+      expect(all[0]!.proposed).toBeUndefined();
+    });
+
+    it("a phrase with its own work makes a new Task and the older suggestion is dropped as covered", async () => {
+      const r = suggest();
+      r.tasks.attach(r.room as any);
+      const sug = r.say("write a text file saying hi");
+      await r.tasks.idle();
+      const phrase = r.say("add a dark mode toggle to settings, make it a task");
+      const all = r.tasks.list(r.pid);
+      const made = all.find((t) => t.messageId === phrase.id)!;
+      const old = all.find((t) => t.messageId === sug.id)!;
+      expect(made.state).toBe("waiting");
+      expect(old.state).toBe("dropped");
+      expect(old.coveredBy).toEqual({ taskId: made.id, title: made.title });
+    });
+
+    it("a Task made by hand from the discussion covers its suggestion too", async () => {
+      const r = suggest();
+      r.tasks.attach(r.room as any);
+      const sug = r.say("write a text file saying hi");
+      await r.tasks.idle();
+      const other = r.say("also tidy the readme");
+      const made = r.tasks.fromMessage(r.pid, other.id);
+      const old = r.tasks.list(r.pid).find((t) => t.messageId === sug.id)!;
+      expect(old).toMatchObject({ state: "dropped", coveredBy: { taskId: made.id } });
+    });
+  });
+
   it("the Make task action is refused twice, and a dropped Task can be made again", async () => {
     const r = rig();
     const post = r.say("fix the layout builder spacing");
