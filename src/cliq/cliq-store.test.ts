@@ -74,12 +74,15 @@ describe("Cliq seen table", () => {
     expect(store.hasSeenCliqSignature("sig")).toBe(true);
   });
 
-  it("forgets signatures older than a day on the next mark", () => {
+  it("keeps a signature longer than the 7-day Room window, and forgets it after eight days", () => {
     const { store, raw } = makeStore();
     store.markCliqSignatureSeen("old");
-    raw.prepare(`UPDATE cliq_seen SET seen_at = datetime('now', '-2 days') WHERE sig = 'old'`).run();
+    store.markCliqSignatureSeen("week");
+    raw.prepare(`UPDATE cliq_seen SET seen_at = datetime('now', '-9 days') WHERE sig = 'old'`).run();
+    raw.prepare(`UPDATE cliq_seen SET seen_at = datetime('now', '-7 days', '-1 hours') WHERE sig = 'week'`).run();
     store.markCliqSignatureSeen("new");
     expect(store.hasSeenCliqSignature("old")).toBe(false);
+    expect(store.hasSeenCliqSignature("week")).toBe(true);
     expect(store.hasSeenCliqSignature("new")).toBe(true);
   });
 });

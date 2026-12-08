@@ -77,11 +77,12 @@ export class CliqStore {
   }
 
   /**
-   * Kept a day: a relay record is refused after ten minutes anyway, so a copy
-   * older than that fails the age check even once its signature is forgotten.
+   * Kept eight days: a Room record is accepted up to seven days old (a Mac that was offline catches up), so a
+   * copy must stay refused as a replay for longer than that. A tap or a card reply is refused after ten minutes
+   * anyway, so a copy older than that fails the age check even once its signature is forgotten.
    */
   markCliqSignatureSeen(sig: string): void {
     this.db.prepare(`INSERT OR IGNORE INTO cliq_seen (sig) VALUES (?)`).run(sig);
-    this.db.prepare(`DELETE FROM cliq_seen WHERE seen_at < datetime('now', '-1 day')`).run();
+    this.db.prepare(`DELETE FROM cliq_seen WHERE seen_at < datetime('now', '-8 days')`).run();
   }
 }

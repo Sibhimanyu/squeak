@@ -323,6 +323,9 @@ describe("CliqChannel inbox", () => {
     await t.push([finished()]);
     t.records.push(record({ id: "old", kind: "button", arg: "pick:A", msgid: "m1", sentAt: now - 11 * 60_000 }));
     t.records.push(record({ id: "none", kind: "button", arg: "pick:A", msgid: "m1", sentAt: null }));
+    // The Room's 7-day catch-up never reaches a tap or a card reply: two hours old is still refused.
+    t.records.push(record({ id: "2h", kind: "button", arg: "pick:A", msgid: "m1", sentAt: now - 2 * 60 * 60_000 }));
+    t.records.push(record({ id: "reply", kind: "reply", body: "yes", msgid: "m1", sentAt: now - 2 * 60 * 60_000 }));
     await t.channel.pollOnce();
 
     expect(t.replier.send).not.toHaveBeenCalled();

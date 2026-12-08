@@ -211,6 +211,15 @@ How it works, in short:
 - The Participation handler forwards each channel message as a signed `room` record to the relay. The daemon's inbox
   verifies it and passes it to the host (`POST /native/mirror/inbound`), which finds the Pond by the channel's chat id.
   Message ids are kept in one form (`1796628054042_22806560652`; `%20`, space and underscore are the same id).
+- Offline catch-up. A Mac that was off or offline hears what was said meanwhile when it reconnects. `room` records (new,
+  edited, deleted, thread) are accepted up to 7 days old (`ROOM_MAX_AGE_MS`, `cliq-mirror.ts`), applied oldest first (the
+  inbox sorts by the record's Cliq time; a message comes before its own edit), and each Room post keeps the Cliq time as
+  its `at` (the Room's own post time field; no marker text). Taps, card replies and the Connect answer keep the
+  10-minute limit. Replays: the signature is remembered 8 days, and the post id comes from the Cliq message id.
+- Outbound is durable. Posts and edits to Cliq wait in `mirror_outbox` (the state db): they survive a restart and a
+  network that stays down, go out per Pond in order, a waiting edit merges into its queued post, a retry waits 30 s,
+  doubling to 30 min, and after 7 days the send is dropped with one log line (no text). A post the platform already
+  accepted is never posted again on a retry.
 
 Setting it up from the Mac app (Settings, Extensions, Zoho Cliq, Room in Cliq). The daemon computes the steps and the
 text to copy (`src/cliq/mirror-setup.ts`, `GET /control/cliq/mirror`); the screen only draws them, each with a Copy
