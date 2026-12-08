@@ -11,7 +11,6 @@ import type { MirrorStore } from "../mirror/mirror-store.js";
 import {
   BridgeError,
   CliqBridge,
-  DirectResponseTransport,
   RelayResultTransport,
   ResultWaiter,
   botNameFrom,
@@ -204,8 +203,6 @@ export interface CliqMirrorEnv {
   ownerId: string;
   /** A public https picture for Duck lines that carry none. */
   image?: string | undefined;
-  /** `relay`: read command results from the relay instead of the webhook's HTTP answer. */
-  resultVia?: "response" | "relay" | undefined;
 }
 
 export interface CliqMirrorParts {
@@ -224,11 +221,7 @@ export function buildCliqMirrorParts(
 ): CliqMirrorParts {
   const url = incomingUrlFrom(env.webhookUrl);
   const waiter = new ResultWaiter();
-  const transport =
-    deps.transport ??
-    (env.resultVia === "relay"
-      ? new RelayResultTransport(url, waiter, deps.fetch)
-      : new DirectResponseTransport(url, deps.fetch));
+  const transport = deps.transport ?? new RelayResultTransport(url, waiter, deps.fetch);
   const bridge = new CliqBridge({ secret: env.secret, transport });
   const echoes = new EchoGuard();
   const people = new PeopleBook();

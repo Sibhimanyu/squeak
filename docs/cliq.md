@@ -280,12 +280,13 @@ secret and is never logged. State the Cliq side cannot be asked for (the bot was
 
 Optional: `SQUEAK_CLIQ_MIRROR_IMAGE` is a public https picture for Duck lines that carry none.
 
+Proven live 2026-12-08: the Incoming Webhook endpoint never returns the handler's `return` to the HTTP caller (always
+200 `{"user_ids":[..]}`). Every command's result therefore comes back as a signed `kind:"result"` relay record that the
+Mac waits for by command id (`RelayResultTransport`; the inbox is woken to poll at once). The handler stamps each record
+with `v` (`CLIQ_INCOMING_VERSION`); the wizard asks for a re-paste until it hears a current one.
+
 Not probed, so unverified until the first live try:
 
-- Whether the Incoming Webhook handler's `return` reaches the HTTP caller. The Mac reads it from the HTTP body
-  (`DirectResponseTransport`). If the bind or the first post says Cliq gave no result, run
-  `squeak cliq-mirror handlers --relay` and set `SQUEAK_CLIQ_MIRROR_RESULT=relay`: the handler then also posts each
-  result to the relay and the Mac waits for it (`RelayResultTransport`). Both sit behind `BridgeTransport`.
 - The Incoming Webhook handler's variable names (the generated text reads the payload as `body`) and `toMap()`. If Cliq
   names the payload differently, fix the first lines of handler 1. Every other Deluge form is one the 2026-12-07 probe
   ran (see `.context/room-mirror/probe-results.md`).

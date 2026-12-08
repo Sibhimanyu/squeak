@@ -191,11 +191,15 @@ export interface MirrorHandlerSettings {
   connection: string;
   /** The data centre's Cliq host, e.g. `cliq.zoho.in`. */
   cliqHost: string;
-  /** Also post each command's result to the relay (the fallback when the webhook's return does not reach the caller). */
-  resultViaRelay?: boolean;
 }
 
 /** The connection's default name, and the scopes it needs (the setup text tells the person both). */
+/**
+ * The Incoming Webhook handler's version, carried by every result record as `v`. Bump it when the generated code
+ * changes in a way the owner must re-paste; the wizard treats an older (or missing) `v` as not heard yet.
+ */
+export const CLIQ_INCOMING_VERSION = 2;
+
 export const CLIQ_MIRROR_CONNECTION = "squeakmirror";
 export const CLIQ_MIRROR_SCOPES = [
   "Channels.CREATE",
@@ -229,15 +233,23 @@ export function cliqMirrorHandlerBlocks(
   const connection = delugeSafe(mirror.connection, "The connection name");
   const host = delugeSafe(mirror.cliqHost, "The Cliq host");
   const base = `https://${host}/api/v2`;
-  const resultRecord = mirror.resultViaRelay
-    ? `record = Map();
+  // Cliq's incoming webhook never hands the handler's return to the HTTP caller (proven 2026-12-08: always
+  // 200 {"user_ids":[..]}), so every command answers with a signed `result` record on the relay.
+  const resultRecord = `record = Map();
 record.put("kind","result");
+record.put("src","incoming");
+record.put("v",${CLIQ_INCOMING_VERSION});
 record.put("cmdid",cmd.get("id"));
 record.put("body",result.toString());
 record.put("sentat",zoho.currenttime.toLong());
 ${postToRelay(settings, `return {"ok":false,"error":"relay"};`)}
-`
-    : "";
+`;
+  /** An early exit after the signature check still tells the Mac why: post the result record, then return it. */
+  const refuse = (error: string, indent: string): string =>
+    `result.put("ok",false);\nresult.put("error","${error}");\n${resultRecord}return result;`
+      .split("\n")
+      .map((line) => (line ? indent + line : line))
+      .join("\n");
   const incoming = `box = body.get("box");
 sig = body.get("sig");
 expected = zoho.encryption.hmacsha256("${settings.secret}",box,"hex");
@@ -257,16 +269,6 @@ result.put("ok",true);
 result.put("src","incoming");
 hdrs = Map();
 hdrs.put("Content-Type","application/json");
-if(op == "hello")
-{
-	record = Map();
-	record.put("kind","result");
-	record.put("src","incoming");
-	record.put("cmdid",cmd.get("id"));
-	record.put("body","hello");
-	record.put("sentat",zoho.currenttime.toLong());
-${postToRelay(settings, `return {"ok":false,"error":"relay"};`).replace(/^/gm, "	")}
-}
 if(op == "ping")
 {
 	pingurl = "${base}/channels?limit=1";
@@ -327,11 +329,11 @@ if(op == "send")
 	}
 	else if(cmd.get("asUser") != null)
 	{
-		return {"ok":false,"error":"Cliq refused the post as you"};
+${refuse("Cliq refused the post as you", "\t\t")}
 	}
 	else if(cmd.get("thread") != null || cmd.get("threadChat") != null)
 	{
-		return {"ok":false,"error":"Cliq refused the thread post"};
+${refuse("Cliq refused the thread post", "\t\t")}
 	}
 	else
 	{
@@ -413,7 +415,7 @@ if(op == "create-channel")
 	}
 	if(created.get("chat_id") == null)
 	{
-		return {"ok":false,"error":"Cliq refused the channel"};
+${refuse("Cliq refused the channel", "\t\t")}
 	}
 	result.put("chat_id",created.get("chat_id"));
 	result.put("unique_name",created.get("unique_name"));

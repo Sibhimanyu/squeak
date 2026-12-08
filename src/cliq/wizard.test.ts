@@ -8,7 +8,7 @@ import { readEnvValues } from "../squeak/channels-setup.js";
 import { forgetSecrets } from "../utils/log-redact.js";
 import { signCliqBox, type CliqInboxRecord } from "./inbox.js";
 import type { MirrorBindingView, MirrorOutcome, MirrorView } from "./mirror-setup.js";
-import { cliqHandlerBlocks, cliqMirrorHandlerBlocks, type RelaySettings } from "./setup.js";
+import { CLIQ_INCOMING_VERSION, cliqHandlerBlocks, cliqMirrorHandlerBlocks, type RelaySettings } from "./setup.js";
 import { CliqWizard, hostFromCloudUrl, pieceOf, type WizardView } from "./wizard.js";
 
 const SECRET = "s".repeat(64);
@@ -130,7 +130,7 @@ describe("the generated Deluge", () => {
     expect(code.squeakreply).toContain('record.put("src","squeakreply")');
     expect(mirror.participation.match(/record\.put\("src","participation"\)/g)).toHaveLength(2);
     expect(mirror.incoming).toContain('record.put("src","incoming")');
-    expect(mirror.incoming).toContain('op == "hello"');
+    expect(mirror.incoming).toContain(`record.put("v",${CLIQ_INCOMING_VERSION})`);
   });
 
   it("carries who spoke, guarded, in the Message handler", () => {
@@ -153,7 +153,7 @@ describe("hearing the pieces", () => {
     h.wizard.observe(record({ kind: "button", arg: "approve", userId: "u" }));
     h.wizard.observe(record({ kind: "reply", src: "squeakreply", userId: "u" }));
     h.wizard.observe(record({ kind: "joined", userId: "u" }));
-    h.wizard.observe(record({ kind: "result", src: "incoming" }));
+    h.wizard.observe(record({ kind: "result", src: "incoming", v: CLIQ_INCOMING_VERSION }));
     h.wizard.observe(record({ kind: "result" }));
     const state = JSON.parse(fs.readFileSync(path.join(h.dir, "cliq-wizard.json"), "utf8")) as {
       heard: Record<string, string>;
@@ -175,7 +175,7 @@ describe("hearing the pieces", () => {
     expect(view.pieces.every((p) => p.code.length > 50 && p.where.length > 5)).toBe(true);
     expect(view.step).toBe("code");
     expect(view.steps.find((s) => s.id === "code")!.done).toBe(false);
-    h.wizard.observe(record({ kind: "result", src: "incoming" }));
+    h.wizard.observe(record({ kind: "result", src: "incoming", v: CLIQ_INCOMING_VERSION }));
     h.wizard.observe(record({ kind: "button", src: "squeakbutton", userId: "u" }));
     view = await h.wizard.view();
     expect(view.pieces.filter((p) => p.heard).map((p) => p.id)).toEqual(["incoming", "button"]);
@@ -202,7 +202,7 @@ describe("hearing the pieces", () => {
       });
       const all: Record<string, CliqInboxRecord> = {
         message: record({ kind: "message", userId: "u", src: "message" }),
-        incoming: record({ kind: "result", src: "incoming" }),
+        incoming: record({ kind: "result", src: "incoming", v: CLIQ_INCOMING_VERSION }),
         button: record({ kind: "button", userId: "u" }),
         reply: record({ kind: "reply", userId: "u" }),
       };
@@ -368,13 +368,29 @@ describe("the steps", () => {
   });
 });
 
+describe("an Incoming Webhook handler pasted before results travelled on the relay", () => {
+  it("is not heard until a result record carries the current version", async () => {
+    const h = harness();
+    h.wizard.observe(record({ kind: "result", src: "incoming" }));
+    h.wizard.observe(record({ kind: "result", src: "incoming", v: CLIQ_INCOMING_VERSION - 1 }));
+    expect((await h.wizard.view()).pieces.find((p) => p.id === "incoming")!.heard).toBe(false);
+    fs.writeFileSync(
+      path.join(h.dir, "cliq-wizard.json"),
+      JSON.stringify({ started: true, botMade: true, heard: { incoming: "2026-12-01T00:00:00.000Z" } }),
+    );
+    expect((await h.wizard.view()).pieces.find((p) => p.id === "incoming")!.heard).toBe(false);
+    h.wizard.observe(record({ kind: "result", src: "incoming", v: CLIQ_INCOMING_VERSION }));
+    expect((await h.wizard.view()).pieces.find((p) => p.id === "incoming")!.heard).toBe(true);
+  });
+});
+
 describe("Ponds step", () => {
   it("holds the flow after hi until a Pond is linked or the owner skips; linking later still works", async () => {
     const h = harness({ env: "", ponds: [{ pondId: "p2", pondName: "heresay" }] });
     await h.wizard.token({ token: "abcdefgh12345678" });
     for (const r of [
       HI,
-      record({ kind: "result", src: "incoming" }),
+      record({ kind: "result", src: "incoming", v: CLIQ_INCOMING_VERSION }),
       record({ kind: "button", userId: "u-42" }),
       record({ kind: "reply", userId: "u-42" }),
     ]) {
@@ -402,7 +418,12 @@ describe("Ponds step", () => {
     await h.wizard.view(); // an install from before the wizard
     fs.writeFileSync(
       path.join(h.dir, "cliq-wizard.json"),
-      JSON.stringify({ started: true, botMade: true, heard: { message: "x", incoming: "x", button: "x", reply: "x" } }),
+      JSON.stringify({
+        started: true,
+        botMade: true,
+        incomingV: CLIQ_INCOMING_VERSION,
+        heard: { message: "x", incoming: "x", button: "x", reply: "x" },
+      }),
     );
     expect((await h.wizard.view()).step).toBe("ponds");
     h.mirror.bindings.push({
@@ -526,7 +547,7 @@ describe("what the Mac is given", () => {
     expect(busy.busy).not.toBeNull();
     write("busy", busy);
     // code: one piece heard
-    fresh.wizard.observe(record({ kind: "result", src: "incoming" }));
+    fresh.wizard.observe(record({ kind: "result", src: "incoming", v: CLIQ_INCOMING_VERSION }));
     const code = await fresh.wizard.view();
     expect(code.step).toBe("code");
     write("code", code);

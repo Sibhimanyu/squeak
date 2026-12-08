@@ -133,6 +133,7 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
     envPath: deps.envPath,
     supportDir: config.supportDir,
     handlers,
+    pollNow: () => channel?.wake(),
     hostMirrorRunning: () =>
       deps.nativeHost.mirrorInbound({ kind: "status" }).then(
         () => true,
