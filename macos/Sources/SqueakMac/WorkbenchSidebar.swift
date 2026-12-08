@@ -890,7 +890,7 @@ struct WorkbenchChatRow: View {
         let caption = DuckRowCaption.shown(caption: session.caption, isDuck: session.duckId != nil)
         RowOrButton(editing: model.isRenaming(session), action: { model.openDuck(session.key, from: "sidebarRow") }) {
             HStack(spacing: 6) {
-                ThreadDuckView(id: session.key.stringValue, agent: session.agent, size: ThreadDuck.Size.sidebarRow)
+                ThreadDuckView(id: session.key.stringValue, agent: session.agent, size: ThreadDuck.Size.sidebarRow, seed: session.colourSeed)
                 if model.isRenaming(session) {
                     InlineTitleEditor(session: session, font: loud ? Typo.label : Typo.body)
                 } else {

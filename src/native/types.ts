@@ -140,6 +140,8 @@ export interface SessionRow {
   branch?: string;
   /** The duck this chat belongs to (host-side only: the /state FleetSession is built in src/fleet); absent before it has one. */
   duckId?: string;
+  /** That duck's colour seed (`ducks.colour_seed`): every surface draws the Duck's colour from it, never from a chat id. Absent with no duck. */
+  colourSeed?: string;
   /** Background work the agent still has running (added by the host; absent when none). */
   background?: { count: number };
   /** Background helpers ("ducklings"): the chat is ready while they run (added by the host; absent when none). */

@@ -194,6 +194,10 @@ struct RoomTaskCardView: View {
                 Text(verbatim: r).font(.system(size: 14)).foregroundStyle(Theme.ink.opacity(0.92)).lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
             }
+            if let c = RoomTasks.carriesLine(card.carries) {
+                Text(verbatim: c).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).padding(.top, 4)
+            }
+            if let g = card.goesTo { Text(verbatim: g).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).padding(.top, 2) }
             if let line = card.routing { routingLine(line).padding(.top, 4) }
             if let p = card.parentTitle { Text(verbatim: "Part of \(p)").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.top, 4) }
             if let f = card.failureLine {

@@ -186,9 +186,12 @@ private struct DeskSectionTitle: View {
 struct DeskDuckAvatar: View {
     let key: String
     var size: CGFloat = 22
+    @Environment(AppModel.self) private var model
 
     var body: some View {
-        ThreadDuckView(id: NativeSessionId(host: key)?.rawValue ?? key, agent: nil, size: size)
+        // The Duck's seed from the chat list, so the glance colours it like the Room does; none keeps the old look.
+        let seed = DuckLookBook(sessions: model.sessions.filter { $0.key.hostSessionId == key || $0.key.stringValue == key }).daemonSeed(forSession: key)
+        ThreadDuckView(id: NativeSessionId(host: key)?.rawValue ?? key, agent: nil, size: size, seed: seed)
             .frame(width: size, height: size)
     }
 }

@@ -62,7 +62,7 @@ private struct ArchivedRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            ThreadDuckView(id: entry.id, agent: entry.agent, size: ThreadDuck.Size.sidebarRow)
+            ThreadDuckView(id: entry.id, agent: entry.agent, size: ThreadDuck.Size.sidebarRow, seed: entry.colourSeed)
             Text(verbatim: entry.title).font(Typo.body).foregroundStyle(Theme.ink).lineLimit(1)
             Spacer(minLength: 8)
             Text(verbatim: PickerRows.age(entry.archivedAt)).font(Typo.meta).foregroundStyle(Theme.subtle)
