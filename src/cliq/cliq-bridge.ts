@@ -8,7 +8,7 @@ import { signCliqBox } from "./inbox.js";
  * Incoming Webhook handler, which runs the Cliq work in Deluge (`cliqMirrorHandlerBlocks` in setup.ts). The command is
  * `{box, sig}`: `box` is the JSON text, `sig` its HMAC with the relay secret, the same signing the other handlers use.
  */
-export type BridgeOp = "ping" | "send" | "line" | "card" | "recent" | "edit" | "create-channel";
+export type BridgeOp = "hello" | "ping" | "send" | "line" | "card" | "recent" | "edit" | "create-channel";
 
 /** One message of a channel's recent list, as the handler read it back (text clipped). */
 export interface RecentMessage {
@@ -27,6 +27,10 @@ export interface BridgeResult {
   rest?: boolean;
   /** `send`: the id Cliq gave the message (`sync_message`), as it wrote it. */
   messageId?: string;
+  /** `create-channel`: Cliq took the channel's thread setting (Squeak turned threads on itself). */
+  threads?: boolean;
+  /** Which of Squeak's pasted pieces answered (`incoming` for the Incoming Webhook handler). */
+  src?: string;
   /** `ping`: the one cheap call through the Cliq connection worked. */
   connection?: boolean;
 }
@@ -110,10 +114,14 @@ export function parseBridgeResult(raw: unknown): BridgeResult {
   const error = asString(obj.error);
   const rest = obj.rest === true || obj.rest === "true";
   const messageId = asString(obj.message_id);
+  const threads = "threads" in obj ? obj.threads === true || obj.threads === "true" : undefined;
+  const src = asString(obj.src);
   const connection = "connection" in obj ? obj.connection === true || obj.connection === "true" : undefined;
   return {
     ok,
     ...(connection === undefined ? {} : { connection }),
+    ...(threads === undefined ? {} : { threads }),
+    ...(src ? { src } : {}),
     ...(rest ? { rest } : {}),
     ...(messageId ? { messageId } : {}),
     ...(error ? { error } : {}),

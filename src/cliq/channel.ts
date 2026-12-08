@@ -89,6 +89,12 @@ export interface CliqChannelDependencies {
   /** The card, pending-text and seen tables (05.16). */
   cards: Pick<CliqStore, "setCliqCard" | "getCliqCard" | "setCliqPending" | "takeCliqPending">;
   inbound?: CliqInbound | null;
+  /**
+   * Setup's ear (the Cliq setup wizard): sees every signed record first. True means setup consumed it (a setup test
+   * tap, or any record while no owner is confirmed yet). `inbox` is given only when there is no two-way inbound, so
+   * setup can hear the first records before an owner exists.
+   */
+  setup?: { onSeen(record: CliqInboxRecord): boolean; inbox?: CliqInbound["inbox"] } | null;
   /** Runs a Room task decision from a Room moment card's button (`fleet/room-moments.ts`). */
   roomMoments?: { decide(handle: number, approve: boolean): Promise<string> } | null;
   /** The last Claude plan reading, for `usage`. */
@@ -131,9 +137,10 @@ export class CliqChannel {
    */
   start(): void {
     this.listen();
-    if (this.deps.inbound) {
+    const inbox = this.deps.inbound?.inbox ?? this.deps.setup?.inbox;
+    if (inbox) {
       this.stopped = false;
-      this.unwatch = this.deps.inbound.inbox.watch?.(() => this.wake()) ?? null;
+      this.unwatch = inbox.watch?.(() => this.wake()) ?? null;
       this.schedule(0);
     }
   }
@@ -181,21 +188,23 @@ export class CliqChannel {
 
   /** One pass over the inbox; the timer calls it, and tests call it directly. */
   async pollOnce(): Promise<void> {
-    const inbound = this.deps.inbound;
-    if (!inbound) {
+    const inbound = this.deps.inbound ?? null;
+    const inbox = inbound?.inbox ?? this.deps.setup?.inbox;
+    if (!inbox) {
       return;
     }
-    const records = await inbound.inbox.list();
+    const records = await inbox.list();
     for (const record of records) {
       // Claim before acting: a record that cannot be deleted is left for the
       // next pass rather than risking the same reply twice.
       try {
-        await inbound.inbox.delete(record.id);
+        await inbox.delete(record.id);
       } catch (error) {
         logCliqFailure("cliq inbox delete failed; will retry", error);
         continue;
       }
       try {
+        if (this.deps.setup?.onSeen(record) || !inbound) continue;
         await this.handle(record, inbound);
       } catch (error) {
         logCliqFailure("cliq inbox record failed", error);

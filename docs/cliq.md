@@ -181,6 +181,34 @@ The app restarts the daemon for you after Regenerate. From a terminal, run
 `launchctl kickstart -k gui/$(id -u)/com.squeak.daemon`. Type `radar` to the bot: the relay usually
 answers within a second. `grep -i cliq ~/Library/Logs/squeak/squeak.log` shows any failure.
 
+## Setup wizard (Settings > Extensions > Zoho Cliq)
+
+One guided flow replaces the separate Owner, Bot logo, Replies and Room in Cliq cards: Start, Make the bot, Give Squeak a
+key, Paste Squeak's code, Say hi, Bring a Pond in, Connected. The daemon owns all of it (`src/cliq/wizard.ts`): `GET
+/control/cliq/wizard` is the one view (step, steps, pieces with their code, who said hi, Ponds, status) and POST actions
+under `/control/cliq/wizard/` (`host`, `bot`, `token`, `owner`, `pond/link`, `pond/unlink`, `ponds/skip`, `disconnect`, `check`) each
+answer the new view. The wire shape is `.context/room-mirror/wizard-contract.md`; the Mac's fixtures are real views,
+written by `src/cliq/wizard.test.ts` into `macos/Tests/SqueakMacCoreTests/Fixtures/cliq-wizard/`.
+
+- The webhook address is built by the daemon from the data centre and the bot's unique name; the person pastes only the
+  token. State (data centre, bot name, which piece was heard when, who said hi) is `cliq-wizard.json` (0600). An install
+  made before the wizard gets a state of "everything done" the first time the view is read.
+- Each piece says who it is: every record the generated Deluge posts carries `src` (`message`, `participation`,
+  `squeakbutton`, `squeakreply`, `incoming`). A record from a handler pasted before `src` existed counts by its kind. The
+  Incoming Webhook handler also answers a signed `hello` (no Cliq connection needed): over the HTTP return, and as a signed
+  `result` record with `src: incoming`, so it ticks even when the return does not reach the caller (docs above).
+- Before an owner is confirmed the daemon still reads the relay (`cliqRelay` in the config: relay id and secret alone), and
+  every record goes to the wizard first (`CliqChannel.setup.onSeen`): it ticks the piece, remembers who said hi, and keeps
+  the record away from the card paths. The Message handler carries the sender's email and surname; the Yes button saves
+  `SQUEAK_CLIQ_OWNER_ID` from the signed record's id (never from the request, never from the email alone) and restarts.
+- The Button and Reply functions tick from a setup test card (a webhook post with two buttons, `setup-test` and Reply) the
+  daemon sends once the Message handler is heard, at most every 90 s. The Participation handler ticks when the bot is
+  added to a channel or hears one; Cliq has no earlier event for it, so it does not gate the code step. After hi the flow holds at the Ponds step until a Pond is linked or the owner skips (`pondsSkipped`).
+- `create-channel` reports `threads`: whether Cliq took the thread setting (Squeak asks for it in the create call), shown per
+  linked Pond.
+- Fix in this change: the generated Incoming Webhook handler had a stray duplicate of the `line`/`card` block after its
+  closing brace (a Deluge syntax error); it is gone.
+
 ## Room mirror (owner-only; a Pond is mirrored only once linked)
 
 A Pond's Room can be mirrored two ways into a private Cliq channel. The core is `src/mirror/`; the Cliq side is

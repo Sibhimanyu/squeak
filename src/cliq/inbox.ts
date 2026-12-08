@@ -15,6 +15,11 @@ export interface CliqInboxRecord {
   msgid: string | null;
   body: string;
   userId: string;
+  /** Which pasted piece wrote this record (`message`, `squeakbutton`, `squeakreply`, `participation`, `incoming`). Older handlers send none. */
+  src?: string;
+  /** The sender's email and surname, when the Message handler carries them (setup shows who spoke; never trusted alone). */
+  email?: string;
+  lastName?: string;
   /** The sender's Zoho organisation and name, when the handler carries them (a message to the bot, a channel message). */
   orgId?: string;
   name?: string;
@@ -273,6 +278,9 @@ export class CliqRelayInbox {
       msgid: canonicalMessageId(asString(value.msgid)),
       body: asString(value.body),
       userId: asString(value.userid),
+      ...(asString(value.src) ? { src: asString(value.src) } : {}),
+      ...(asString(value.email) ? { email: asString(value.email) } : {}),
+      ...(asString(value.lastname) ? { lastName: asString(value.lastname) } : {}),
       ...(asString(value.orgid) ? { orgId: asString(value.orgid) } : {}),
       ...(asString(value.name) ? { name: asString(value.name) } : {}),
       sentAt: Number.isFinite(sentAt) && sentAt > 0 ? sentAt : null,

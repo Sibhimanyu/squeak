@@ -330,6 +330,56 @@ public struct DaemonClient: Sendable {
         return try decode(CliqMirrorOutcome.self, r.body)
     }
 
+    // MARK: Zoho Cliq setup wizard (nil means the daemon predates the routes: 404 or 503)
+
+    public func cliqWizard() async throws -> CliqWizardView? {
+        try wizardView(try await get("/control/cliq/wizard", token: true))
+    }
+    public func cliqWizardHost(_ host: String) async throws -> CliqWizardView? {
+        struct Body: Encodable { var cliqHost: String }
+        return try await wizardPost("host", Body(cliqHost: host))
+    }
+    public func cliqWizardBot(uniqueName: String) async throws -> CliqWizardView? {
+        struct Body: Encodable { var uniqueName: String }
+        return try await wizardPost("bot", Body(uniqueName: uniqueName))
+    }
+    /// The webhook token is a secret: it goes in the body only and is never logged.
+    public func cliqWizardToken(_ token: String) async throws -> CliqWizardView? {
+        struct Body: Encodable { var token: String }
+        return try await wizardPost("token", Body(token: token))
+    }
+    public func cliqWizardOwner(confirm: Bool) async throws -> CliqWizardView? {
+        struct Body: Encodable { var confirm: Bool }
+        return try await wizardPost("owner", Body(confirm: confirm))
+    }
+    public func cliqWizardLink(pondId: String) async throws -> CliqWizardView? {
+        struct Body: Encodable { var pondId: String }
+        return try await wizardPost("pond/link", Body(pondId: pondId))
+    }
+    public func cliqWizardUnlink(pondId: String) async throws -> CliqWizardView? {
+        struct Body: Encodable { var pondId: String }
+        return try await wizardPost("pond/unlink", Body(pondId: pondId))
+    }
+    public func cliqWizardSkipPonds() async throws -> CliqWizardView? {
+        try wizardView(try await post("/control/cliq/wizard/ponds/skip", timeout: 40))
+    }
+    public func cliqWizardDisconnect() async throws -> CliqWizardView? {
+        try wizardView(try await post("/control/cliq/wizard/disconnect", timeout: 40))
+    }
+    public func cliqWizardCheck() async throws -> CliqWizardView? {
+        try wizardView(try await post("/control/cliq/wizard/check", timeout: 40))
+    }
+
+    private func wizardPost<B: Encodable>(_ action: String, _ body: B) async throws -> CliqWizardView? {
+        try wizardView(try await post("/control/cliq/wizard/\(action)", body: try JSONEncoder().encode(body), timeout: 40))
+    }
+
+    private func wizardView(_ r: HTTPResponse) throws -> CliqWizardView? {
+        if r.status == 404 || r.status == 503 { return nil }
+        try Self.check(r.status)
+        return try decode(CliqWizardView.self, r.body)
+    }
+
     // MARK: Linked accounts: Cliq users linked to this account (nil means the daemon predates the routes)
 
     public func cliqLinkedAccounts() async throws -> CliqLinkedAccounts? {
