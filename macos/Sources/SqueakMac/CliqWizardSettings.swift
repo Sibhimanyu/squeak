@@ -86,7 +86,7 @@ struct CliqWizardSettings: View {
             .background(selected ? Theme.selected : Color.clear, in: RoundedRectangle(cornerRadius: Radius.control))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .accessibilityLabel("\(step.title), step \(number)\(step.done ? ", done" : "")")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -194,9 +194,11 @@ struct CliqWizardSettings: View {
         copies.press(key)
     }
 
-    private func openButton(_ title: String, _ url: String) -> some View {
-        Button(title) { if let u = CliqWizardPage.link(url) { openURL(u) } }
-            .buttonStyle(SecondaryButtonStyle()).disabled(CliqWizardPage.link(url) == nil)
+    /// The daemon's link when it sends one, else the Cliq home of the chosen data centre.
+    private func openButton(_ title: String, _ url: String, host: String) -> some View {
+        let target = CliqWizardPage.link(url) ?? CliqWizardPage.link("https://\(host)")
+        return Button(title) { if let target { openURL(target) } }
+            .buttonStyle(SecondaryButtonStyle()).disabled(target == nil)
     }
 
     // MARK: Start
@@ -246,7 +248,7 @@ struct CliqWizardSettings: View {
         VStack(alignment: .leading, spacing: 14) {
             header("Make the bot", "In Cliq, create a bot for Squeak. Copy each value below into the form.")
             box {
-                row("Where", trailing: { openButton("Open Cliq", view.bot.openUrl) },
+                row("Where", trailing: { openButton("Open Cliq", view.bot.openUrl, host: view.cliqHost) },
                     value: { plain("Cliq › Bots & Tools › Bots › Create Bot") })
                 row("Name", trailing: { copyButton("bot.name", view.bot.name, name: "bot name") }, value: { mono(view.bot.name) })
                 row("Unique name", trailing: { copyButton("bot.unique", view.bot.uniqueName, name: "unique name") }, value: { mono(view.bot.uniqueName) })
@@ -294,8 +296,8 @@ struct CliqWizardSettings: View {
             header("Give Squeak a key", "Two things in Cliq let Squeak post for your bot. Make them, then paste the token here.")
             box {
                 Text("1. A webhook token").font(Typo.label).padding(.top, 10).padding(.bottom, 2)
-                row("Where", trailing: { openButton("Open Cliq", view.key.tokenUrl) },
-                    value: { plain("Cliq › Bots & Tools › Webhook Tokens › Generate") })
+                row("Where", trailing: { openButton("Open Cliq", view.key.tokenUrl, host: view.cliqHost) },
+                    value: { plain(view.key.tokenUrl.isEmpty ? "Cliq › Bots & Tools › Webhook Tokens › Generate" : view.key.tokenUrl) })
                 row("Paste the token", last: true, trailing: {
                     Button(view.key.tokenSaved ? "Paste a new one" : "Paste") { pasteToken() }
                         .buttonStyle(SecondaryButtonStyle()).disabled(m.working)
@@ -312,7 +314,7 @@ struct CliqWizardSettings: View {
             }
             box {
                 Text("2. A connection").font(Typo.label).padding(.top, 10).padding(.bottom, 2)
-                row("Where", trailing: { openButton("Open Cliq", connection.openUrl) },
+                row("Where", trailing: { openButton("Open Cliq", connection.openUrl, host: view.cliqHost) },
                     value: { plain("Cliq › Bots & Tools › Connections › Create › Zoho Cliq") })
                 row("Name", trailing: { copyButton("key.name", connection.name, name: "connection name") }, value: { mono(connection.name) })
                 row("Permissions", last: true, trailing: {
@@ -349,6 +351,9 @@ struct CliqWizardSettings: View {
                             Spacer(minLength: 8)
                             if piece.heard {
                                 Label("Working", systemImage: "checkmark").font(.caption).foregroundStyle(Theme.success)
+                            } else if !CliqWizardPage.gates(piece) {
+                                Text(CliqWizardPage.participationHint).font(.caption).foregroundStyle(Theme.subtle)
+                                    .multilineTextAlignment(.trailing).frame(maxWidth: 150, alignment: .trailing)
                             } else {
                                 Text("Not heard yet").font(.caption).foregroundStyle(Theme.subtle)
                             }
@@ -390,7 +395,7 @@ struct CliqWizardSettings: View {
                     .padding(.vertical, 12)
                 } else if let owner = view.owner {
                     VStack(alignment: .leading, spacing: 8) {
-                        person(owner.name, owner.email)
+                        person(owner.name.isEmpty ? owner.email : owner.name, owner.email)
                         Text("This is who Squeak obeys. Send hi again from another account to change it.")
                             .font(.callout).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                     }
@@ -437,7 +442,14 @@ struct CliqWizardSettings: View {
                     }
                 }
             }
-            footer(view, primary: ("Done", true, { m.show("connected") }))
+            VStack(alignment: .leading, spacing: 0) {
+                footer(view)
+                HStack {
+                    Spacer()
+                    Button("Skip for now") { Task { await m.skipPonds(); if m.view?.error == nil { m.show("connected") } } }
+                        .buttonStyle(QuietButtonStyle()).disabled(m.working)
+                }
+            }
         }
     }
 
@@ -492,7 +504,7 @@ struct CliqWizardSettings: View {
             header("Cliq is connected", "Everything below is live. Squeak checks it for you; if something stops working, this page says what and how to fix it.")
             box {
                 row("Bot", trailing: { EmptyView() }, value: { plain("\(view.bot.name) · \(view.cliqHost)") })
-                row("You", last: view.ponds.isEmpty, trailing: { EmptyView() }, value: { plain(view.owner?.name ?? "Not set yet") })
+                row("You", last: view.ponds.isEmpty, trailing: { EmptyView() }, value: { plain(view.owner.map { $0.name.isEmpty ? $0.email : $0.name } ?? "Not set yet") })
                 if !view.ponds.isEmpty {
                     row("Ponds in Cliq", last: true, trailing: { EmptyView() }, value: {
                         plain(view.ponds.filter(\.linked).map(\.pondName).joined(separator: ", ").nonEmptyOr("None yet"))

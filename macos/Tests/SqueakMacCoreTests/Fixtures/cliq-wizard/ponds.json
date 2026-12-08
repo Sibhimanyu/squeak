@@ -1,5 +1,5 @@
 {
-  "step": "ponds",
+  "step": "connected",
   "steps": [
     {
       "id": "start",
@@ -34,13 +34,13 @@
     {
       "id": "ponds",
       "title": "Bring a Pond in",
-      "done": false,
+      "done": true,
       "optional": true
     },
     {
       "id": "connected",
       "title": "Connected",
-      "done": false,
+      "done": true,
       "optional": false
     }
   ],
@@ -59,27 +59,27 @@
     "name": "Squeak",
     "description": "Squeak, my coding agents' pager",
     "uniqueName": "squeak",
-    "openUrl": "https://cliq.zoho.in/bots",
+    "openUrl": "https://cliq.zoho.in",
     "settings": [
       "Access level: Personal",
       "Allow users to add this bot to any channel",
-      "Send messages · Listen to messages · Auto-follow threads"
+      "Send messages, Listen to messages, Auto-follow threads"
     ]
   },
   "key": {
     "tokenSaved": true,
-    "tokenUrl": "https://cliq.zoho.in/webhooktokens",
+    "tokenUrl": "Cliq › Bots & Tools › Webhook Tokens › Generate",
     "connection": {
       "name": "squeakmirror",
       "scopes": [
-        "ZohoCliq.Channels.CREATE",
-        "ZohoCliq.Channels.READ",
-        "ZohoCliq.Webhooks.CREATE",
-        "ZohoCliq.Messages.CREATE",
-        "ZohoCliq.Messages.READ",
-        "ZohoCliq.Chats.READ"
+        "Channels.CREATE",
+        "Channels.READ",
+        "Channels.UPDATE",
+        "Messages.READ",
+        "Messages.UPDATE",
+        "Webhooks.CREATE"
       ],
-      "openUrl": "https://cliq.zoho.in/connections"
+      "openUrl": "https://cliq.zoho.in"
     }
   },
   "pieces": [
@@ -87,55 +87,55 @@
       "id": "message",
       "title": "Message handler",
       "where": "Bots › Squeak › Edit Handlers › Message Handler · replace everything",
-      "code": "// FIXTURE-CODE-message secret=FIXTURE-SECRET",
-      "heard": true,
-      "heardAt": "2026-12-08T10:00:00.000Z"
+      "code": "record = Map();\nrecord.put(\"kind\",\"message\");\nrecord.put(\"src\",\"message\");\nrecord.put(\"body\",message);\nrecord.put(\"userid\",user.get(\"id\"));\nrecord.put(\"orgid\",user.get(\"organization_id\"));\nrecord.put(\"name\",user.get(\"first_name\"));\nif(user.get(\"last_name\") != null)\n{\n\trecord.put(\"lastname\",user.get(\"last_name\"));\n}\nif(user.get(\"email\") != null)\n{\n\trecord.put(\"email\",user.get(\"email\"));\n}\nrecord.put(\"sentat\",zoho.currenttime.toLong());\nif(message_details != null && message_details.get(\"message\") != null)\n{\n\treplied = message_details.get(\"message\").get(\"replied_message\");\n\tif(replied != null)\n\t{\n\t\trecord.put(\"msgid\",replied.get(\"id\"));\n\t}\n}\nif(message.length() > 4000)\n{\n\treturn {\"text\":\"That is over 4000 characters. Send it from Squeak on the Mac instead.\"};\n}\nbox = record.toString();\nsig = zoho.encryption.hmacsha256(\"ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\",box,\"hex\");\npayload = {\"box\":box,\"sig\":sig,\"at\":zoho.currenttime.toLong()};\nresponse = invokeurl\n[\n\turl :\"https://example.firebaseio.com/cliq/relay1/inbox.json\"\n\ttype :POST\n\tparameters:payload.toString()\n\theaders:{\"Content-Type\":\"application/json\"}\n];\nif(response.get(\"name\") == null)\n{\n\treturn {\"text\":\"Squeak could not queue that: \" + response};\n}\nreturn Map();",
+      "heard": false,
+      "heardAt": null
     },
     {
       "id": "participation",
       "title": "Participation handler",
       "where": "Same page › Participation Handler",
-      "code": "// FIXTURE-CODE-participation secret=FIXTURE-SECRET",
-      "heard": true,
-      "heardAt": "2026-12-08T10:00:00.000Z"
+      "code": "if(operation == \"added\")\n{\n\trecord = Map();\n\trecord.put(\"kind\",\"joined\");\n\trecord.put(\"src\",\"participation\");\n\trecord.put(\"chatid\",chat.get(\"id\"));\n\trecord.put(\"channelid\",chat.get(\"channel_id\"));\n\trecord.put(\"userid\",user.get(\"id\"));\n\trecord.put(\"sentat\",zoho.currenttime.toLong());\n\tbox = record.toString();\n\tsig = zoho.encryption.hmacsha256(\"ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\",box,\"hex\");\n\tpayload = {\"box\":box,\"sig\":sig,\"at\":zoho.currenttime.toLong()};\n\tresponse = invokeurl\n\t[\n\t\turl :\"https://example.firebaseio.com/cliq/relay1/inbox.json\"\n\t\ttype :POST\n\t\tparameters:payload.toString()\n\t\theaders:{\"Content-Type\":\"application/json\"}\n\t];\n\tif(response.get(\"name\") == null)\n\t{\n\t\treturn Map();\n\t}\n\treturn Map();\n}\nif(operation != \"message_sent\" && operation != \"message_edited\" && operation != \"message_deleted\")\n{\n\treturn Map();\n}\naction = \"sent\";\nif(operation == \"message_edited\")\n{\n\taction = \"edited\";\n}\nif(operation == \"message_deleted\")\n{\n\taction = \"deleted\";\n}\nmessage = data.get(\"message\");\nif(message == null)\n{\n\treturn Map();\n}\ntext = \"\";\nif(message.get(\"text\") != null)\n{\n\ttext = message.get(\"text\");\n}\nif(action != \"deleted\" && text == \"\")\n{\n\treturn Map();\n}\nif(text.length() > 4000)\n{\n\ttext = text.subString(0,4000);\n}\nname = \"\";\nif(user.get(\"first_name\") != null)\n{\n\tname = user.get(\"first_name\");\n}\nif(user.get(\"last_name\") != null)\n{\n\tname = name + \" \" + user.get(\"last_name\");\n}\nrecord = Map();\nrecord.put(\"kind\",\"room\");\nrecord.put(\"src\",\"participation\");\nrecord.put(\"action\",action);\nrecord.put(\"chatid\",chat.get(\"id\"));\nrecord.put(\"channelid\",chat.get(\"channel_id\"));\nrecord.put(\"orgid\",user.get(\"organization_id\"));\nrecord.put(\"userid\",user.get(\"id\"));\nrecord.put(\"name\",name);\nrecord.put(\"body\",text);\nrecord.put(\"messageid\",message.get(\"id\"));\nrecord.put(\"sentat\",zoho.currenttime.toLong());\nreplied = message.get(\"replied_message\");\nif(replied != null)\n{\n\trecord.put(\"replytoid\",replied.get(\"id\"));\n}\nchattype = chat.get(\"chat_type\");\nif(chattype != null)\n{\n\trecord.put(\"chattype\",chattype);\n}\nparent = chat.get(\"parent_resource\");\nif(parent != null)\n{\n\trecord.put(\"parentchatid\",parent.get(\"id\"));\n}\ntitle = \"\";\nif(chat.get(\"title\") != null)\n{\n\ttitle = chat.get(\"title\");\n}\nif(title.length() > 200)\n{\n\ttitle = title.subString(0,200);\n}\nrecord.put(\"title\",title);\nbox = record.toString();\nsig = zoho.encryption.hmacsha256(\"ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\",box,\"hex\");\npayload = {\"box\":box,\"sig\":sig,\"at\":zoho.currenttime.toLong()};\nresponse = invokeurl\n[\n\turl :\"https://example.firebaseio.com/cliq/relay1/inbox.json\"\n\ttype :POST\n\tparameters:payload.toString()\n\theaders:{\"Content-Type\":\"application/json\"}\n];\nif(response.get(\"name\") == null)\n{\n\treturn Map();\n}\nreturn Map();",
+      "heard": false,
+      "heardAt": null
     },
     {
       "id": "incoming",
       "title": "Incoming webhook handler",
       "where": "Same page › Incoming Webhook Handler",
-      "code": "// FIXTURE-CODE-incoming secret=FIXTURE-SECRET",
-      "heard": true,
-      "heardAt": "2026-12-08T10:00:00.000Z"
+      "code": "box = body.get(\"box\");\nsig = body.get(\"sig\");\nexpected = zoho.encryption.hmacsha256(\"ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\",box,\"hex\");\nif(expected != sig)\n{\n\treturn {\"ok\":false,\"error\":\"bad signature\"};\n}\ncmd = box.toMap();\nage = zoho.currenttime.toLong() - cmd.get(\"at\").toLong();\nif(age > 600000 || age < -600000)\n{\n\treturn {\"ok\":false,\"error\":\"command too old\"};\n}\nop = cmd.get(\"op\");\nresult = Map();\nresult.put(\"ok\",true);\nresult.put(\"src\",\"incoming\");\nhdrs = Map();\nhdrs.put(\"Content-Type\",\"application/json\");\nif(op == \"hello\")\n{\n\trecord = Map();\n\trecord.put(\"kind\",\"result\");\n\trecord.put(\"src\",\"incoming\");\n\trecord.put(\"cmdid\",cmd.get(\"id\"));\n\trecord.put(\"body\",\"hello\");\n\trecord.put(\"sentat\",zoho.currenttime.toLong());\n\tbox = record.toString();\n\tsig = zoho.encryption.hmacsha256(\"ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\",box,\"hex\");\n\tpayload = {\"box\":box,\"sig\":sig,\"at\":zoho.currenttime.toLong()};\n\tresponse = invokeurl\n\t[\n\t\turl :\"https://example.firebaseio.com/cliq/relay1/inbox.json\"\n\t\ttype :POST\n\t\tparameters:payload.toString()\n\t\theaders:{\"Content-Type\":\"application/json\"}\n\t];\n\tif(response.get(\"name\") == null)\n\t{\n\t\treturn {\"ok\":false,\"error\":\"relay\"};\n\t}\n}\nif(op == \"ping\")\n{\n\tpingurl = \"https://cliq.zoho.in/api/v2/channels?limit=1\";\n\tpinged = invokeurl\n\t[\n\t\turl :pingurl\n\t\ttype :GET\n\t\tconnection:\"squeakmirror\"\n\t];\n\tresult.put(\"connection\",pinged != null && pinged.get(\"code\") == null);\n}\nneedrecent = false;\nif(op == \"send\")\n{\n\tresult.put(\"rest\",true);\n\tsendbody = Map();\n\tsendbody.put(\"text\",cmd.get(\"text\"));\n\tsendbody.put(\"sync_message\",true);\n\tif(cmd.get(\"name\") != null && cmd.get(\"asUser\") == null)\n\t{\n\t\tsendbot = Map();\n\t\tsendbot.put(\"name\",cmd.get(\"name\"));\n\t\tif(cmd.get(\"image\") != null)\n\t\t{\n\t\t\tsendbot.put(\"image\",cmd.get(\"image\"));\n\t\t}\n\t\tsendbody.put(\"bot\",sendbot);\n\t}\n\tsendurl = \"https://cliq.zoho.in/api/v2/channelsbyname/\" + cmd.get(\"channel\") + \"/message?bot_unique_name=squeak\";\n\tif(cmd.get(\"threadChat\") != null)\n\t{\n\t\tsendurl = \"https://cliq.zoho.in/api/v2/chats/\" + cmd.get(\"threadChat\") + \"/message?bot_unique_name=squeak\";\n\t}\n\tif(cmd.get(\"asUser\") != null)\n\t{\n\t\tsendurl = \"https://cliq.zoho.in/api/v2/channelsbyname/\" + cmd.get(\"channel\") + \"/message\";\n\t\tif(cmd.get(\"threadChat\") != null)\n\t\t{\n\t\t\tsendurl = \"https://cliq.zoho.in/api/v2/chats/\" + cmd.get(\"threadChat\") + \"/message\";\n\t\t}\n\t}\n\telse if(cmd.get(\"thread\") != null)\n\t{\n\t\tsendbody.put(\"thread_message_id\",cmd.get(\"thread\"));\n\t}\n\tsendparams = sendbody.toString();\n\tsent = invokeurl\n\t[\n\t\turl :sendurl\n\t\ttype :POST\n\t\tparameters:sendparams\n\t\theaders:hdrs\n\t\tconnection:\"squeakmirror\"\n\t];\n\tif(sent != null && sent.get(\"message_id\") != null)\n\t{\n\t\tresult.put(\"message_id\",sent.get(\"message_id\"));\n\t}\n\telse if(cmd.get(\"asUser\") != null)\n\t{\n\t\treturn {\"ok\":false,\"error\":\"Cliq refused the post as you\"};\n\t}\n\telse if(cmd.get(\"thread\") != null || cmd.get(\"threadChat\") != null)\n\t{\n\t\treturn {\"ok\":false,\"error\":\"Cliq refused the thread post\"};\n\t}\n\telse\n\t{\n\t\tfallback = Map();\n\t\tfallback.put(\"text\",cmd.get(\"text\"));\n\t\tif(cmd.get(\"name\") != null)\n\t\t{\n\t\t\tfallback.put(\"bot\",sendbot);\n\t\t}\n\t\tzoho.cliq.postToChannelAsBot(cmd.get(\"channel\"),\"squeak\",fallback);\n\t\tneedrecent = true;\n\t}\n}\nif(op == \"line\" || op == \"card\")\n{\n\tneedrecent = true;\n\tmsg = Map();\n\tmsg.put(\"text\",cmd.get(\"text\"));\n\tif(op == \"line\")\n\t{\n\t\tbotinfo = Map();\n\t\tbotinfo.put(\"name\",cmd.get(\"name\"));\n\t\tif(cmd.get(\"image\") != null)\n\t\t{\n\t\t\tbotinfo.put(\"image\",cmd.get(\"image\"));\n\t\t}\n\t\tmsg.put(\"bot\",botinfo);\n\t}\n\tzoho.cliq.postToChannelAsBot(cmd.get(\"channel\"),\"squeak\",msg);\n}\nif(op == \"edit\")\n{\n\tediturl = \"https://cliq.zoho.in/api/v2/chats/\" + cmd.get(\"chat\") + \"/messages/\" + cmd.get(\"messageId\");\n\teditbody = Map();\n\teditbody.put(\"text\",cmd.get(\"text\"));\n\teditparams = editbody.toString();\n\teditresp = invokeurl\n\t[\n\t\turl :editurl\n\t\ttype :PUT\n\t\tparameters:editparams\n\t\theaders:hdrs\n\t\tconnection:\"squeakmirror\"\n\t];\n}\nif(op == \"create-channel\")\n{\n\tcreateurl = \"https://cliq.zoho.in/api/v2/channels\";\n\tnewchannel = Map();\n\tnewchannel.put(\"name\",cmd.get(\"name\"));\n\tnewchannel.put(\"description\",cmd.get(\"description\"));\n\tnewchannel.put(\"level\",\"private\");\n\tthreadsetting = Map();\n\tthreadsetting.put(\"reply_mode\",\"threads\");\n\tnewchannel.put(\"configurations\",threadsetting);\n\tcreateparams = newchannel.toString();\n\tcreated = invokeurl\n\t[\n\t\turl :createurl\n\t\ttype :POST\n\t\tparameters:createparams\n\t\theaders:hdrs\n\t\tconnection:\"squeakmirror\"\n\t];\n\tthreadson = true;\n\tif(created.get(\"chat_id\") == null)\n\t{\n\t\tthreadson = false;\n\t\tnewchannel.remove(\"configurations\");\n\t\tplainparams = newchannel.toString();\n\t\tcreated = invokeurl\n\t\t[\n\t\t\turl :createurl\n\t\t\ttype :POST\n\t\t\tparameters:plainparams\n\t\t\theaders:hdrs\n\t\t\tconnection:\"squeakmirror\"\n\t\t];\n\t}\n\tif(created.get(\"chat_id\") == null)\n\t{\n\t\treturn {\"ok\":false,\"error\":\"Cliq refused the channel\"};\n\t}\n\tresult.put(\"chat_id\",created.get(\"chat_id\"));\n\tresult.put(\"unique_name\",created.get(\"unique_name\"));\n\tresult.put(\"threads\",threadson);\n}\nif(needrecent || op == \"recent\")\n{\n\tlisturl = \"https://cliq.zoho.in/api/v2/chats/\" + cmd.get(\"chat\") + \"/messages?limit=5\";\n\tlisted = invokeurl\n\t[\n\t\turl :listurl\n\t\ttype :GET\n\t\tconnection:\"squeakmirror\"\n\t];\n\trecent = List();\n\titems = listed.get(\"data\");\n\tif(items != null)\n\t{\n\t\tfor each item in items\n\t\t{\n\t\t\trow = Map();\n\t\t\trow.put(\"id\",item.get(\"id\"));\n\t\t\tif(item.get(\"sender\") != null)\n\t\t\t{\n\t\t\t\trow.put(\"sender\",item.get(\"sender\").get(\"name\"));\n\t\t\t}\n\t\t\tif(item.get(\"content\") != null)\n\t\t\t{\n\t\t\t\tshown = item.get(\"content\").get(\"text\");\n\t\t\t\tif(shown != null && shown.length() > 200)\n\t\t\t\t{\n\t\t\t\t\tshown = shown.subString(0,200);\n\t\t\t\t}\n\t\t\t\trow.put(\"text\",shown);\n\t\t\t}\n\t\t\trecent.add(row);\n\t\t}\n\t}\n\tresult.put(\"recent\",recent);\n}\nreturn result;",
+      "heard": false,
+      "heardAt": null
     },
     {
       "id": "button",
       "title": "Button function",
-      "where": "Functions › Create · name squeakbutton · type Button",
-      "code": "// FIXTURE-CODE-button secret=FIXTURE-SECRET",
-      "heard": true,
-      "heardAt": "2026-12-08T10:00:00.000Z"
+      "where": "Bots & Tools › Functions › Create · name squeakbutton · type Button",
+      "code": "key = arguments.get(\"key\");\nif(key == \"reply\")\n{\n\tinputs = list();\n\tinputs.add({\"type\":\"textarea\",\"name\":\"text\",\"label\":\"Reply\",\"placeholder\":\"What should the agent do?\",\"mandatory\":true,\"max_length\":\"4000\"});\n\treturn {\"type\":\"form\",\"title\":\"Reply\",\"name\":\"squeakreply\",\"button_label\":\"Send\",\"inputs\":inputs,\"action\":{\"type\":\"invoke.function\",\"name\":\"squeakreply\"}};\n}\nrecord = Map();\nrecord.put(\"kind\",\"button\");\nrecord.put(\"src\",\"squeakbutton\");\nrecord.put(\"arg\",key);\nrecord.put(\"msgid\",message.get(\"id\"));\nrecord.put(\"userid\",user.get(\"id\"));\nrecord.put(\"sentat\",zoho.currenttime.toLong());\nbox = record.toString();\nsig = zoho.encryption.hmacsha256(\"ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\",box,\"hex\");\npayload = {\"box\":box,\"sig\":sig,\"at\":zoho.currenttime.toLong()};\nresponse = invokeurl\n[\n\turl :\"https://example.firebaseio.com/cliq/relay1/inbox.json\"\n\ttype :POST\n\tparameters:payload.toString()\n\theaders:{\"Content-Type\":\"application/json\"}\n];\nif(response.get(\"name\") == null)\n{\n\treturn {\"type\":\"banner\",\"text\":\"Squeak could not queue that tap.\",\"status\":\"failure\"};\n}\nreturn {\"type\":\"banner\",\"text\":\"Sent to your Mac\",\"status\":\"success\"};",
+      "heard": false,
+      "heardAt": null
     },
     {
       "id": "reply",
       "title": "Reply function",
       "where": "Functions › Create · name squeakreply · type Form",
-      "code": "// FIXTURE-CODE-reply secret=FIXTURE-SECRET",
-      "heard": true,
-      "heardAt": "2026-12-08T10:00:00.000Z"
+      "code": "record = Map();\nrecord.put(\"kind\",\"reply\");\nrecord.put(\"src\",\"squeakreply\");\nrecord.put(\"body\",form.get(\"values\").get(\"text\"));\nrecord.put(\"msgid\",message.get(\"id\"));\nrecord.put(\"userid\",user.get(\"id\"));\nrecord.put(\"sentat\",zoho.currenttime.toLong());\nbox = record.toString();\nsig = zoho.encryption.hmacsha256(\"ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\",box,\"hex\");\npayload = {\"box\":box,\"sig\":sig,\"at\":zoho.currenttime.toLong()};\nresponse = invokeurl\n[\n\turl :\"https://example.firebaseio.com/cliq/relay1/inbox.json\"\n\ttype :POST\n\tparameters:payload.toString()\n\theaders:{\"Content-Type\":\"application/json\"}\n];\nif(response.get(\"name\") == null)\n{\n\treturn {\"type\":\"banner\",\"text\":\"Squeak could not queue that reply.\",\"status\":\"failure\"};\n}\nreturn {\"type\":\"banner\",\"text\":\"Sent to your Mac\",\"status\":\"success\"};",
+      "heard": false,
+      "heardAt": null
     }
   ],
   "heardOwner": null,
   "owner": {
-    "name": "Sibhimanyu V",
-    "email": "sibhimanyu.g@zohocorp.com",
-    "cliqUserId": "60001"
+    "name": "",
+    "email": "owner@example.com",
+    "cliqUserId": "o1"
   },
   "ponds": [
     {
       "pondId": "p1",
       "pondName": "greenroom",
       "linked": true,
-      "channelName": "greenroom",
+      "channelName": "squeakgreenroom",
       "botInChannel": false,
       "threadsOn": true
     },
@@ -150,13 +150,38 @@
     {
       "pondId": "p3",
       "pondName": "rasanai",
-      "linked": true,
-      "channelName": "rasanai",
-      "botInChannel": true,
-      "threadsOn": true
+      "linked": false,
+      "channelName": null,
+      "botInChannel": false,
+      "threadsOn": null
     }
   ],
-  "status": [],
+  "status": [
+    {
+      "id": "bot",
+      "label": "Squeak bot · cliq.zoho.in",
+      "ok": false,
+      "fix": "Squeak has not heard the message handler, participation handler, incoming webhook handler, button function, reply function lately. Paste it again from step 4."
+    },
+    {
+      "id": "you",
+      "label": "owner@example.com",
+      "ok": true,
+      "fix": null
+    },
+    {
+      "id": "ponds",
+      "label": "Ponds in Cliq: greenroom",
+      "ok": false,
+      "fix": "Add the Squeak bot to #squeakgreenroom in Cliq."
+    },
+    {
+      "id": "teammates",
+      "label": "Teammates linked: 0",
+      "ok": true,
+      "fix": null
+    }
+  ],
   "busy": null,
   "error": null
 }

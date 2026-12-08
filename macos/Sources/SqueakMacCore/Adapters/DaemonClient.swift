@@ -360,6 +360,9 @@ public struct DaemonClient: Sendable {
         struct Body: Encodable { var pondId: String }
         return try await wizardPost("pond/unlink", Body(pondId: pondId))
     }
+    public func cliqWizardSkipPonds() async throws -> CliqWizardView? {
+        try wizardView(try await post("/control/cliq/wizard/ponds/skip", timeout: 40))
+    }
     public func cliqWizardDisconnect() async throws -> CliqWizardView? {
         try wizardView(try await post("/control/cliq/wizard/disconnect", timeout: 40))
     }

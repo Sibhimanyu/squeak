@@ -246,10 +246,16 @@ public enum CliqWizardPage {
         return s.done || s.optional
     }
 
-    public static func piecesToGo(_ view: CliqWizardView) -> Int { view.pieces.filter { !$0.heard }.count }
+    /// The participation piece ticks only once the bot joins a channel (step 6), so it never gates the code step.
+    public static func gates(_ piece: CliqWizardView.Piece) -> Bool { piece.id != "participation" }
 
-    /// "Next" or "Next (3 to go)" on the code step.
+    public static let participationHint = "Ticks when the bot joins a channel (step 6)"
+
+    public static func piecesToGo(_ view: CliqWizardView) -> Int { view.pieces.filter { gates($0) && !$0.heard }.count }
+
+    /// "Next" or "Next (3 to go)" on the code step; "Done" on the Ponds step.
     public static func nextLabel(for id: String, in view: CliqWizardView) -> String {
+        if id == "ponds" { return "Done" }
         guard id == "code" else { return "Next" }
         let n = piecesToGo(view)
         return n > 0 ? "Next (\(n) to go)" : "Next"

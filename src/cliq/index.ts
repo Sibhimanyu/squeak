@@ -12,6 +12,7 @@ import { CliqStore } from "./cliq-store.js";
 import { CliqHandlers } from "./handlers.js";
 import { LinkedAccounts } from "./linked-accounts.js";
 import { CliqMirrorSetup } from "./mirror-setup.js";
+import { CliqWizard, type WizardView } from "./wizard.js";
 import { runCliqMirror } from "./cliq-mirror-cli.js";
 import { runCliqRelay } from "./setup.js";
 import type { CloudLocation } from "../cloud/location.js";
@@ -28,6 +29,7 @@ export { startRoomMirrors, type MirrorLink } from "../squeak/room-mirrors.js";
 export type { CliqHandlers } from "./handlers.js";
 export type { CliqMirrorSetup } from "./mirror-setup.js";
 export type { LinkedAccounts } from "./linked-accounts.js";
+export type { CliqWizard, WizardView } from "./wizard.js";
 
 /** What the module needs from the daemon. Everything the fleet owns is a thunk: it is read when Cliq first needs it. */
 export interface CliqModuleDeps {
@@ -65,6 +67,16 @@ export interface CliqControlRoutes {
   cliqMirrorUnbind(request: unknown): unknown;
   cliqLinks(): unknown;
   cliqUnlink(request: unknown): unknown;
+  /** The setup wizard (cliq/wizard.ts): one view, and an action per route. Each action answers the new view. */
+  cliqWizard(): Promise<WizardView>;
+  cliqWizardHost(request: unknown): Promise<WizardView>;
+  cliqWizardBot(request: unknown): Promise<WizardView>;
+  cliqWizardToken(request: unknown): Promise<WizardView>;
+  cliqWizardOwner(request: unknown): Promise<WizardView>;
+  cliqWizardPondLink(request: unknown): Promise<WizardView>;
+  cliqWizardPondUnlink(request: unknown): Promise<WizardView>;
+  cliqWizardDisconnect(): Promise<WizardView>;
+  cliqWizardCheck(): Promise<WizardView>;
 }
 
 export interface CliqModule {
@@ -85,6 +97,7 @@ export interface CliqModule {
   handlers: CliqHandlers;
   mirrorSetup: CliqMirrorSetup;
   linked: LinkedAccounts;
+  wizard: CliqWizard;
   /** True when Cliq is configured and its settings are valid (this builds the channel on first use). */
   active(): boolean;
 }
@@ -126,6 +139,18 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
       ),
   });
   const linked = new LinkedAccounts(cliqLinks);
+  const wizard = new CliqWizard({
+    envPath: deps.envPath,
+    supportDir: config.supportDir,
+    handlers,
+    mirrorSetup,
+    linked,
+    cloudUrl: () => {
+      const cloud = deps.location();
+      return cloud?.provider === "catalyst" ? cloud.relayUrl : null;
+    },
+    restart: () => deps.restart(),
+  });
 
   /** Built on first need, once. Null (and nothing else touched) when no webhook is set. */
   function theChannel(): CliqChannel | null {
@@ -147,6 +172,7 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
       cliqHandlers: handlers,
       mirrorInbound: (body) => deps.nativeHost.mirrorInbound(body),
       mirrorSetup,
+      wizard,
       assistant: deps.assistant(),
       hookStatus: deps.hookStatus,
       onWebhook: (w) => {
@@ -175,6 +201,15 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
       cliqMirrorUnbind: (request) => mirrorSetup.unbind(pondIdOf(request)),
       cliqLinks: () => linked.view(),
       cliqUnlink: (request) => linked.unlink(request),
+      cliqWizard: () => wizard.view(),
+      cliqWizardHost: (request) => wizard.host(request),
+      cliqWizardBot: (request) => wizard.bot(request),
+      cliqWizardToken: (request) => wizard.token(request),
+      cliqWizardOwner: (request) => wizard.owner(request),
+      cliqWizardPondLink: (request) => wizard.pondLink(request),
+      cliqWizardPondUnlink: (request) => wizard.pondUnlink(request),
+      cliqWizardDisconnect: () => wizard.disconnect(),
+      cliqWizardCheck: () => wizard.check(),
     },
     nativeRoutes: { mirrorInbound: (body) => deps.nativeHost.mirrorInbound(body) },
     cli: { relay: runCliqRelay, mirror: runCliqMirror },
@@ -191,6 +226,7 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
     handlers,
     mirrorSetup,
     linked,
+    wizard,
     active: () => theChannel() !== null,
   };
 }

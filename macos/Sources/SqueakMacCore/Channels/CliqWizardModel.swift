@@ -11,6 +11,7 @@ public protocol CliqWizardAPI: Sendable {
     func cliqWizardOwner(confirm: Bool) async throws -> CliqWizardView?
     func cliqWizardLink(pondId: String) async throws -> CliqWizardView?
     func cliqWizardUnlink(pondId: String) async throws -> CliqWizardView?
+    func cliqWizardSkipPonds() async throws -> CliqWizardView?
     func cliqWizardDisconnect() async throws -> CliqWizardView?
     func cliqWizardCheck() async throws -> CliqWizardView?
 }
@@ -57,6 +58,7 @@ public final class CliqWizardModel {
     public func confirmOwner(_ yes: Bool) async { await act { try await $0.cliqWizardOwner(confirm: yes) } }
     public func link(_ pondId: String) async { await act { try await $0.cliqWizardLink(pondId: pondId) } }
     public func unlink(_ pondId: String) async { await act { try await $0.cliqWizardUnlink(pondId: pondId) } }
+    public func skipPonds() async { await act { try await $0.cliqWizardSkipPonds() } }
     public func check() async { await act { try await $0.cliqWizardCheck() } }
 
     public func disconnect() async {
