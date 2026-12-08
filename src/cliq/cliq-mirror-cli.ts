@@ -53,7 +53,6 @@ export async function runCliqMirror(
         bot: botNameFrom(webhook),
         connection: env.SQUEAK_CLIQ_MIRROR_CONNECTION?.trim() || CLIQ_MIRROR_CONNECTION,
         cliqHost: relayHost,
-        resultViaRelay: rest.includes("--relay"),
       },
     );
     const file = path.join(path.dirname(envPath), "cliq-mirror-handlers.txt");
@@ -86,7 +85,6 @@ export async function runCliqMirror(
           webhookUrl: webhook,
           secret: env.SQUEAK_CLIQ_RELAY_SECRET,
           ownerId: env.SQUEAK_CLIQ_OWNER_ID,
-          resultVia: env.SQUEAK_CLIQ_MIRROR_RESULT === "relay" ? "relay" : "response",
         },
         deps.fetch ? { fetch: deps.fetch } : {},
       );

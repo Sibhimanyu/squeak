@@ -259,6 +259,37 @@ describe("link and unlink", () => {
     expect(v.bindings[0]!.since >= v.bindings[1]!.since).toBe(true);
   });
 
+  it("links a Pond when Cliq answers only {user_ids} and the result arrives as a relay record", async () => {
+    const h = harness();
+    h.reply(() => {
+      const sent = JSON.parse(h.calls.at(-1)!.box) as { id: string };
+      // The handler's signed result record, as the inbox hands it over a moment later.
+      setTimeout(
+        () => h.setup.deliverResult(sent.id, JSON.stringify({ ok: true, chat_id: "CT_7", unique_name: "squeakalpha" })),
+        5,
+      );
+      return new Response(JSON.stringify({ user_ids: ["9001"] }));
+    });
+    const outcome = await h.setup.bind(h.ids.alpha!);
+    expect(outcome).toMatchObject({ ok: true, channelName: "squeakalpha", chatId: "CT_7" });
+    expect((await h.setup.view()).bindings.map((b) => b.pondName)).toEqual(["alpha"]);
+  });
+
+  it("says why a refused channel failed when the refusal arrives as a relay record", async () => {
+    const h = harness();
+    h.reply(() => {
+      const sent = JSON.parse(h.calls.at(-1)!.box) as { id: string };
+      setTimeout(
+        () => h.setup.deliverResult(sent.id, JSON.stringify({ ok: false, error: "Cliq refused the channel" })),
+        5,
+      );
+      return new Response(JSON.stringify({ user_ids: ["9001"] }));
+    });
+    const outcome = await h.setup.bind(h.ids.alpha!);
+    expect(outcome).toMatchObject({ ok: false });
+    expect(!outcome.ok && outcome.reason).toContain("Cliq refused the channel");
+  });
+
   it("refuses an unknown or already linked Pond without calling Cliq again", async () => {
     const h = harness();
     expect(await h.setup.bind("nope")).toEqual({ ok: false, reason: "That Pond is not on this Mac." });

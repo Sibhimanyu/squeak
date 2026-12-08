@@ -84,7 +84,6 @@ export function startRoomMirrors(d: {
         secret: config.cliqTwoWay.relaySecret,
         ownerId: config.cliqTwoWay.ownerId,
         image: process.env.SQUEAK_CLIQ_MIRROR_IMAGE?.trim() || undefined,
-        resultVia: process.env.SQUEAK_CLIQ_MIRROR_RESULT === "relay" ? "relay" : "response",
       },
       store: new MirrorStore(d.store.sharedDb()),
       room: d.room,

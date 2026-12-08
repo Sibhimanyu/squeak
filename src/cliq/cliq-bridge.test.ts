@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import {
   BridgeError,
   CliqBridge,
-  DirectResponseTransport,
   RelayResultTransport,
   ResultWaiter,
   botNameFrom,
@@ -92,29 +91,39 @@ describe("parseBridgeResult", () => {
   });
 });
 
-describe("DirectResponseTransport", () => {
+describe("RelayResultTransport HTTP handling", () => {
   const command = { id: "c1", box: '{"op":"ping"}', sig: "ab" };
+  const make = (fetchImpl: unknown, waiter = new ResultWaiter(), ms?: number, wake?: () => void) =>
+    new RelayResultTransport(incomingUrlFrom(WEBHOOK), waiter, fetchImpl as typeof fetch, ms, wake);
 
-  it("posts {box, sig} as JSON and reads the HTTP body", async () => {
+  it("posts {box, sig} as JSON and uses an HTTP body that carries a result", async () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ ok: true, chat_id: "CT_9" }), { status: 200 }));
-    const t = new DirectResponseTransport(incomingUrlFrom(WEBHOOK), fetchImpl as unknown as typeof fetch);
-    expect(await t.execute(command)).toEqual({ ok: true, chatId: "CT_9" });
+    expect(await make(fetchImpl).execute(command)).toEqual({ ok: true, chatId: "CT_9" });
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [URL, RequestInit];
     expect(String(url)).toContain("/incoming?zapikey=");
     expect(JSON.parse(init.body as string)).toEqual({ box: command.box, sig: command.sig });
+  });
+
+  it("waits for the relay record when Cliq answers only {user_ids}, and asks the inbox to poll", async () => {
+    const waiter = new ResultWaiter();
+    const wake = vi.fn();
+    const fetchImpl = vi.fn(async () => new Response('{"user_ids":["1"]}', { status: 200 }));
+    const pending = make(fetchImpl, waiter, 1000, wake).execute(command);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(wake).toHaveBeenCalledTimes(1);
+    waiter.deliver("c1", { ok: true, chatId: "CT_1" });
+    expect(await pending).toEqual({ ok: true, chatId: "CT_1" });
   });
 
   it("never puts the webhook key in an error", async () => {
     const down = vi.fn(async () => {
       throw new Error("connect ECONNREFUSED https://cliq.zoho.in/...zapikey=KEY123");
     });
-    const t = new DirectResponseTransport(incomingUrlFrom(WEBHOOK), down as unknown as typeof fetch);
-    const error = await t.execute(command).catch((e: Error) => e);
+    const error = await make(down)
+      .execute(command)
+      .catch((e: Error) => e);
     expect((error as Error).message).not.toContain("KEY123");
-    const bad = new DirectResponseTransport(
-      incomingUrlFrom(WEBHOOK),
-      (async () => new Response("no", { status: 500 })) as unknown as typeof fetch,
-    );
+    const bad = make(async () => new Response("no", { status: 500 }));
     await expect(bad.execute(command)).rejects.toThrow("Cliq returned 500");
   });
 });

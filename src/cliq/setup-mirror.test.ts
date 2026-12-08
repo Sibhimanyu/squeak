@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cliqMirrorHandlerBlocks, cliqMirrorHandlerScripts } from "./setup.js";
+import { CLIQ_INCOMING_VERSION, cliqMirrorHandlerBlocks, cliqMirrorHandlerScripts } from "./setup.js";
 
 describe("cliqMirrorHandlerBlocks", () => {
   const relay = { projectId: "p", relayId: "r".repeat(43), secret: "k".repeat(64), databaseUrl: null, catalyst: null };
@@ -110,12 +110,24 @@ describe("cliqMirrorHandlerBlocks", () => {
     expect(participation).toContain('record.put("kind","joined")');
   });
 
-  it("returns the result to the caller by default, and also posts it to the relay in the fallback", () => {
-    expect(cliqMirrorHandlerBlocks(catalyst, mirror).incoming).not.toContain('record.put("body",result.toString())');
-    const fallback = cliqMirrorHandlerBlocks(catalyst, { ...mirror, resultViaRelay: true }).incoming;
-    expect(fallback).toContain('record.put("body",result.toString())');
-    expect(fallback).toContain('record.put("cmdid",cmd.get("id"))');
-    expect(fallback.trimEnd().endsWith("return result;")).toBe(true);
+  it("always posts a signed, versioned result record to the relay", () => {
+    const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    expect(incoming).toContain('record.put("body",result.toString())');
+    expect(incoming).toContain('record.put("cmdid",cmd.get("id"))');
+    expect(incoming).toContain(`record.put("v",${CLIQ_INCOMING_VERSION})`);
+    expect(incoming.trimEnd().endsWith("return result;")).toBe(true);
+  });
+
+  it("posts a result record before every early refusal after the signature check", () => {
+    const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    for (const reason of ["Cliq refused the post as you", "Cliq refused the thread post", "Cliq refused the channel"]) {
+      const at = incoming.indexOf(`result.put("error","${reason}")`);
+      expect(at).toBeGreaterThan(0);
+      const tail = incoming.slice(at, incoming.indexOf("return result;", at));
+      expect(tail).toContain('record.put("kind","result")');
+      expect(tail).toContain("/doc?path=channels/");
+      expect(incoming).not.toContain(`return {"ok":false,"error":"${reason}"}`);
+    }
   });
 
   it("refuses a name that could break out of a Deluge string", () => {

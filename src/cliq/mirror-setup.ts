@@ -9,7 +9,6 @@ import { logger } from "../utils/logger.js";
 import {
   BridgeError,
   CliqBridge,
-  DirectResponseTransport,
   RelayResultTransport,
   ResultWaiter,
   botNameFrom,
@@ -117,6 +116,8 @@ export interface CliqMirrorSetupOptions {
   fetch?: typeof fetch;
   /** Tests give a transport; the real one is built from the saved settings. */
   transport?: BridgeTransport;
+  /** Asks the inbox to poll now: a command is waiting for its relay result. */
+  pollNow?: () => void;
 }
 
 /**
@@ -384,10 +385,7 @@ export class CliqMirrorSetup implements MirrorSetupEvents {
     if (!webhook || !secret || (needOwner && !env.SQUEAK_CLIQ_OWNER_ID?.trim())) return null;
     const url = incomingUrlFrom(webhook);
     const transport =
-      this.o.transport ??
-      (env.SQUEAK_CLIQ_MIRROR_RESULT === "relay"
-        ? new RelayResultTransport(url, this.waiter, this.o.fetch)
-        : new DirectResponseTransport(url, this.o.fetch));
+      this.o.transport ?? new RelayResultTransport(url, this.waiter, this.o.fetch, undefined, () => this.o.pollNow?.());
     return { bridge: new CliqBridge({ secret, transport, now: this.o.now ?? Date.now }), transport };
   }
 
