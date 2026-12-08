@@ -101,7 +101,7 @@ function setup(o: { policy?: PondPolicy; threadsOn?: boolean } = {}) {
   const mstore = new MirrorStore(new Database(":memory:"));
   const adapter = new FakeAdapter();
   const t = fakeTasks();
-  const port = suggestionPort(t.tasks);
+  const port = suggestionPort(t.tasks, { ownerName: () => "Sibhi" });
   const listeners = new Set<(c: Change) => void>();
   const room = Object.assign(new EventEmitter(), {
     post: () => ({}) as RoomPostRow,
@@ -137,6 +137,7 @@ function setup(o: { policy?: PondPolicy; threadsOn?: boolean } = {}) {
       },
       card: () => null,
       suggestion: (id) => port.live(id),
+      suggestionOutcome: (id) => port.outcome(id),
     },
     ...(o.threadsOn === undefined ? {} : { threadsOn: () => o.threadsOn as boolean }),
     sleep: async () => {},
@@ -234,6 +235,68 @@ describe("the Suggested Task card", () => {
     await s.mirror.idle();
     expect(s.adapter.posts).toHaveLength(1);
     expect(s.adapter.edits.map((e) => e.msg.text.split("\n")[2])).toEqual(["Goes to: Pixel"]);
+  });
+
+  it("a Suggestion taken up on the Mac edits its card to who started it, without buttons", async () => {
+    const s = setup();
+    s.changed();
+    await s.mirror.idle();
+    // The Mac's Go: the Task is taken up (no longer proposed) and WorkState tells the mirror.
+    delete s.t.row.proposed;
+    s.t.row.state = "working";
+    s.changed();
+    s.changed(); // the same ending again is not a second edit
+    await s.mirror.idle();
+    expect(s.adapter.posts).toHaveLength(1);
+    expect(s.adapter.edits).toHaveLength(1);
+    expect(s.adapter.edits[0]!.id).toBe("ext1");
+    expect(s.adapter.edits[0]!.msg.text).toBe("**Fix the footer cutoff**\nStarted by Sibhi");
+    expect(s.adapter.edits[0]!.msg.buttons).toEqual([]);
+    expect(s.adapter.edits[0]!.msg.sender).toEqual({ kind: "room", name: "Squeak" });
+  });
+
+  it("a Suggestion taken up from Cliq names the person who tapped, not the owner", async () => {
+    const s = setup();
+    s.changed();
+    await s.mirror.idle();
+    await s.taps.handle(s.tap("g", RAVI));
+    s.changed();
+    await s.mirror.idle();
+    expect(s.adapter.edits.at(-1)!.msg.text).toBe("**Fix the footer cutoff**\nStarted by Ravi");
+  });
+
+  it("a Suggestion dropped on the Mac edits its card to Dropped, without buttons", async () => {
+    const s = setup();
+    s.changed();
+    await s.mirror.idle();
+    s.t.row.state = "dropped";
+    s.changed();
+    await s.mirror.idle();
+    expect(s.adapter.edits).toHaveLength(1);
+    expect(s.adapter.edits[0]!.msg.text).toBe("**Fix the footer cutoff**\nDropped");
+    expect(s.adapter.edits[0]!.msg.buttons).toEqual([]);
+  });
+
+  it("a Suggestion covered by another Task edits its card to Covered by that Task's title", async () => {
+    const s = setup();
+    s.changed();
+    await s.mirror.idle();
+    s.t.row.state = "dropped";
+    s.t.row.coveredBy = { taskId: "t2", title: "Rework the footer" };
+    s.changed();
+    await s.mirror.idle();
+    expect(s.adapter.edits[0]!.msg.text).toBe("**Fix the footer cutoff**\nCovered by Rework the footer");
+    expect(s.adapter.edits[0]!.msg.buttons).toEqual([]);
+  });
+
+  it("a Task that never had a Suggested card posts nothing when it moves on", async () => {
+    const s = setup();
+    delete s.t.row.proposed;
+    s.t.row.state = "working";
+    s.changed();
+    await s.mirror.idle();
+    expect(s.adapter.posts).toHaveLength(0);
+    expect(s.adapter.edits).toHaveLength(0);
   });
 
   it("a Task that is no longer a Suggestion has no card", async () => {

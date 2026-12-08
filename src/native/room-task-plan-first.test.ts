@@ -64,7 +64,7 @@ function rig() {
     newThread: async (_p, _text, title) => chat(title),
     setMode: async (id, mode) => void modes.push({ id, mode }),
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
-    call: async () => '{"job":false,"text":""}',
+    call: async () => '{"task":false,"title":"","text":"","carries":[]}',
   });
   tasks.attach(room as never);
   const log = new TimelineLog(rawDbForTests(store));

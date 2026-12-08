@@ -257,6 +257,15 @@ export class MirrorStore {
     return row?.post_id ?? null;
   }
 
+  /** The post a platform message was sent as, and its Pond, when a card's own message is all that is known of it. */
+  cardOfMessage(platform: string, externalId: string): { pondId: string; postId: string } | null {
+    if (!externalId) return null;
+    const row = this.db
+      .prepare(`SELECT pond_id, post_id FROM mirror_message WHERE platform = ? AND external_id = ?`)
+      .get(platform, externalId) as { pond_id: string; post_id: string } | undefined;
+    return row ? { pondId: row.pond_id, postId: row.post_id } : null;
+  }
+
   /**
    * Records (or completes) a thread: a Room root post and the outside message it hangs from. A known thread chat id is
    * never erased by a later call that does not have it.

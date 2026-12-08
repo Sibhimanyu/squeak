@@ -164,7 +164,7 @@ function rig() {
       newThread: async () => {
         throw new Error("not used");
       },
-      call: async () => '{"job":false,"text":""}',
+      call: async () => '{"task":false,"title":"","text":"","carries":[]}',
     });
     // Opening the Room: the legacy migrations owed run (what the Room's constructor used to do).
     startWorkUnits({ store, room, tasks: list });
@@ -181,7 +181,7 @@ function rig() {
         newThread: async () => {
           throw new Error("not used");
         },
-        call: async () => '{"job":false,"text":""}',
+        call: async () => '{"task":false,"title":"","text":"","carries":[]}',
       }).taskBook,
     });
   return { dir, file, store, project, chat, post, tasks, make, units };

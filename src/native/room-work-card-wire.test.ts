@@ -37,7 +37,7 @@ function rig() {
     send: async () => undefined,
     newThread: async () => session,
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
-    call: async () => '{"job":false,"text":""}',
+    call: async () => '{"task":false,"title":"","text":"","carries":[]}',
   });
   const host = new EventEmitter();
   tasks.attach(host as any);

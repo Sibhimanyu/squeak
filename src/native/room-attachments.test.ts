@@ -53,7 +53,7 @@ function rig() {
       },
       call: async (i) => {
         checks.push(i.prompt);
-        return '{"job":false,"text":""}';
+        return '{"task":false,"title":"","text":"","carries":[]}';
       },
     },
   });

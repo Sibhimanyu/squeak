@@ -35,10 +35,36 @@ export interface SuggestionsPort {
   pondOf(taskId: string): string | null;
   titleOf(taskId: string): string | null;
   /**
+   * How the Task's Suggestion left, once it did (taken up, dropped, covered), else null. Read from the same Task the live
+   * Suggestion is, so a card whose Suggestion left on the Mac does not stay live.
+   */
+  outcome(taskId: string): SuggestionOutcome | null;
+  /**
    * Go / New duck / Drop as `who`, the way the Mac's buttons do it through RoomTasks. `gated`: it is waiting for the
    * Owner's approval (a Member without the start permission) and nothing started.
    */
   act(taskId: string, how: "go" | "new" | "drop", who: Tapper): Promise<{ gated: boolean }>;
+}
+
+/** How a Suggestion left: taken up (by whom), waiting for the Owner's approval, dropped, or covered by a real Task. */
+export type SuggestionOutcome = { title: string } & (
+  | { kind: "started"; by: string }
+  | { kind: "approval" }
+  | { kind: "dropped" }
+  | { kind: "covered"; by: string }
+);
+
+/** What the card says once its Suggestion has left, whoever acted (a tap in Cliq, the Mac, another Task). */
+export function suggestionOutcomeText(o: SuggestionOutcome): string {
+  const line =
+    o.kind === "started"
+      ? `Started by ${o.by}`
+      : o.kind === "approval"
+        ? "Asked the Pond's owner to approve"
+        : o.kind === "dropped"
+          ? "Dropped"
+          : `Covered by ${o.by}`;
+  return `**${o.title}**\n${line}`;
 }
 
 const names = (from: string[]): string =>

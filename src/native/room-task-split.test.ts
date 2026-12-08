@@ -65,7 +65,7 @@ function rig(model: TaskSplitPort | null, over: { askBeforeStarting?: boolean } 
     newThread: async (_p, _t, title) =>
       store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title }),
     settings: () => ({ askBeforeStarting: over.askBeforeStarting ?? true, maxWorkingDucks: 4 }),
-    call: async () => '{"job":false,"text":""}',
+    call: async () => '{"task":false,"title":"","text":"","carries":[]}',
     board,
     files,
     ...(port ? { splitter: port } : {}),

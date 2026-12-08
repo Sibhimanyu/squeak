@@ -265,7 +265,7 @@ describe("room-sync ingest", () => {
       settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
       send: async () => undefined,
       newThread: async () => ({}) as SessionRow,
-      call: async () => '{"job":false,"text":""}',
+      call: async () => '{"task":false,"title":"","text":"","carries":[]}',
       enabled: () => false,
     });
     const sync = new RoomSync({ service: A.service, room, tasks, store, debounceMs: 1 });

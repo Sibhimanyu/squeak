@@ -130,7 +130,7 @@ ${postToRelay(settings, `return {"text":"Squeak could not queue that: " + respon
 return Map();`;
 
   const buttonFunction = `key = arguments.get("key");
-if(key == "reply")
+if(key == "reply" || key.startsWith("rc:q:r:"))
 {
 	inputs = list();
 	inputs.add({"type":"textarea","name":"text","label":"Reply","placeholder":"What should the agent do?","mandatory":true,"max_length":"${CLIQ_MAX_MESSAGE_CHARS}"});
@@ -154,6 +154,8 @@ record.put("src","squeakreply");
 record.put("body",form.get("values").get("text"));
 record.put("msgid",message.get("id"));
 record.put("userid",user.get("id"));
+record.put("orgid",user.get("organization_id"));
+record.put("name",user.get("first_name"));
 record.put("sentat",zoho.currenttime.toLong());
 ${postToRelay(settings, `return {"type":"banner","text":"Squeak could not queue that reply.","status":"failure"};`)}
 return {"type":"banner","text":"Sent to your Mac","status":"success"};`;

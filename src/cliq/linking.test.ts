@@ -137,6 +137,41 @@ describe("mirrorHooks with linked people", () => {
     expect(accountOf).toHaveBeenCalledTimes(1);
   });
 
+  it("forwards a reply form's text as a card reply with the linked account, and says whether the host took it", async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    let answer: Record<string, unknown> = { ok: true, status: "acted" };
+    const hooks = mirrorHooks(async (b) => (sent.push(b), answer), undefined, {
+      ownerId: OWNER,
+      accountOf: async () => "u-sam",
+      nudge: async () => undefined,
+    });
+    const form: CliqInboxRecord = {
+      id: "rec-8",
+      kind: "reply",
+      arg: "",
+      msgid: "5_5",
+      body: "use dev",
+      userId: "9002",
+      orgId: "60001",
+      name: "Sam",
+      sentAt: 9,
+    };
+    expect(await hooks.onRoomReply(form)).toBe(true);
+    expect(sent[0]).toEqual({
+      kind: "card-reply",
+      recordId: "rec-8",
+      messageId: "5_5",
+      text: "use dev",
+      orgId: "60001",
+      userId: "9002",
+      name: "Sam",
+      sentAt: 9,
+      accountId: "u-sam",
+    });
+    answer = { ok: false, reason: "not-a-card" };
+    expect(await hooks.onRoomReply(form)).toBe(false);
+  });
+
   it("forwards a Room-card tap with the record id, the card and the linked account (never for the owner)", async () => {
     const sent: Array<Record<string, unknown>> = [];
     const accountOf = vi.fn(async () => "u-sam");

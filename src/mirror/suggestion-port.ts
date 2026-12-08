@@ -30,8 +30,22 @@ export function liveSuggestion(task: RoomTask, projectId: string): SuggestionFac
   };
 }
 
-export function suggestionPort(tasks: SuggestionTasks): SuggestionsPort {
+export function suggestionPort(tasks: SuggestionTasks, o: { ownerName?: () => string } = {}): SuggestionsPort {
+  /** Who took a Suggestion up from outside the Mac (a tap in Cliq), so its card names them and not the Owner. */
+  const tappedBy = new Map<string, string>();
   return {
+    outcome: (taskId) => {
+      const task = tasks.get(taskId)?.task;
+      if (!task || (task.proposed && task.state === "waiting")) return null;
+      const title = task.title;
+      if (task.state === "dropped") {
+        return task.coveredBy ? { title, kind: "covered", by: task.coveredBy.title } : { title, kind: "dropped" };
+      }
+      // Gated for the Owner's approval: asked, not started.
+      if (task.approval && task.state === "waiting") return { title, kind: "approval" };
+      // Taken up on the Mac is the Owner's own act; a tap in Cliq names the person who tapped.
+      return { title, kind: "started", by: tappedBy.get(taskId) ?? (o.ownerName?.() || "the owner") };
+    },
     live: (taskId) => {
       const found = tasks.get(taskId);
       return found ? liveSuggestion(found.task, found.projectId) : null;
@@ -42,6 +56,7 @@ export function suggestionPort(tasks: SuggestionTasks): SuggestionsPort {
       const found = tasks.get(taskId);
       if (!found) throw new Error("no such Task");
       const { projectId, task } = found;
+      if (how !== "drop") tappedBy.set(taskId, who.name);
       if (who.kind === "owner") {
         // The Owner's own Go, New duck and Drop: approval by itself, the same calls the Mac's buttons make.
         const body =

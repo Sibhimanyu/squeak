@@ -17,6 +17,7 @@ import { duckImageUrl } from "../shared/duck-colour.js";
 import { DEFAULT_POLICY, type PondPolicy } from "../shared/pond-policy.js";
 import type { Role } from "../shared/pond-wire.js";
 import { MirrorStore } from "../mirror/mirror-store.js";
+import type { AsksPort } from "../mirror/ask-card.js";
 import type { SuggestionsPort } from "../mirror/suggestion-card.js";
 import type { Room } from "../native/room.js";
 import type { NativeStore } from "../native/store.js";
@@ -134,6 +135,8 @@ export function startRoomMirrors(d: {
   taskCards?: RoomMirrorOptions["taskCards"];
   /** The Suggested Task card's Task side (RoomTasks): its buttons act through it. Absent: no Suggested card. */
   suggestions?: SuggestionsPort;
+  /** The question and Allow / Deny cards' Task side (RoomTasks). Absent: no ask cards. */
+  asks?: AsksPort;
   /** Who a linked Squeak account is in a Pond (Flotilla's Member documents). Absent: only the Owner can post from Cliq. */
   members?: Parameters<typeof memberPort>[0];
   /** The support folder (where `cliq-mirror-state.json` lives): per-channel threads state feeds the mirror's `threadsOn`. */
@@ -156,6 +159,7 @@ export function startRoomMirrors(d: {
       },
       ownerName: () => d.room.ownerName(),
       ...(d.suggestions ? { suggestions: d.suggestions } : {}),
+      ...(d.asks ? { asks: d.asks } : {}),
       store: new MirrorStore(d.store.sharedDb()),
       ...(d.supportDir ? { threadsOn: cliqThreadsOn(new MirrorStore(d.store.sharedDb()), d.supportDir) } : {}),
       room: d.room,
@@ -168,7 +172,7 @@ export function startRoomMirrors(d: {
       d.link.inbound = async (body) => {
         // A linked person (the daemon found their account on the relay): read their Membership before they are heard.
         const accountId = typeof body.accountId === "string" ? body.accountId : "";
-        const tapped = body.kind === "tap";
+        const tapped = body.kind === "tap" || body.kind === "card-reply";
         const pondId = members && accountId ? (tapped ? pondOfTap(running, body) : pondOfInbound(running, body)) : null;
         if (members && pondId) await members.prime(pondId, accountId).catch(() => undefined);
         // A tap on a Room card's button goes through the one seam (`mirror/room-card-taps.ts`), not the message path.

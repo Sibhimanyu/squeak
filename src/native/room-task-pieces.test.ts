@@ -37,7 +37,7 @@ function rig(clock: { t: number } = { t: Date.now() }) {
     send: async (id, text) => void sent.push({ id, text }),
     newThread: async (_p, _text, title) => chat(title),
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
-    call: async () => '{"job":false,"text":""}',
+    call: async () => '{"task":false,"title":"","text":"","carries":[]}',
     now: () => clock.t,
   });
   return { store, room, tasks, chat, sent, clock, pid: project.id, say: (t: string) => room.personPost(project.id, t) };

@@ -158,4 +158,17 @@ describe("the button function and Room cards", () => {
     expect(squeakbutton).toContain('record.put("name",user.get("first_name"))');
     expect(squeakbutton).toContain('record.put("arg",key)');
   });
+
+  it("opens the reply form on a question card's Reply button, and the form carries who sent it", () => {
+    const { squeakbutton, squeakreply } = cliqHandlerBlocks({
+      projectId: "p",
+      relayId: "r",
+      secret: "s",
+      catalyst: { relayUrl: "https://relay.example", cliqKey: "k" },
+    });
+    expect(squeakbutton).toContain('if(key == "reply" || key.startsWith("rc:q:r:"))');
+    expect(squeakreply).toContain('record.put("orgid",user.get("organization_id"))');
+    expect(squeakreply).toContain('record.put("name",user.get("first_name"))');
+    expect(squeakreply).toContain('record.put("msgid",message.get("id"))');
+  });
 });

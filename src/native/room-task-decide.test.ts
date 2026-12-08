@@ -41,7 +41,7 @@ function rig() {
       send: async (id, text, o) => void sent.push({ id, text, ...(o?.author ? { author: o.author } : {}) }),
       newThread: async (_p, _text, title) => chat(title),
       settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
-      call: async () => '{"job":false,"text":""}',
+      call: async () => '{"task":false,"title":"","text":"","carries":[]}',
       pullRequest: (sessionId) => prRef.fn?.(sessionId) ?? null,
       decisionPorts: () => ports,
     });

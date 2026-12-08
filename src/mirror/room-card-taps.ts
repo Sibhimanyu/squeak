@@ -88,6 +88,8 @@ export interface CardFamily {
     action: string;
     ref: string;
     who: Tapper;
+    /** The words a person typed (the Reply form), for an action that takes them. */
+    text?: string;
   }): Promise<{ acted: boolean; reply: string }>;
 }
 
@@ -104,6 +106,8 @@ export interface CardTap {
   key: string;
   /** The outside message the button was on: the card. Null when the platform did not say. */
   messageId: string | null;
+  /** Words the person typed on the card (its Reply form), for the family's typed action. */
+  text?: string;
   user: { orgId: string; userId: string; name?: string; accountId?: string };
   /** When the tap was made (ms epoch); null when unknown. */
   sentAt?: number | null;
@@ -204,6 +208,7 @@ export class RoomCardTaps {
           action: key.action,
           ref: key.ref,
           who: who.tapper,
+          ...(tap.text ? { text: tap.text } : {}),
         });
         say(outcome.reply);
         return { status: outcome.acted ? "acted" : "refused", reply: outcome.reply };

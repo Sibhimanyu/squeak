@@ -81,7 +81,7 @@ async function rig() {
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
     call: async () => {
       decided++;
-      return '{"job":false,"text":""}';
+      return '{"task":false,"title":"","text":"","carries":[]}';
     },
   });
   tasks.attach(host);

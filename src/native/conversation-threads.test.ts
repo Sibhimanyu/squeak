@@ -74,7 +74,7 @@ async function rig(flagOn = true) {
       throw new Error("unused");
     },
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
-    call: async () => '{"job":false,"text":""}',
+    call: async () => '{"task":false,"title":"","text":"","carries":[]}',
   });
   tasks.attach(host);
   const mk = async (name: string) => {
