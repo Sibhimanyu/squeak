@@ -138,6 +138,8 @@ export function createAttention(deps: AttentionDeps): Attention {
   const lastSent = new Map<Scope, string>();
   /** When a Pond was last on screen at the bottom: an error before it has been seen. Starts at boot (no flood). */
   const seenAt = new Map<Scope, number>();
+  /** The failed Tasks (id -> version) a Pond showed when it was last seen: a version that differs is a new failure, even in the same millisecond. */
+  const seenFailed = new Map<Scope, Map<string, number>>();
 
   const onScreen = (scope: Scope): boolean => {
     for (const m of shown.values()) if (m.has(scope)) return true;
@@ -207,7 +209,10 @@ export function createAttention(deps: AttentionDeps): Attention {
     const needsYou = w ? w.needsYou : own && realNeed(own) ? 1 : 0;
     const working = w ? w.working > 0 : (own?.working ?? false);
     const quiet = seenAt.get(scope) ?? bootAt;
-    const error = w ? w.failed.some((t) => t.changedAt > quiet) : false;
+    const seenV = seenFailed.get(scope);
+    const error = w
+      ? w.failed.some((t) => (seenV ? t.changedAt >= quiet && seenV.get(t.id) !== t.version : t.changedAt > quiet))
+      : false;
     const mark = needsYou > 0 ? "waiting" : unread > 0 ? "unread" : working ? "working" : error ? "error" : null;
     return {
       readUpTo: read,
@@ -279,6 +284,11 @@ export function createAttention(deps: AttentionDeps): Attention {
       if (atBottom(r.scope)) {
         advanceRead(r.scope, st, r.through);
         seenAt.set(r.scope, now());
+        if (r.scope.startsWith("pond:"))
+          seenFailed.set(
+            r.scope,
+            new Map(pondWork(r.scope.slice("pond:".length)).failed.map((t) => [t.id, t.version])),
+          );
       }
     }
     emit(touched);

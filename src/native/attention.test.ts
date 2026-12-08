@@ -200,6 +200,35 @@ describe("one mark per Pond row", () => {
     attention.apply(show("mac", P, 0));
     expect(view(P).mark).toBeNull();
   });
+
+  it("a Task that fails in the same millisecond the Pond was seen still shows error (the clock does not decide)", () => {
+    const t = 5000; // frozen: the look and the failure share one tick
+    const { attention, work, view } = rig({ now: () => t });
+    view(P);
+    attention.apply(show("mac", P, 0));
+    work.apply({ t: "task.made", pond: POND, task: "t3", spec: { text: "z", title: "z" }, at: t });
+    work.apply({
+      t: "act",
+      task: "t3",
+      action: "go",
+      by: { id: "owner", name: "Owner" },
+      args: { to: { sessionId: S, duckId: "duck-1", title: "Duck", newThread: false } },
+      at: t,
+    });
+    work.apply({
+      t: "turn.started",
+      session: S,
+      seq: 1,
+      turnId: "u1",
+      origin: { kind: "task", taskId: "t3" },
+      text: "z",
+      at: t,
+    });
+    work.apply({ t: "turn.ended", session: S, seq: 2, turnId: "u1", outcome: "failed", at: t });
+    expect(view(P).mark).toBe("error");
+    attention.apply(show("mac", P, 0));
+    expect(view(P).mark).toBeNull();
+  });
 });
 
 describe("threads count in their own scope", () => {
