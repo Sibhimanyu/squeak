@@ -45,6 +45,17 @@ export interface MirrorCapabilities {
   threads?: boolean;
 }
 
+/**
+ * Thrown by an adapter's `post` when the platform accepted the command but its answer (the message id) never came back.
+ * The post is done: the core records it without an id and never posts it again.
+ */
+export class PostAnswerLost extends Error {
+  constructor(message = "The platform took the post but its answer was lost") {
+    super(message);
+    this.name = "PostAnswerLost";
+  }
+}
+
 /** One chat platform. The core knows nothing else about it. */
 export interface MirrorAdapter {
   readonly platform: string;
@@ -59,7 +70,8 @@ export interface MirrorAdapter {
    */
   /**
    * After a post failed in a way where the platform may still have posted it (a timeout, no answer): the id of that
-   * message when it is among the channel's last few, from the expected sender with the same text. Null: not there.
+   * message when it is among the channel's last few, from the expected sender with the same text. Null: it looked and it is
+   * not there. Throws when it could not look (the read failed too): the caller then knows nothing.
    */
   findPosted?: ((target: string, msg: MirrorMessage) => Promise<string | null>) | undefined;
   resolveId?: ((target: string, sent: MirrorMessage) => Promise<string | null>) | undefined;
