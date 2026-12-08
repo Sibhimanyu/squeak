@@ -4,6 +4,13 @@ export interface MirrorSender {
   kind: MirrorSenderKind;
   name: string;
   avatarUrl?: string;
+  /**
+   * A person who is the Pond's Owner, posting as themselves: the platform's connection speaks as them (their real
+   * identity), not a bot. EXTENSION POINT: a later opt-in "Post as me" for a linked Member would add a second flag here
+   * and a second connection in the adapter (unverified whether another user's shared connection works from the bot's
+   * handler); nothing builds it yet.
+   */
+  self?: true;
 }
 
 /** Where a reply goes: the outside message its thread hangs from, and the thread's own chat once the platform has said. */

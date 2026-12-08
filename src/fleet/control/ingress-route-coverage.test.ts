@@ -96,6 +96,8 @@ const TABLE_ROUTES = [
   "POST /control/cliq/mirror/check token",
   "POST /control/cliq/mirror/bind token",
   "POST /control/cliq/mirror/unbind token",
+  "GET /control/cliq/links token",
+  "POST /control/cliq/links/unlink token",
   "GET /control/channels token",
   "GET /control/telegram/candidates token",
   "POST /control/telegram/test token",

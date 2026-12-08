@@ -13,11 +13,12 @@ const tables = files.map((f) => ({ file: f, routes: require(`${dir}${f}`).ROUTES
 const STAGES = ["open", "account", "scoped", "keyed"];
 
 describe("route tables", () => {
-  it("has the nine families, each with a non-empty table", () => {
+  it("has the ten families, each with a non-empty table", () => {
     expect(files).toEqual([
       "routes-account.js",
       "routes-avatar.js",
       "routes-blobs.js",
+      "routes-cliq.js",
       "routes-devices.js",
       "routes-invites.js",
       "routes-people.js",
@@ -74,6 +75,15 @@ describe("route tables", () => {
       ["PUT", "/account/avatar", "routes-avatar.js"],
       ["POST", "/account/macs/ask", "routes-account.js"],
       ["DELETE", "/account/macs/abc", "routes-account.js"],
+      ["GET", "/cliq/connect?t=x", "routes-cliq.js"],
+      ["POST", "/cliq/connect", "routes-cliq.js"],
+      ["POST", "/account/cliq/ticket", "routes-cliq.js"],
+      ["POST", "/account/cliq/status", "routes-cliq.js"],
+      ["POST", "/account/cliq/confirm", "routes-cliq.js"],
+      ["POST", "/account/cliq/lookup", "routes-cliq.js"],
+      ["POST", "/account/cliq/unlink-cliq", "routes-cliq.js"],
+      ["GET", "/account/cliq/links", "routes-cliq.js"],
+      ["DELETE", `/account/cliq/links/${"L".repeat(43)}`, "routes-cliq.js"],
       ["GET", "/blob?pond=x&id=y", "routes-blobs.js"],
       ["GET", "/changes?pond=x", "routes-pond-store.js"],
       ["POST", "/account/names", "routes-account.js"],

@@ -50,6 +50,8 @@ const USER_ROUTES: Array<[string, string]> = [
   ["GET", "/account/zoho-photo"],
   ["GET", "/account/zoho-photo/start"],
   ["GET", "/account/zoho-photo/callback"],
+  ["GET", "/cliq/connect?t=x"],
+  ["POST", "/cliq/connect"],
 ];
 /** Device traffic: a relay key, a Mac key, a pond token or a Cliq token proves it, never Catalyst identity. */
 const DEVICE_ROUTES: Array<[string, string, Record<string, string>]> = [
@@ -64,6 +66,13 @@ const DEVICE_ROUTES: Array<[string, string, Record<string, string>]> = [
   ["POST", "/account/unlink", { "x-squeak-mac-key": "k" }],
   ["POST", "/account/macs/cliq-token", { "x-squeak-mac-key": "k" }],
   ["POST", "/account/macs/hist-token", { "x-squeak-mac-key": "k" }],
+  ["POST", "/account/cliq/ticket", { "x-squeak-mac-key": "k" }],
+  ["POST", "/account/cliq/status", { "x-squeak-mac-key": "k" }],
+  ["POST", "/account/cliq/confirm", { "x-squeak-mac-key": "k" }],
+  ["POST", "/account/cliq/lookup", { "x-squeak-mac-key": "k" }],
+  ["POST", "/account/cliq/unlink-cliq", { "x-squeak-mac-key": "k" }],
+  ["GET", "/account/cliq/links", { "x-squeak-mac-key": "k" }],
+  ["DELETE", "/account/cliq/links/abc", { "x-squeak-mac-key": "k" }],
   ["PUT", "/doc?path=channels/a/cliq/b", { "x-squeak-cliq": "k" }],
   ["GET", "/account/avatar?userId=u", { "x-squeak-relay": "k" }],
   ["GET", "/account/avatar?userId=u", { "x-squeak-mac-key": "k" }],

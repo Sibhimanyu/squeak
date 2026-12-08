@@ -73,6 +73,8 @@ export interface RoomMirrorOptions {
   postById(id: string): RoomPostRow | null;
   /** A Duck's picture, a public https URL. Absent: none. */
   avatarUrl?(pondId: string, row: RoomPostRow): string | undefined;
+  /** A linked person's Squeak photo, only when it is a public https URL. Absent: none. */
+  personAvatarUrl?(pondId: string, row: RoomPostRow): string | undefined;
   /** Waits between retries; tests pass an instant one. */
   sleep?(ms: number): Promise<void>;
 }
@@ -81,8 +83,11 @@ export interface MirrorInbound {
   platform: string;
   pondId: string;
   externalMessageId: string;
-  /** The outside user: Cliq zuid and org id. The mirror resolves the Squeak account through `accounts`. */
-  externalUser: { orgId: string; userId: string; name: string };
+  /**
+   * The outside user: Cliq zuid and org id. The mirror resolves the Squeak account through `accounts`, unless the caller
+   * already did (`accountId`: the link the relay holds for this user, found by the trusted caller, never by the user).
+   */
+  externalUser: { orgId: string; userId: string; name: string; accountId?: string };
   text: string;
   replyToExternalId?: string;
   /** The Room post whose thread this message is in (the platform's thread was matched to it). Absent: a main-Room post. */
@@ -160,7 +165,12 @@ export class RoomMirror {
       const avatarUrl = this.o.avatarUrl?.(row.projectId, row);
       return { kind: "duck", name, ...(avatarUrl ? { avatarUrl } : {}) };
     }
-    if (row.authorKind === "person") return { kind: "person", name };
+    if (row.authorKind === "person") {
+      // The Owner speaks as themselves; anyone else is spoken for by the bot, named as who they are and how.
+      if ((row.authorId ?? "owner") === "owner") return { kind: "person", name, self: true };
+      const avatarUrl = this.o.personAvatarUrl?.(row.projectId, row);
+      return { kind: "person", name: `${name} \u00b7 via Squeak`, ...(avatarUrl ? { avatarUrl } : {}) };
+    }
     return { kind: "room", name: isPondLine(row) ? "Squeak" : name };
   }
 
@@ -349,7 +359,8 @@ export class RoomMirror {
     const { store, room } = this.o;
     const binding = store.getBinding(m.pondId, m.platform);
     if (!binding?.enabled) return { ok: false, reason: "not-bound", message: "This Pond is not mirrored here." };
-    const accountId = this.o.accounts.accountOf(m.platform, m.externalUser.orgId, m.externalUser.userId);
+    const accountId =
+      this.o.accounts.accountOf(m.platform, m.externalUser.orgId, m.externalUser.userId) ?? m.externalUser.accountId;
     if (!accountId) return { ok: false, reason: "not-linked", message: "Connect Squeak first." };
     const member = this.o.members.memberOf(m.pondId, accountId);
     if (!member) return { ok: false, reason: "not-member", message: "Only members of this Pond can post here." };
@@ -374,6 +385,12 @@ export class RoomMirror {
       }
     }
     let reply: ReturnType<MirrorRoomPort["replyRef"]> | null = null;
+    // A reply to a person's message (what the bot posted for them) stays in that message's thread, never goes to a Duck.
+    if (!m.threadRootPostId && m.replyToExternalId) {
+      const repliedTo = store.postIdOf(m.platform, m.pondId, m.replyToExternalId);
+      const row = repliedTo ? this.o.postById(repliedTo) : null;
+      if (row?.authorKind === "person" && row.level === "room") reply = room.replyRef(m.pondId, row.id);
+    }
     if (m.threadRootPostId) {
       const root = this.o.postById(m.threadRootPostId);
       if (root && root.projectId === m.pondId) {

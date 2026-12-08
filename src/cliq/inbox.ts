@@ -15,6 +15,9 @@ export interface CliqInboxRecord {
   msgid: string | null;
   body: string;
   userId: string;
+  /** The sender's Zoho organisation and name, when the handler carries them (a message to the bot, a channel message). */
+  orgId?: string;
+  name?: string;
   sentAt: number | null;
   /** `room`: a message in a mirrored channel (the Participation handler, docs/cliq.md). Ids are in `canonicalMessageId` form. */
   room?: {
@@ -265,6 +268,8 @@ export class CliqRelayInbox {
       msgid: canonicalMessageId(asString(value.msgid)),
       body: asString(value.body),
       userId: asString(value.userid),
+      ...(asString(value.orgid) ? { orgId: asString(value.orgid) } : {}),
+      ...(asString(value.name) ? { name: asString(value.name) } : {}),
       sentAt: Number.isFinite(sentAt) && sentAt > 0 ? sentAt : null,
       ...(kind === "room" || kind === "joined"
         ? {

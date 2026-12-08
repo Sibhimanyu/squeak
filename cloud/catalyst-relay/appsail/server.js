@@ -167,6 +167,8 @@ const COOKIE_ONLY = new Set([
   "/account/link-ticket",
   "/account/app-token",
   "/account/handoff",
+  // "Connect Squeak": the confirm page reads the person's session. The Mac's own-key calls (/account/cliq/*) are device traffic.
+  "/cliq/connect",
 ]);
 function needsCatalystUser(req) {
   const route = routeOf(req);

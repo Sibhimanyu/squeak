@@ -101,6 +101,8 @@ export function cliqHandlerBlocks(settings: RelaySettings): {
 record.put("kind","message");
 record.put("body",message);
 record.put("userid",user.get("id"));
+record.put("orgid",user.get("organization_id"));
+record.put("name",user.get("first_name"));
 record.put("sentat",zoho.currenttime.toLong());
 if(message_details != null && message_details.get("message") != null)
 {
@@ -260,7 +262,7 @@ if(op == "send")
 	sendbody = Map();
 	sendbody.put("text",cmd.get("text"));
 	sendbody.put("sync_message",true);
-	if(cmd.get("name") != null)
+	if(cmd.get("name") != null && cmd.get("asUser") == null)
 	{
 		sendbot = Map();
 		sendbot.put("name",cmd.get("name"));
@@ -274,6 +276,14 @@ if(op == "send")
 	if(cmd.get("threadChat") != null)
 	{
 		sendurl = "${base}/chats/" + cmd.get("threadChat") + "/message?bot_unique_name=${bot}";
+	}
+	if(cmd.get("asUser") != null)
+	{
+		sendurl = "${base}/channelsbyname/" + cmd.get("channel") + "/message";
+		if(cmd.get("threadChat") != null)
+		{
+			sendurl = "${base}/chats/" + cmd.get("threadChat") + "/message";
+		}
 	}
 	else if(cmd.get("thread") != null)
 	{
@@ -291,6 +301,10 @@ if(op == "send")
 	if(sent != null && sent.get("message_id") != null)
 	{
 		result.put("message_id",sent.get("message_id"));
+	}
+	else if(cmd.get("asUser") != null)
+	{
+		return {"ok":false,"error":"Cliq refused the post as you"};
 	}
 	else if(cmd.get("thread") != null || cmd.get("threadChat") != null)
 	{

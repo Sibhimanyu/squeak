@@ -31,6 +31,12 @@ module.exports = {
   CLIQ_TOKENS: "cliq-tokens",
   HIST_TOKENS: "hist-tokens",
   HIST_USAGE: "hist-usage",
+  // "Connect Squeak" (cliq-links.js): tickets, links waiting for the Cliq-side Yes, links, an account's link index, its audit.
+  CLIQ_NONCES_PK: "cliq-link-nonces",
+  CLIQ_PENDING_PK: "cliq-links-pending",
+  CLIQ_LINKS_PK: "cliq-links",
+  CLIQ_USER_LINKS_PK: "cliq-user-links",
+  CLIQ_AUDIT_PK: "cliq-audit",
   /** `channels/<channel>/<kind>`: the partition of one kind in a channel. */
   kindPk: (channel, kind) => `channels/${channel}/${kind}`,
   /** `revoked/<pondId>`: a Pond's revoked tokens. */

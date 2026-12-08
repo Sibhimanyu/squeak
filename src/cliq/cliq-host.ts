@@ -2,6 +2,9 @@
 // relay settings are present). A bad webhook turns Cliq off with a warning; it never fails start-up.
 import { CliqChannel } from "./channel.js";
 import { CliqWebhook } from "./client.js";
+import { CliqLinks, dcOfCliqHost } from "./cliq-links.js";
+import { CliqConnect, connectCommand, LINK_ANSWER, NEEDS_NEW_HANDLERS, type CliqPerson } from "./connect.js";
+import { CLIQ_BUTTON_FUNCTION } from "./channel.js";
 import { CliqHandlers } from "./handlers.js";
 import { CliqRelayInbox, type CliqInboxRecord, type RelayStore } from "./inbox.js";
 import { FleetAssistant } from "../fleet/assistant.js";
@@ -19,6 +22,7 @@ import type { FleetMonitor } from "../fleet/fleet-monitor.js";
 import type { FleetStore } from "../fleet/fleet-store.js";
 import type { CliqStore } from "./cliq-store.js";
 import type { MirrorSetupEvents } from "./mirror-setup.js";
+import type { CloudLocation } from "../cloud/location.js";
 
 export interface CliqHostDeps {
   config: Pick<SqueakConfig, "cliqWebhookUrl" | "cliqTwoWay" | "remoteDatabaseUrl">;
@@ -39,6 +43,8 @@ export interface CliqHostDeps {
   mirrorInbound?: (body: Record<string, unknown>) => Promise<unknown>;
   /** The Room in Cliq setup (cliq/mirror-setup.ts): told what arrives so its steps can tick, and handed bridge results. */
   mirrorSetup?: Pick<MirrorSetupEvents, "heard" | "joined" | "deliverResult">;
+  /** Linking Cliq people to Squeak accounts (relay `cliq-links.js`). Absent: only the owner is heard from Cliq. */
+  links?: CliqLinks | null;
   /** The webhook the channel posts through, handed back so the app can post one-off notes (an awake session's end). */
   onWebhook: (webhook: CliqWebhook) => void;
 }
@@ -50,17 +56,27 @@ export interface CliqHostDeps {
 export function mirrorHooks(
   send: (body: Record<string, unknown>) => Promise<unknown>,
   setup?: Pick<MirrorSetupEvents, "heard" | "joined" | "deliverResult">,
+  people?: {
+    /** The Zoho user id of the owner: heard without a link. */
+    ownerId: string;
+    /** The Squeak account a Cliq user was linked to through this Mac's account, or null. Throws when the relay is down. */
+    accountOf(person: CliqPerson): Promise<string | null>;
+    /** Someone who is not linked spoke: offer them Connect (once a day, in their DM). */
+    nudge(person: CliqPerson): Promise<void>;
+  },
 ): {
   onRoom: (record: CliqInboxRecord) => Promise<void>;
   onResult: (record: CliqInboxRecord) => void;
   onJoined: (record: CliqInboxRecord) => void;
 } {
-  const forward = async (body: Record<string, unknown>): Promise<void> => {
+  const forward = async (body: Record<string, unknown>): Promise<Record<string, unknown> | null> => {
     try {
-      await send(body);
+      const answer = await send(body);
+      return typeof answer === "object" && answer !== null ? (answer as Record<string, unknown>) : null;
     } catch (error) {
       const status = (error as { status?: number }).status;
       if (status !== 404) logger.warn("cliq room mirror forward failed", { error: String(error) });
+      return null;
     }
   };
   return {
@@ -68,7 +84,16 @@ export function mirrorHooks(
       const room = record.room;
       if (!room) return;
       setup?.heard(room.chatType === "thread" && room.parentChatId ? room.parentChatId : room.chatId);
-      await forward({
+      const person: CliqPerson = { cliqUserId: record.userId, orgId: room.orgId, name: room.name };
+      // The owner needs no link. Anyone else is looked up on the relay; a failed lookup counts as "not linked now".
+      let accountId: string | null = null;
+      if (people && record.userId && record.userId !== people.ownerId && room.orgId) {
+        accountId = await people.accountOf(person).catch((error) => {
+          logger.warn("cliq link lookup failed", { error: String(error) });
+          return null;
+        });
+      }
+      const answer = await forward({
         kind: "room",
         chatId: room.chatId,
         messageId: room.messageId,
@@ -78,10 +103,12 @@ export function mirrorHooks(
         name: room.name,
         text: record.body,
         sentAt: record.sentAt,
+        ...(accountId ? { accountId } : {}),
         ...(room.chatType === "thread"
           ? { chatType: "thread", parentChatId: room.parentChatId, title: room.title }
           : {}),
       });
+      if (people && answer?.reason === "not-linked" && room.orgId) await people.nudge(person).catch(() => undefined);
     },
     onResult: (record) => {
       // The daemon's own Check waits for its result here; the session host's bridge gets the rest.
@@ -91,6 +118,51 @@ export function mirrorHooks(
     onJoined: (record) => {
       if (record.room) setup?.joined(record.room.chatId);
     },
+  };
+}
+
+/** How long a link lookup is trusted before the relay is asked again: short, so an unlink or a removal bites quickly. */
+const LOOKUP_CACHE_MS = 60_000;
+
+/**
+ * The relay links for this Mac's Cliq settings; null when Cliq is not two-way here.
+ * `dc` comes from the webhook's own host, never from a message.
+ */
+export function buildCliqLinks(deps: {
+  config: Pick<SqueakConfig, "cliqWebhookUrl" | "cliqTwoWay">;
+  cloud: () => CloudLocation | null;
+  accountUrl: () => string | null;
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>;
+}): CliqLinks | null {
+  const { cliqWebhookUrl: url, cliqTwoWay: twoWay } = deps.config;
+  if (!url || !twoWay) return null;
+  try {
+    const dc = dcOfCliqHost(new URL(url).hostname);
+    if (!dc) return null;
+    return new CliqLinks({
+      cloud: deps.cloud,
+      dc,
+      channel: twoWay.relayId,
+      accountUrl: deps.accountUrl,
+      ...(deps.fetch ? { fetch: deps.fetch } : {}),
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** The link lookup the mirror hooks use, remembered for a minute per person. */
+export function cachedAccountOf(links: Pick<CliqLinks, "lookup">, now: () => number = Date.now) {
+  const cache = new Map<string, { at: number; account: string | null }>();
+  return async (person: CliqPerson): Promise<string | null> => {
+    const key = `${person.orgId}:${person.cliqUserId}`;
+    const hit = cache.get(key);
+    if (hit && now() - hit.at < LOOKUP_CACHE_MS) return hit.account;
+    const found = await links.lookup([{ orgId: person.orgId, userId: person.cliqUserId }]);
+    const account = found[key] ?? null;
+    cache.set(key, { at: now(), account });
+    if (cache.size > 500) cache.delete(cache.keys().next().value as string);
+    return account;
   };
 }
 
@@ -134,6 +206,17 @@ export function createCliqChannel(deps: CliqHostDeps): CliqChannel | null {
     const webhook = new CliqWebhook(url);
     deps.onWebhook(webhook);
     const twoWay = deps.config.cliqTwoWay;
+    const links = twoWay ? (deps.links ?? null) : null;
+    const connect =
+      twoWay && links
+        ? new CliqConnect({
+            links,
+            dm: async (userId, text, buttons) => {
+              await webhook.post(text, { ...(buttons ? { buttons } : {}), userIds: [userId] });
+            },
+            buttonFunction: { name: CLIQ_BUTTON_FUNCTION, owner: twoWay.ownerEmail },
+          })
+        : null;
     return new CliqChannel({
       webhook,
       monitor: deps.monitor(),
@@ -158,7 +241,20 @@ export function createCliqChannel(deps: CliqHostDeps): CliqChannel | null {
             ownerId: twoWay.ownerId,
             ownerEmail: twoWay.ownerEmail,
             onOwnerRecord: () => deps.cliqHandlers.recordTap(),
-            ...(deps.mirrorInbound ? mirrorHooks(deps.mirrorInbound, deps.mirrorSetup) : {}),
+            ...(deps.mirrorInbound
+              ? mirrorHooks(
+                  deps.mirrorInbound,
+                  deps.mirrorSetup,
+                  connect && links
+                    ? {
+                        ownerId: twoWay.ownerId,
+                        accountOf: cachedAccountOf(links),
+                        nudge: (person) => connect.nudge(person),
+                      }
+                    : undefined,
+                )
+              : {}),
+            ...(connect ? { onLink: (record: CliqInboxRecord) => handleLinkRecord(connect, record) } : {}),
             hookStatus: () => deps.hookStatus(),
             ask: (question) =>
               deps.assistant.ask(question, {
@@ -184,4 +280,25 @@ export function createCliqChannel(deps: CliqHostDeps): CliqChannel | null {
     logger.warn("cliq disabled", { error: error instanceof Error ? error.message : String(error) });
     return null;
   }
+}
+
+/** A message to the bot or a button tap that is about linking. True when it was, so the owner's card paths never see it. */
+export async function handleLinkRecord(connect: CliqConnect, record: CliqInboxRecord): Promise<boolean> {
+  if (record.kind === "button") {
+    if (!LINK_ANSWER.test(record.arg)) return false;
+    await connect.answer(record.arg, record.userId);
+    return true;
+  }
+  // A message that replies to a card is a card reply, never a command.
+  const command = record.msgid ? null : connectCommand(record.body);
+  if (!command) return false;
+  if (!record.orgId) {
+    // The handler that wrote this record does not carry the sender's organisation yet.
+    await connect.say(record.userId, NEEDS_NEW_HANDLERS);
+    return true;
+  }
+  const person: CliqPerson = { cliqUserId: record.userId, orgId: record.orgId, name: record.name ?? "" };
+  if (command === "connect") await connect.offer(person);
+  else await connect.unlink(person);
+  return true;
 }

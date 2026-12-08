@@ -19,7 +19,7 @@ import {
   parseBridgeResult,
   type BridgeTransport,
 } from "./cliq-bridge.js";
-import { CliqMirrorAdapter, cliqTarget, parseCliqTarget } from "./cliq-mirror-adapter.js";
+import { CliqMirrorAdapter, EchoGuard, PeopleBook, cliqTarget, parseCliqTarget } from "./cliq-mirror-adapter.js";
 import { markdownToCliq } from "./client.js";
 
 export const CLIQ_PLATFORM = "cliq";
@@ -37,6 +37,8 @@ export interface CliqRoomMessage {
   name: string;
   text: string;
   sentAt?: number | null;
+  /** The Squeak account this user is linked to (the daemon looked it up on the relay); never the owner's. */
+  accountId?: string;
   /** Set when the message is inside a Cliq thread: `chatId` is then the thread's chat. */
   thread?: { parentChatId: string; title: string };
 }
@@ -57,6 +59,10 @@ export type CliqRoomResult = MirrorInboundResult | { ok: false; reason: "ignored
 export interface CliqMirrorServiceOptions {
   store: MirrorStore;
   mirror: Pick<RoomMirror, "receive">;
+  /** The Owner's own connection posts, expected back as echoes (dropped). */
+  echoes?: Pick<EchoGuard, "consume">;
+  /** Who has spoken in the channel, by name, so a Room @mention can become a real Cliq mention. */
+  people?: Pick<PeopleBook, "remember">;
   /** A Room post by id (a thread's root is read to match its title). */
   postById(id: string): { text: string } | null;
   /** The Zoho user id (zuid) of the Owner: the only person heard from Cliq in this step (SQUEAK_CLIQ_OWNER_ID). */
@@ -94,7 +100,7 @@ export class CliqMirrorService {
     if (userId === this.o.ownerId) return "owner";
     if (!this.unlinkedLogged.has(userId)) {
       this.unlinkedLogged.add(userId);
-      logger.info("cliq mirror: a message from someone who is not the owner was not posted", {});
+      logger.info("cliq mirror: a message from someone who is not linked was not posted", {});
     }
     return null;
   }
@@ -132,6 +138,9 @@ export class CliqMirrorService {
     }
     const pondId = this.pondOfChat(m.thread ? m.thread.parentChatId : m.chatId);
     if (!pondId) return ignored("this channel is not mirrored");
+    // The Owner's own post through the connection comes back as their message: it is already in the Room.
+    if (m.userId === this.o.ownerId && this.o.echoes?.consume(m.text)) return ignored("our own post");
+    if (m.name && (m.userId === this.o.ownerId || m.accountId)) this.o.people?.remember(m.name, m.userId);
     // A message Squeak posted itself, should Cliq ever report it back: its id is one we stored when sending.
     const known = this.o.store.postIdOf(CLIQ_PLATFORM, pondId, m.messageId);
     if (known && !known.startsWith(MIRROR_ID_PREFIX)) return ignored("our own message");
@@ -140,7 +149,12 @@ export class CliqMirrorService {
       platform: CLIQ_PLATFORM,
       pondId,
       externalMessageId: m.messageId,
-      externalUser: { orgId: m.orgId, userId: m.userId, name: m.name || "Cliq" },
+      externalUser: {
+        orgId: m.orgId,
+        userId: m.userId,
+        name: m.name || "Cliq",
+        ...(m.accountId && m.userId !== this.o.ownerId ? { accountId: m.accountId } : {}),
+      },
       text: m.text,
       ...(m.replyToId ? { replyToExternalId: m.replyToId } : {}),
       ...(root ? { threadRootPostId: root } : {}),
@@ -163,6 +177,8 @@ export interface CliqMirrorParts {
   adapter: CliqMirrorAdapter;
   waiter: ResultWaiter;
   botName: string;
+  echoes: EchoGuard;
+  people: PeopleBook;
 }
 
 /** The bridge and adapter for a Mac's Cliq settings. Never touches the network until a command runs. */
@@ -178,12 +194,16 @@ export function buildCliqMirrorParts(
       ? new RelayResultTransport(url, waiter, deps.fetch)
       : new DirectResponseTransport(url, deps.fetch));
   const bridge = new CliqBridge({ secret: env.secret, transport });
+  const echoes = new EchoGuard();
+  const people = new PeopleBook();
   const adapter = new CliqMirrorAdapter({
     bridge,
+    echoes,
+    people,
     ...(env.image ? { defaultImage: env.image } : {}),
     ...(deps.sleep ? { sleep: deps.sleep } : {}),
   });
-  return { bridge, adapter, waiter, botName: botNameFrom(env.webhookUrl) };
+  return { bridge, adapter, waiter, botName: botNameFrom(env.webhookUrl), echoes, people };
 }
 
 export interface StartCliqMirrorDeps {
@@ -194,9 +214,12 @@ export interface StartCliqMirrorDeps {
   feed: RoomMirrorOptions["feed"];
   postById: RoomMirrorOptions["postById"];
   avatarUrl?: RoomMirrorOptions["avatarUrl"];
+  personAvatarUrl?: RoomMirrorOptions["personAvatarUrl"];
   taskCards?: RoomMirrorOptions["taskCards"];
   adapter?: MirrorAdapter;
   fetch?: typeof fetch;
+  /** Who a linked account is in a Pond. Absent: the Owner only. */
+  members?: RoomMirrorOptions["members"];
 }
 
 export interface RunningCliqMirror {
@@ -232,9 +255,17 @@ export function handleMirrorInbound(
     name: str(body.name),
     text: str(body.text),
     sentAt,
+    ...(str(body.accountId) ? { accountId: str(body.accountId) } : {}),
     ...(body.chatType === "thread" ? { thread: { parentChatId: str(body.parentChatId), title: str(body.title) } } : {}),
   });
   return result.ok ? { ok: true, duplicate: result.duplicate } : { ok: false, reason: result.reason };
+}
+
+/** The Room's pond id of a forwarded `room` record, or null: the host reads membership for it before the message is heard. */
+export function pondOfInbound(running: RunningCliqMirror, body: Record<string, unknown>): string | null {
+  if (body.kind !== "room") return null;
+  const thread = body.chatType === "thread";
+  return running.service.pondOfChat(str(thread ? body.parentChatId : body.chatId));
 }
 
 /**
@@ -252,13 +283,14 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
     store: d.store,
     adapters: [d.adapter ?? parts.adapter],
     // Owner-only: the Owner is the one Member heard from Cliq, with the policy a Pond starts with.
-    members: {
+    members: d.members ?? {
       memberOf: (_pond, account) => (account === "owner" ? { memberId: "owner", role: "owner" } : null),
       policyOf: () => DEFAULT_POLICY,
     },
     accounts: { accountOf: (p, org, user) => link.service?.accountOf(p, org, user) ?? null },
     postById: d.postById,
     ...(d.avatarUrl ? { avatarUrl: d.avatarUrl } : {}),
+    ...(d.personAvatarUrl ? { personAvatarUrl: d.personAvatarUrl } : {}),
     ...(d.taskCards ? { taskCards: d.taskCards } : {}),
   });
   const service = new CliqMirrorService({
@@ -266,6 +298,8 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
     mirror,
     ownerId: d.env.ownerId,
     postById: d.postById,
+    echoes: parts.echoes,
+    people: parts.people,
   });
   link.service = service;
   const stop = mirror.start();

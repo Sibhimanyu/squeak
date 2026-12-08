@@ -44,6 +44,28 @@ describe("CliqWebhook", () => {
     expect(JSON.parse(init.body as string)).toEqual({ text: "*done*", sync_message: true });
   });
 
+  it("sends to named Cliq users only (a DM) and turns a link button into an open.url action", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(ok());
+    await new CliqWebhook(URL_OK, { fetch: fetchMock }).post("connect", {
+      userIds: ["9001"],
+      buttons: [{ label: "Connect Squeak", url: "https://relay.example/cliq/connect?t=abc" }],
+    });
+    const body = JSON.parse((fetchMock.mock.calls[0] as [unknown, RequestInit])[1].body as string);
+    expect(body.userids).toBe("9001");
+    expect(body.buttons).toEqual([
+      {
+        label: "Connect Squeak",
+        type: "+",
+        action: { type: "open.url", data: { web: "https://relay.example/cliq/connect?t=abc" } },
+      },
+    ]);
+    // Nothing named: every subscriber, as before.
+    await new CliqWebhook(URL_OK, { fetch: fetchMock }).post("card");
+    expect(JSON.parse((fetchMock.mock.calls[1] as [unknown, RequestInit])[1].body as string)).not.toHaveProperty(
+      "userids",
+    );
+  });
+
   it("returns the new message's id, and puts buttons on the last part only", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(

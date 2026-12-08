@@ -263,6 +263,49 @@ Not probed, so unverified until the first live try:
   a thread post with no scope is refused loudly instead.
 - An edit's failure is invisible: Cliq answers it with an empty body, so a refused edit reads as done.
 
+### Linking people ("Connect Squeak") and who posts as whom
+
+Only the Owner is heard from Cliq without a link. Anyone else becomes one Squeak account like this, with no code to type:
+
+1. The bot DMs a card (never in a channel) with a Connect button, to a Cliq user whose message in a mirrored channel
+   came from someone not linked (once a person per day), or to anyone who types `connect` / `/squeak connect` to the
+   bot. The daemon asks the relay for a ticket (`POST /account/cliq/ticket`, this Mac's key, for the channel it
+   registered a Cliq token for): a single-use record valid five minutes naming the Cliq user, org, data centre and
+   name. The button opens `<account origin>/cliq/connect?t=<ticket>`.
+2. The page uses Catalyst sign-in and always shows a confirm screen leading with the Cliq name and organisation in large
+   type and "Only continue if this is your own Cliq account." The Link press carries a CSRF token bound to the
+   signed-in session and the ticket; it spends the ticket and makes a pending link.
+3. The daemon sees the pending link (it polls the ticket's status while one is open) and asks in the same DM "Did you
+   just connect Squeak as <email>? Yes / No". Only the same Cliq user's Yes within five minutes activates it (the relay
+   checks the Cliq user id again); No or silence deletes it.
+4. A message from a Cliq user is looked up on the relay (`POST /account/cliq/lookup`, cached a minute) and answered only
+   for links made through this Mac's account. The host then reads the Pond's Member documents for that account id
+   (`FlotillaService.memberForAccount`, never email) and `decide("post-room")` applies, so a Viewer or a person who left is
+   refused. The Owner stays the fast path.
+5. `unlink` or `/squeak unlink-me` to the bot removes the link from the Cliq side; Settings, Account, Linked accounts
+   (`GET /control/cliq/links`, `POST /control/cliq/links/unlink {id}`) lists them with how each was verified, a
+   history, and an Unlink for each. Re-linking a Cliq user to another account replaces the old link and both accounts'
+   history says so.
+
+The optional identity-only "Sign in with Zoho" check (a zuid match, for orgs that allow Zoho OAuth) is not built: zohocorp
+blocks it, and every link says it was verified by "Signed in to Squeak, then confirmed in Cliq". The relay's records are in
+`cloud/catalyst-relay/functions/squeak_relay/cliq-links.js` (partitions `cliq-link-nonces`, `cliq-links-pending`,
+`cliq-links`, `cliq-user-links`, `cliq-audit`; the two short-lived ones are swept by `upkeep.js`). The message handler now
+also writes the sender's `orgid` and `name`; an older pasted handler gets "ask the owner to paste the newer handlers".
+
+Who a Room post appears as in Cliq:
+
+- The Owner's own messages: their real Cliq identity (the connection posts with no bot, `asUser`). That post is heard
+  back by the Participation handler, so the adapter registers the expected echo before it sends and the service drops it
+  (`EchoGuard`, spent once, two minutes). If the connection cannot post as the user, the bot posts under their name.
+- A linked Member's messages: the bot, named "<Name> · via Squeak". A photo goes with it only when the host supplies a
+  public https URL (`personAvatarUrl`; the relay's avatars are not public, so none is wired yet). A Cliq reply to that
+  message lands in that person's Room thread, never on a Duck.
+- `@Name` of a person heard in the channel becomes Cliq's `{@<user id>}` markup (from Cliq's docs, not yet seen working
+  live); an unknown name stays plain.
+- Extension point, not built: a later opt-in "Post as me in Cliq" for a Member through their own shared connection
+  (`MirrorSender.self`).
+
 ## Limits
 
 - The relay streams changes and polls once a minute as a safety net.

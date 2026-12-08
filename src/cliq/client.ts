@@ -56,6 +56,14 @@ export interface CliqButton {
   function: { name: string; owner: string };
 }
 
+/** A card button that opens a web page (Connect Squeak). */
+export interface CliqLinkButton {
+  label: string;
+  url: string;
+}
+
+export type CliqAnyButton = CliqButton | CliqLinkButton;
+
 /**
  * The fleet's cards are written in the common markdown dialect Telegram's
  * renderer reads. Cliq bolds with a single asterisk, so `**x**` would arrive
@@ -89,13 +97,19 @@ export class CliqWebhook {
    * Resolves to that part's message id, so a tap or a reply on it can be
    * traced back to its card, or null when Cliq did not say.
    */
-  post(markdown: string, options: { buttons?: CliqButton[] } = {}): Promise<string | null> {
+  post(
+    markdown: string,
+    options: {
+      buttons?: CliqAnyButton[];
+      /** Only these Cliq users (a DM) instead of the bot's subscribers. */ userIds?: string[];
+    } = {},
+  ): Promise<string | null> {
     const parts = splitMarkdown(markdownToCliq(markdown), CLIQ_MESSAGE_MAX);
     const run = this.queue.then(async () => {
       let lastId: string | null = null;
       for (const [index, part] of parts.entries()) {
         const buttons = index === parts.length - 1 ? options.buttons : undefined;
-        lastId = await this.postOnce(messagePayload(part, buttons));
+        lastId = await this.postOnce(messagePayload(part, buttons, options.userIds));
       }
       return lastId;
     });
@@ -146,18 +160,27 @@ export class CliqWebhook {
 }
 
 /** `sync_message` is what makes Cliq return the new message's id. */
-function messagePayload(text: string, buttons: CliqButton[] | undefined): Record<string, unknown> {
+function messagePayload(
+  text: string,
+  buttons: CliqAnyButton[] | undefined,
+  userIds?: string[],
+): Record<string, unknown> {
   const payload: Record<string, unknown> = { text, sync_message: true };
+  if (userIds && userIds.length > 0) payload.userids = userIds.join(",");
   if (buttons && buttons.length > 0) {
-    payload.buttons = buttons.map((button) => ({
-      label: button.label,
-      type: "+",
-      key: button.key,
-      // Cliq documents the key both on the button and as its argument; the
-      // handler reads either.
-      arguments: { key: button.key },
-      action: { type: "invoke.function", data: { name: button.function.name, owner: button.function.owner } },
-    }));
+    payload.buttons = buttons.map((button) =>
+      "url" in button
+        ? { label: button.label, type: "+", action: { type: "open.url", data: { web: button.url } } }
+        : {
+            label: button.label,
+            type: "+",
+            key: button.key,
+            // Cliq documents the key both on the button and as its argument; the
+            // handler reads either.
+            arguments: { key: button.key },
+            action: { type: "invoke.function", data: { name: button.function.name, owner: button.function.owner } },
+          },
+    );
   }
   return payload;
 }
