@@ -1,4 +1,5 @@
 import { logger } from "../utils/logger.js";
+import { registerSecret } from "../utils/log-redact.js";
 import { DEFAULT_POLICY } from "../shared/pond-policy.js";
 import {
   MIRROR_ID_PREFIX,
@@ -220,6 +221,8 @@ export function buildCliqMirrorParts(
   deps: { fetch?: typeof fetch; sleep?: (ms: number) => Promise<void>; transport?: BridgeTransport } = {},
 ): CliqMirrorParts {
   const url = incomingUrlFrom(env.webhookUrl);
+  // The direct REST post carries the webhook token in its URL: never let it reach a log.
+  registerSecret(url.searchParams.get("zapikey"));
   const waiter = new ResultWaiter();
   const transport = deps.transport ?? new RelayResultTransport(url, waiter, deps.fetch);
   const bridge = new CliqBridge({ secret: env.secret, transport });
@@ -230,6 +233,11 @@ export function buildCliqMirrorParts(
     echoes,
     people,
     ...(env.image ? { defaultImage: env.image } : {}),
+    direct: {
+      webhookUrl: env.webhookUrl,
+      botName: botNameFrom(env.webhookUrl),
+      ...(deps.fetch ? { fetch: deps.fetch } : {}),
+    },
     ...(deps.sleep ? { sleep: deps.sleep } : {}),
   });
   return { bridge, adapter, waiter, botName: botNameFrom(env.webhookUrl), echoes, people };

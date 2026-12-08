@@ -209,3 +209,76 @@ describe("CliqMirrorAdapter.findPosted", () => {
     expect(await down.findPosted(TARGET, sent)).toBeNull();
   });
 });
+
+describe("CliqMirrorAdapter direct bot post", () => {
+  const WEBHOOK = "https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=SECRETTOKEN123";
+  const reply = (status: number, body: unknown) => async () =>
+    new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+  function make(fetchImpl: typeof fetch, bridge = fakeBridge(() => restOk("9_9"))) {
+    const a = new CliqMirrorAdapter({ bridge, direct: { webhookUrl: WEBHOOK, botName: "squeak", fetch: fetchImpl } });
+    return { a, bridge };
+  }
+
+  it("posts to the channel endpoint as the Duck and takes the synchronous id; the relay is not used", async () => {
+    const seen: { url: string; body: Record<string, unknown> }[] = [];
+    const f = (async (url: URL, init: RequestInit) => {
+      seen.push({ url: String(url), body: JSON.parse(String(init.body)) });
+      return new Response('{"message_id":"1796693689711%2061526902127"}', { status: 200 });
+    }) as unknown as typeof fetch;
+    const { a, bridge } = make(f);
+    expect(await a.post(TARGET, duck)).toBe("1796693689711_61526902127");
+    expect(bridge.calls).toHaveLength(0);
+    expect(seen[0]!.url).toContain("/api/v2/channelsbyname/squeakpond/message?bot_unique_name=squeak&zapikey=");
+    expect(seen[0]!.body).toMatchObject({
+      sync_message: true,
+      bot: { name: "Pip", image: "https://img/pip.png" },
+    });
+  });
+
+  it("a thread reply carries thread_message_id; with a thread chat it posts to that chat", async () => {
+    const urls: string[] = [];
+    const bodies: Record<string, unknown>[] = [];
+    const f = (async (url: URL, init: RequestInit) => {
+      urls.push(url.pathname);
+      bodies.push(JSON.parse(String(init.body)));
+      return new Response('{"message_id":"1_2"}', { status: 200 });
+    }) as unknown as typeof fetch;
+    const { a } = make(f);
+    await a.post(TARGET, { ...duck, thread: { rootExternalId: "5_5", chatId: null } });
+    await a.post(TARGET, { ...duck, text: "two", thread: { rootExternalId: "5_5", chatId: "CT_T" } });
+    expect(urls).toEqual(["/api/v2/channelsbyname/squeakpond/message", "/api/v2/chats/CT_T/message"]);
+    expect(bodies[0]!.thread_message_id).toBe("5_5");
+    expect(bodies[1]!.thread_message_id).toBeUndefined();
+  });
+
+  it("falls back to the relay on a network error, a 5xx and an auth refusal (nothing on the channel to adopt)", async () => {
+    for (const f of [
+      (async () => {
+        throw new Error("down");
+      }) as unknown as typeof fetch,
+      reply(502, "bad gateway") as unknown as typeof fetch,
+      reply(403, "no") as unknown as typeof fetch,
+    ]) {
+      const { a, bridge } = make(
+        f,
+        fakeBridge((op) => (op === "recent" ? { ok: true, recent: [] } : restOk("7_7"))),
+      );
+      expect(await a.post(TARGET, duck)).toBe("7_7");
+      expect(bridge.calls.some((c) => c.op === "send")).toBe(true);
+    }
+  });
+
+  it("adopts a message that landed before a 5xx instead of posting it again", async () => {
+    const bridge = fakeBridge(() => ({ ok: true, recent: [{ id: "4_4", sender: "Pip", text: "*Pip* is done" }] }));
+    const { a } = make(reply(504, "") as unknown as typeof fetch, bridge);
+    expect(await a.post(TARGET, duck)).toBe("4_4");
+    expect(bridge.calls.map((c) => c.op)).toEqual(["recent"]);
+  });
+
+  it("a Cliq refusal (bot not a member) is an error with the code only, never the URL", async () => {
+    const { a } = make(reply(400, { code: "bot_not_member" }) as unknown as typeof fetch);
+    const error = await a.post(TARGET, duck).catch((e: Error) => e);
+    expect((error as Error).message).toBe("Cliq refused the post (400 bot_not_member)");
+    expect((error as Error).message).not.toContain("SECRETTOKEN123");
+  });
+});
