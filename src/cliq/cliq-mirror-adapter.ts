@@ -235,8 +235,8 @@ export class CliqMirrorAdapter implements MirrorAdapter {
       ...(bot ? { bot } : {}),
       ...(thread && !inThreadChat ? { thread_message_id: thread.rootExternalId } : {}),
     };
-    let status = 0;
-    let answer = "";
+    let status: number;
+    let answer: string;
     try {
       const response = await (d.fetch ?? fetch)(url, {
         method: "POST",
