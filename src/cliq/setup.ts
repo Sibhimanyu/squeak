@@ -100,10 +100,19 @@ export function cliqHandlerBlocks(settings: RelaySettings): {
 } {
   const messageHandler = `record = Map();
 record.put("kind","message");
+record.put("src","message");
 record.put("body",message);
 record.put("userid",user.get("id"));
 record.put("orgid",user.get("organization_id"));
 record.put("name",user.get("first_name"));
+if(user.get("last_name") != null)
+{
+	record.put("lastname",user.get("last_name"));
+}
+if(user.get("email") != null)
+{
+	record.put("email",user.get("email"));
+}
 record.put("sentat",zoho.currenttime.toLong());
 if(message_details != null && message_details.get("message") != null)
 {
@@ -129,6 +138,7 @@ if(key == "reply")
 }
 record = Map();
 record.put("kind","button");
+record.put("src","squeakbutton");
 record.put("arg",key);
 record.put("msgid",message.get("id"));
 record.put("userid",user.get("id"));
@@ -138,6 +148,7 @@ return {"type":"banner","text":"Sent to your Mac","status":"success"};`;
 
   const formFunction = `record = Map();
 record.put("kind","reply");
+record.put("src","squeakreply");
 record.put("body",form.get("values").get("text"));
 record.put("msgid",message.get("id"));
 record.put("userid",user.get("id"));
@@ -243,8 +254,19 @@ if(age > 600000 || age < -600000)
 op = cmd.get("op");
 result = Map();
 result.put("ok",true);
+result.put("src","incoming");
 hdrs = Map();
 hdrs.put("Content-Type","application/json");
+if(op == "hello")
+{
+	record = Map();
+	record.put("kind","result");
+	record.put("src","incoming");
+	record.put("cmdid",cmd.get("id"));
+	record.put("body","hello");
+	record.put("sentat",zoho.currenttime.toLong());
+${postToRelay(settings, `return {"ok":false,"error":"relay"};`).replace(/^/gm, "	")}
+}
 if(op == "ping")
 {
 	pingurl = "${base}/channels?limit=1";
@@ -340,19 +362,6 @@ if(op == "line" || op == "card")
 	}
 	zoho.cliq.postToChannelAsBot(cmd.get("channel"),"${bot}",msg);
 }
-	msg.put("text",cmd.get("text"));
-	if(op == "line")
-	{
-		botinfo = Map();
-		botinfo.put("name",cmd.get("name"));
-		if(cmd.get("image") != null)
-		{
-			botinfo.put("image",cmd.get("image"));
-		}
-		msg.put("bot",botinfo);
-	}
-	zoho.cliq.postToChannelAsBot(cmd.get("channel"),"${bot}",msg);
-}
 if(op == "edit")
 {
 	editurl = "${base}/chats/" + cmd.get("chat") + "/messages/" + cmd.get("messageId");
@@ -387,8 +396,10 @@ if(op == "create-channel")
 		headers:hdrs
 		connection:"${connection}"
 	];
+	threadson = true;
 	if(created.get("chat_id") == null)
 	{
+		threadson = false;
 		newchannel.remove("configurations");
 		plainparams = newchannel.toString();
 		created = invokeurl
@@ -406,6 +417,7 @@ if(op == "create-channel")
 	}
 	result.put("chat_id",created.get("chat_id"));
 	result.put("unique_name",created.get("unique_name"));
+	result.put("threads",threadson);
 }
 if(needrecent || op == "recent")
 {
@@ -448,6 +460,7 @@ ${resultRecord}return result;`;
 {
 	record = Map();
 	record.put("kind","joined");
+	record.put("src","participation");
 	record.put("chatid",chat.get("id"));
 	record.put("channelid",chat.get("channel_id"));
 	record.put("userid",user.get("id"));
@@ -497,6 +510,7 @@ if(user.get("last_name") != null)
 }
 record = Map();
 record.put("kind","room");
+record.put("src","participation");
 record.put("action",action);
 record.put("chatid",chat.get("id"));
 record.put("channelid",chat.get("channel_id"));

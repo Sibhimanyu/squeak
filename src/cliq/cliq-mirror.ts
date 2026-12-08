@@ -352,7 +352,7 @@ export async function bindCliqMirror(
   pondId: string,
   pondName: string,
   d: { bridge: Pick<CliqBridge, "run">; store: MirrorStore },
-): Promise<{ unique: string; chatId: string }> {
+): Promise<{ unique: string; chatId: string; threads: boolean | null }> {
   const created = await d.bridge.run("create-channel", {
     name: `Squeak ${pondName}`.slice(0, 50),
     description: `The Room of ${pondName}, mirrored by Squeak.`,
@@ -364,5 +364,5 @@ export async function bindCliqMirror(
     target: cliqTarget(created.uniqueName, created.chatId),
     enabled: true,
   });
-  return { unique: created.uniqueName, chatId: created.chatId };
+  return { unique: created.uniqueName, chatId: created.chatId, threads: created.threads ?? null };
 }

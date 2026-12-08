@@ -22,10 +22,11 @@ import type { FleetMonitor } from "../fleet/fleet-monitor.js";
 import type { FleetStore } from "../fleet/fleet-store.js";
 import type { CliqStore } from "./cliq-store.js";
 import type { MirrorSetupEvents } from "./mirror-setup.js";
+import type { CliqWizard } from "./wizard.js";
 import type { CloudLocation } from "../cloud/location.js";
 
 export interface CliqHostDeps {
-  config: Pick<SqueakConfig, "cliqWebhookUrl" | "cliqTwoWay" | "remoteDatabaseUrl">;
+  config: Pick<SqueakConfig, "cliqWebhookUrl" | "cliqTwoWay" | "remoteDatabaseUrl"> & Partial<Pick<SqueakConfig, "cliqRelay">>;
   cloud: () => SwitchableStore | null;
   monitor: () => FleetMonitor;
   store: () => FleetStore;
@@ -43,6 +44,8 @@ export interface CliqHostDeps {
   mirrorInbound?: (body: Record<string, unknown>) => Promise<unknown>;
   /** The Room in Cliq setup (cliq/mirror-setup.ts): told what arrives so its steps can tick, and handed bridge results. */
   mirrorSetup?: Pick<MirrorSetupEvents, "heard" | "joined" | "deliverResult">;
+  /** The setup wizard's ear (cliq/wizard.ts): sees every signed record first, and hears the first ones before an owner exists. */
+  wizard?: Pick<CliqWizard, "observe">;
   /** Linking Cliq people to Squeak accounts (relay `cliq-links.js`). Absent: only the owner is heard from Cliq. */
   links?: CliqLinks | null;
   /** The webhook the channel posts through, handed back so the app can post one-off notes (an awake session's end). */
@@ -218,7 +221,27 @@ export function createCliqChannel(deps: CliqHostDeps): CliqChannel | null {
             buttonFunction: { name: CLIQ_BUTTON_FUNCTION, owner: twoWay.ownerEmail },
           })
         : null;
+    const relay = deps.config.cliqRelay;
+    const setup = deps.wizard
+      ? {
+          onSeen: (record: CliqInboxRecord) => deps.wizard!.observe(record),
+          // Before there is an owner, setup still listens to the relay: the first "hi" and each pasted piece arrive there.
+          ...(!twoWay && relay
+            ? {
+                inbox: logCliqInbox(
+                  new CliqRelayInbox({
+                    ...cliqInboxStores(deps, relay.projectId),
+                    relayId: relay.relayId,
+                    secret: relay.relaySecret,
+                    seen: deps.cliqStore(),
+                  }),
+                ),
+              }
+            : {}),
+        }
+      : null;
     return new CliqChannel({
+      setup,
       webhook,
       monitor: deps.monitor(),
       store: deps.store(),
