@@ -50,6 +50,14 @@ export interface ChannelsDeps {
   cliqWizardDisconnect?(): unknown;
   cliqWizardPondsSkip?(): unknown;
   cliqWizardCheck?(): unknown;
+  /**
+   * The Pond rail's Cliq popout: `GET /control/cliq/pond?pondId=` (one view) and POST `/control/cliq/pond/link`,
+   * `/pause` (`{ pondId, paused }`) and `/unlink` (`{ pondId }`), each answering the new view (cliq/pond-view.ts).
+   */
+  cliqPond?(request: unknown): unknown;
+  cliqPondLink?(request: unknown): unknown;
+  cliqPondPause?(request: unknown): unknown;
+  cliqPondUnlink?(request: unknown): unknown;
   /** Which channels are set up and healthy. Never carries a secret. */
   channels?(): unknown;
   /** Chats that messaged the Telegram bot without being allowed. */
@@ -111,6 +119,10 @@ export function registerChannelsRoutes(routes: ControlRoutes<ChannelsDeps>): voi
     "/control/cliq/wizard/disconnect": ["POST", "cliqWizardDisconnect", false],
     "/control/cliq/wizard/ponds/skip": ["POST", "cliqWizardPondsSkip", false],
     "/control/cliq/wizard/check": ["POST", "cliqWizardCheck", false],
+    "/control/cliq/pond": ["GET", "cliqPond", false],
+    "/control/cliq/pond/link": ["POST", "cliqPondLink", true],
+    "/control/cliq/pond/pause": ["POST", "cliqPondPause", true],
+    "/control/cliq/pond/unlink": ["POST", "cliqPondUnlink", true],
   } as const;
   for (const [path, [method, key, withBody]] of Object.entries(mirror)) {
     routes.route([method], path, async (c) => {
@@ -118,6 +130,8 @@ export function registerChannelsRoutes(routes: ControlRoutes<ChannelsDeps>): voi
       const handler = c.control[key] as ((request?: unknown) => unknown) | undefined;
       if (!handler) return text("cliq setup unavailable", 503);
       let request: unknown;
+      // The one GET that takes an argument: the Pond, in the query.
+      if (path === "/control/cliq/pond") request = { pondId: c.query.get("pondId") ?? "" };
       if (withBody) {
         const read = await c.body("lenient");
         if (!read.ok) return read.reply;

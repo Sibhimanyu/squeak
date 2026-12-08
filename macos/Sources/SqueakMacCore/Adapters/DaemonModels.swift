@@ -20,6 +20,38 @@ enum DaemonDate {
     }
 }
 
+/// One add-on with an icon on the Pond rail, as `/state.railAddons` lists it. The daemon decides which add-ons show and for which Ponds.
+public struct DaemonRailAddon: Decodable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var title: String
+    /// The add-on's one-time setup is finished (false still shows the icon; its popout offers to finish setup).
+    public var ready: Bool
+    /// Only these Pond ids; nil means every Pond.
+    public var ponds: [String]?
+
+    public init(id: String, title: String, ready: Bool = false, ponds: [String]? = nil) {
+        self.id = id; self.title = title; self.ready = ready; self.ponds = ponds
+    }
+
+    enum CodingKeys: String, CodingKey { case id, title, ready, ponds }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard let id = c.lenient(String.self, .id), !id.isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .id, in: c, debugDescription: "an add-on has an id")
+        }
+        self.id = id
+        title = c.lenient(String.self, .title) ?? id
+        ready = c.lenient(Bool.self, .ready) ?? false
+        ponds = c.lenient([String].self, .ponds)
+    }
+
+    /// The tool ids this Pond's rail draws after its own tools, in the daemon's order.
+    public static func ids(_ addons: [DaemonRailAddon], pondId: String?) -> [String] {
+        addons.filter { a in a.ponds.map { list in pondId.map(list.contains) ?? false } ?? true }.map(\.id)
+    }
+}
+
 /// One session as `/state` reports it. Everything but `key` is optional.
 public struct DaemonSession: Decodable, Sendable, Equatable {
     public var key: String
@@ -538,6 +570,8 @@ public struct DaemonState: Decodable, Sendable, Equatable {
     public var pondStreams: [String: [PondStream]] = [:]
     /// Each Pond's Memory entries added by Ducks since this person last opened it, keyed by pond id; empty from a daemon without them.
     public var pondMemory: [String: Int] = [:]
+    /// The add-ons with an icon on a Pond's rail (`/state.railAddons`), in the daemon's order; empty from a daemon without them.
+    public var railAddons: [DaemonRailAddon] = []
     /// What the menu bar popout and the floating duck draw (27.1): Needs you, Ducks working by Pond, Rooms with unread, and
     /// the duck's mood. Nil from a daemon older than 27.1.
     public var deskGlance: DeskGlanceState?
@@ -545,7 +579,7 @@ public struct DaemonState: Decodable, Sendable, Equatable {
     public var figcraft: FigcraftState?
 
     enum CodingKeys: String, CodingKey {
-        case pondStreams, pondMemory, deskGlance, figcraft
+        case pondStreams, pondMemory, railAddons, deskGlance, figcraft
         case generatedAt, notices, active, others, archived, claudeLimits, codexUsage, awake, keepAwake, awakeLidReady, hotspot, heat, power
         case awakeLidActions, awakeOpenActions, awakeLidClosedNow, awakeLastEnd, awakeSleepProblem, awakeRules, hostWorkspaces, ducklingsRunning
         case oldWorkspaces = "conductorWorkspaces"
@@ -591,6 +625,7 @@ public struct DaemonState: Decodable, Sendable, Equatable {
         struct Unseen: Decodable { var unseen: Int? }
         let rawMemory = c.lenient([String: Failable<Unseen>].self, .pondMemory) ?? [:]
         pondMemory = rawMemory.compactMapValues { $0.value?.unseen }
+        railAddons = (c.lenient([Failable<DaemonRailAddon>].self, .railAddons) ?? []).compactMap(\.value)
         deskGlance = c.lenient(DeskGlanceState.self, .deskGlance)
         figcraft = c.lenient(FigcraftState.self, .figcraft)
     }

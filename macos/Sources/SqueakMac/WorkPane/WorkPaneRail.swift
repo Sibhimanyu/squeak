@@ -20,7 +20,8 @@ struct WorkPaneRail: View {
             // Flow per icon: Changes, Files and Artifacts open the one popout under the icon (pick an item: it previews beside the
             // list; Expand makes the tool a tab); Tasks previews the picked Task there (its Open Duck opens the Duck); Memory opens
             // the Pond Memory list in the same popout (a dot when Ducks added entries since you last looked); Terminal opens its popout (Expand makes it a tab; the shell keeps running).
-            ForEach(RailTool.shown(pondScope: scope.isPond)) { tool in
+            // Add-ons (Cliq) follow the built-in tools, only for the Ponds the daemon lists them for (`/state.railAddons`).
+            ForEach(RailTool.shown(pondScope: scope.isPond, addons: DaemonRailAddon.ids(model.railAddons, pondId: railProjectId))) { tool in
                 switch tool.opens {
                 case .popout:
                     RailButton(title: tool.title, symbol: tool.symbol, selected: popovers.isOpen(tool) || StageRailHighlight.isSelected(tool, work: stage?.state.work, stageUp: stage?.state.isOpen ?? false), badge: badge(tool), dot: tool == .notebook && MemoryDot.shows(unseen: unseenMemory, open: popovers.isOpen(tool))) {
@@ -47,12 +48,14 @@ struct WorkPaneRail: View {
     }
 
     /// Entries Ducks added to this Pond's Memory since this person last opened it (the daemon's `/state.pondMemory`).
-    private var unseenMemory: Int? {
-        let projectId: String? = switch scope {
+    private var unseenMemory: Int? { railProjectId.flatMap { model.pondMemoryUnseen[$0] } }
+
+    /// The Pond's project id this rail belongs to (a Duck's rail follows its Duck's Pond).
+    private var railProjectId: String? {
+        switch scope {
         case .pond(let p): p.projectId
         case .duck(let s): pondsModel.key(of: s).flatMap { pondsModel.native(key: $0)?.id }
         }
-        return projectId.flatMap { model.pondMemoryUnseen[$0] }
     }
 
     private func badge(_ tool: RailTool) -> String? {

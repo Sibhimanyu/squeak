@@ -379,6 +379,16 @@ describe("/state pondStreams (11.3a)", () => {
   });
 });
 
+describe("/state railAddons", () => {
+  it("lists the add-ons with a rail icon as an additive key, and omits it when nothing provides it", () => {
+    const state = buildState(monitor, {
+      railAddons: () => [{ id: "cliq", title: "Cliq", ready: false }],
+    }) as { railAddons: unknown };
+    expect(state.railAddons).toEqual([{ id: "cliq", title: "Cliq", ready: false }]);
+    expect(buildState(monitor)).not.toHaveProperty("railAddons");
+  });
+});
+
 describe("/state pondMemory (10.3)", () => {
   it("carries each Pond's unseen count as an additive key, and omits it when nothing provides it", () => {
     const state = buildState(monitor, { pondMemory: () => ({ p1: { unseen: 2 } }) }) as {

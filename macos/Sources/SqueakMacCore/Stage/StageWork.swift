@@ -24,7 +24,7 @@ public enum StageKind: String, CaseIterable, Sendable, Equatable {
         case .artifacts: self = .artifact
         case .changes: self = .changes
         case .files: self = .file
-        case .streams, .tasks, .notebook, .terminal, .people: self = .tool
+        case .streams, .tasks, .notebook, .terminal, .people, .cliq: self = .tool
         }
     }
 }
