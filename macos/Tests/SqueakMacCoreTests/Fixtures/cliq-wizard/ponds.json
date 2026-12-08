@@ -127,7 +127,7 @@
   "heardOwner": null,
   "owner": {
     "name": "",
-    "email": "o@x.io",
+    "email": "owner@example.com",
     "cliqUserId": "o1"
   },
   "ponds": [
@@ -165,7 +165,7 @@
     },
     {
       "id": "you",
-      "label": "o@x.io",
+      "label": "owner@example.com",
       "ok": true,
       "fix": null
     },

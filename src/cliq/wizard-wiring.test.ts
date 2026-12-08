@@ -28,7 +28,7 @@ function channel(records: CliqInboxRecord[], onSeen: (r: CliqInboxRecord) => boo
           inbox,
           replier: replier as never,
           ownerId: "owner",
-          ownerEmail: "o@x.io",
+          ownerEmail: "owner@example.com",
           hookStatus: () => "",
           ask: null,
           sessions: () => [],
@@ -53,11 +53,7 @@ const rec = (extra: Partial<CliqInboxRecord>): CliqInboxRecord => ({
 describe("the setup wizard's ear on the channel", () => {
   it("hears and claims records before any owner exists, and acts on none of them", async () => {
     const seen: string[] = [];
-    const t = channel(
-      [rec({}), rec({ id: "2", kind: "reply" })],
-      (r) => (seen.push(r.id), true),
-      false,
-    );
+    const t = channel([rec({}), rec({ id: "2", kind: "reply" })], (r) => (seen.push(r.id), true), false);
     await t.ch.pollOnce();
     expect(seen).toEqual(["1", "2"]);
     expect(t.inbox.delete).toHaveBeenCalledTimes(2);
@@ -93,7 +89,7 @@ describe("the inbox reads who spoke and which piece wrote it", () => {
           userid: "7",
           name: "Sibhi",
           lastname: "V",
-          email: "s@z.com",
+          email: "ada@example.com",
           orgid: "9",
           sentat: 1,
         }),
@@ -107,7 +103,7 @@ describe("the inbox reads who spoke and which piece wrote it", () => {
       seen: { hasSeenCliqSignature: () => false, markCliqSignatureSeen: () => undefined },
     });
     const [a, b] = await inbox.list();
-    expect(a).toMatchObject({ src: "message", email: "s@z.com", lastName: "V", orgId: "9" });
+    expect(a).toMatchObject({ src: "message", email: "ada@example.com", lastName: "V", orgId: "9" });
     expect(b).not.toHaveProperty("src");
     expect(b).not.toHaveProperty("email");
   });

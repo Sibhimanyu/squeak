@@ -88,7 +88,9 @@ export interface MirrorView {
   note?: string;
 }
 
-export type MirrorOutcome = { ok: true; message: string; channelName?: string; chatId?: string } | { ok: false; reason: string };
+export type MirrorOutcome =
+  | { ok: true; message: string; channelName?: string; chatId?: string }
+  | { ok: false; reason: string };
 
 interface StateFile {
   participationAt?: string;

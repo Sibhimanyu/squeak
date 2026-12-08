@@ -31,7 +31,9 @@ function record(extra: Partial<CliqInboxRecord> & { kind: CliqInboxRecord["kind"
   return { id: "r", arg: "", msgid: null, body: "", userId: "", sentAt: 1, ...extra };
 }
 
-function harness(opts: { env?: string; relay?: boolean; bindings?: MirrorBindingView[]; ponds?: MirrorView["ponds"] } = {}) {
+function harness(
+  opts: { env?: string; relay?: boolean; bindings?: MirrorBindingView[]; ponds?: MirrorView["ponds"] } = {},
+) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cliq-wizard-"));
   dirs.push(dir);
   const envPath = path.join(dir, ".env");
@@ -88,15 +90,15 @@ const HI = record({
   src: "message",
   body: "hi",
   userId: "u-42",
-  name: "Sibhi",
-  lastName: "V",
-  email: "sibhi@zohocorp.com",
+  name: "Ada",
+  lastName: "L",
+  email: "ada@example.com",
   orgId: "60001",
 });
 
 describe("which piece wrote a record", () => {
   it("uses the piece's own src, else the record's kind (handlers pasted before src existed)", () => {
-    expect(pieceOf({ kind: "message", src: undefined })).toBe("message");
+    expect(pieceOf({ kind: "message" })).toBe("message");
     expect(pieceOf({ kind: "button" })).toBe("button");
     expect(pieceOf({ kind: "reply" })).toBe("reply");
     expect(pieceOf({ kind: "room" })).toBe("participation");
@@ -116,7 +118,11 @@ describe("which piece wrote a record", () => {
 
 describe("the generated Deluge", () => {
   const code = cliqHandlerBlocks(RELAY);
-  const mirror = cliqMirrorHandlerBlocks(RELAY, { bot: "squeak", connection: "squeakmirror", cliqHost: "cliq.zoho.in" });
+  const mirror = cliqMirrorHandlerBlocks(RELAY, {
+    bot: "squeak",
+    connection: "squeakmirror",
+    cliqHost: "cliq.zoho.in",
+  });
 
   it("makes each piece name itself in what it sends", () => {
     expect(code.message).toContain('record.put("src","message")');
@@ -156,7 +162,12 @@ describe("hearing the pieces", () => {
   });
 
   it("shows heard and not heard per piece, in Cliq's order, and unlocks the code step only when all five are heard", async () => {
-    const h = harness({ env: "SQUEAK_CLIQ_RELAY_ID=relay1\nSQUEAK_CLIQ_RELAY_SECRET=" + SECRET + "\nSQUEAK_CLIQ_WEBHOOK_URL=https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=KEY12345\n" });
+    const h = harness({
+      env:
+        "SQUEAK_CLIQ_RELAY_ID=relay1\nSQUEAK_CLIQ_RELAY_SECRET=" +
+        SECRET +
+        "\nSQUEAK_CLIQ_WEBHOOK_URL=https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=KEY12345\n",
+    });
     h.hello.mockResolvedValue(false);
     let view = await h.wizard.view();
     expect(view.pieces.map((p) => p.id)).toEqual(["message", "participation", "incoming", "button", "reply"]);
@@ -178,7 +189,12 @@ describe("hearing the pieces", () => {
   });
 
   it("asks the Incoming Webhook handler to say hello while the code step is open, and sends the test card once the Message handler is heard", async () => {
-    const h = harness({ env: "SQUEAK_CLIQ_RELAY_ID=relay1\nSQUEAK_CLIQ_RELAY_SECRET=" + SECRET + "\nSQUEAK_CLIQ_WEBHOOK_URL=https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=KEY12345\n" });
+    const h = harness({
+      env:
+        "SQUEAK_CLIQ_RELAY_ID=relay1\nSQUEAK_CLIQ_RELAY_SECRET=" +
+        SECRET +
+        "\nSQUEAK_CLIQ_WEBHOOK_URL=https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=KEY12345\n",
+    });
     h.hello.mockResolvedValue(true);
     await h.wizard.view();
     await vi.waitFor(() => expect(h.hello).toHaveBeenCalledTimes(1));
@@ -202,9 +218,9 @@ describe("saying hi", () => {
     expect(h.wizard.observe(HI)).toBe(true);
     const view = await h.wizard.view();
     expect(view.heardOwner).toMatchObject({
-      name: "Sibhi V",
-      email: "sibhi@zohocorp.com",
-      org: "zohocorp.com",
+      name: "Ada L",
+      email: "ada@example.com",
+      org: "example.com",
       cliqUserId: "u-42",
     });
     expect(view.owner).toBeNull();
@@ -217,10 +233,10 @@ describe("saying hi", () => {
     const view = await h.wizard.owner({ confirm: true, cliqUserId: "attacker", email: "x@y.z" });
     const env = readEnvValues(h.envPath);
     expect(env.SQUEAK_CLIQ_OWNER_ID).toBe("u-42");
-    expect(env.SQUEAK_CLIQ_OWNER_EMAIL).toBe("sibhi@zohocorp.com");
+    expect(env.SQUEAK_CLIQ_OWNER_EMAIL).toBe("ada@example.com");
     expect(h.restart).toHaveBeenCalledTimes(1);
     expect(view.busy).toBe("Restarting the Squeak service…");
-    expect(view.owner).toMatchObject({ name: "Sibhi V", email: "sibhi@zohocorp.com", cliqUserId: "u-42" });
+    expect(view.owner).toMatchObject({ name: "Ada L", email: "ada@example.com", cliqUserId: "u-42" });
     expect(view.heardOwner).toBeNull();
   });
 
@@ -236,7 +252,9 @@ describe("saying hi", () => {
   it("refuses to confirm nobody, and a hi that came without an email (an old Message handler)", async () => {
     const h = harness();
     expect((await h.wizard.owner({ confirm: true })).error).toMatch(/not heard anyone/);
-    h.wizard.observe({ ...HI, email: undefined });
+    const { email: _email, ...noEmail } = HI;
+    void _email;
+    h.wizard.observe(noEmail);
     const view = await h.wizard.owner({ confirm: true });
     expect(view.error).toMatch(/Paste the Message handler again/);
     expect(readEnvValues(h.envPath).SQUEAK_CLIQ_OWNER_ID).toBeUndefined();
@@ -244,7 +262,10 @@ describe("saying hi", () => {
 
   it("does not take anyone's hi once an owner is set, and leaves their messages to the owner paths", async () => {
     const h = harness({
-      env: "SQUEAK_CLIQ_RELAY_ID=relay1\nSQUEAK_CLIQ_RELAY_SECRET=" + SECRET + "\nSQUEAK_CLIQ_OWNER_ID=o1\nSQUEAK_CLIQ_OWNER_EMAIL=o@x.io\nSQUEAK_CLIQ_WEBHOOK_URL=https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=KEY12345\n",
+      env:
+        "SQUEAK_CLIQ_RELAY_ID=relay1\nSQUEAK_CLIQ_RELAY_SECRET=" +
+        SECRET +
+        "\nSQUEAK_CLIQ_OWNER_ID=o1\nSQUEAK_CLIQ_OWNER_EMAIL=owner@example.com\nSQUEAK_CLIQ_WEBHOOK_URL=https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=KEY12345\n",
     });
     expect(h.wizard.observe(HI)).toBe(false);
     expect((await h.wizard.view()).heardOwner).toBeNull();
@@ -307,12 +328,15 @@ describe("the steps", () => {
 
   it("an install made before the wizard is connected at once and loses nothing", async () => {
     const h = harness({
-      env: "SQUEAK_CLIQ_RELAY_ID=relay1\nSQUEAK_CLIQ_RELAY_SECRET=" + SECRET + "\nSQUEAK_CLIQ_OWNER_ID=o1\nSQUEAK_CLIQ_OWNER_EMAIL=o@x.io\nSQUEAK_CLIQ_WEBHOOK_URL=https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=KEY12345\n",
+      env:
+        "SQUEAK_CLIQ_RELAY_ID=relay1\nSQUEAK_CLIQ_RELAY_SECRET=" +
+        SECRET +
+        "\nSQUEAK_CLIQ_OWNER_ID=o1\nSQUEAK_CLIQ_OWNER_EMAIL=owner@example.com\nSQUEAK_CLIQ_WEBHOOK_URL=https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=KEY12345\n",
     });
     const view = await h.wizard.view();
     expect(view.step).toBe("connected");
     expect(view.steps.filter((s) => !s.optional).every((s) => s.done)).toBe(true);
-    expect(view.owner).toMatchObject({ email: "o@x.io", cliqUserId: "o1" });
+    expect(view.owner).toMatchObject({ email: "owner@example.com", cliqUserId: "o1" });
   });
 
   it("pieces carry no code until the relay is ready", async () => {
@@ -323,14 +347,32 @@ describe("the steps", () => {
 
 describe("Ponds and disconnecting", () => {
   const OWNED =
-    "SQUEAK_CLIQ_RELAY_ID=relay1\nSQUEAK_CLIQ_RELAY_SECRET=" + SECRET + "\nSQUEAK_CLIQ_OWNER_ID=o1\nSQUEAK_CLIQ_OWNER_EMAIL=o@x.io\nSQUEAK_CLIQ_WEBHOOK_URL=https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=KEY12345\nOTHER=keep\n";
+    "SQUEAK_CLIQ_RELAY_ID=relay1\nSQUEAK_CLIQ_RELAY_SECRET=" +
+    SECRET +
+    "\nSQUEAK_CLIQ_OWNER_ID=o1\nSQUEAK_CLIQ_OWNER_EMAIL=owner@example.com\nSQUEAK_CLIQ_WEBHOOK_URL=https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=KEY12345\nOTHER=keep\n";
 
   it("lists linked Ponds with the one remaining step, then the unlinked ones", async () => {
     const h = harness({
       env: OWNED,
       bindings: [
-        { pondId: "a", pondName: "greenroom", channelName: "squeakgreenroom", chatId: "CT_1", since: "x", botInChannel: false, threads: true },
-        { pondId: "b", pondName: "heresay", channelName: "squeakheresay", chatId: "CT_2", since: "x", botInChannel: true, threads: null },
+        {
+          pondId: "a",
+          pondName: "greenroom",
+          channelName: "squeakgreenroom",
+          chatId: "CT_1",
+          since: "x",
+          botInChannel: false,
+          threads: true,
+        },
+        {
+          pondId: "b",
+          pondName: "heresay",
+          channelName: "squeakheresay",
+          chatId: "CT_2",
+          since: "x",
+          botInChannel: true,
+          threads: null,
+        },
       ],
       ponds: [{ pondId: "c", pondName: "rasanai" }],
     });
@@ -352,7 +394,9 @@ describe("Ponds and disconnecting", () => {
   it("Disconnect removes the webhook, owner and links, keeps relay keys and other settings, and restarts", async () => {
     const h = harness({
       env: OWNED,
-      bindings: [{ pondId: "a", pondName: "g", channelName: "n", chatId: "CT_1", since: "x", botInChannel: true, threads: null }],
+      bindings: [
+        { pondId: "a", pondName: "g", channelName: "n", chatId: "CT_1", since: "x", botInChannel: true, threads: null },
+      ],
     });
     await h.wizard.view();
     const view = await h.wizard.disconnect();
@@ -372,7 +416,9 @@ describe("Ponds and disconnecting", () => {
 describe("what the Mac is given", () => {
   it("writes the daemon's real views as the Mac's fixtures, one per step, plus a busy and an error case", async () => {
     const OWNED =
-      "SQUEAK_CLIQ_RELAY_ID=relay1\nSQUEAK_CLIQ_RELAY_SECRET=" + SECRET + "\nSQUEAK_CLIQ_OWNER_ID=o1\nSQUEAK_CLIQ_OWNER_EMAIL=o@x.io\nSQUEAK_CLIQ_WEBHOOK_URL=https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=KEY12345\n";
+      "SQUEAK_CLIQ_RELAY_ID=relay1\nSQUEAK_CLIQ_RELAY_SECRET=" +
+      SECRET +
+      "\nSQUEAK_CLIQ_OWNER_ID=o1\nSQUEAK_CLIQ_OWNER_EMAIL=owner@example.com\nSQUEAK_CLIQ_WEBHOOK_URL=https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=KEY12345\n";
     const write = (name: string, view: WizardView) => {
       fs.mkdirSync(FIXTURES, { recursive: true });
       fs.writeFileSync(path.join(FIXTURES, `${name}.json`), `${JSON.stringify(view, null, 2)}\n`);
@@ -418,7 +464,15 @@ describe("what the Mac is given", () => {
     const owned = harness({
       env: OWNED,
       bindings: [
-        { pondId: "p1", pondName: "greenroom", channelName: "squeakgreenroom", chatId: "CT_1", since: "2026-12-08T09:00:00.000Z", botInChannel: false, threads: true },
+        {
+          pondId: "p1",
+          pondName: "greenroom",
+          channelName: "squeakgreenroom",
+          chatId: "CT_1",
+          since: "2026-12-08T09:00:00.000Z",
+          botInChannel: false,
+          threads: true,
+        },
       ],
       ponds: [
         { pondId: "p2", pondName: "heresay" },

@@ -520,7 +520,8 @@ export class CliqWizard {
     const waiting = linked.filter((p) => !p.botInChannel);
     out.push({
       id: "ponds",
-      label: linked.length > 0 ? `Ponds in Cliq: ${linked.map((p) => p.pondName).join(", ")}` : "Ponds in Cliq: none yet",
+      label:
+        linked.length > 0 ? `Ponds in Cliq: ${linked.map((p) => p.pondName).join(", ")}` : "Ponds in Cliq: none yet",
       ok: waiting.length === 0,
       fix:
         waiting.length > 0

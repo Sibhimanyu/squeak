@@ -26,7 +26,8 @@ import type { CliqWizard } from "./wizard.js";
 import type { CloudLocation } from "../cloud/location.js";
 
 export interface CliqHostDeps {
-  config: Pick<SqueakConfig, "cliqWebhookUrl" | "cliqTwoWay" | "remoteDatabaseUrl"> & Partial<Pick<SqueakConfig, "cliqRelay">>;
+  config: Pick<SqueakConfig, "cliqWebhookUrl" | "cliqTwoWay" | "remoteDatabaseUrl"> &
+    Partial<Pick<SqueakConfig, "cliqRelay">>;
   cloud: () => SwitchableStore | null;
   monitor: () => FleetMonitor;
   store: () => FleetStore;
