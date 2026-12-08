@@ -1,4 +1,4 @@
-// Room Tasks' pure text rules: the task check's prompt and answer, word counts, titles, the "make it a task" phrase, and the
+// Room Tasks' pure text rules: the conversation check's prompt and answer, word counts, titles, the "make it a task" phrase, and the
 // thread reference a routing line shows. No store, no Room, no clock; they never touch the Task's state (05.5).
 
 import { tokenize } from "./words.js";
@@ -7,14 +7,6 @@ import type { RoomThread } from "./room.js";
 import type { TaskThreadRef } from "./room-task-types.js";
 import type { DuckRow } from "./store.js";
 import type { SessionRow } from "./types.js";
-
-export const TASK_CHECK_SYSTEM = [
-  "You read one message from a team room where people and coding agents work on an app's code.",
-  'Reply with strict JSON only: {"job": boolean, "text": string}.',
-  "job is true only when the message asks for work to be done on the code or the app (a change, a fix, a feature, a check to run).",
-  "Chat, greetings, thanks, opinions, status talk and questions answered by reading or explaining are not jobs.",
-  "text is the job as one short paragraph in the person's own words, or an empty string when job is false.",
-].join(" ");
 
 const IMPERATIVE = new Set(
   "fix add make build change update remove rename refactor implement create write delete move set show hide use run test ship deploy merge revert bump check clean drop wire hook split extract replace tweak polish improve review document open close install upgrade move".split(
@@ -49,21 +41,6 @@ export function looksImperative(text: string): boolean {
     .toLowerCase()
     .match(/[a-z]+/)?.[0];
   return !!first && IMPERATIVE.has(first);
-}
-
-/** The model's answer to the check, or null when it is not the strict shape. */
-export function parseTaskCheck(raw: string): { task: boolean; text: string } | null {
-  const m = /\{[\s\S]*\}/.exec(raw);
-  if (!m) return null;
-  try {
-    const v = JSON.parse(m[0]) as unknown;
-    if (typeof v !== "object" || v === null) return null;
-    const o = v as { job?: unknown; text?: unknown };
-    if (typeof o.job !== "boolean") return null;
-    return { task: o.job, text: typeof o.text === "string" ? o.text : "" };
-  } catch {
-    return null;
-  }
 }
 
 export function ago(ms: number): string {
