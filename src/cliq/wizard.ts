@@ -7,7 +7,7 @@ import { registerSecret } from "../utils/log-redact.js";
 import { botNameFrom } from "./cliq-bridge.js";
 import { CliqWebhook, parseCliqWebhookUrl } from "./client.js";
 import type { CliqHandlers } from "./handlers.js";
-import type { CliqInboxRecord } from "./inbox.js";
+import { pieceVersionOf, type CliqInboxRecord } from "./inbox.js";
 import type { CliqMirrorSetup } from "./mirror-setup.js";
 import {
   CLIQ_MIRROR_CONNECTION,
@@ -158,6 +158,8 @@ interface WizardState {
   connectionLater?: boolean;
   /** The version of the Incoming Webhook handler last heard (`CLIQ_INCOMING_VERSION`); none means the old code. */
   incomingV?: number;
+  /** The version last heard from the Button and Reply functions (`pieceVersionOf`); none means the old code. */
+  pieceV?: Partial<Record<"button" | "reply", number>>;
   /** An install made before the wizard: its code step counts as done. */
   legacy?: boolean;
 }
@@ -399,6 +401,13 @@ export class CliqWizard {
         next.heard!.incoming = at;
         next.incomingV = record.v ?? CLIQ_INCOMING_VERSION;
       }
+    } else if (piece === "button" || piece === "reply") {
+      // A tap or reply from the old function code proves nothing about the new one: paste it again.
+      const v = pieceVersionOf(record);
+      if (v >= CLIQ_INCOMING_VERSION) {
+        next.heard![piece] = at;
+        next.pieceV = { ...state.pieceV, [piece]: v };
+      }
     } else if (piece) next.heard![piece] = at;
     let consumed = false;
     if (record.kind === "message" && !ownerSet && record.userId) {
@@ -480,7 +489,7 @@ export class CliqWizard {
     }
     const pieces: WizardPiece[] = PIECE_IDS.map((id) => {
       // The Incoming Webhook code changed (results now travel on the relay): a handler heard before that must be pasted again.
-      const stale = id === "incoming" && (state.incomingV ?? 0) < CLIQ_INCOMING_VERSION;
+      const stale = !this.pieceCurrent(state, id);
       const at = stale ? null : (state.heard?.[id] ?? null);
       const copy = PIECES[id];
       return {
@@ -610,7 +619,9 @@ export class CliqWizard {
         if (ok) this.markHeard("incoming");
       });
     }
-    if (state.heard?.message && (!state.heard.button || !state.heard.reply)) void this.testCard(state);
+    if (state.heard?.message && (!this.pieceCurrent(state, "button") || !this.pieceCurrent(state, "reply"))) {
+      void this.testCard(state);
+    }
   }
 
   /**
@@ -652,6 +663,13 @@ export class CliqWizard {
       const nowVerified = verified === null ? was : verified;
       return { ...s, connection: { verified: nowVerified, checkedAt: at, error: nowVerified ? null : error } };
     });
+  }
+
+  /** False when the piece's last heard record came from Deluge older than `CLIQ_INCOMING_VERSION` (paste it again). */
+  private pieceCurrent(state: WizardState, id: PieceId): boolean {
+    if (id === "incoming") return (state.incomingV ?? 0) >= CLIQ_INCOMING_VERSION;
+    if (id === "button" || id === "reply") return (state.pieceV?.[id] ?? 0) >= CLIQ_INCOMING_VERSION;
+    return true;
   }
 
   private incomingHeard(state: WizardState): boolean {
@@ -912,7 +930,7 @@ export class CliqWizard {
     return this.act(async () => {
       if (await this.o.mirrorSetup.hello()) this.markHeard("incoming");
       const state = this.readState();
-      if (state.heard?.message && (!state.heard.button || !state.heard.reply)) {
+      if (state.heard?.message && (!this.pieceCurrent(state, "button") || !this.pieceCurrent(state, "reply"))) {
         await this.testCard({ ...state, testCardAt: 0 });
       }
       if (this.incomingHeard(this.readState())) await this.pingNow();

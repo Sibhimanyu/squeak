@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { readEnvValues } from "../squeak/channels-setup.js";
 import { forgetSecrets } from "../utils/log-redact.js";
-import { signCliqBox, type CliqInboxRecord } from "./inbox.js";
+import { pieceVersionOf, signCliqBox, type CliqInboxRecord } from "./inbox.js";
 import type { MirrorBindingView, MirrorOutcome, MirrorView } from "./mirror-setup.js";
 import { CLIQ_INCOMING_VERSION, cliqHandlerBlocks, cliqMirrorHandlerBlocks, type RelaySettings } from "./setup.js";
 import { CliqWizard, hostFromCloudUrl, pieceOf, type WizardView } from "./wizard.js";
@@ -99,8 +99,8 @@ const OWNED_ENV =
   SECRET +
   "\nSQUEAK_CLIQ_OWNER_ID=o1\nSQUEAK_CLIQ_OWNER_EMAIL=owner@example.com\nSQUEAK_CLIQ_WEBHOOK_URL=https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=KEY12345\nOTHER=keep\n";
 const INCOMING = () => record({ kind: "result", src: "incoming", v: CLIQ_INCOMING_VERSION });
-const BUTTON = () => record({ kind: "button", src: "squeakbutton", userId: "u-42" });
-const REPLY = () => record({ kind: "reply", src: "squeakreply", userId: "u-42" });
+const BUTTON = () => record({ kind: "button", src: "squeakbutton", userId: "u-42", orgId: "o" });
+const REPLY = () => record({ kind: "reply", src: "squeakreply", userId: "u-42", orgId: "o" });
 
 const HI = record({
   kind: "message",
@@ -164,11 +164,75 @@ describe("the generated Deluge", () => {
   });
 });
 
+describe("a stale Button or Reply function needs a re-paste", () => {
+  const heardAll = (h: ReturnType<typeof harness>) => {
+    h.wizard.observe(record({ kind: "message", userId: "u", src: "message" }));
+    h.wizard.observe(INCOMING());
+  };
+
+  it("derives a piece's version from `v`, else from orgid", () => {
+    expect(pieceVersionOf({ v: 5 })).toBe(5);
+    expect(pieceVersionOf({ v: 2, orgId: "o" })).toBe(2);
+    expect(pieceVersionOf({ orgId: "o" })).toBe(4);
+    expect(pieceVersionOf({})).toBe(0);
+  });
+
+  for (const [id, kind] of [
+    ["button", "button"],
+    ["reply", "reply"],
+  ] as const) {
+    it(`a ${id} record without orgid is not heard; one with orgid is`, async () => {
+      const h = harness({ env: TOKEN_ENV });
+      h.hello.mockResolvedValue(false);
+      h.ping.mockResolvedValue({ ok: false, error: "x" });
+      heardAll(h);
+      h.wizard.observe(record({ kind, userId: "u" }));
+      let view = await h.wizard.view();
+      expect(view.pieces.find((p) => p.id === id)!.heard).toBe(false);
+      expect(view.pieces.find((p) => p.id === id)!.heardAt).toBeNull();
+      h.wizard.observe(record({ kind, userId: "u", orgId: "o" }));
+      view = await h.wizard.view();
+      expect(view.pieces.find((p) => p.id === id)!.heard).toBe(true);
+    });
+
+    it(`a ${id} record with an explicit older v stays stale even with orgid`, async () => {
+      const h = harness({ env: TOKEN_ENV });
+      h.hello.mockResolvedValue(false);
+      h.ping.mockResolvedValue({ ok: false, error: "x" });
+      h.wizard.observe(record({ kind, userId: "u", orgId: "o", v: 3 }));
+      const view = await h.wizard.view();
+      expect(view.pieces.find((p) => p.id === id)!.heard).toBe(false);
+    });
+  }
+
+  it("an older state file (heard, no version) shows both functions as needing a paste, incoming unchanged", async () => {
+    const h = harness({ env: TOKEN_ENV });
+    h.hello.mockResolvedValue(false);
+    h.ping.mockResolvedValue({ ok: false, error: "x" });
+    const at = new Date().toISOString();
+    fs.writeFileSync(
+      path.join(h.dir, "cliq-wizard.json"),
+      JSON.stringify({
+        welcomed: true,
+        heard: { message: at, incoming: at, button: at, reply: at },
+        incomingV: CLIQ_INCOMING_VERSION,
+      }),
+    );
+    const view = await h.wizard.view();
+    const heard = (id: string) => view.pieces.find((p) => p.id === id)!.heard;
+    expect(heard("message")).toBe(true);
+    expect(heard("incoming")).toBe(true);
+    expect(heard("button")).toBe(false);
+    expect(heard("reply")).toBe(false);
+    expect(view.steps.find((s) => s.id === "code")!.done).toBe(false);
+  });
+});
+
 describe("hearing the pieces", () => {
   it("ticks a piece by its src, and an old piece by its kind", () => {
     const h = harness();
-    h.wizard.observe(record({ kind: "button", arg: "approve", userId: "u" }));
-    h.wizard.observe(record({ kind: "reply", src: "squeakreply", userId: "u" }));
+    h.wizard.observe(record({ kind: "button", arg: "approve", userId: "u", orgId: "o" }));
+    h.wizard.observe(record({ kind: "reply", src: "squeakreply", userId: "u", orgId: "o" }));
     h.wizard.observe(record({ kind: "joined", userId: "u" }));
     h.wizard.observe(record({ kind: "result", src: "incoming", v: CLIQ_INCOMING_VERSION }));
     h.wizard.observe(record({ kind: "result" }));
@@ -202,11 +266,11 @@ describe("hearing the pieces", () => {
     view = await h.wizard.view();
     // The Participation handler never gates: the next piece to do is the button.
     expect(view.piece).toBe(3);
-    h.wizard.observe(record({ kind: "button", src: "squeakbutton", userId: "u" }));
+    h.wizard.observe(record({ kind: "button", src: "squeakbutton", userId: "u", orgId: "o" }));
     view = await h.wizard.view();
     expect(view.piece).toBe(4);
     expect(view.steps.find((s) => s.id === "code")!.done).toBe(false);
-    h.wizard.observe(record({ kind: "reply", userId: "u" }));
+    h.wizard.observe(record({ kind: "reply", userId: "u", orgId: "o" }));
     view = await h.wizard.view();
     expect(view.pieces.find((p) => p.id === "participation")!.heard).toBe(false);
     expect(view.steps.find((s) => s.id === "code")!.done).toBe(true);
@@ -222,8 +286,8 @@ describe("hearing the pieces", () => {
       const all: Record<string, CliqInboxRecord> = {
         message: record({ kind: "message", userId: "u", src: "message" }),
         incoming: INCOMING(),
-        button: record({ kind: "button", userId: "u" }),
-        reply: record({ kind: "reply", userId: "u" }),
+        button: record({ kind: "button", userId: "u", orgId: "o" }),
+        reply: record({ kind: "reply", userId: "u", orgId: "o" }),
       };
       for (const [id, r] of Object.entries(all)) if (id !== missing) h.wizard.observe(r);
       await h.wizard.connection({ later: true });
