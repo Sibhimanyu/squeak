@@ -1,0 +1,34 @@
+{
+  "pondId": "pond-1",
+  "setupDone": true,
+  "linked": true,
+  "paused": false,
+  "channelName": "squeakpond1",
+  "openUrl": "https://cliq.zoho.in/channels/squeakpond1",
+  "botInChannel": true,
+  "threadsOn": true,
+  "lastSyncAt": "2026-12-08T09:30:00.000Z",
+  "waitingToSend": 2,
+  "people": [],
+  "status": [
+    {
+      "id": "bot",
+      "label": "Squeak bot is in the channel",
+      "ok": true,
+      "fix": "Open the channel in Cliq and add the Squeak bot from its profile."
+    },
+    {
+      "id": "threads",
+      "label": "Threads are on",
+      "ok": true,
+      "fix": "Turn threads on for the channel in Cliq."
+    },
+    {
+      "id": "queue",
+      "label": "2 waiting to send",
+      "ok": false,
+      "fix": "Cliq could not be reached. Squeak keeps trying."
+    }
+  ],
+  "error": null
+}

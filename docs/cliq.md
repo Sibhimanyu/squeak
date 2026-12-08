@@ -280,12 +280,13 @@ secret and is never logged. State the Cliq side cannot be asked for (the bot was
 
 Optional: `SQUEAK_CLIQ_MIRROR_IMAGE` is a public https picture for Duck lines that carry none.
 
+Proven live 2026-12-08: the Incoming Webhook endpoint never returns the handler's `return` to the HTTP caller (always
+200 `{"user_ids":[..]}`). Every command's result therefore comes back as a signed `kind:"result"` relay record that the
+Mac waits for by command id (`RelayResultTransport`; the inbox is woken to poll at once). The handler stamps each record
+with `v` (`CLIQ_INCOMING_VERSION`); the wizard asks for a re-paste until it hears a current one.
+
 Not probed, so unverified until the first live try:
 
-- Whether the Incoming Webhook handler's `return` reaches the HTTP caller. The Mac reads it from the HTTP body
-  (`DirectResponseTransport`). If the bind or the first post says Cliq gave no result, run
-  `squeak cliq-mirror handlers --relay` and set `SQUEAK_CLIQ_MIRROR_RESULT=relay`: the handler then also posts each
-  result to the relay and the Mac waits for it (`RelayResultTransport`). Both sit behind `BridgeTransport`.
 - The Incoming Webhook handler's variable names (the generated text reads the payload as `body`) and `toMap()`. If Cliq
   names the payload differently, fix the first lines of handler 1. Every other Deluge form is one the 2026-12-07 probe
   ran (see `.context/room-mirror/probe-results.md`).
@@ -376,3 +377,22 @@ API to call. Set it by hand:
 Use `brand/logo/png/squeak-bot-avatar-640.jpg` from the repo (the same file is bundled at
 `Squeak.app/Contents/Resources/daemon/brand/logo/png/squeak-bot-avatar-640.jpg`): the duck on Ink, already
 centred so a circle crop keeps all of it.
+
+## Per-Pond controls: the Pond rail's Cliq icon
+
+All of Cliq's per-Pond controls live in one place: the Cliq popout on a Pond's side rail (and the tab it expands to).
+Settings keeps only the one-time setup wizard. Nothing else in the app links, pauses or removes a Pond's channel.
+
+- `/state.railAddons`: `[{ id, title, ready, ponds? }]`, the add-ons with a rail icon (`src/fleet/rail-addons.ts`: each
+  module reports itself through a source, core hardcodes none). `ponds` absent means every Pond. Cliq appears once a bot
+  webhook is saved (`cliqModule().railAddon()`); `ready` is true when the webhook, the owner's Zoho id and the relay secret
+  are all saved. The Mac (`RailTool.cliq`, after the built-in tools, Pond pages only) draws one icon per entry it knows.
+- `GET /control/cliq/pond?pondId=` (`src/cliq/pond-view.ts`): `{ pondId, setupDone, linked, paused, channelName, openUrl,
+  botInChannel, threadsOn, lastSyncAt, waitingToSend, people, status[{id,label,ok,fix}], error }`. `status` is worded by the
+  daemon; `people` is empty until Squeak can tell cheaply; `openUrl` is `https://<cliq host>/channels/<unique name>`
+  (not checked against a real org: Cliq's own deep link may need the org id). Actions, each answering the new view:
+  `POST /control/cliq/pond/link {pondId}` (the wizard's `CliqMirrorSetup.bind`), `/pause {pondId, paused}` (the binding's
+  `enabled` flag, which the Room mirror honours) and `/unlink {pondId}` (`CliqMirrorSetup.unbind`; the channel stays in
+  Cliq). A failure's plain sentence stays in `error` until the next action. Token-gated, no CORS.
+- Fixtures for the Mac: `macos/Tests/SqueakMacCoreTests/Fixtures/cliq-pond/*.json`, written by `pond-view.test.ts`
+  (`UPDATE_FIXTURES=1`).

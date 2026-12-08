@@ -43,9 +43,8 @@ export interface SignedCommand {
 }
 
 /**
- * How a command's result gets back. The incoming-webhook handler's return reaching the HTTP caller is UNVERIFIED
- * (docs/cliq.md), so there are two behind this one interface: `DirectResponseTransport` reads the HTTP body;
- * `RelayResultTransport` waits for the handler's signed result record on the relay.
+ * How a command's result gets back. The incoming-webhook handler's return never reaches the HTTP caller (docs/cliq.md),
+ * so `RelayResultTransport` waits for the handler's signed result record on the relay.
  */
 export interface BridgeTransport {
   execute(command: SignedCommand): Promise<BridgeResult>;
@@ -59,6 +58,8 @@ export class BridgeError extends Error {
 }
 
 const REQUEST_TIMEOUT_MS = 15_000;
+/** How long a command waits for its relay record: the handler runs, posts to the relay, the inbox polls it. */
+const RESULT_WAIT_MS = 45_000;
 
 /** The bot's incoming-webhook URL from the one-way `/message` webhook URL (same bot, same `zapikey`). */
 export function incomingUrlFrom(webhookUrl: string): URL {
@@ -131,20 +132,6 @@ export function parseBridgeResult(raw: unknown): BridgeResult {
   };
 }
 
-/** Sends the command and reads the handler's return from the HTTP body. */
-export class DirectResponseTransport implements BridgeTransport {
-  constructor(
-    private readonly url: URL,
-    private readonly fetchImpl: typeof fetch = fetch,
-  ) {}
-
-  async execute(command: SignedCommand): Promise<BridgeResult> {
-    const response = await postCommand(this.fetchImpl, this.url, command);
-    const text = await response.text().catch(() => "");
-    return parseBridgeResult(text);
-  }
-}
-
 /** Results that arrive on the relay (`kind: "result"`), waited for by command id. The inbox hands them to `deliver`. */
 export class ResultWaiter {
   private readonly waiting = new Map<string, (r: BridgeResult) => void>();
@@ -181,18 +168,36 @@ export class ResultWaiter {
   }
 }
 
-/** The fallback: the POST only starts the handler; its result comes back as a signed relay record. */
+/**
+ * The transport. Cliq's incoming webhook never returns the handler's value to the caller (always 200
+ * `{"user_ids":[..]}`, proven 2026-12-08), so the result comes back as a signed relay record, waited for by command id.
+ * An HTTP body that does carry a result (`ok`) is used as is, so a Cliq that starts returning it keeps working.
+ * `onWaiting` runs once the POST is accepted: the inbox is asked to poll now instead of at its next tick.
+ */
 export class RelayResultTransport implements BridgeTransport {
   constructor(
     private readonly url: URL,
     private readonly waiter: ResultWaiter,
     private readonly fetchImpl: typeof fetch = fetch,
-    private readonly timeoutMs = 20_000,
+    private readonly timeoutMs = RESULT_WAIT_MS,
+    private readonly onWaiting: () => void = () => undefined,
   ) {}
 
   async execute(command: SignedCommand): Promise<BridgeResult> {
-    await postCommand(this.fetchImpl, this.url, command);
-    return this.waiter.wait(command.id, this.timeoutMs);
+    const response = await postCommand(this.fetchImpl, this.url, command);
+    const text = await response.text().catch(() => "");
+    try {
+      return parseBridgeResult(text);
+    } catch {
+      // Not a handler result (Cliq's own `{"user_ids":..}`): the relay record is the answer.
+    }
+    const answer = this.waiter.wait(command.id, this.timeoutMs);
+    try {
+      this.onWaiting();
+    } catch {
+      // A wake-up that fails only means the next scheduled poll finds the record.
+    }
+    return answer;
   }
 }
 

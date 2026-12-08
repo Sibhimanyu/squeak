@@ -1,0 +1,15 @@
+{
+  "pondId": "pond-1",
+  "setupDone": true,
+  "linked": false,
+  "paused": false,
+  "channelName": null,
+  "openUrl": null,
+  "botInChannel": false,
+  "threadsOn": null,
+  "lastSyncAt": null,
+  "waitingToSend": 0,
+  "people": [],
+  "status": [],
+  "error": "Cliq could not be reached. Press Check."
+}

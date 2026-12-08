@@ -145,8 +145,8 @@ export class CliqChannel {
     }
   }
 
-  /** A record landed: run a pass now, or right after the one running. */
-  private wake(): void {
+  /** A record landed (or one is expected): run a pass now, or right after the one running. */
+  wake(): void {
     if (this.stopped) {
       return;
     }

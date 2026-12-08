@@ -27,7 +27,7 @@ struct ToolHost: View {
 
     var body: some View {
         Group {
-            if tool == .notebook { notebook } else if tool == .people { people } else { listAndPreview }
+            if tool == .notebook { notebook } else if tool == .people { people } else if tool == .cliq { CliqPondToolView(scope: scope, container: container) } else { listAndPreview }
         }
         .frame(maxHeight: .infinity)
         .background(Theme.bg)
@@ -69,7 +69,7 @@ struct ToolHost: View {
         case .streams: StreamsToolView(container: container)
         case .tasks: TasksToolView(container: container)
         case .terminal: TerminalToolView(scope: scope)
-        case .notebook, .people: EmptyView()
+        case .notebook, .people, .cliq: EmptyView()
         }
     }
 

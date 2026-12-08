@@ -1,0 +1,15 @@
+{
+  "pondId": "pond-1",
+  "setupDone": false,
+  "linked": false,
+  "paused": false,
+  "channelName": null,
+  "openUrl": null,
+  "botInChannel": false,
+  "threadsOn": null,
+  "lastSyncAt": null,
+  "waitingToSend": 0,
+  "people": [],
+  "status": [],
+  "error": null
+}

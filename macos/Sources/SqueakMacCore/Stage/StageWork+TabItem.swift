@@ -35,7 +35,7 @@ extension StageWork {
             switch tool {
             case .notebook: .notebook
             // Streams expands to a Stream's page (`StreamsToolPlan.expandTarget`), not a tool view.
-            case .tasks, .people, .streams: nil
+            case .tasks, .people, .streams, .cliq: nil
             default: .tool(tool)
             }
         case .stream: nil

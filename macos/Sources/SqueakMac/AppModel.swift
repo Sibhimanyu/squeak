@@ -1632,6 +1632,8 @@ final class AppModel {
     }
     /// Entries Ducks added to each Pond's Memory since this person last opened it, by project id (`/state.pondMemory`).
     private(set) var pondMemoryUnseen: [String: Int] = [:]
+    /// The add-ons with an icon on a Pond's rail (`/state.railAddons`).
+    private(set) var railAddons: [DaemonRailAddon] = []
     /// Each Pond's Streams by NATIVE project id (`/state.pondStreams`), read by `pollPondStreams`; the sidebar only draws it.
     private(set) var pondStreams: [String: [PondStream]] = [:]
     /// `/state.deskGlance` (spec 27): the daemon's mood word and needs-you list the floating duck draws; read in the same
@@ -1718,6 +1720,7 @@ final class AppModel {
         if state.awakeSleepProblem != awakeSleepProblem { awakeSleepProblem = state.awakeSleepProblem }
         if state.awakeRules != awakeRules { awakeRules = state.awakeRules }
         if state.pondMemory != pondMemoryUnseen { pondMemoryUnseen = state.pondMemory }
+        if state.railAddons != railAddons { railAddons = state.railAddons }
     }
 
     /// Saves the iPhone hotspot's name and password (the daemon keeps the password in the Keychain).

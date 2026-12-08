@@ -14,6 +14,7 @@ import {
   CLIQ_MIRROR_CONNECTION,
   CLIQ_MIRROR_SCOPES,
   cliqHandlerBlocks,
+  CLIQ_INCOMING_VERSION,
   cliqMirrorHandlerBlocks,
   setEnvValues,
 } from "./setup.js";
@@ -101,6 +102,8 @@ interface WizardState {
   testCard?: string;
   testCardAt?: number;
   helloAt?: number;
+  /** The version of the Incoming Webhook handler last heard (`CLIQ_INCOMING_VERSION`); none means the old code. */
+  incomingV?: number;
   /** An install made before the wizard: its code step counts as done. */
   legacy?: boolean;
   /** The owner chose to bring a Pond in later: the Ponds step stops holding the flow. */
@@ -275,7 +278,13 @@ export class CliqWizard {
     const at = new Date(this.now()).toISOString();
     const state = this.readState();
     const next: WizardState = { ...state, heard: { ...state.heard } };
-    if (piece) next.heard![piece] = at;
+    if (piece === "incoming") {
+      // A result from the old Incoming Webhook code (no `v`) proves nothing about the new one: paste it again.
+      if ((record.v ?? 0) >= CLIQ_INCOMING_VERSION) {
+        next.heard!.incoming = at;
+        next.incomingV = record.v ?? CLIQ_INCOMING_VERSION;
+      }
+    } else if (piece) next.heard![piece] = at;
     let consumed = false;
     if (record.kind === "message" && !ownerSet && record.userId) {
       const name = [record.name, record.lastName].filter(Boolean).join(" ").trim() || "Someone";
@@ -351,7 +360,9 @@ export class CliqWizard {
       }
     }
     const pieces: WizardPiece[] = PIECE_IDS.map((id) => {
-      const at = state.heard?.[id] ?? null;
+      // The Incoming Webhook code changed (results now travel on the relay): a handler heard before that must be pasted again.
+      const stale = id === "incoming" && (state.incomingV ?? 0) < CLIQ_INCOMING_VERSION;
+      const at = stale ? null : (state.heard?.[id] ?? null);
       return { id, ...PIECES[id], code: code[id], heard: at !== null, heardAt: at };
     });
     // The Participation handler cannot be heard before the bot is in a channel (step 6), so it does not gate this step.
@@ -448,7 +459,7 @@ export class CliqWizard {
   private listen(state: WizardState, tokenSaved: boolean): void {
     if (!tokenSaved) return;
     const now = this.now();
-    if (!state.heard?.incoming && now - (state.helloAt ?? 0) > HELLO_EVERY_MS) {
+    if (!this.incomingHeard(state) && now - (state.helloAt ?? 0) > HELLO_EVERY_MS) {
       this.update((s) => ({ ...s, helloAt: now }));
       void this.o.mirrorSetup.hello().then((ok) => {
         if (ok) this.markHeard("incoming");
@@ -457,8 +468,16 @@ export class CliqWizard {
     if (state.heard?.message && (!state.heard.button || !state.heard.reply)) void this.testCard(state);
   }
 
+  private incomingHeard(state: WizardState): boolean {
+    return Boolean(state.heard?.incoming) && (state.incomingV ?? 0) >= CLIQ_INCOMING_VERSION;
+  }
+
   private markHeard(piece: PieceId): void {
-    this.update((s) => ({ ...s, heard: { ...s.heard, [piece]: new Date(this.now()).toISOString() } }));
+    this.update((s) => ({
+      ...s,
+      heard: { ...s.heard, [piece]: new Date(this.now()).toISOString() },
+      ...(piece === "incoming" ? { incomingV: CLIQ_INCOMING_VERSION } : {}),
+    }));
   }
 
   /** A card with two buttons, so the Button and Reply functions are used once. Needs the email of whoever said hi. */

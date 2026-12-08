@@ -12,10 +12,12 @@ import { CliqStore } from "./cliq-store.js";
 import { CliqHandlers } from "./handlers.js";
 import { LinkedAccounts } from "./linked-accounts.js";
 import { CliqMirrorSetup } from "./mirror-setup.js";
+import { CliqPondViews, type CliqPondView } from "./pond-view.js";
 import { CliqWizard, type WizardView } from "./wizard.js";
 import { runCliqMirror } from "./cliq-mirror-cli.js";
 import { runCliqRelay } from "./setup.js";
 import type { CloudLocation } from "../cloud/location.js";
+import type { RailAddonWire } from "../fleet/rail-addons.js";
 import type { RoomMomentKind, RoomMomentSink } from "../fleet/room-moments.js";
 import type { SqueakConfig } from "../squeak/config.js";
 import { logger } from "../utils/logger.js";
@@ -30,6 +32,7 @@ export type { CliqHandlers } from "./handlers.js";
 export type { CliqMirrorSetup } from "./mirror-setup.js";
 export type { LinkedAccounts } from "./linked-accounts.js";
 export type { CliqWizard, WizardView } from "./wizard.js";
+export type { CliqPondView } from "./pond-view.js";
 
 /** What the module needs from the daemon. Everything the fleet owns is a thunk: it is read when Cliq first needs it. */
 export interface CliqModuleDeps {
@@ -78,6 +81,11 @@ export interface CliqControlRoutes {
   cliqWizardDisconnect(): Promise<WizardView>;
   cliqWizardPondsSkip(): Promise<WizardView>;
   cliqWizardCheck(): Promise<WizardView>;
+  /** The Pond rail's Cliq popout (cliq/pond-view.ts): one view for a Pond, and an action per route that answers the new view. */
+  cliqPond(request: unknown): CliqPondView;
+  cliqPondLink(request: unknown): Promise<CliqPondView>;
+  cliqPondPause(request: unknown): Promise<CliqPondView>;
+  cliqPondUnlink(request: unknown): Promise<CliqPondView>;
 }
 
 export interface CliqModule {
@@ -99,6 +107,9 @@ export interface CliqModule {
   mirrorSetup: CliqMirrorSetup;
   linked: LinkedAccounts;
   wizard: CliqWizard;
+  pondViews: CliqPondViews;
+  /** This module's entry for the Pond rail (`/state.railAddons`): null until a webhook is saved, `ready` once setup is done. */
+  railAddon(): RailAddonWire | null;
   /** True when Cliq is configured and its settings are valid (this builds the channel on first use). */
   active(): boolean;
 }
@@ -133,6 +144,7 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
     envPath: deps.envPath,
     supportDir: config.supportDir,
     handlers,
+    pollNow: () => channel?.wake(),
     hostMirrorRunning: () =>
       deps.nativeHost.mirrorInbound({ kind: "status" }).then(
         () => true,
@@ -152,6 +164,8 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
     },
     restart: () => deps.restart(),
   });
+
+  const pondViews = new CliqPondViews({ envPath: deps.envPath, supportDir: config.supportDir, mirrorSetup });
 
   /** Built on first need, once. Null (and nothing else touched) when no webhook is set. */
   function theChannel(): CliqChannel | null {
@@ -212,6 +226,11 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
       cliqWizardDisconnect: () => wizard.disconnect(),
       cliqWizardPondsSkip: () => wizard.pondsSkip(),
       cliqWizardCheck: () => wizard.check(),
+      cliqPond: (request) => pondViews.view(pondIdOf(request)),
+      cliqPondLink: (request) => pondViews.link(pondIdOf(request)),
+      cliqPondPause: (request) =>
+        pondViews.pause(pondIdOf(request), (request as { paused?: unknown } | null)?.paused === true),
+      cliqPondUnlink: (request) => pondViews.unlink(pondIdOf(request)),
     },
     nativeRoutes: { mirrorInbound: (body) => deps.nativeHost.mirrorInbound(body) },
     cli: { relay: runCliqRelay, mirror: runCliqMirror },
@@ -229,6 +248,8 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
     mirrorSetup,
     linked,
     wizard,
+    pondViews,
+    railAddon: () => (pondViews.started() ? { id: "cliq", title: "Cliq", ready: pondViews.setup() } : null),
     active: () => theChannel() !== null,
   };
 }

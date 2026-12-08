@@ -43,6 +43,8 @@ export interface CliqInboxRecord {
   /** `joined`: carries `room.chatId` and `room.channelId` only (the bot was added to a channel). */
   /** `result`: the command a bridge result answers (the Incoming Webhook handler's relay fallback). */
   cmdId?: string;
+  /** The Incoming Webhook handler's version (`CLIQ_INCOMING_VERSION`); older handlers send none. */
+  v?: number;
 }
 
 /**
@@ -301,6 +303,7 @@ export class CliqRelayInbox {
           }
         : {}),
       ...(kind === "result" ? { cmdId: asString(value.cmdid) } : {}),
+      ...(Number.isFinite(Number(value.v)) && Number(value.v) > 0 ? { v: Number(value.v) } : {}),
     };
   }
 }
