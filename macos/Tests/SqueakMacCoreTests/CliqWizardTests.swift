@@ -61,8 +61,9 @@ struct CliqWizardTests {
         #expect(code.step == "code")
         #expect(code.steps.filter(\.done).map(\.id) == ["start", "bot", "key"])
         #expect(code.steps.first { $0.id == "ponds" }?.optional == true)
-        #expect(code.pieces.map(\.heard) == [false, true, true, false, false])
-        #expect(code.pieces[1].heardAt != nil && code.pieces[0].heardAt == nil)
+        // Only the incoming handler has been heard; participation waits for a channel (step 6).
+        #expect(code.pieces.map(\.heard) == [false, false, true, false, false])
+        #expect(code.pieces[2].heardAt != nil && code.pieces[0].heardAt == nil)
         #expect(code.key.tokenSaved && code.key.connection.name == "squeakmirror" && code.key.connection.scopes.count == 6)
         // The daemon sends tokenUrl as words naming where in Cliq, not a link.
         #expect(CliqWizardPage.link(code.key.tokenUrl) == nil && !code.key.tokenUrl.isEmpty)
@@ -90,11 +91,14 @@ struct CliqWizardTests {
         #expect(hi.step == "hi" && hi.heardOwner != nil && hi.owner == nil)
         #expect(CliqWizardPage.initials("Ada L") == "AL" && CliqWizardPage.initials("") == "?")
         let ponds = try fixture("ponds")
-        #expect(ponds.owner?.email == "owner@example.com")
+        // After hi the step is ponds (until a Pond is linked or skipped), with the confirmed owner.
+        #expect(ponds.step == "ponds" && ponds.owner?.email == "ada@example.com")
+        #expect(ponds.ponds.allSatisfy { !$0.linked })
+        let linked = try fixture("connected")
         // Order is the daemon's; the client does not re-sort.
-        #expect(ponds.ponds.map(\.pondName) == ["greenroom", "heresay", "rasanai"])
-        #expect(CliqWizardPage.needsBot(ponds.ponds[0]) && !CliqWizardPage.needsBot(ponds.ponds[1]) && !CliqWizardPage.needsBot(ponds.ponds[2]))
-        #expect(ponds.ponds[0].threadsOn == true && ponds.ponds[1].threadsOn == nil && ponds.ponds[1].channelName == nil)
+        #expect(linked.ponds.map(\.pondName) == ["greenroom", "heresay", "rasanai"])
+        #expect(CliqWizardPage.needsBot(linked.ponds[0]) && !CliqWizardPage.needsBot(linked.ponds[1]) && !CliqWizardPage.needsBot(linked.ponds[2]))
+        #expect(linked.ponds[0].threadsOn == true && linked.ponds[1].threadsOn == nil && linked.ponds[1].channelName == nil)
     }
 
     @Test func connectedCarriesStatusWithFixSentences() throws {
