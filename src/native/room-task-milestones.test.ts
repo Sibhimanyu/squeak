@@ -23,7 +23,7 @@ function rig() {
     send: async () => undefined,
     newThread: async () => s,
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
-    call: async () => '{"job":false,"text":""}',
+    call: async () => '{"task":false,"title":"","text":"","carries":[]}',
   });
   const put = (task: Partial<RoomTask>) => {
     const full = {

@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 
 import { flag } from "../squeak/flags.js";
 import { logger } from "../utils/logger.js";
-import { defaultTitleCall, TITLE_TIMEOUT_MS, type TitleModelCall } from "./auto-title.js";
+import { defaultTitleCall, type TitleModelCall } from "./auto-title.js";
 import { Decider, haikuDecider } from "./decider.js";
 import { duckMentionTokens, mentionedToken, type HostEvents, type RoomThread } from "./room.js";
 import { routeByRules, type Route } from "./conversation.js";
@@ -19,17 +19,15 @@ import {
   ago,
   asksForTask,
   looksImperative,
-  parseTaskCheck,
   stripMention,
   stripTaskPhrase,
   taskTitle,
   tokens,
   wordCount,
-  TASK_CHECK_SYSTEM,
   type Scored,
 } from "./room-task-text.js";
 import {
-  TASK_CHECK_PER_HOUR,
+  carriedAuthors,
   TASK_CLAIMS_PER_HOUR,
   TASK_LISTED_MS,
   TASK_MATCH_WINDOW_MS,
@@ -47,6 +45,7 @@ import { TaskLine } from "./room-task-line.js";
 import { WorkCards } from "./work-cards.js";
 import type { WorkCard } from "./room-work-card.js";
 import { TaskRouter } from "./room-task-routing.js";
+import { TaskSuggester, type StandingSuggestion, type Suggestion, type SuggesterMessage } from "./task-suggester.js";
 import { splitterOver, type SplitPart, type TaskSplitPort } from "./task-split.js";
 import { taskDocuments } from "./room-task-documents.js";
 import type { TaskFolders } from "./room-task-folder.js";
@@ -92,9 +91,7 @@ export {
 export {
   ago,
   asksForTask,
-  TASK_CHECK_SYSTEM,
   looksImperative,
-  parseTaskCheck,
   stripMention,
   stripTaskPhrase,
   taskTitle,
@@ -108,7 +105,6 @@ const AMBIENT_MS = 1000;
 /** Emits `task` `{ projectId, task }` for every create or change. */
 export class RoomTasks extends EventEmitter {
   private readonly now: () => number;
-  private readonly checks = new Map<string, number[]>();
   private readonly claims = new Map<string, number[]>();
   /** The Tasks, and the work in flight, shared with every helper below. */
   private readonly book: TaskBook;
@@ -135,6 +131,8 @@ export class RoomTasks extends EventEmitter {
   private readonly shell: WorkShell;
   private readonly writes: TaskWrites;
   private readonly router: TaskRouter;
+  /** Judges the Room conversation and keeps one live Suggestion (a proposed Task) per Pond (`task-suggester.ts`). */
+  private readonly suggester: TaskSuggester;
   /** Members' posts being applied right now (post id to who): a Task made from one waits for approval unless they may start. */
   private readonly memberPosts = new Map<string, TaskOrigin>();
   /** Every work card, the shelf, the sidebar caption and the live window of Tasks come from here (`work-cards.ts`). */
@@ -228,6 +226,23 @@ export class RoomTasks extends EventEmitter {
       line: this.line,
       router: this.router,
       writes: this.writes,
+    });
+    this.suggester = new TaskSuggester({
+      enabled: () => (this.o.enabled ?? (() => flag("roomJobs")))(),
+      now: this.now,
+      schedule: (fn, ms) => {
+        const timer = setTimeout(fn, ms);
+        timer.unref();
+        return () => clearTimeout(timer);
+      },
+      ask: (input) => (this.call ??= defaultTitleCall())(input),
+      conversation: (pondId) => this.conversationOf(pondId),
+      standing: (pondId) => this.standingIn(pondId),
+      attachmentNote: (messageId) => this.attachmentNote(messageId),
+      pick: (pondId, text) => this.router.pickFor(pondId, text),
+      propose: (pondId, anchorId, suggestion) => this.proposeSuggestion(pondId, anchorId, suggestion),
+      revise: (taskId, suggestion) => this.reviseSuggestion(taskId, suggestion),
+      ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}),
     });
   }
 
@@ -452,7 +467,7 @@ export class RoomTasks extends EventEmitter {
 
   // ---- making tasks ----
 
-  /** Watches the room: every person message gets the background check. Returns the detach. */
+  /** Watches the room: a person's plain message feeds the Task suggester. Returns the detach. */
   attach(host: HostEvents): () => void {
     const onPost = (p: RoomPostRow): void => {
       // 19.2: a reply in a Task's thread changes its card (count, newest reply).
@@ -462,13 +477,13 @@ export class RoomTasks extends EventEmitter {
       }
       if (p.authorKind !== "person" || p.kind !== "message" || p.level !== "room") return;
       // The Conversation's table says what the post is for; a mention or a thread comment is delivered by the Room,
-      // so the model never second-guesses it as a Task. "make it a task" is rules, not a model: it works with the check off.
+      // so the suggester never second-guesses it as a Task. "make it a task" is rules, not a model: it works with the suggester off.
       const route = this.routeOf(p);
       if (route?.why === "thread") return;
       if (route?.why === "mention") {
         if (!this.fromMention(p, route.to) && asksForTask(p.text)) this.fromPhrase(p);
       } else if (route?.to === "decider") this.fromPhrase(p);
-      else if (!route) this.check(p);
+      else if (!route) this.suggester.onPost({ id: p.id, projectId: p.projectId, text: p.text });
     };
     const onEvent = (e: HostEvent): void => {
       try {
@@ -491,32 +506,17 @@ export class RoomTasks extends EventEmitter {
     return () => {
       this.o.room.off("post", onPost);
       host.off("event", onEvent);
+      this.suggester.stop();
     };
   }
 
-  /** Resolves when the background checks so far are done (tests). */
-  idle(): Promise<void> {
-    return Promise.all([...this.book.inflight]).then(() => undefined);
+  /** Resolves when the background work so far is done: the suggester's checks, then routing (tests). */
+  async idle(): Promise<void> {
+    await this.suggester.idle();
+    await Promise.all([...this.book.inflight]);
   }
 
-  /** The background check for a person's post; never throws, never blocks the post. */
-  check(post: RoomPostRow): void {
-    if (!(this.o.enabled ?? (() => flag("roomJobs")))()) return;
-    const text = post.text.trim();
-    if (wordCount(text) < MIN_WORDS && !looksImperative(text)) return;
-    if (this.o.store.roomTaskRowByMessage(post.id)) return;
-    const hour = this.now() - 3_600_000;
-    const recent = (this.checks.get(post.projectId) ?? []).filter((t) => t > hour);
-    this.checks.set(post.projectId, recent);
-    if (recent.length >= TASK_CHECK_PER_HOUR) return;
-    recent.push(this.now());
-    const run = this.runCheck(post)
-      .catch((error) => logger.warn("room job check failed", { error: String(error) }))
-      .finally(() => this.book.inflight.delete(run));
-    this.book.inflight.add(run);
-  }
-
-  /** "(+2 images, 1 file)": the check hears that something was attached, never what it is. */
+  /** "(+2 images, 1 file)": the suggester hears that something was attached, never what it is. */
   private attachmentNote(postId: string): string {
     const { images, files } = this.o.room.attachments.counts(postId);
     const parts = [
@@ -526,33 +526,111 @@ export class RoomTasks extends EventEmitter {
     return parts.length ? `\n(+${parts.join(", ")})` : "";
   }
 
-  private async runCheck(post: RoomPostRow): Promise<void> {
-    const call = (this.call ??= defaultTitleCall());
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), this.o.timeoutMs ?? TITLE_TIMEOUT_MS);
-    let answer: { task: boolean; text: string } | null;
-    try {
-      const timedOut = new Promise<never>((_, reject) =>
-        abort.signal.addEventListener("abort", () => reject(new Error("job check timed out")), { once: true }),
-      );
-      const raw = await Promise.race([
-        call({
-          prompt: `Message:\n${post.text.slice(0, 1500)}${this.attachmentNote(post.id)}\n\nJSON:`,
-          system: TASK_CHECK_SYSTEM,
-          signal: abort.signal,
-        }),
-        timedOut,
-      ]);
-      answer = parseTaskCheck(raw);
-    } catch {
-      answer = null;
-    } finally {
-      clearTimeout(timer);
+  // ---- the suggester's ports ----
+
+  /** The Pond's conversation now: the discussion up to its newest plain person message (since the previous Task). */
+  private conversationOf(pondId: string): SuggesterMessage[] {
+    const newest = [...this.o.store.roomPosts(pondId, { limit: 40 })]
+      .reverse()
+      .find((p) => p.authorKind === "person" && p.kind === "message" && p.level === "room" && !p.threadOf);
+    if (!newest) return [];
+    return this.discussionFor(pondId, newest).map((m) => ({
+      id: m.id,
+      author: m.author,
+      authorKind: m.authorKind,
+      ...(m.byOwner ? { byOwner: true as const } : {}),
+      text: m.text,
+      at: m.at,
+    }));
+  }
+
+  /**
+   * The Pond's suggestions inside the conversation. One whose anchor fell out because a real Task cut the discussion
+   * after it is withdrawn here (the drop move), so it never stands.
+   */
+  private standingIn(pondId: string): StandingSuggestion[] {
+    const inside = new Set(this.conversationOf(pondId).map((m) => m.id));
+    const rows = this.o.store.roomTaskRows(pondId).map((r) => JSON.parse(r.data) as RoomTask);
+    const out: StandingSuggestion[] = [];
+    let cutAt = 0;
+    for (const t of rows) {
+      if (t.proposed || t.state === "dropped") continue;
+      cutAt = Math.max(cutAt, this.o.store.roomPostById(t.messageId)?.seq ?? 0);
     }
-    if (!answer?.task) return;
-    // The person may have made it a task by hand while the call ran.
-    if (this.o.store.roomTaskRowByMessage(post.id)) return;
-    this.create(post.projectId, post.id, answer.text.trim() || post.text, { proposed: true });
+    for (const t of rows) {
+      if (!t.proposed || t.parentTaskId) continue;
+      if (!inside.has(t.messageId)) {
+        const seq = this.o.store.roomPostById(t.messageId)?.seq ?? 0;
+        if (t.state !== "dropped" && seq < cutAt) {
+          try {
+            this.writes.move(t, { type: "drop" });
+          } catch (error) {
+            logger.warn("withdrawing a cut suggestion failed", { error: String(error) });
+          }
+        }
+        continue;
+      }
+      out.push({
+        id: t.id,
+        anchorId: t.messageId,
+        status: t.state === "dropped" ? "dropped" : "open",
+        ...(t.state === "dropped" ? { droppedAt: t.updatedAt } : {}),
+        suggestion: {
+          version: t.suggestionVersion ?? 1,
+          title: t.title,
+          text: t.text,
+          carried: t.discussion.map((m) => m.id),
+          carries: t.carries ?? { count: t.discussion.length, from: carriedAuthors(t.discussion) },
+        },
+      });
+    }
+    return out;
+  }
+
+  /** The suggester's first Suggestion for a conversation: a proposed Task on the last carried message. */
+  private proposeSuggestion(pondId: string, anchorId: string, s: Suggestion): string {
+    let anchor = anchorId;
+    const taken = this.o.store.roomTaskRowByMessage(anchor);
+    if (taken) {
+      // A Task already hangs on that message (a dropped suggestion's anchor): the card goes on the newest free one.
+      const free = [...this.conversationOf(pondId)].reverse().find((m) => !this.o.store.roomTaskRowByMessage(m.id));
+      if (!free) return taken.id;
+      anchor = free.id;
+    }
+    const task = this.create(pondId, anchor, s.text, { proposed: true });
+    this.applySuggestion(pondId, task, s);
+    return task.id;
+  }
+
+  /** The conversation moved: the same proposed Task is edited in place, then routed again so "Goes to" follows its text. */
+  private reviseSuggestion(taskId: string, s: Suggestion): void {
+    const found = this.book.get(taskId);
+    const pondId = this.o.store.roomTaskRow(taskId)?.projectId;
+    if (!found || !pondId || !found.task.proposed || found.task.state !== "waiting") return;
+    this.applySuggestion(pondId, found.task, s);
+    this.route(pondId, taskId, false, false);
+  }
+
+  /** The suggester's fields on the proposed Task, as one spec write. */
+  private applySuggestion(pondId: string, task: RoomTask, s: Suggestion): void {
+    const byId = new Map(this.conversationOf(pondId).map((m) => [m.id, m]));
+    const carried = s.carried
+      .map((id) => byId.get(id))
+      .filter((m): m is SuggesterMessage => !!m)
+      .map((m) => ({
+        id: m.id,
+        author: m.author,
+        authorKind: m.authorKind,
+        ...(m.byOwner ? { byOwner: true as const } : {}),
+        text: m.text,
+        at: m.at,
+      }));
+    task.text = s.text;
+    task.title = s.title;
+    if (carried.length > 0) task.discussion = carried;
+    task.suggestionVersion = s.version;
+    task.carries = s.carries;
+    this.writes.spec(task);
   }
 
   /**

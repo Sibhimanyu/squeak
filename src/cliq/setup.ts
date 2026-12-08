@@ -130,7 +130,7 @@ ${postToRelay(settings, `return {"text":"Squeak could not queue that: " + respon
 return Map();`;
 
   const buttonFunction = `key = arguments.get("key");
-if(key == "reply")
+if(key == "reply" || key.startsWith("rc:q:r:"))
 {
 	inputs = list();
 	inputs.add({"type":"textarea","name":"text","label":"Reply","placeholder":"What should the agent do?","mandatory":true,"max_length":"${CLIQ_MAX_MESSAGE_CHARS}"});
@@ -142,6 +142,8 @@ record.put("src","squeakbutton");
 record.put("arg",key);
 record.put("msgid",message.get("id"));
 record.put("userid",user.get("id"));
+record.put("orgid",user.get("organization_id"));
+record.put("name",user.get("first_name"));
 record.put("sentat",zoho.currenttime.toLong());
 ${postToRelay(settings, `return {"type":"banner","text":"Squeak could not queue that tap.","status":"failure"};`)}
 return {"type":"banner","text":"Sent to your Mac","status":"success"};`;
@@ -152,6 +154,8 @@ record.put("src","squeakreply");
 record.put("body",form.get("values").get("text"));
 record.put("msgid",message.get("id"));
 record.put("userid",user.get("id"));
+record.put("orgid",user.get("organization_id"));
+record.put("name",user.get("first_name"));
 record.put("sentat",zoho.currenttime.toLong());
 ${postToRelay(settings, `return {"type":"banner","text":"Squeak could not queue that reply.","status":"failure"};`)}
 return {"type":"banner","text":"Sent to your Mac","status":"success"};`;
@@ -198,7 +202,7 @@ export interface MirrorHandlerSettings {
  * The Incoming Webhook handler's version, carried by every result record as `v`. Bump it when the generated code
  * changes in a way the owner must re-paste; the wizard treats an older (or missing) `v` as not heard yet.
  */
-export const CLIQ_INCOMING_VERSION = 3;
+export const CLIQ_INCOMING_VERSION = 4;
 
 export const CLIQ_MIRROR_CONNECTION = "squeakmirror";
 export const CLIQ_MIRROR_SCOPES = [

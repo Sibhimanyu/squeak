@@ -27,7 +27,7 @@ function rig() {
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
     send: async () => undefined,
     newThread: async () => ({}) as SessionRow,
-    call: async () => '{"job":false,"text":""}',
+    call: async () => '{"task":false,"title":"","text":"","carries":[]}',
     enabled: () => false,
   });
   const view = new RoomView({ store, room, tasks: roomTasks });

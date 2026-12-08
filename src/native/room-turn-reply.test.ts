@@ -77,7 +77,7 @@ async function rig(
         throw new Error("unused");
       },
       settings: () => ({ askBeforeStarting, maxWorkingDucks: 4 }),
-      call: async () => '{"job":false,"text":""}',
+      call: async () => '{"task":false,"title":"","text":"","carries":[]}',
       finishWriters: [writer],
     },
   });

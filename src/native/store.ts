@@ -279,10 +279,12 @@ function session(r: Row): SessionRow {
     ...(r.status === "error" && r.error_seen_at ? { errorSeenAt: r.error_seen_at as string } : {}),
     ...(r.branch ? { branch: r.branch as string } : {}),
     ...(r.duck_id ? { duckId: r.duck_id as string } : {}),
+    ...(r.duck_colour_seed ? { colourSeed: r.duck_colour_seed as string } : {}),
   };
 }
 
-const SESSION_COLUMNS = "sessions.*, (SELECT duck_id FROM duck_sessions WHERE session_id = sessions.id) AS duck_id";
+const SESSION_COLUMNS =
+  "sessions.*, (SELECT duck_id FROM duck_sessions WHERE session_id = sessions.id) AS duck_id, (SELECT d.colour_seed FROM ducks d JOIN duck_sessions ds ON ds.duck_id = d.id WHERE ds.session_id = sessions.id) AS duck_colour_seed";
 
 function request(r: Row): RequestRow {
   return {

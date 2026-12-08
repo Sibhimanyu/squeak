@@ -236,6 +236,44 @@ describe("CliqMirrorAdapter direct bot post", () => {
     });
   });
 
+  it("a card's buttons go out as Cliq's invoke.function buttons, only with a button function, and the card is the bot's own", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const f = (async (_url: URL, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return new Response('{"message_id":"1_2"}', { status: 200 });
+    }) as unknown as typeof fetch;
+    const card: MirrorMessage = {
+      pondId: "p",
+      postId: "suggest:t1:v1",
+      text: "**Fix**",
+      sender: { kind: "room", name: "Squeak" },
+      buttons: [{ label: "Go", key: "rc:s:g:t1:1" }],
+    };
+    const bridge = fakeBridge(() => restOk("9_9"));
+    const withFn = new CliqMirrorAdapter({
+      bridge,
+      direct: {
+        webhookUrl: WEBHOOK,
+        botName: "squeak",
+        fetch: f,
+        buttonFunction: { name: "squeakbutton", owner: "o@x.in" },
+      },
+    });
+    await withFn.post(TARGET, card);
+    expect(bodies[0]!.bot).toBeUndefined();
+    expect(bodies[0]!.buttons).toEqual([
+      {
+        label: "Go",
+        type: "+",
+        key: "rc:s:g:t1:1",
+        arguments: { key: "rc:s:g:t1:1" },
+        action: { type: "invoke.function", data: { name: "squeakbutton", owner: "o@x.in" } },
+      },
+    ]);
+    await make(f).a.post(TARGET, card);
+    expect(bodies[1]!.buttons).toBeUndefined();
+  });
+
   it("a thread reply carries thread_message_id; with a thread chat it posts to that chat", async () => {
     const urls: string[] = [];
     const bodies: Record<string, unknown>[] = [];

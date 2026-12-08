@@ -18,6 +18,7 @@ import type { ClaudeLimits } from "../fleet/claude-limits.js";
 import type { AttentionItem, FleetSession } from "../fleet/types.js";
 import type { NotifyFilter } from "../fleet/notify-settings.js";
 import { logger } from "../utils/logger.js";
+import { isCardKey } from "../mirror/room-card-taps.js";
 import { logCliqFailure, type CliqButton, type CliqWebhook } from "./client.js";
 import type { CliqInboxRecord, CliqRelayInbox } from "./inbox.js";
 
@@ -69,6 +70,16 @@ export interface CliqInbound {
    * call (it resolves the Zoho user to an account). Absent: such records are dropped.
    */
   onRoom?: ((record: CliqInboxRecord) => Promise<void> | void) | null;
+  /**
+   * A tap on a Room card's button (kind `button`, key `rc:...`, `mirror/room-card-taps.ts`). Not the owner-only card path
+   * and not its ten-minute window: who may act and whether the card is still the live one is the seam's call. Absent: dropped.
+   */
+  onRoomCard?: ((record: CliqInboxRecord) => Promise<void> | void) | null;
+  /**
+   * The reply form's text on a message (kind `reply`) that may be a Room card (a question's Reply button). True when it was
+   * one and the Room mirror took it; false: it is not a Room card, and the push-card path below handles it as before.
+   */
+  onRoomReply?: ((record: CliqInboxRecord) => Promise<boolean>) | null;
   /** A bridge command's result that came back on the relay (kind `result`, the webhook-return fallback). */
   onResult?: ((record: CliqInboxRecord) => void) | null;
   /**
@@ -255,6 +266,20 @@ export class CliqChannel {
     }
     if (record.kind === "joined") {
       inbound.onJoined?.(record);
+      return;
+    }
+    if (record.kind === "button" && isCardKey(record.arg)) {
+      await inbound.onRoomCard?.(record);
+      return;
+    }
+    // A reply form opened on a Room card (not one of the push cards this Mac made): its text goes to the Room mirror.
+    if (
+      record.kind === "reply" &&
+      record.msgid &&
+      inbound.onRoomReply &&
+      !this.deps.cards.getCliqCard(record.msgid) &&
+      (await inbound.onRoomReply(record))
+    ) {
       return;
     }
     if ((record.kind === "message" || record.kind === "button") && inbound.onLink && (await inbound.onLink(record))) {

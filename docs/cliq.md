@@ -414,3 +414,34 @@ botInChannel, threadsOn, lastSyncAt, waitingToSend, people, status[{id,label,ok,
   Cliq). A failure's plain sentence stays in `error` until the next action. Token-gated, no CORS.
 - Fixtures for the Mac: `macos/Tests/SqueakMacCoreTests/Fixtures/cliq-pond/*.json`, written by `pond-view.test.ts`
   (`UPDATE_FIXTURES=1`).
+
+## Room cards and their buttons
+
+A Suggested Task shows in the bound channel as one Squeak-sender card (title, "Carries N messages from A and B",
+"Goes to: <Duck>" or "a new Duck") with Go, New Duck and Drop. The card is drawn from the daemon's live Suggestion
+(`taskCards.suggestion`, from RoomTasks), never from a Room post. A new version posts a new card and edits the old one
+to "Replaced"; the names are always real names, the Mac alone says "You" (`carries.from[].kind`).
+
+Every Room-card button id is `rc:<family>:<action>:<taskId>:<ref>` (under 100 characters; `ref` is the Suggestion's
+version). A tap travels: `squeakbutton` -> relay record -> `CliqChannel` (`isCardKey`, no owner check, no ten-minute
+window) -> `mirrorHooks.onRoomCard` (adds the linked account) -> the host's `RoomCardTaps` (`src/mirror/room-card-taps.ts`):
+dedupe by record id, who tapped (owner, or a linked Member under the Pond policy), then the card family acts through
+RoomTasks and Squeak replies in the card's thread (or quoting the title when threads are off). A card whose version is no
+longer live answers "This changed; use the newer card." and changes nothing. New card kinds add a `CardFamily`.
+
+The button function now sends `orgid` and `name`: paste it again (`CLIQ_INCOMING_VERSION` 4). Without it only the owner can tap.
+
+A Suggested card whose Suggestion leaves without a Cliq tap (taken up or dropped on the Mac, covered by another Task) is
+edited, once, from the same WorkState change feed to "Started by <name>", "Dropped" or "Covered by <title>", buttons off.
+
+**Questions and permission requests** (family `q`, `src/mirror/ask-card.ts`, `ask-port.ts`). When a Task's Duck waits on a
+person, its own line ("Needs you: ...") stays a plain Duck line, never edited, and ONE Squeak card goes under it in the Task's
+thread: a button per option (four at most; the Duck's line lists them all) and Reply for a question, Allow and Deny for a
+permission request. `ref` is the request id, so a tap on a request that was answered or replaced answers "This changed". A
+tap decides through `RoomTasks.act` (answer, allow, deny) as the tapper: the Owner, or a linked Member whose stamp names them;
+a Viewer is refused by the Pond policy, and RoomTasks' own refusals ("Already answered by Ravi") are passed on. Reply opens
+the same `squeakreply` form (the button function opens it for `rc:q:r:` keys as well as `reply`); the form's record now carries
+`orgid` and `name` (still handler version 4), and the daemon forwards a reply on a message that is no push card as
+`kind: "card-reply"` (`mirrorHooks.onRoomReply`). The host finds the card by its message id (`MirrorStore.cardOfMessage`) and
+answers the request with the typed text. When the request ends the card is edited to "Answered / Allowed / Denied by <name>",
+buttons off ("Answered" or "Resolved" alone when nobody was stamped, named later if the Task stamps it).

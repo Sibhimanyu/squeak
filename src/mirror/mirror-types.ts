@@ -21,6 +21,12 @@ export interface MirrorThreadRef {
   chatId: string | null;
 }
 
+/** A button on a card: the platform shows `label` and sends `key` back on a tap (see `room-card-taps.ts`). */
+export interface MirrorButton {
+  label: string;
+  key: string;
+}
+
 /** What goes out: one Room post, as text, with who said it. */
 export interface MirrorMessage {
   pondId: string;
@@ -34,6 +40,8 @@ export interface MirrorMessage {
    * because the first line may still be in flight when the reply is queued. No thread known: it goes to the channel.
    */
   threadUnder?: string;
+  /** Buttons whose tap comes back as a record carrying the button's `key`. Only a card the platform takes buttons on. */
+  buttons?: MirrorButton[];
 }
 
 export interface MirrorCapabilities {

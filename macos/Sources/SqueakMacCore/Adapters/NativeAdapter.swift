@@ -168,6 +168,7 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
         h.autoCompactAt = s.autoCompactAt
         h.lastTurnEndedAt = s.lastTurnEndedAt
         h.duckId = DaemonAdapter.nonEmpty(s.duckId) ?? DaemonAdapter.nonEmpty(d?.duckId)
+        h.colourSeed = DaemonAdapter.nonEmpty(s.colourSeed)
         h.hostDucklingsOnly = s.ducklingsOnly
         h.helpersWorking = s.helpersWorking
         h.retryable = s.retryable && state == .error ? true : nil

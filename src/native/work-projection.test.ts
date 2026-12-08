@@ -330,7 +330,7 @@ describe("the moments read Needs and failures from the view", () => {
       settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
       send: async () => undefined,
       newThread: async () => ({}) as SessionRow,
-      call: async () => '{"job":false,"text":""}',
+      call: async () => '{"task":false,"title":"","text":"","carries":[]}',
       enabled: () => false,
     });
     return { store, dir, pond, ws, room, view: new RoomView({ store, room, tasks }) };

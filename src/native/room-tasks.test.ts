@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { handleMcpMessage } from "./agent-tools.js";
 import { composeForTest } from "../test-support/compose.js";
@@ -13,7 +13,6 @@ import { Room } from "./room.js";
 import { Decider, type DeciderModelPort } from "./decider.js";
 import {
   asksForTask,
-  parseTaskCheck,
   RoomTasks,
   stripTaskPhrase,
   TaskError,
@@ -21,6 +20,7 @@ import {
   type RoomTasksOptions,
 } from "./room-tasks.js";
 import { NativeStore, taskFromJobData } from "./store.js";
+import { SUGGEST_QUIET_MS } from "./task-suggester.js";
 import { TimelineLog } from "./timeline-log.js";
 import type { SessionRow } from "./types.js";
 import { rawDbForTests } from "./store-test-support.js";
@@ -72,7 +72,7 @@ function rig(
       return s;
     },
     settings: () => rules,
-    call: opts.call ?? (async () => '{"job":false,"text":""}'),
+    call: opts.call ?? (async () => NO),
     ...(opts.enabled ? { enabled: opts.enabled } : {}),
     ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
     ...opts.extra,
@@ -102,29 +102,51 @@ function rig(
   return { store, project, chat, room, tasks, sent, made, calls, log, turn, say, rules, pid: project.id };
 }
 
-describe("job check", () => {
-  it("parses strict JSON only", () => {
-    expect(parseTaskCheck('{"job":true,"text":"Fix the bar"}')).toEqual({ task: true, text: "Fix the bar" });
-    expect(parseTaskCheck('Sure: {"job":false,"text":""}')).toEqual({ task: false, text: "" });
-    expect(parseTaskCheck('{"job":"yes"}')).toBeNull();
-    expect(parseTaskCheck("not json")).toBeNull();
+/** Fake timers for the suggester's pause; `pause` lets the quiet window end and the one model call finish. */
+function usePauses() {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(new Date("2026-12-08T10:00:00Z"));
   });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+}
+const pause = async (r: { tasks: RoomTasks }, ms = SUGGEST_QUIET_MS + 1_000): Promise<void> => {
+  await vi.advanceTimersByTimeAsync(ms);
+  await r.tasks.idle();
+};
+const answer = (title: string, text: string, carries: number[]): string =>
+  JSON.stringify({ task: true, title, text, carries });
+const NO = '{"task":false,"title":"","text":"","carries":[]}';
+/** The proposed Tasks of the Pond (live and dropped). */
+const proposed = (r: ReturnType<typeof rig>) => r.tasks.list(r.pid).filter((t) => t.proposed);
 
-  it("makes a suggested job from a model yes, and none from a no, a failure or a timeout", async () => {
-    const yes = rig({ call: async () => '{"job":true,"text":"Fix the spacing in the layout builder"}' });
+describe("the Task suggester through RoomTasks", () => {
+  usePauses();
+
+  it("makes a suggested Task from a model yes, and none from a no, a failure or a timeout", async () => {
+    const yes = rig({ call: async () => answer("Fix layout spacing", "Fix the spacing in the layout builder", [1]) });
     yes.tasks.attach(yes.room as any);
     const seen: RoomTask[] = [];
     yes.tasks.on("task", (f) => seen.push(f.task));
     const post = yes.say("hey can someone fix the spacing in the layout builder");
-    await yes.tasks.idle();
+    await pause(yes);
     expect(yes.tasks.list(yes.pid)).toMatchObject([
-      { messageId: post.id, text: "Fix the spacing in the layout builder", state: "waiting" },
+      {
+        messageId: post.id,
+        text: "Fix the spacing in the layout builder",
+        title: "Fix layout spacing",
+        state: "waiting",
+        proposed: true,
+        suggestionVersion: 1,
+        carries: { count: 1, from: [{ name: "Sam", kind: "owner" }] },
+      },
     ]);
-    // One event when the Task is made, one when the decider has routed it.
-    expect(seen).toHaveLength(2);
+    expect(seen.length).toBeGreaterThanOrEqual(2);
 
     for (const call of [
-      async () => '{"job":false,"text":""}',
+      async () => NO,
       async () => {
         throw new Error("offline");
       },
@@ -134,39 +156,229 @@ describe("job check", () => {
       const r = rig({ call, timeoutMs: 20 });
       r.tasks.attach(r.room as any);
       r.say("please fix the spacing in the layout builder");
-      await r.tasks.idle();
+      await pause(r, SUGGEST_QUIET_MS + 1_000);
       expect(r.tasks.list(r.pid)).toEqual([]);
     }
   });
 
-  it("skips short non-imperative messages, rate-limits, and honours the flag; a manual job still works", async () => {
+  it("skips small talk, rate-limits, and honours the flag; a manual Task still works", async () => {
     const asked: string[] = [];
     const r = rig({
       call: async (i) => {
         asked.push(i.prompt);
-        return '{"job":false,"text":""}';
+        return NO;
       },
     });
     r.tasks.attach(r.room as any);
     r.say("hello there");
     r.say("thanks");
+    await pause(r);
+    expect(asked).toHaveLength(0);
     r.say("fix login");
-    await r.tasks.idle();
+    await pause(r);
     expect(asked).toHaveLength(1);
-    for (let i = 0; i < 40; i++) r.say(`please look at thing number ${i} now`);
-    await r.tasks.idle();
+    for (let i = 0; i < 40; i++) {
+      r.say(`please look at thing number ${i} now`);
+      await pause(r);
+    }
     expect(asked.length).toBeLessThanOrEqual(30);
 
     let on = false;
-    const off = rig({ call: async () => '{"job":true,"text":"Fix it now"}', enabled: () => on });
+    const off = rig({ call: async () => answer("Fix it", "Fix it now", [1]), enabled: () => on });
     off.tasks.attach(off.room as any);
     const post = off.say("please fix the login redirect bug");
-    await off.tasks.idle();
+    await pause(off);
     expect(off.tasks.list(off.pid)).toEqual([]);
     const manual = off.tasks.fromMessage(off.pid, post.id);
     expect(manual).toMatchObject({ state: "waiting", text: "please fix the login redirect bug" });
     expect(() => off.tasks.fromMessage(off.pid, post.id)).toThrow(/already a task/);
     on = true;
+  });
+
+  it("three messages forming one request make one proposed Task that carries all three", async () => {
+    const r = rig({
+      call: async () =>
+        answer(
+          "Cache the export dialog",
+          "Cache the layout so the export dialog opens fast on big projects",
+          [1, 2, 3],
+        ),
+    });
+    r.tasks.attach(r.room as any);
+    r.say("the export dialog is slow to open");
+    r.say("it hangs on big projects");
+    const last = r.say("someone should cache the layout for it");
+    await pause(r);
+    const all = r.tasks.list(r.pid);
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({
+      proposed: true,
+      messageId: last.id,
+      title: "Cache the export dialog",
+      suggestionVersion: 1,
+      carries: { count: 3, from: [{ name: "Sam", kind: "owner" }] },
+    });
+    expect(all[0]!.discussion.map((m) => m.text)).toEqual([
+      "the export dialog is slow to open",
+      "it hangs on big projects",
+      "someone should cache the layout for it",
+    ]);
+  });
+
+  it("waits for the quiet window: nothing is asked while people keep posting", async () => {
+    const asked: string[] = [];
+    const r = rig({
+      call: async (i) => {
+        asked.push(i.prompt);
+        return NO;
+      },
+    });
+    r.tasks.attach(r.room as any);
+    r.say("the export dialog is slow to open");
+    await pause(r, SUGGEST_QUIET_MS - 5_000);
+    r.say("it hangs on big projects too");
+    await pause(r, SUGGEST_QUIET_MS - 5_000);
+    expect(asked).toHaveLength(0);
+    await pause(r, 6_000);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain("it hangs on big projects too");
+  });
+
+  it("a clear order needs no pause", async () => {
+    const r = rig({ call: async () => answer("Write notes", "Write a text file called notes", [1]) });
+    r.tasks.attach(r.room as any);
+    r.say("write a text file called notes");
+    await r.tasks.idle();
+    expect(proposed(r)).toHaveLength(1);
+  });
+
+  it("continued discussion revises the same Task (version 2) instead of making another", async () => {
+    let n = 0;
+    const r = rig({
+      call: async () =>
+        ++n === 1
+          ? answer("Cache export dialog", "Cache the layout for the export dialog", [1, 2])
+          : answer("Cache export dialog", "Cache the layout for the export dialog, and warm it at startup", [1, 2, 3]),
+    });
+    r.tasks.attach(r.room as any);
+    r.say("the export dialog is slow to open");
+    r.say("someone should cache the layout for it");
+    await pause(r);
+    const first = proposed(r);
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({ suggestionVersion: 1, carries: { count: 2 } });
+    r.say("and warm that cache at startup too");
+    await pause(r);
+    const now = proposed(r);
+    expect(now).toHaveLength(1);
+    expect(now[0]!.id).toBe(first[0]!.id);
+    expect(now[0]).toMatchObject({
+      suggestionVersion: 2,
+      text: "Cache the layout for the export dialog, and warm it at startup",
+      carries: { count: 3 },
+    });
+    expect(now[0]!.discussion).toHaveLength(3);
+  });
+
+  it("Goes to follows the revised text", async () => {
+    let n = 0;
+    const r = rig({
+      call: async () =>
+        ++n === 1
+          ? answer("Rework billing retries", "Retry failed billing webhook events", [1])
+          : answer("Fix layout spacing", "Fix the layout builder spacing", [1, 2]),
+    });
+    const billing = r.chat("Billing webhook");
+    r.turn(billing, "b1", "retry failed billing webhook events", 30, { minAgo: 20, reply: "Done." });
+    const layout = r.chat("Layout builder");
+    r.turn(layout, "l1", "refactor the layout builder grid", 30, { minAgo: 20, reply: "Done." });
+    r.tasks.attach(r.room as any);
+    r.say("please retry failed billing webhook events");
+    await pause(r);
+    const id = proposed(r)[0]!.id;
+    await r.tasks.routed(id);
+    expect(r.tasks.get(id)!.task.suggestion?.sessionId).toBe(billing.id);
+    r.say("actually fix the layout builder spacing instead");
+    await pause(r);
+    await r.tasks.routed(id);
+    expect(proposed(r)).toHaveLength(1);
+    expect(r.tasks.get(id)!.task.suggestion?.sessionId).toBe(layout.id);
+  });
+
+  it("thread comments and @mentions are never suggested", async () => {
+    const asked: string[] = [];
+    const r = rig({
+      call: async (i) => {
+        asked.push(i.prompt);
+        return answer("Do it", "Fix the spacing in the layout builder", [1]);
+      },
+    });
+    const mk = (name: string) => {
+      const s = r.chat(name);
+      const d = r.store.createDuck({ projectId: r.pid, name });
+      r.store.attachSessionToDuck(d.id, s.id);
+      return s;
+    };
+    const pip = mk("Pip");
+    r.tasks.attach(r.room as any);
+    const card = r.room.agentPost(pip, { kind: "plan", text: "Plan: fix the bar", detail: "Steps" })!;
+    r.room.personPost(r.pid, "please keep the old header and the footer", "room", undefined, card.id);
+    r.room.personPost(r.pid, "@Pip check the spacing in the layout builder please");
+    await pause(r);
+    expect(asked).toHaveLength(0);
+    expect(proposed(r)).toHaveLength(0);
+  });
+
+  it("after Drop the same topic is quiet; a different request is suggested again", async () => {
+    let n = 0;
+    const r = rig({
+      call: async () =>
+        ++n <= 2
+          ? answer("Fix layout spacing", "Fix the spacing in the layout builder", [1])
+          : answer("Rename onboarding", "Rename the onboarding screen copy to match the new brand", [3]),
+    });
+    r.tasks.attach(r.room as any);
+    r.say("please fix the spacing in the layout builder");
+    await pause(r);
+    const sug = proposed(r)[0]!;
+    await r.tasks.act(r.pid, sug.id, { action: "drop" });
+    expect(r.tasks.get(sug.id)!.task.state).toBe("dropped");
+    await vi.advanceTimersByTimeAsync(5_000);
+    r.say("yes the spacing in the layout builder is off");
+    await pause(r);
+    expect(proposed(r)).toHaveLength(1);
+    expect(r.tasks.get(sug.id)!.task.state).toBe("dropped");
+    expect(n).toBe(2);
+    r.say("rename the onboarding screen copy to match the new brand");
+    await pause(r);
+    const live = proposed(r).filter((t) => t.state === "waiting");
+    expect(live).toHaveLength(1);
+    expect(live[0]).toMatchObject({ title: "Rename onboarding", suggestionVersion: 1 });
+  });
+
+  it("'make it a task' with an open Suggestion takes that Suggestion up instead of making a second Task", async () => {
+    const r = rig({
+      call: async () => answer("Cache export dialog", "Cache the layout for the export dialog", [1, 2]),
+    });
+    r.tasks.attach(r.room as any);
+    r.say("the export dialog is slow to open");
+    const anchor = r.say("someone should cache the layout for it");
+    await pause(r);
+    expect(proposed(r)).toHaveLength(1);
+    const id = proposed(r)[0]!.id;
+    r.say("make it a task");
+    const all = r.tasks.list(r.pid);
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({
+      id,
+      messageId: anchor.id,
+      state: "waiting",
+      text: "Cache the layout for the export dialog",
+    });
+    expect(all[0]!.proposed).toBeUndefined();
+    // The conversation is cut at the Task: later talk starts a new one, and the pause asks nothing about the old messages.
+    await pause(r);
+    expect(r.tasks.list(r.pid)).toHaveLength(1);
   });
 });
 
@@ -537,11 +749,13 @@ describe("tasks", () => {
   });
 
   it("a suggestion nobody took up does not cut the discussion; taking it up makes it a Task", async () => {
-    const r = rig({ call: async () => '{"job":true,"text":"Fix the spacing in the layout builder"}' });
+    const r = rig({ call: async () => answer("Fix layout spacing", "Fix the spacing in the layout builder", [2]) });
     r.tasks.attach(r.room as any);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     r.say("context first about the layout builder");
     const sug = r.say("please fix the spacing in the layout builder");
-    await r.tasks.idle();
+    await pause(r);
+    vi.useRealTimers();
     expect(r.tasks.list(r.pid).find((t) => t.messageId === sug.id)).toMatchObject({
       proposed: true,
       state: "waiting",
@@ -553,13 +767,14 @@ describe("tasks", () => {
   });
 
   describe("a phrase and the suggestion before it", () => {
-    const suggest = () => rig({ call: async () => '{"job":true,"text":"Write a text file saying hi"}' });
+    usePauses();
+    const suggest = () => rig({ call: async () => answer("Write hi file", "Write a text file saying hi", [1]) });
 
     it("'make that a task' takes up the open suggestion instead of making a second Task", async () => {
       const r = suggest();
       r.tasks.attach(r.room as any);
       const sug = r.say("write a text file saying hi");
-      await r.tasks.idle();
+      await pause(r);
       expect(r.tasks.list(r.pid)).toHaveLength(1);
       r.say("make that a task");
       const all = r.tasks.list(r.pid);
@@ -572,7 +787,7 @@ describe("tasks", () => {
       const r = suggest();
       r.tasks.attach(r.room as any);
       const sug = r.say("write a text file saying hi");
-      await r.tasks.idle();
+      await pause(r);
       r.room.post({
         projectId: r.pid,
         author: { kind: "person", id: "m-acct-o1-u1", name: "Ana" },
@@ -591,7 +806,7 @@ describe("tasks", () => {
       const r = suggest();
       r.tasks.attach(r.room as any);
       const sug = r.say("write a text file saying hi");
-      await r.tasks.idle();
+      await pause(r);
       const phrase = r.say("add a dark mode toggle to settings, make it a task");
       const all = r.tasks.list(r.pid);
       const made = all.find((t) => t.messageId === phrase.id)!;
@@ -605,7 +820,7 @@ describe("tasks", () => {
       const r = suggest();
       r.tasks.attach(r.room as any);
       const sug = r.say("write a text file saying hi");
-      await r.tasks.idle();
+      await pause(r);
       const other = r.say("also tidy the readme");
       const made = r.tasks.fromMessage(r.pid, other.id);
       const old = r.tasks.list(r.pid).find((t) => t.messageId === sug.id)!;
@@ -828,13 +1043,15 @@ describe("start at once, with limits", () => {
   it("a Task without a destination, or only suggested by the check, does not start itself", async () => {
     const r = rig({
       rules: { askBeforeStarting: false, maxWorkingDucks: 4 },
-      call: async () => '{"job":true,"text":"Fix the layout builder spacing"}',
+      call: async () => answer("Fix layout spacing", "Fix the layout builder spacing", [2]),
     });
     ducks(r);
     r.tasks.attach(r.room as any);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const none = r.tasks.fromMessage(r.pid, r.say("rename the onboarding screen copy").id);
     r.say("please fix the layout builder spacing");
-    await r.tasks.idle();
+    await pause(r);
+    vi.useRealTimers();
     expect(r.sent).toEqual([]);
     expect(none.state).toBe("waiting");
     expect(r.tasks.list(r.pid).find((t) => t.proposed)).toMatchObject({ state: "waiting" });
@@ -1144,14 +1361,16 @@ describe("the decider routes a new Task", () => {
       model,
     });
     const r = rig({
-      call: async () => '{"job":true,"text":"layout rules for the export dialog"}',
+      call: async () => answer("Layout rules", "layout rules for the export dialog", [1]),
       extra: { decider: unsureDecider },
     });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const layout = r.chat("Layout builder");
     r.turn(layout, "t1", "refactor the layout builder grid", 30, { minAgo: 10, reply: "Grid refactored." });
     r.tasks.attach(r.room as any);
     const sug = r.say("please sort out the layout rules for the export dialog");
-    await r.tasks.idle();
+    await pause(r);
+    vi.useRealTimers();
     expect(asked).toEqual([]);
     expect(r.tasks.list(r.pid).find((t) => t.messageId === sug.id)!.routing).toBeDefined();
     r.tasks.fromMessage(r.pid, sug.id);

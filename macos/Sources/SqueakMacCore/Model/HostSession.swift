@@ -91,6 +91,9 @@ public struct HostSession: Hashable, Codable, Sendable, Identifiable {
     public var lastTurnEndedAt: Date? = nil
     /// The duck this chat belongs to (a daemon with `ducksOwnBranch`); nil from an older one.
     public var duckId: String? = nil
+    /// The Duck's colour seed as the daemon sends it on the chat (`colourSeed`): every surface draws the Duck's colour from it.
+    /// nil for a chat with no Duck; then the old look (hashed from the chat's key) stays.
+    public var colourSeed: String? = nil
     /// A failed chat: when the person opened or dismissed the failure (the host's `errorSeenAt`); nil until then.
     public var errorSeenAt: Date? = nil
     /// A failed chat: the failure's own words (the host's `needsYou.text`); nil when it sent none.

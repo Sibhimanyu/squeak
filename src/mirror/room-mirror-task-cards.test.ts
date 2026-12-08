@@ -13,6 +13,7 @@ import { NativeStore, type RoomPostRow } from "../native/store.js";
 import type { RoomTask } from "../native/room-task-types.js";
 import { buildWorkCard } from "../native/room-work-card.js";
 import { createWorkState, memoryWorkStore } from "../native/work-state/index.js";
+import { duckImageUrl } from "../shared/duck-colour.js";
 import { DEFAULT_POLICY } from "../shared/pond-policy.js";
 import { MirrorStore } from "./mirror-store.js";
 import { PostAnswerLost, type MirrorAdapter, type MirrorMessage } from "./mirror-types.js";
@@ -121,7 +122,7 @@ function setup(opts: { threadsOn?: boolean; store?: MirrorStore; adapter?: FakeA
     members: { memberOf: () => null, policyOf: () => DEFAULT_POLICY },
     postById: (id) => store.roomPostById(id),
     taskCards: { watch: (fn) => ws.watch(fn), card },
-    duckImageUrl: (seed) => `https://img/duck/${seed}.png`,
+    duckImageUrl,
     ...(opts.threadsOn === undefined ? {} : { threadsOn: () => opts.threadsOn as boolean }),
     sleep: async () => {},
   });
@@ -193,7 +194,7 @@ describe("Task cards in the Room mirror", () => {
         kind: "duck",
         name: "Pip",
         colourSeed: "seed-pip",
-        avatarUrl: "https://img/duck/seed-pip.png",
+        avatarUrl: duckImageUrl("seed-pip"),
       });
     }
     // Progress and the result sit in the thread under the first line; the first line and the Done line are in the channel.

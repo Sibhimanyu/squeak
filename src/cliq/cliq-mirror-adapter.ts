@@ -1,6 +1,6 @@
 import { PostAnswerLost, type MirrorAdapter, type MirrorMessage } from "../mirror/mirror-types.js";
 import { BridgeError, type CliqBridge, type RecentMessage } from "./cliq-bridge.js";
-import { markdownToCliq, parseCliqWebhookUrl } from "./client.js";
+import { cliqButtonsPayload, markdownToCliq, parseCliqWebhookUrl } from "./client.js";
 import { canonicalMessageId } from "./inbox.js";
 
 /** Cliq's own cap is higher; staying under it leaves room for the markup conversion. */
@@ -132,7 +132,14 @@ export interface CliqMirrorAdapterOptions {
    * id at once: no relay record to wait for, so no lost answer and no duplicate. The relay bridge stays the fallback.
    * Absent: every post goes through the bridge.
    */
-  direct?: { webhookUrl: string; botName: string; fetch?: typeof fetch; timeoutMs?: number };
+  direct?: {
+    webhookUrl: string;
+    botName: string;
+    fetch?: typeof fetch;
+    timeoutMs?: number;
+    /** The Cliq function a card's buttons run (`squeakbutton`, with the owner's email). Absent: cards go without buttons. */
+    buttonFunction?: { name: string; owner: string };
+  };
   /** The picture a Duck or person line carries when it has none: one public https image. Absent: the bot's own. */
   defaultImage?: string;
   /** Waits between read-back tries; tests pass an instant one. */
@@ -249,10 +256,16 @@ export class CliqMirrorAdapter implements MirrorAdapter {
     const url = new URL(path, base.origin);
     url.searchParams.set("bot_unique_name", d.botName);
     url.searchParams.set("zapikey", base.searchParams.get("zapikey") ?? "");
+    const fn = d.buttonFunction;
+    const buttons =
+      fn && msg.buttons && msg.buttons.length > 0
+        ? cliqButtonsPayload(msg.buttons.map((b) => ({ label: b.label, key: b.key, function: fn })))
+        : null;
     const body = {
       text,
       sync_message: true,
       ...(bot ? { bot } : {}),
+      ...(buttons ? { buttons } : {}),
       ...(thread && !inThreadChat ? { thread_message_id: thread.rootExternalId } : {}),
     };
     let status: number;

@@ -29,8 +29,29 @@ export interface TaskDiscussionMessage {
   id: string;
   author: string;
   authorKind: "person" | "agent";
+  /** The message is the Pond owner's (the Room feed's own test: a person post with no author id, or `owner`). Additive. */
+  byOwner?: true;
   text: string;
   at: number;
+}
+
+/** One author a Suggestion carries: the daemon says who is the owner, so no surface has to match names. */
+export interface CarriedAuthor {
+  name: string;
+  kind: "owner" | "person";
+}
+
+/** The distinct authors of some messages, oldest first, the owner once. */
+export function carriedAuthors(messages: Array<{ author: string; byOwner?: true }>): CarriedAuthor[] {
+  const out: CarriedAuthor[] = [];
+  const seen = new Set<string>();
+  for (const m of messages) {
+    const key = m.byOwner ? "\u0000owner" : m.author;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ name: m.author, kind: m.byOwner ? "owner" : "person" });
+  }
+  return out;
 }
 
 /** Where a task runs: an existing stream, or a new stream (a worktree off the default branch) on this branch. */
@@ -101,6 +122,10 @@ export interface RoomTask {
   hidden?: true;
   /** Only suggested by the check so far: the person has not taken it up, and it does not cut the discussion. */
   proposed?: boolean;
+  /** The suggester's version of this proposed Task (1, then +1 each time the conversation moves it). Additive. */
+  suggestionVersion?: number;
+  /** What a proposed Task was made from: how many messages and whose ("3 messages from Sam and Ana"). Additive. */
+  carries?: { count: number; from: CarriedAuthor[] };
   parentTaskId?: string;
   /** A suggestion dropped because a real Task from the same discussion covers it ("Covered by <title>"). Additive. */
   coveredBy?: { taskId: string; title: string };

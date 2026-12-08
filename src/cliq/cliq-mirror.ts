@@ -4,9 +4,11 @@ import { DEFAULT_POLICY } from "../shared/pond-policy.js";
 import {
   MIRROR_ID_PREFIX,
   RoomMirror,
+  TASK_CARD_ID_PREFIX,
   type MirrorInboundResult,
   type RoomMirrorOptions,
 } from "../mirror/room-mirror.js";
+import { taskStartText } from "../mirror/task-card-text.js";
 import type { MirrorAdapter } from "../mirror/mirror-types.js";
 import type { MirrorStore } from "../mirror/mirror-store.js";
 import {
@@ -19,8 +21,14 @@ import {
   parseBridgeResult,
   type BridgeTransport,
 } from "./cliq-bridge.js";
+import { canonicalMessageId } from "./inbox.js";
 import { CliqMirrorAdapter, EchoGuard, PeopleBook, cliqTarget, parseCliqTarget } from "./cliq-mirror-adapter.js";
+import { CLIQ_BUTTON_FUNCTION } from "./channel.js";
 import { markdownToCliq } from "./client.js";
+import { RoomCardTaps, type CardTap } from "../mirror/room-card-taps.js";
+import { askFamily, ASK_FAMILY, ASK_TYPED, parseAskPostId, type AsksPort } from "../mirror/ask-card.js";
+import { encodeCardKey } from "../mirror/room-card-taps.js";
+import { suggestionFamily, SUGGESTION_FAMILY, type SuggestionsPort } from "../mirror/suggestion-card.js";
 
 export const CLIQ_PLATFORM = "cliq";
 /**
@@ -202,6 +210,8 @@ export interface CliqMirrorEnv {
   webhookUrl: string;
   secret: string;
   ownerId: string;
+  /** The owner's email: Cliq wants it on the card buttons' function (`squeakbutton`). Absent: cards go without buttons. */
+  ownerEmail?: string | undefined;
   /** A public https picture for Duck lines that carry none. */
   image?: string | undefined;
 }
@@ -236,6 +246,7 @@ export function buildCliqMirrorParts(
     direct: {
       webhookUrl: env.webhookUrl,
       botName: botNameFrom(env.webhookUrl),
+      ...(env.ownerEmail ? { buttonFunction: { name: CLIQ_BUTTON_FUNCTION, owner: env.ownerEmail } } : {}),
       ...(deps.fetch ? { fetch: deps.fetch } : {}),
     },
     ...(deps.sleep ? { sleep: deps.sleep } : {}),
@@ -250,7 +261,7 @@ export interface StartCliqMirrorDeps {
   room: RoomMirrorOptions["room"];
   feed: RoomMirrorOptions["feed"];
   postById: RoomMirrorOptions["postById"];
-  avatarUrl?: RoomMirrorOptions["avatarUrl"];
+  duckImageUrl?: RoomMirrorOptions["duckImageUrl"];
   personAvatarUrl?: RoomMirrorOptions["personAvatarUrl"];
   taskCards?: RoomMirrorOptions["taskCards"];
   adapter?: MirrorAdapter;
@@ -259,10 +270,20 @@ export interface StartCliqMirrorDeps {
   members?: RoomMirrorOptions["members"];
   /** Whether a bound channel has threads on, as setup learned it. Absent: yes. */
   threadsOn?: RoomMirrorOptions["threadsOn"];
+  /** The Suggested Task card's Task side (RoomTasks): its buttons act through it. Absent: no Suggested card, no taps. */
+  suggestions?: SuggestionsPort;
+  /** The question and Allow / Deny cards' Task side (RoomTasks). Absent: no ask cards, no taps on them. */
+  asks?: AsksPort;
+  /** The Owner's name as the Room has it, for "Started by <name>" when Cliq did not say. */
+  ownerName?: () => string;
 }
 
 export interface RunningCliqMirror {
   service: CliqMirrorService;
+  /** A tap on a Room card's button (the daemon forwarded the signed record). */
+  taps: RoomCardTaps;
+  /** The Room card a Cliq message is (the Pond and post it was sent as), or null: the reply form's message is found by it. */
+  cardOf(messageId: string): { pondId: string; postId: string } | null;
   waiter: ResultWaiter;
   stop(): void;
 }
@@ -301,6 +322,61 @@ export function handleMirrorInbound(
   return result.ok ? { ok: true, duplicate: result.duplicate } : { ok: false, reason: result.reason };
 }
 
+/** A forwarded Room-card button tap (`kind: "tap"`), handed to the one seam. The answer says what happened, nothing more. */
+export async function handleMirrorTap(
+  running: Pick<RunningCliqMirror, "taps" | "cardOf">,
+  body: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const found = tapKey(running, body);
+  if (!found) return { ok: false, reason: "not-a-card" };
+  const tap: CardTap = {
+    platform: CLIQ_PLATFORM,
+    recordId: str(body.recordId),
+    key: found.key,
+    ...(found.text ? { text: found.text } : {}),
+    messageId: canonicalMessageId(str(body.messageId)),
+    user: {
+      orgId: str(body.orgId),
+      userId: str(body.userId),
+      ...(str(body.name) ? { name: str(body.name) } : {}),
+      ...(str(body.accountId) ? { accountId: str(body.accountId) } : {}),
+    },
+    sentAt: typeof body.sentAt === "number" ? body.sentAt : null,
+  };
+  if (!tap.recordId || !tap.key) return { ok: false, reason: "ignored" };
+  const result = await running.taps.handle(tap);
+  return { ok: result.status === "acted", status: result.status };
+}
+
+/**
+ * The key a forwarded record acts under. A button tap carries its own. A reply form's text (`card-reply`) carries only the
+ * message the form was opened on: when that message is a question card, the text is a typed answer to its request.
+ */
+function tapKey(
+  running: Pick<RunningCliqMirror, "cardOf">,
+  body: Record<string, unknown>,
+): { key: string; text?: string } | null {
+  if (body.kind === "tap") return { key: str(body.key) };
+  if (body.kind !== "card-reply") return null;
+  const card = running.cardOf(canonicalMessageId(str(body.messageId)) ?? "");
+  const ask = card ? parseAskPostId(card.postId) : null;
+  return ask
+    ? {
+        key: encodeCardKey({ family: ASK_FAMILY, action: ASK_TYPED, taskId: ask.taskId, ref: ask.requestId }),
+        text: str(body.text),
+      }
+    : null;
+}
+
+/** The Pond a forwarded tap's Task is in, so the host can read the tapper's Membership before the tap is handled. */
+export function pondOfTap(
+  running: Pick<RunningCliqMirror, "taps" | "cardOf">,
+  body: Record<string, unknown>,
+): string | null {
+  const found = tapKey(running, body);
+  return found ? running.taps.pondOf(found.key) : null;
+}
+
 /** The Room's pond id of a forwarded `room` record, or null: the host reads membership for it before the message is heard. */
 export function pondOfInbound(running: RunningCliqMirror, body: Record<string, unknown>): string | null {
   if (body.kind !== "room") return null;
@@ -317,35 +393,68 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
   const parts = buildCliqMirrorParts(d.env, d.fetch ? { fetch: d.fetch } : {});
   // The mirror asks `accounts` and the service asks the mirror: one reference closes the loop.
   const link: { service: CliqMirrorService | null } = { service: null };
+  const members: RoomMirrorOptions["members"] = d.members ?? {
+    // Owner-only: the Owner is the one Member heard from Cliq, with the policy a Pond starts with.
+    memberOf: (_pond, account) => (account === "owner" ? { memberId: "owner", role: "owner" } : null),
+    policyOf: () => DEFAULT_POLICY,
+  };
+  const accounts: RoomMirrorOptions["accounts"] = {
+    accountOf: (p, org, user) => link.service?.accountOf(p, org, user) ?? null,
+  };
+  // The Suggested card reads the Suggestion through the Task cards port: one feed, one projection.
+  const taskCards: RoomMirrorOptions["taskCards"] | undefined = d.taskCards
+    ? {
+        ...d.taskCards,
+        ...(d.suggestions
+          ? { suggestion: (id) => d.suggestions!.live(id), suggestionOutcome: (id) => d.suggestions!.outcome(id) }
+          : {}),
+        ...(d.asks ? { ask: (id) => d.asks!.live(id), askResolved: (id, rid) => d.asks!.resolved(id, rid) } : {}),
+      }
+    : undefined;
   const mirror = new RoomMirror({
     room: d.room,
     feed: d.feed,
     store: d.store,
     adapters: [d.adapter ?? parts.adapter],
-    // Owner-only: the Owner is the one Member heard from Cliq, with the policy a Pond starts with.
-    members: d.members ?? {
-      memberOf: (_pond, account) => (account === "owner" ? { memberId: "owner", role: "owner" } : null),
-      policyOf: () => DEFAULT_POLICY,
-    },
-    accounts: { accountOf: (p, org, user) => link.service?.accountOf(p, org, user) ?? null },
+    members,
+    accounts,
     postById: d.postById,
-    ...(d.avatarUrl ? { avatarUrl: d.avatarUrl } : {}),
+    ...(d.duckImageUrl ? { duckImageUrl: d.duckImageUrl } : {}),
     ...(d.personAvatarUrl ? { personAvatarUrl: d.personAvatarUrl } : {}),
-    ...(d.taskCards ? { taskCards: d.taskCards } : {}),
+    ...(taskCards ? { taskCards } : {}),
     ...(d.threadsOn ? { threadsOn: d.threadsOn } : {}),
   });
   const service = new CliqMirrorService({
     store: d.store,
     mirror,
     ownerId: d.env.ownerId,
-    postById: d.postById,
+    // A Task's "On it:" line is no Room post: its text is the card's, so a thread opened on it matches by title.
+    postById: (id) => {
+      const card = /^task:[^#]+$/.test(id) ? d.taskCards?.card(id.slice(TASK_CARD_ID_PREFIX.length)) : null;
+      return card ? { text: taskStartText(card) } : d.postById(id);
+    },
     echoes: parts.echoes,
     people: parts.people,
   });
   link.service = service;
+  // Every Room-card button comes through this one seam (docs/cliq.md "Room cards"); the families own what a button means.
+  const taps = new RoomCardTaps({
+    families: {
+      ...(d.suggestions ? { [SUGGESTION_FAMILY]: suggestionFamily(d.suggestions) } : {}),
+      ...(d.asks ? { [ASK_FAMILY]: askFamily(d.asks) } : {}),
+    },
+    accounts,
+    members,
+    nameOf: (_platform, userId) => parts.people.nameOf(userId),
+    ownerName: d.ownerName ?? (() => "The owner"),
+    bound: (pondId, platform) => d.store.getBinding(pondId, platform)?.enabled === true,
+    say: (to) => mirror.say(to),
+  });
   const stop = mirror.start();
   logger.info("cliq room mirror on", { bound: d.store.listBindings(CLIQ_PLATFORM).length });
-  return { service, waiter: parts.waiter, stop };
+  const cardOf = (messageId: string): { pondId: string; postId: string } | null =>
+    d.store.cardOfMessage(CLIQ_PLATFORM, messageId);
+  return { service, taps, cardOf, waiter: parts.waiter, stop };
 }
 
 /**

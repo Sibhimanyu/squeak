@@ -20,7 +20,7 @@ if [ "${1:-}" = "--files" ]; then
   [ "$#" -gt 0 ] || { echo "publish-pages: --files needs at least one dest=file" >&2; exit 2; }
   for pair in "$@"; do
     dest="${pair%%=*}"; src="${pair#*=}"
-    [[ "$dest" =~ ^squeak/(ios|open)/[A-Za-z0-9._-]+$ ]] || { echo "publish-pages: refusing dest $dest (only squeak/ios/ and squeak/open/ files)" >&2; exit 2; }
+    [[ "$dest" =~ ^squeak/(ios|open|ducks)/[A-Za-z0-9._-]+$ ]] || { echo "publish-pages: refusing dest $dest (only squeak/ios/, squeak/open/ and squeak/ducks/ files)" >&2; exit 2; }
     [ -f "$src" ] || { echo "publish-pages: $src is missing" >&2; exit 1; }
     # Absolute now: the script cds into a temp work dir before reading these.
     src="$(cd "$(dirname "$src")" && pwd -P)/$(basename "$src")"

@@ -24,6 +24,7 @@ import type { RoomThread } from "./room.js";
 import type { DuckRow } from "./store.js";
 import { trySplit, type SplitPart, type TaskSplitPort } from "./task-split.js";
 import type { SessionRow } from "./types.js";
+import type { GoesTo } from "./task-suggester.js";
 
 export class TaskRouter {
   constructor(
@@ -57,6 +58,19 @@ export class TaskRouter {
       });
     this.book.routings.set(taskId, run);
     this.book.inflight.add(run);
+  }
+
+  /** Where the decider's rules would send `text` now (no model, no Task): an existing Duck by name, or a new one. */
+  async pickFor(projectId: string, text: string): Promise<GoesTo | null> {
+    const pool = this.deciderPool(projectId);
+    const result = await this.decider.decide(
+      text,
+      pool.map((p) => p.duck),
+      { useModel: false },
+    );
+    if (result.kind !== "duck") return result.kind === "hatch" ? { kind: "new" } : null;
+    const name = pool.find((p) => p.duck.id === result.duckId)?.duck.name;
+    return name ? { kind: "existing", duckName: name } : { kind: "new" };
   }
 
   private async decideRoute(projectId: string, taskId: string, useModel: boolean, start: boolean): Promise<void> {

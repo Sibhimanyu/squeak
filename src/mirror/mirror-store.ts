@@ -257,6 +257,15 @@ export class MirrorStore {
     return row?.post_id ?? null;
   }
 
+  /** The post a platform message was sent as, and its Pond, when a card's own message is all that is known of it. */
+  cardOfMessage(platform: string, externalId: string): { pondId: string; postId: string } | null {
+    if (!externalId) return null;
+    const row = this.db
+      .prepare(`SELECT pond_id, post_id FROM mirror_message WHERE platform = ? AND external_id = ?`)
+      .get(platform, externalId) as { pond_id: string; post_id: string } | undefined;
+    return row ? { pondId: row.pond_id, postId: row.post_id } : null;
+  }
+
   /**
    * Records (or completes) a thread: a Room root post and the outside message it hangs from. A known thread chat id is
    * never erased by a later call that does not have it.
@@ -320,6 +329,14 @@ export class MirrorStore {
       .prepare(`DELETE FROM mirror_task_state WHERE created_at < datetime('now', ?)`)
       .run(`-${MIRROR_KEEP_DAYS} days`);
     return true;
+  }
+
+  /** The states marked for a Task on a binding (`markTaskState`), for a family that keeps one per version. */
+  taskStates(platform: string, pondId: string, taskId: string): string[] {
+    const stmt = this.db.prepare(
+      `SELECT state FROM mirror_task_state WHERE platform = ? AND pond_id = ? AND task_id = ?`,
+    ) as unknown as { all(...a: unknown[]): Array<{ state: string }> };
+    return stmt.all(platform, pondId, taskId).map((r) => r.state);
   }
 
   // ---- the durable outbound queue --------------------------------------------------------------------------------

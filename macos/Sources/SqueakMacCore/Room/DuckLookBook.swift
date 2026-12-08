@@ -17,6 +17,20 @@ public struct DuckLookBook: Sendable, Equatable {
         for t in threads { if let seed = t.colourSeed ?? t.duckId { seeds[t.sessionId] = seed } }
     }
 
+    /// The seeds the daemon put on the chat list (`colourSeed`), by every id a view may hold for the chat (its key, the host's
+    /// `squeak-native:<id>`, the bare id). A chat the daemon gave no seed (a chat with no Duck) is left out: it keeps the old look.
+    public init(sessions: [HostSession]) {
+        for s in sessions {
+            guard let seed = s.colourSeed, !seed.isEmpty else { continue }
+            seeds[s.key.stringValue] = seed
+            seeds[s.key.hostSessionId] = seed
+            if let native = NativeSessionId(session: s)?.rawValue { seeds[native] = seed }
+        }
+    }
+
+    /// The seed the daemon sent for this chat, when it sent one.
+    public func daemonSeed(forSession id: String) -> String? { seeds[id] }
+
     /// The seed a Duck's glyph is drawn from, given any chat of it.
     public func seed(forSession id: String) -> String { seeds[id] ?? id }
 }

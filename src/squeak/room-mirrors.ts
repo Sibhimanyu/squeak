@@ -4,16 +4,21 @@ import path from "node:path";
 import {
   CLIQ_PLATFORM,
   handleMirrorInbound,
+  handleMirrorTap,
   pondOfInbound,
+  pondOfTap,
   startCliqMirror,
   type RunningCliqMirror,
 } from "../cliq/cliq-mirror.js";
 import { parseCliqTarget } from "../cliq/cliq-mirror-adapter.js";
 import { CLIQ_MIRROR_STATE_FILE } from "../cliq/mirror-setup.js";
 import type { MirrorMembersPort, RoomMirrorOptions } from "../mirror/room-mirror.js";
+import { duckImageUrl } from "../shared/duck-colour.js";
 import { DEFAULT_POLICY, type PondPolicy } from "../shared/pond-policy.js";
 import type { Role } from "../shared/pond-wire.js";
 import { MirrorStore } from "../mirror/mirror-store.js";
+import type { AsksPort } from "../mirror/ask-card.js";
+import type { SuggestionsPort } from "../mirror/suggestion-card.js";
 import type { Room } from "../native/room.js";
 import type { NativeStore } from "../native/store.js";
 import { logger } from "../utils/logger.js";
@@ -42,7 +47,10 @@ export function cliqThreadsOn(store: MirrorStore, supportDir: string): (pondId: 
   };
 }
 
-type CliqSettings = { cliqWebhookUrl: string | null; cliqTwoWay: { relaySecret: string; ownerId: string } | null };
+type CliqSettings = {
+  cliqWebhookUrl: string | null;
+  cliqTwoWay: { relaySecret: string; ownerId: string; ownerEmail?: string } | null;
+};
 
 /**
  * Cliq's settings as the env file says now. `loadSqueakConfig` keeps a value already in `process.env`, so a host that
@@ -53,9 +61,14 @@ export function currentCliqSettings(envPath: string = resolveSqueakEnvPath()): C
   const webhook = env.SQUEAK_CLIQ_WEBHOOK_URL?.trim() || null;
   const secret = env.SQUEAK_CLIQ_RELAY_SECRET?.trim();
   const ownerId = env.SQUEAK_CLIQ_OWNER_ID?.trim();
-  const ready = env.SQUEAK_CLIQ_RELAY_ID?.trim() && secret && ownerId && env.SQUEAK_CLIQ_OWNER_EMAIL?.trim();
+  const ownerEmail = env.SQUEAK_CLIQ_OWNER_EMAIL?.trim();
+  const ready = env.SQUEAK_CLIQ_RELAY_ID?.trim() && secret && ownerId && ownerEmail;
   for (const value of [webhook, secret, ownerId]) registerSecret(value);
-  return { cliqWebhookUrl: webhook, cliqTwoWay: ready && secret && ownerId ? { relaySecret: secret, ownerId } : null };
+  return {
+    cliqWebhookUrl: webhook,
+    cliqTwoWay:
+      ready && secret && ownerId ? { relaySecret: secret, ownerId, ...(ownerEmail ? { ownerEmail } : {}) } : null,
+  };
 }
 
 export interface MirrorLink {
@@ -120,6 +133,10 @@ export function startRoomMirrors(d: {
   link: MirrorLink;
   /** Where Task cards come from (WorkState's feed and the card projection). Absent: Task cards are not mirrored. */
   taskCards?: RoomMirrorOptions["taskCards"];
+  /** The Suggested Task card's Task side (RoomTasks): its buttons act through it. Absent: no Suggested card. */
+  suggestions?: SuggestionsPort;
+  /** The question and Allow / Deny cards' Task side (RoomTasks). Absent: no ask cards. */
+  asks?: AsksPort;
   /** Who a linked Squeak account is in a Pond (Flotilla's Member documents). Absent: only the Owner can post from Cliq. */
   members?: Parameters<typeof memberPort>[0];
   /** The support folder (where `cliq-mirror-state.json` lives): per-channel threads state feeds the mirror's `threadsOn`. */
@@ -137,21 +154,29 @@ export function startRoomMirrors(d: {
         webhookUrl: config.cliqWebhookUrl,
         secret: config.cliqTwoWay.relaySecret,
         ownerId: config.cliqTwoWay.ownerId,
+        ownerEmail: config.cliqTwoWay.ownerEmail,
         image: process.env.SQUEAK_CLIQ_MIRROR_IMAGE?.trim() || undefined,
       },
+      ownerName: () => d.room.ownerName(),
+      ...(d.suggestions ? { suggestions: d.suggestions } : {}),
+      ...(d.asks ? { asks: d.asks } : {}),
       store: new MirrorStore(d.store.sharedDb()),
       ...(d.supportDir ? { threadsOn: cliqThreadsOn(new MirrorStore(d.store.sharedDb()), d.supportDir) } : {}),
       room: d.room,
       feed: { store: d.store, turnsOf: (id) => d.room.turnsOf(id) },
       postById: (id) => d.store.roomPostById(id),
+      duckImageUrl,
       ...(d.taskCards ? { taskCards: d.taskCards } : {}),
     });
     if (running) {
       d.link.inbound = async (body) => {
         // A linked person (the daemon found their account on the relay): read their Membership before they are heard.
         const accountId = typeof body.accountId === "string" ? body.accountId : "";
-        const pondId = members && accountId ? pondOfInbound(running, body) : null;
+        const tapped = body.kind === "tap" || body.kind === "card-reply";
+        const pondId = members && accountId ? (tapped ? pondOfTap(running, body) : pondOfInbound(running, body)) : null;
         if (members && pondId) await members.prime(pondId, accountId).catch(() => undefined);
+        // A tap on a Room card's button goes through the one seam (`mirror/room-card-taps.ts`), not the message path.
+        if (tapped) return handleMirrorTap(running, body);
         return handleMirrorInbound(running, body);
       };
     }
@@ -179,7 +204,12 @@ export function manageRoomMirrors(d: RoomMirrorDeps): { ensure(): RunningCliqMir
     try {
       const config = d.settings ?? currentCliqSettings();
       if (!config.cliqWebhookUrl || !config.cliqTwoWay) return "";
-      return [config.cliqWebhookUrl, config.cliqTwoWay.relaySecret, config.cliqTwoWay.ownerId].join("\u0000");
+      return [
+        config.cliqWebhookUrl,
+        config.cliqTwoWay.relaySecret,
+        config.cliqTwoWay.ownerId,
+        config.cliqTwoWay.ownerEmail ?? "",
+      ].join("\u0000");
     } catch {
       return "";
     }

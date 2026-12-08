@@ -42,7 +42,7 @@ function rig(askBeforeStarting = false) {
       hatched.push(text.split("\n")[0]!);
       return chat(title);
     },
-    call: async () => '{"job":false,"text":""}',
+    call: async () => '{"task":false,"title":"","text":"","carries":[]}',
   });
   tasks.attach(room as never);
   const tools = new AgentTools({
