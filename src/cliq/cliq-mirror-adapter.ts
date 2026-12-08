@@ -1,4 +1,4 @@
-import type { MirrorAdapter, MirrorMessage } from "../mirror/mirror-types.js";
+import { PostAnswerLost, type MirrorAdapter, type MirrorMessage } from "../mirror/mirror-types.js";
 import { BridgeError, type CliqBridge, type RecentMessage } from "./cliq-bridge.js";
 import { markdownToCliq, parseCliqWebhookUrl } from "./client.js";
 import { canonicalMessageId } from "./inbox.js";
@@ -179,12 +179,32 @@ export class CliqMirrorAdapter implements MirrorAdapter {
       const id = await this.postDirect(target, msg, text, card ? undefined : named);
       if (id !== undefined) return id;
     }
+    try {
+      return await this.postViaBridge({ unique, chatId, text, fields, who, named, self, card });
+    } catch (error) {
+      // Cliq's webhook took the command but the handler's answer never came: it ran, so it must not be sent again.
+      if (error instanceof BridgeError && error.answerLost) throw new PostAnswerLost();
+      throw error;
+    }
+  }
+
+  private async postViaBridge(p: {
+    unique: string;
+    chatId: string;
+    text: string;
+    fields: Record<string, string>;
+    who: Record<string, string>;
+    named: Record<string, string>;
+    self: boolean;
+    card: boolean;
+  }): Promise<string | null> {
+    const { unique, chatId, text, fields, who, named, self, card } = p;
     let sent;
     if (self) this.o.echoes?.expect(text);
     try {
       sent = await this.o.bridge.run("send", { ...fields, ...who });
     } catch (error) {
-      if (!self) throw error;
+      if (!self || (error instanceof BridgeError && error.answerLost)) throw error;
       // The connection could not post as the person (a scope it lacks): the bot posts it under their name instead.
       this.o.echoes?.forget(text);
       sent = await this.o.bridge.run("send", { ...fields, ...named });

@@ -45,6 +45,17 @@ export interface MirrorCapabilities {
   threads?: boolean;
 }
 
+/**
+ * Thrown by an adapter's `post` when the platform accepted the command but its answer (the message id) never came back.
+ * The post is done: the core records it without an id and never posts it again.
+ */
+export class PostAnswerLost extends Error {
+  constructor(message = "The platform took the post but its answer was lost") {
+    super(message);
+    this.name = "PostAnswerLost";
+  }
+}
+
 /** One chat platform. The core knows nothing else about it. */
 export interface MirrorAdapter {
   readonly platform: string;

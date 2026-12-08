@@ -53,9 +53,12 @@ export interface BridgeTransport {
 }
 
 export class BridgeError extends Error {
-  constructor(message: string) {
+  /** The webhook took the command but the handler's result never came back: the command may well have run. */
+  readonly answerLost: boolean;
+  constructor(message: string, o: { answerLost?: boolean } = {}) {
     super(message);
     this.name = "BridgeError";
+    this.answerLost = o.answerLost === true;
   }
 }
 
@@ -162,7 +165,7 @@ export class ResultWaiter {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.waiting.delete(id);
-        reject(new BridgeError("Cliq did not answer in time"));
+        reject(new BridgeError("Cliq did not answer in time", { answerLost: true }));
       }, timeoutMs);
       this.waiting.set(id, (r) => {
         clearTimeout(timer);

@@ -16,7 +16,13 @@ import {
   taskWaitingText,
 } from "./task-card-text.js";
 import { MirrorStore, OUTBOX_WINDOW_MS, type MirrorKind, type OutboxRow } from "./mirror-store.js";
-import type { MirrorAdapter, MirrorMessage, MirrorSender, MirrorThreadRef } from "./mirror-types.js";
+import {
+  PostAnswerLost,
+  type MirrorAdapter,
+  type MirrorMessage,
+  type MirrorSender,
+  type MirrorThreadRef,
+} from "./mirror-types.js";
 
 /**
  * Every post the mirror writes into the Room from outside has an id that starts with this. It is the echo marker: the
@@ -74,8 +80,6 @@ export interface RoomMirrorOptions {
   taskCards?: MirrorTaskCardsPort;
   /** A Duck's picture for chat, from its `colourSeed` (what the Mac colours it from), a public https URL. Absent: none. */
   duckImageUrl?(colourSeed: string): string | undefined;
-  /** Whether a binding's channel has threads on. Absent: yes, when the adapter has threads. */
-  threadsOn?(pondId: string, platform: string): boolean;
   room: MirrorRoomPort;
   /** The feed rule's inputs: the same rule a person's Room page reads through (`readerRows`). */
   feed: FeedRuleDeps;
@@ -474,6 +478,15 @@ export class RoomMirror {
     try {
       id = await adapter.post(target, op.msg);
     } catch (error) {
+      if (error instanceof PostAnswerLost) {
+        // Accepted, answer lost: the post is done. Its id is looked for (best effort); with none, it is recorded without one.
+        id = adapter.findPosted ? await adapter.findPosted(target, op.msg).catch(() => null) : null;
+        state.posted = true;
+        state.id = id;
+        this.o.store.outboxPosted(rowId, id);
+        this.rememberPost(adapter, op, id);
+        return;
+      }
       // The call failed, but the platform may have taken the post (a timeout, an answer that never came): look before a
       // retry posts it again. Found: it is this post. Not found, or no way to look: the failure stands and is retried.
       const found = adapter.findPosted ? await adapter.findPosted(target, op.msg).catch(() => null) : null;

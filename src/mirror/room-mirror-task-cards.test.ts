@@ -15,7 +15,7 @@ import { buildWorkCard } from "../native/room-work-card.js";
 import { createWorkState, memoryWorkStore } from "../native/work-state/index.js";
 import { DEFAULT_POLICY } from "../shared/pond-policy.js";
 import { MirrorStore } from "./mirror-store.js";
-import type { MirrorAdapter, MirrorMessage } from "./mirror-types.js";
+import { PostAnswerLost, type MirrorAdapter, type MirrorMessage } from "./mirror-types.js";
 import { RoomMirror } from "./room-mirror.js";
 
 const dirs: string[] = [];
@@ -35,11 +35,17 @@ class FakeAdapter implements MirrorAdapter {
   n = 0;
   /** The next post lands on the platform but the call throws (a relay answer that timed out). */
   timeoutNext = false;
+  /** The next post lands but its answer is lost and the channel read-back cannot see it yet. */
+  answerLostNext = false;
   /** What the channel holds, for `findPosted`. */
   channel: { id: string; sender: string; text: string }[] = [];
   async post(_target: string, msg: MirrorMessage) {
     this.posts.push(msg);
     const id = `ext${++this.n}`;
+    if (this.answerLostNext) {
+      this.answerLostNext = false;
+      throw new PostAnswerLost();
+    }
     this.channel.push({ id, sender: msg.sender.name, text: msg.text });
     if (this.timeoutNext) {
       this.timeoutNext = false;
@@ -273,6 +279,21 @@ describe("Task cards in the Room mirror", () => {
     ]);
     expect(t.adapter.channel.every((m) => m.sender === "Pip")).toBe(true);
     expect(t.adapter.edits).toHaveLength(0);
+  });
+
+  it("accepted but the answer lost: the send is done, recorded without an id, never posted again", async () => {
+    const t = setup({ threadsOn: false });
+    t.adapter.answerLostNext = true;
+    runTask(t);
+    await t.mirror.idle();
+    expect(t.adapter.posts.filter((p) => p.text === "On it: Fix the footer cutoff")).toHaveLength(1);
+    expect(t.mstore.kindOf("cliq", t.POND, "task:t1")).toBe("line");
+    expect(t.mstore.externalIdOf("cliq", t.POND, "task:t1")).toBeNull();
+    // Nothing waits in the queue to be retried.
+    expect(t.mstore.outboxCount()).toBe(0);
+    finish(t, false);
+    await t.mirror.idle();
+    expect(t.adapter.posts).toHaveLength(2);
   });
 
   it("a post that failed for real (not on the channel) is retried and posted once", async () => {
