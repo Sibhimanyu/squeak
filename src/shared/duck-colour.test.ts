@@ -44,7 +44,7 @@ describe("duck colour (port of Swift ThreadDuck)", () => {
   });
 
   it("builds the public image URL from the seed", () => {
-    expect(duckImageUrl("session-1")).toBe("https://sibhimanyu.github.io/squeak/duck-violet.png");
+    expect(duckImageUrl("session-1")).toBe("https://sibhimanyu.github.io/squeak/ducks/duck-violet.png");
     expect(duckImageUrl("a")).toBe(`${DUCK_IMAGE_BASE}/duck-indigo.png`);
   });
 });

@@ -4,7 +4,7 @@
 // `DUCK_VECTORS` is the Swift `ThreadDuck.vectors`, asserted in duck-colour.test.ts.
 
 /** The Squeak GitHub Pages site; the per-colour duck PNGs sit beside apple-touch-icon.png. */
-export const DUCK_IMAGE_BASE = "https://sibhimanyu.github.io/squeak";
+export const DUCK_IMAGE_BASE = "https://sibhimanyu.github.io/squeak/ducks";
 
 /** The pond palette in Swift's order: a name and a hue in degrees. The order is part of the hash. */
 export const DUCK_PALETTE = [
