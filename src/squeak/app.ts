@@ -6,6 +6,7 @@ import { PondStreamsFeed } from "../fleet/pond-streams-feed.js";
 import type { PondBoardRowWire, PondMemoryWire } from "../shared/shapes.js";
 import { setThreadArchived, type ThreadArchiveResult } from "../fleet/thread-archive.js";
 import { ProjectInference, readKnownPonds } from "../fleet/project-inference.js";
+import { collectRailAddons } from "../fleet/rail-addons.js";
 import { fileURLToPath } from "node:url";
 import { startupPhase } from "./startup.js";
 import { appOwnsSignals, shutdownOnSignals } from "./early-listen.js";
@@ -262,6 +263,7 @@ export class SqueakApp {
       pondStreams: () => this.pondStreamsFeed.read(),
       pondMemory: () => this.memoryUnseenFeed.read(),
       pondBoard: () => this.boardFeed.read(),
+      railAddons: () => collectRailAddons([() => this.cliq.railAddon()]),
       roomUnread: () => this.roomUnreadFeed.read(),
       // The Streams route is always on, so its feed says whether the session host answers (the duck's offline mood).
       hostReachable: () => this.pondStreamsFeed.reachable(),

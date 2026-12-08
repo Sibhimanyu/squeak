@@ -370,6 +370,35 @@ public struct DaemonClient: Sendable {
         try wizardView(try await post("/control/cliq/wizard/check", timeout: 40))
     }
 
+    // MARK: One Pond's Cliq popout (nil means the daemon predates the routes: 404 or 503)
+
+    public func cliqPond(pondId: String) async throws -> CliqPondView? {
+        let q = pondId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        return try pondView(try await get("/control/cliq/pond?pondId=\(q)", token: true))
+    }
+    public func cliqPondLink(pondId: String) async throws -> CliqPondView? {
+        struct Body: Encodable { var pondId: String }
+        return try await pondPost("link", Body(pondId: pondId))
+    }
+    public func cliqPondPause(pondId: String, paused: Bool) async throws -> CliqPondView? {
+        struct Body: Encodable { var pondId: String; var paused: Bool }
+        return try await pondPost("pause", Body(pondId: pondId, paused: paused))
+    }
+    public func cliqPondUnlink(pondId: String) async throws -> CliqPondView? {
+        struct Body: Encodable { var pondId: String }
+        return try await pondPost("unlink", Body(pondId: pondId))
+    }
+
+    private func pondPost<B: Encodable>(_ action: String, _ body: B) async throws -> CliqPondView? {
+        try pondView(try await post("/control/cliq/pond/\(action)", body: try JSONEncoder().encode(body), timeout: 40))
+    }
+
+    private func pondView(_ r: HTTPResponse) throws -> CliqPondView? {
+        if r.status == 404 || r.status == 503 { return nil }
+        try Self.check(r.status)
+        return try decode(CliqPondView.self, r.body)
+    }
+
     private func wizardPost<B: Encodable>(_ action: String, _ body: B) async throws -> CliqWizardView? {
         try wizardView(try await post("/control/cliq/wizard/\(action)", body: try JSONEncoder().encode(body), timeout: 40))
     }

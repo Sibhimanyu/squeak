@@ -8,6 +8,10 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
     case changes, streams, files, artifacts, tasks, notebook, terminal
     /// People and Invite for a Pond: only on the Pond's own pages (never in a Duck's rail), and declared last so `allCases` keeps the six.
     case people
+    /// Add-on entries (owner decision 2026-12-08): one case per add-on that has a Pond rail icon, drawn after the built-in tools and only
+    /// when the daemon lists it in `/state.railAddons`. Its raw value is the daemon's add-on id. All of an add-on's per-Pond controls live
+    /// in its one popout (and its Expand-to-tab) and nowhere else in the app.
+    case cliq
     public var id: String { rawValue }
 
     /// What picking the icon does.
@@ -23,9 +27,15 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
     public var hasPreview: Bool {
         switch self {
         case .changes, .files, .artifacts: true
-        case .streams, .tasks, .notebook, .terminal, .people: false
+        case .streams, .tasks, .notebook, .terminal, .people, .cliq: false
         }
     }
+
+    /// True for an add-on's entry (drawn only for the ids the daemon lists).
+    public var isAddon: Bool { self == .cliq }
+
+    /// The add-on's tool for the daemon's id, or nil for an add-on this Mac does not know how to draw.
+    public static func addon(id: String) -> RailTool? { RailTool(rawValue: id).flatMap { $0.isAddon ? $0 : nil } }
 
     /// The popout shows Expand: every tool that opens as a popout can become a Pond tab (the Terminal included).
     /// People expands too (its full page is the list with Invite at page size).
@@ -41,6 +51,7 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
         case .notebook: "Memory"
         case .terminal: "Terminal"
         case .people: "People"
+        case .cliq: "Cliq"
         }
     }
 
@@ -54,17 +65,21 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
         case .notebook: "book.closed"
         case .terminal: "terminal"
         case .people: "person.2"
+        case .cliq: "bubble.left.and.bubble.right"
         }
     }
 
     /// The seven tools every rail draws, in rail order (Streams second, right after Changes).
-    public static var shown: [RailTool] { allCases.filter { $0 != .people } }
+    public static var shown: [RailTool] { allCases.filter { $0 != .people && !$0.isAddon } }
 
     /// The icons a rail draws: a Pond's page adds People (before Memory); a Duck's rail, which follows the Duck, does not.
-    public static func shown(pondScope: Bool) -> [RailTool] {
+    /// `addons` are the daemon's `/state.railAddons` ids that apply to this Pond: they follow the built-in tools, in the daemon's order,
+    /// on a Pond's page only (a Duck's rail never shows them), and an id this Mac cannot draw is skipped.
+    public static func shown(pondScope: Bool, addons: [String] = []) -> [RailTool] {
         guard pondScope else { return shown }
         var tools = shown
         tools.insert(.people, at: tools.firstIndex(of: .notebook) ?? tools.endIndex)
+        for id in addons { if let tool = addon(id: id), !tools.contains(tool) { tools.append(tool) } }
         return tools
     }
 }

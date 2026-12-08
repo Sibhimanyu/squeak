@@ -49,7 +49,7 @@ let package = Package(
             ]),
         .testTarget(
             name: "SqueakMacCoreTests", dependencies: ["SqueakMacCore", .product(name: "SqueakIcons", package: "icons")],
-            resources: [.copy("Fixtures/native"), .copy("Fixtures/ponds"), .copy("Fixtures/icons"), .copy("Fixtures/words"), .copy("Fixtures/room-cards"), .copy("Fixtures/room-v3"), .copy("Fixtures/chat-authors"), .copy("Fixtures/desk-glance"), .copy("Fixtures/work-state"), .copy("Fixtures/cliq-wizard")]),
+            resources: [.copy("Fixtures/native"), .copy("Fixtures/ponds"), .copy("Fixtures/icons"), .copy("Fixtures/words"), .copy("Fixtures/room-cards"), .copy("Fixtures/room-v3"), .copy("Fixtures/chat-authors"), .copy("Fixtures/desk-glance"), .copy("Fixtures/work-state"), .copy("Fixtures/cliq-wizard"), .copy("Fixtures/cliq-pond")]),
         .testTarget(name: "SqueakMacUITests", dependencies: ["SqueakMac", "SqueakMacCore"]),
     ] + addonTargets,
     swiftLanguageModes: [.v6]

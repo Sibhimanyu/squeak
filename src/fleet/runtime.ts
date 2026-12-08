@@ -50,6 +50,7 @@ import type { ProjectInference } from "./project-inference.js";
 import { StateAssembler } from "./state-assembler.js";
 import { fleetStateProviders } from "./state-providers.js";
 import type { PondBoardRowWire, PondMemoryWire, PondStreamWire } from "../shared/shapes.js";
+import type { RailAddonWire } from "./rail-addons.js";
 
 export interface FleetRuntimeOptions {
   /** Observers add-ons supply (a host app's chats), read at every refresh; each is inert while its add-on is off. */
@@ -66,6 +67,8 @@ export interface FleetRuntimeOptions {
   pondStreams?: () => Record<string, PondStreamWire[]>;
   /** Each Pond's `memory.unseen` for `/state.pondMemory` (10.3): a plain read of the last host answer. */
   pondMemory?: () => Record<string, PondMemoryWire>;
+  /** Add-ons with an icon on a Pond's rail, for `/state.railAddons`: each module reports itself (rail-addons.ts). */
+  railAddons?: () => RailAddonWire[];
   /** Each Pond's Board for `/state.pondBoard` (spec 30): a plain read of the last host answer. */
   pondBoard?: () => Record<string, PondBoardRowWire[]>;
   /** Each Pond's unread and mention counts for `/state.deskGlance.rooms` (27.1): a plain read of the last host answer. */
@@ -169,6 +172,7 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
       pondStreams: options.pondStreams,
       pondMemory: options.pondMemory,
       pondBoard: options.pondBoard,
+      railAddons: options.railAddons,
       roomUnread: options.roomUnread,
       hostReachable: options.hostReachable,
       cloudHosted: options.cloudHosted,

@@ -59,6 +59,7 @@ public enum PopoutSize {
         case .artifacts: CGSize(width: 460, height: 520)
         case .tasks: CGSize(width: grown ? 740 : 380, height: 480)
         case .people: CGSize(width: 380, height: 460)
+        case .cliq: CGSize(width: 380, height: 460)
         case .notebook: CGSize(width: 440, height: 520)
         }
     }
