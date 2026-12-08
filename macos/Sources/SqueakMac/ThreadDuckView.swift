@@ -13,6 +13,8 @@ struct ThreadDuckView: View {
     var hostBadge = false
     /// True: `id` is a chat's id and the colour is its Duck's seed (`DuckLookBook`). False: `id` already is a seed.
     var resolvesDuck = true
+    /// The Duck's seed as the daemon sent it on the chat (`HostSession.colourSeed`); wins over everything, nil keeps the old look.
+    var seed: String?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.duckLooks) private var looks
 
@@ -23,7 +25,7 @@ struct ThreadDuckView: View {
     }()
 
     var body: some View {
-        let rgb = ThreadDuck.rgb(for: resolvesDuck ? looks.seed(forSession: id) : id, dark: scheme == .dark)
+        let rgb = ThreadDuck.rgb(for: seed ?? (resolvesDuck ? looks.seed(forSession: id) : id), dark: scheme == .dark)
         Group {
             if let image = Self.image {
                 Image(nsImage: image).renderingMode(.template).resizable().interpolation(.high).scaledToFit()
