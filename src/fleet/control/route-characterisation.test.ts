@@ -1244,6 +1244,52 @@ describe("channel routes, exact answers", () => {
     );
   });
 
+  it("serves the Cliq setup wizard: one view, and each action answers the new view, never an error's text", async () => {
+    const seen: unknown[] = [];
+    const act = (name: string) => (request?: unknown) => {
+      seen.push([name, request]);
+      return { step: "start" };
+    };
+    const control: Partial<IngressControl> = {
+      cliqWizard: () => ({ step: "start" }),
+      cliqWizardHost: act("host"),
+      cliqWizardBot: act("bot"),
+      cliqWizardToken: act("token"),
+      cliqWizardOwner: act("owner"),
+      cliqWizardPondLink: act("link"),
+      cliqWizardPondUnlink: act("unlink"),
+      cliqWizardDisconnect: act("disconnect"),
+      cliqWizardCheck: act("check"),
+    };
+    expectJson(await get("/control/cliq/wizard", control), 200, { step: "start" });
+    for (const [path, body] of [
+      ["host", '{"cliqHost":"cliq.zoho.in"}'],
+      ["bot", '{"uniqueName":"squeak"}'],
+      ["token", '{"token":"abc"}'],
+      ["owner", '{"confirm":true}'],
+      ["pond/link", '{"pondId":"p1"}'],
+      ["pond/unlink", '{"pondId":"p1"}'],
+      ["disconnect", "{}"],
+      ["check", "{}"],
+    ] as const) {
+      expectJson(await post(`/control/cliq/wizard/${path}`, body, control), 200, { step: "start" });
+    }
+    expect(seen).toContainEqual(["token", { token: "abc" }]);
+    expect(seen).toContainEqual(["link", { pondId: "p1" }]);
+    expectText(await post("/control/cliq/wizard", "{}", control), 405, NOT_ALLOWED);
+    expectText(await get("/control/cliq/wizard/token", control), 405, NOT_ALLOWED);
+    expectText(await get("/control/cliq/wizard", {}), 503, "cliq setup unavailable");
+    expectText(
+      await post("/control/cliq/wizard/token", '{"token":"abc"}', {
+        cliqWizardToken: () => {
+          throw new Error("the token is abc");
+        },
+      }),
+      500,
+      "cliq mirror failed",
+    );
+  });
+
   it("serves the channels, the Telegram candidates and the Telegram test", async () => {
     const control: Partial<IngressControl> = {
       channels: () => ({ telegram: "ok" }),

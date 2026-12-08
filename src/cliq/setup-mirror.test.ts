@@ -111,9 +111,9 @@ describe("cliqMirrorHandlerBlocks", () => {
   });
 
   it("returns the result to the caller by default, and also posts it to the relay in the fallback", () => {
-    expect(cliqMirrorHandlerBlocks(catalyst, mirror).incoming).not.toContain('record.put("kind","result")');
+    expect(cliqMirrorHandlerBlocks(catalyst, mirror).incoming).not.toContain('record.put("body",result.toString())');
     const fallback = cliqMirrorHandlerBlocks(catalyst, { ...mirror, resultViaRelay: true }).incoming;
-    expect(fallback).toContain('record.put("kind","result")');
+    expect(fallback).toContain('record.put("body",result.toString())');
     expect(fallback).toContain('record.put("cmdid",cmd.get("id"))');
     expect(fallback.trimEnd().endsWith("return result;")).toBe(true);
   });
