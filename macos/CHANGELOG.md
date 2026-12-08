@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.54.0
+
+**The Room notices work from the whole conversation, and Cliq gets real buttons.**
+
+- **Suggested Tasks:** the Room reads the conversation, not each message. It waits for a pause (or acts at once on a clear order), keeps one suggestion per conversation that updates as the talk goes on, and shows what the Duck will get ("Carries 5 messages from You and Ravi") and where it goes. Greetings, thread replies and @mentions never make a card. Saying "make it a task" takes up the open suggestion.
+- **Cliq cards with buttons:** suggestions arrive with Go, New Duck and Drop. A changed suggestion replaces the old card. A Duck's questions and approvals come with a button per choice, Reply, or Allow and Deny, and the card shows who answered.
+- **Ducks look like themselves in Cliq:** a Duck's lines carry its own name and picture in its Squeak colour. Work starts with "On it:", progress goes in its thread, and replying there reaches that Duck.
+- **One colour per Duck everywhere:** the Room, threads, sidebar, Dashboard and archive all use the same colour. Your own posts from Cliq show as "You".
+- **Cliq setup:** a one-task-per-screen wizard with a real connection check, a Cliq popout on each Pond's rail with a Fix button, new channels get the bot and threads automatically, and changing Cliq settings no longer needs a restart.
+- **Fewer duplicates:** posts to Cliq go straight there, so a slow answer no longer causes a second copy.
+
 ## 2.53.0
 
 **A guided Cliq setup, and Cliq that keeps up when you're away.**
