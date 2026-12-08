@@ -1259,6 +1259,7 @@ describe("channel routes, exact answers", () => {
       cliqWizardPondLink: act("link"),
       cliqWizardPondUnlink: act("unlink"),
       cliqWizardDisconnect: act("disconnect"),
+      cliqWizardPondsSkip: act("skip"),
       cliqWizardCheck: act("check"),
     };
     expectJson(await get("/control/cliq/wizard", control), 200, { step: "start" });
@@ -1270,6 +1271,7 @@ describe("channel routes, exact answers", () => {
       ["pond/link", '{"pondId":"p1"}'],
       ["pond/unlink", '{"pondId":"p1"}'],
       ["disconnect", "{}"],
+      ["ponds/skip", "{}"],
       ["check", "{}"],
     ] as const) {
       expectJson(await post(`/control/cliq/wizard/${path}`, body, control), 200, { step: "start" });

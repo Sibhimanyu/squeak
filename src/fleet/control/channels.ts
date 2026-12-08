@@ -37,7 +37,7 @@ export interface ChannelsDeps {
   cliqUnlink?(request: unknown): unknown;
   /**
    * The Cliq setup wizard: `GET /control/cliq/wizard` (one view: step, pieces with their code, who said hi, Ponds) and
-   * POST actions under `/control/cliq/wizard/`: host, bot, token, owner, pond/link, pond/unlink, disconnect, check. Each
+   * POST actions under `/control/cliq/wizard/`: host, bot, token, owner, pond/link, pond/unlink, ponds/skip, disconnect, check. Each
    * answers the new view. The view holds the signing secret (token-gated, no CORS, never logged).
    */
   cliqWizard?(): unknown;
@@ -48,6 +48,7 @@ export interface ChannelsDeps {
   cliqWizardPondLink?(request: unknown): unknown;
   cliqWizardPondUnlink?(request: unknown): unknown;
   cliqWizardDisconnect?(): unknown;
+  cliqWizardPondsSkip?(): unknown;
   cliqWizardCheck?(): unknown;
   /** Which channels are set up and healthy. Never carries a secret. */
   channels?(): unknown;
@@ -108,6 +109,7 @@ export function registerChannelsRoutes(routes: ControlRoutes<ChannelsDeps>): voi
     "/control/cliq/wizard/pond/link": ["POST", "cliqWizardPondLink", true],
     "/control/cliq/wizard/pond/unlink": ["POST", "cliqWizardPondUnlink", true],
     "/control/cliq/wizard/disconnect": ["POST", "cliqWizardDisconnect", false],
+    "/control/cliq/wizard/ponds/skip": ["POST", "cliqWizardPondsSkip", false],
     "/control/cliq/wizard/check": ["POST", "cliqWizardCheck", false],
   } as const;
   for (const [path, [method, key, withBody]] of Object.entries(mirror)) {
