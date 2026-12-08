@@ -1,5 +1,5 @@
-// A Task's one mirrored card, fed from WorkState's change feed and the card projection (never from Room posts):
-// one post, then edits as the Task moves; thread turns and the hidden fb:/ot: rows mirror nothing.
+// A Task's lines, fed from WorkState's change feed and the card projection (never from Room posts): the Duck says
+// "On it", then each state once (never an edit); thread turns and the hidden fb:/ot: rows mirror nothing.
 
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
@@ -25,13 +25,30 @@ afterEach(() => {
 
 class FakeAdapter implements MirrorAdapter {
   readonly platform = "cliq";
-  readonly capabilities = { edit: true, customSender: true };
+  capabilities: { edit: boolean; customSender: boolean; threads?: boolean } = {
+    edit: true,
+    customSender: true,
+    threads: true,
+  };
   posts: MirrorMessage[] = [];
   edits: { id: string; msg: MirrorMessage }[] = [];
   n = 0;
+  /** The next post lands on the platform but the call throws (a relay answer that timed out). */
+  timeoutNext = false;
+  /** What the channel holds, for `findPosted`. */
+  channel: { id: string; sender: string; text: string }[] = [];
   async post(_target: string, msg: MirrorMessage) {
     this.posts.push(msg);
-    return `ext${++this.n}`;
+    const id = `ext${++this.n}`;
+    this.channel.push({ id, sender: msg.sender.name, text: msg.text });
+    if (this.timeoutNext) {
+      this.timeoutNext = false;
+      throw new Error("timed out waiting for Cliq");
+    }
+    return id;
+  }
+  async findPosted(_t: string, msg: MirrorMessage) {
+    return this.channel.find((m) => m.sender === msg.sender.name && m.text === msg.text)?.id ?? null;
   }
   async edit(_t: string, id: string, msg: MirrorMessage) {
     this.edits.push({ id, msg });
@@ -43,7 +60,7 @@ const T0 = 1_700_000_000_000;
 const SESSION = "chat-1";
 const DUCK = "duck-1";
 
-function setup() {
+function setup(opts: { threadsOn?: boolean; store?: MirrorStore; adapter?: FakeAdapter } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mirror-cards-"));
   dirs.push(dir);
   const store = new NativeStore(":memory:");
@@ -68,7 +85,7 @@ function setup() {
     return buildWorkCard({
       task: row,
       askedBy: { kind: "person", id: "owner", name: "Sibhi" },
-      duck: { duckId: DUCK, name: "Pip", sessionId: SESSION },
+      duck: { duckId: DUCK, name: "Pip", sessionId: SESSION, colourSeed: "seed-pip" },
       steps: { stepCount: 2, files: [] },
       view,
       version: view.version,
@@ -81,8 +98,8 @@ function setup() {
     deletePost: () => ({}) as RoomPostRow,
     senderName: () => "Pip",
   });
-  const adapter = new FakeAdapter();
-  const mstore = new MirrorStore(new Database(":memory:"));
+  const adapter = opts.adapter ?? new FakeAdapter();
+  const mstore = opts.store ?? new MirrorStore(new Database(":memory:"));
   const mirror = new RoomMirror({
     room,
     feed: { store, turnsOf: () => [] },
@@ -92,6 +109,8 @@ function setup() {
     members: { memberOf: () => null, policyOf: () => DEFAULT_POLICY },
     postById: (id) => store.roomPostById(id),
     taskCards: { watch: (fn) => ws.watch(fn), card },
+    duckImageUrl: (seed) => `https://img/duck/${seed}.png`,
+    ...(opts.threadsOn === undefined ? {} : { threadsOn: () => opts.threadsOn as boolean }),
     sleep: async () => {},
   });
   mirror.start();
@@ -102,8 +121,7 @@ function setup() {
 }
 
 describe("Task cards in the Room mirror", () => {
-  it("one card per Task: posted once, then edited in place working -> needs you -> done", async () => {
-    const t = setup();
+  function runTask(t: ReturnType<typeof setup>, o: { ask?: boolean } = {}) {
     const { ws, POND } = t;
     ws.apply({ t: "task.made", pond: POND, task: "t1", spec: { text: "Fix it", title: "Fix it" }, at: t.tick() });
     ws.apply({
@@ -114,11 +132,6 @@ describe("Task cards in the Room mirror", () => {
       args: { to: { sessionId: SESSION, duckId: DUCK, title: "Pip", newThread: false } },
       at: t.tick(),
     });
-    await t.mirror.idle();
-    expect(t.adapter.posts).toHaveLength(1);
-    expect(t.adapter.posts[0]!.sender).toEqual({ kind: "room", name: "Squeak" });
-    expect(t.adapter.posts[0]!.text).toContain("**Fix the footer cutoff**");
-
     ws.apply({
       t: "turn.started",
       session: SESSION,
@@ -128,27 +141,19 @@ describe("Task cards in the Room mirror", () => {
       text: "Fix it",
       at: t.tick(),
     });
-    await t.mirror.idle();
-    expect(t.adapter.edits.at(-1)!.msg.text).toContain("Pip · Working");
-    const before = t.adapter.edits.length;
-
-    ws.apply({
-      t: "request",
-      session: SESSION,
-      id: "r1",
-      need: { kind: "question", requestId: "r1", text: "Which footer?", options: ["Mac", "Web"] },
-      at: t.tick(),
-    });
-    await t.mirror.idle();
-    expect(t.adapter.edits).toHaveLength(before + 1);
-    const asking = t.adapter.edits.at(-1)!;
-    expect(asking.id).toBe("ext1");
-    expect(asking.msg.text).toContain("Pip · Needs you");
-    expect(asking.msg.text).toContain("Which footer?");
-    expect(asking.msg.text).toContain("- Mac\n- Web");
-
-    ws.apply({ t: "request", session: SESSION, id: "r1", need: null, at: t.tick() });
-    ws.apply({
+    if (o.ask) {
+      ws.apply({
+        t: "request",
+        session: SESSION,
+        id: "r1",
+        need: { kind: "question", requestId: "r1", text: "Which footer?", options: ["Mac", "Web"] },
+        at: t.tick(),
+      });
+    }
+  }
+  function finish(t: ReturnType<typeof setup>, ask: boolean) {
+    if (ask) t.ws.apply({ t: "request", session: SESSION, id: "r1", need: null, at: t.tick() });
+    t.ws.apply({
       t: "turn.ended",
       session: SESSION,
       seq: t.next(),
@@ -157,40 +162,133 @@ describe("Task cards in the Room mirror", () => {
       reply: "Footer fixed. It no longer clips.",
       at: t.tick(),
     });
+  }
+
+  it("threads on: On it, then a thread with Needs you and the result, plus one Done line; all from the Duck, never edited", async () => {
+    const t = setup({ threadsOn: true });
+    runTask(t, { ask: true });
     await t.mirror.idle();
-    const last = t.adapter.edits.at(-1)!;
-    expect(last.id).toBe("ext1");
-    expect(last.msg.text).toContain("Pip · Done");
-    expect(last.msg.text).toContain("Footer fixed.");
-    // Never a second post, whatever the Task did.
-    expect(t.adapter.posts).toHaveLength(1);
-    expect(t.mstore.kindOf("cliq", POND, "task:t1")).toBe("card");
+    finish(t, true);
+    await t.mirror.idle();
+    const texts = t.adapter.posts.map((p) => p.text);
+    expect(texts[0]).toBe("On it: Fix the footer cutoff");
+    expect(texts.some((x) => x.startsWith("Needs you: Which footer?") && x.includes("- Mac\n- Web"))).toBe(true);
+    expect(texts.some((x) => x.includes("Footer fixed."))).toBe(true);
+    expect(texts.at(-1)).toBe("Done: Fix the footer cutoff");
+    // Every line is the Duck's own sender, with the picture drawn from its colourSeed (not the session id).
+    for (const p of t.adapter.posts) {
+      expect(p.sender).toEqual({
+        kind: "duck",
+        name: "Pip",
+        colourSeed: "seed-pip",
+        avatarUrl: "https://img/duck/seed-pip.png",
+      });
+    }
+    // Progress and the result sit in the thread under the first line; the first line and the Done line are in the channel.
+    const first = t.adapter.posts[0]!;
+    expect(first.threadUnder).toBeUndefined();
+    const needs = t.adapter.posts.find((p) => p.text.startsWith("Needs you"))!;
+    expect(needs.threadUnder).toBe("task:t1");
+    expect(needs.thread).toEqual({ rootExternalId: "ext1", chatId: null });
+    const result = t.adapter.posts.find((p) => p.text.includes("Footer fixed."))!;
+    expect(result.thread?.rootExternalId).toBe("ext1");
+    expect(t.adapter.posts.at(-1)!.thread).toBeUndefined();
+    expect(t.adapter.edits).toHaveLength(0);
+    expect(t.mstore.threadByRoot("cliq", t.POND, "task:t1")?.externalRootId).toBe("ext1");
   });
 
-  it("a Task that moves faster than the first send is edited behind it, never posted twice", async () => {
-    const t = setup();
-    const { ws, POND } = t;
-    ws.apply({ t: "task.made", pond: POND, task: "t1", spec: { text: "Fix it", title: "Fix it" }, at: t.tick() });
-    ws.apply({
-      t: "act",
-      task: "t1",
-      action: "go",
-      by: { id: "owner", name: "Owner" },
-      args: { to: { sessionId: SESSION, duckId: DUCK, title: "Pip", newThread: false } },
-      at: t.tick(),
-    });
-    ws.apply({
-      t: "turn.started",
+  it("threads off: plain channel lines for On it, a needs-you change and one result line; no Done line, no thread", async () => {
+    const t = setup({ threadsOn: false });
+    runTask(t, { ask: true });
+    await t.mirror.idle();
+    finish(t, true);
+    await t.mirror.idle();
+    const texts = t.adapter.posts.map((p) => p.text);
+    expect(texts[0]).toBe("On it: Fix the footer cutoff");
+    expect(texts.at(-1)).toContain("Footer fixed.");
+    expect(texts.some((x) => x.startsWith("Done:"))).toBe(false);
+    expect(t.adapter.posts.every((p) => !p.thread && !p.threadUnder)).toBe(true);
+    // Working ticks add no lines: started, needs-you, result.
+    expect(texts).toHaveLength(3);
+    expect(t.adapter.edits).toHaveLength(0);
+  });
+
+  it("an adapter without threads gets plain lines even when the channel says threads are on", async () => {
+    const adapter = new FakeAdapter();
+    adapter.capabilities = { edit: false, customSender: true };
+    const t = setup({ adapter, threadsOn: true });
+    runTask(t);
+    finish(t, false);
+    await t.mirror.idle();
+    expect(t.adapter.posts.map((p) => p.text)).toEqual([
+      "On it: Fix the footer cutoff",
+      expect.stringContaining("Footer fixed."),
+    ]);
+    expect(t.adapter.posts.every((p) => !p.threadUnder)).toBe(true);
+  });
+
+  it("each state goes out once, also after a restart (a new mirror on the same store)", async () => {
+    const store = new MirrorStore(new Database(":memory:"));
+    const adapter = new FakeAdapter();
+    const t = setup({ store, adapter, threadsOn: false });
+    runTask(t, { ask: true });
+    await t.mirror.idle();
+    const before = adapter.posts.length;
+    // The same need is announced again, and a second mirror starts on the same store: nothing repeats.
+    t.ws.apply({
+      t: "request",
       session: SESSION,
-      seq: t.next(),
-      turnId: "u1",
-      origin: { kind: "task", taskId: "t1" },
-      text: "Fix it",
+      id: "r1",
+      need: { kind: "question", requestId: "r1", text: "Which footer?", options: ["Mac", "Web"] },
       at: t.tick(),
     });
     await t.mirror.idle();
-    expect(t.adapter.posts).toHaveLength(1);
-    expect(t.adapter.edits.every((e) => e.id === "ext1")).toBe(true);
+    expect(adapter.posts).toHaveLength(before);
+    // A restart: a second mirror follows the same Room and store. Every state was already marked, so none is sent again.
+    t.mirror.start();
+    t.ws.apply({
+      t: "request",
+      session: SESSION,
+      id: "r1",
+      need: { kind: "question", requestId: "r1", text: "Which footer?", options: ["Mac", "Web"] },
+      at: t.tick(),
+    });
+    await t.mirror.idle();
+    expect(adapter.posts).toHaveLength(before);
+    expect(store.markTaskState("cliq", t.POND, "t1", "started")).toBe(false);
+  });
+
+  it("a post that timed out after Cliq took it is found, not posted again: one message, the Done arrives as a Duck line", async () => {
+    const t = setup({ threadsOn: false });
+    t.adapter.timeoutNext = true;
+    runTask(t);
+    await t.mirror.idle();
+    expect(t.adapter.posts.filter((p) => p.text === "On it: Fix the footer cutoff")).toHaveLength(1);
+    expect(t.mstore.externalIdOf("cliq", t.POND, "task:t1")).toBe("ext1");
+    finish(t, false);
+    await t.mirror.idle();
+    expect(t.adapter.channel.map((m) => m.text)).toEqual([
+      "On it: Fix the footer cutoff",
+      expect.stringContaining("Footer fixed."),
+    ]);
+    expect(t.adapter.channel.every((m) => m.sender === "Pip")).toBe(true);
+    expect(t.adapter.edits).toHaveLength(0);
+  });
+
+  it("a post that failed for real (not on the channel) is retried and posted once", async () => {
+    const t = setup({ threadsOn: false });
+    const real = t.adapter.post.bind(t.adapter);
+    let failed = false;
+    t.adapter.post = async (target, msg) => {
+      if (!failed) {
+        failed = true;
+        throw new Error("network down");
+      }
+      return real(target, msg);
+    };
+    runTask(t);
+    await t.mirror.idle();
+    expect(t.adapter.posts.filter((p) => p.text === "On it: Fix the footer cutoff")).toHaveLength(1);
   });
 
   it("a thread turn (the Hi) makes no Task and mirrors nothing", async () => {

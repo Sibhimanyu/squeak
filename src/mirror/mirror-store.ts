@@ -138,6 +138,15 @@ export class MirrorStore {
       );
       CREATE INDEX IF NOT EXISTS mirror_thread_chat ON mirror_thread (platform, external_thread_chat_id);
 
+      CREATE TABLE IF NOT EXISTS mirror_task_state (
+        platform TEXT NOT NULL,
+        pond_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        state TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (platform, pond_id, task_id, state)
+      );
+
       CREATE TABLE IF NOT EXISTS mirror_outbox (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         platform TEXT NOT NULL,
@@ -293,6 +302,24 @@ export class MirrorStore {
        WHERE platform = ? AND pond_id = ? AND external_id <> '' ORDER BY rowid DESC LIMIT ?`,
     ) as unknown as { all(...a: unknown[]): Array<{ post_id: string; external_id: string }> };
     return stmt.all(platform, pondId, limit).map((r) => ({ postId: r.post_id, externalId: r.external_id }));
+  }
+
+  /**
+   * Marks a Task state as sent (queued) on a binding. True the first time, false when it was marked before: each state
+   * of a Task goes out at most once, across restarts.
+   */
+  markTaskState(platform: string, pondId: string, taskId: string, state: string): boolean {
+    const seen = this.db
+      .prepare(`SELECT 1 AS n FROM mirror_task_state WHERE platform = ? AND pond_id = ? AND task_id = ? AND state = ?`)
+      .get(platform, pondId, taskId, state);
+    if (seen) return false;
+    this.db
+      .prepare(`INSERT INTO mirror_task_state (platform, pond_id, task_id, state) VALUES (?, ?, ?, ?)`)
+      .run(platform, pondId, taskId, state);
+    this.db
+      .prepare(`DELETE FROM mirror_task_state WHERE created_at < datetime('now', ?)`)
+      .run(`-${MIRROR_KEEP_DAYS} days`);
+    return true;
   }
 
   // ---- the durable outbound queue --------------------------------------------------------------------------------

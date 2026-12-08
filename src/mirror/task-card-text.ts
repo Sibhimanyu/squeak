@@ -1,35 +1,46 @@
 import type { WorkCard } from "../native/room-work-card.js";
 
-const STATUS_WORDS: Record<WorkCard["status"], string> = {
-  working: "Working",
-  waiting: "Waiting",
-  asking: "Needs you",
-  done: "Done",
-  failed: "Failed",
-};
+/** What a Task's Duck says in chat when the Task starts. */
+export function taskStartText(card: WorkCard): string {
+  return `On it: ${card.title}`;
+}
 
-/**
- * A Task's work card as chat text: the same fields the Room card draws (title, status, the question and its options, the
- * outcome sentence and bullets), read from the projection and nothing else. Markdown a chat platform renders as bold and lists.
- */
-export function taskCardText(card: WorkCard): string {
-  const lines = [`**${card.title}**`, `${card.duck.name} · ${STATUS_WORDS[card.status]}`];
+/** The question or request a Task waits on, as one short chat line. */
+export function taskNeedText(card: WorkCard): string {
   const need = card.need;
   if (need?.kind === "question") {
-    lines.push("", need.text);
-    for (const o of need.options) lines.push(`- ${o}`);
-  } else if (need?.kind === "approval") {
-    lines.push("", need.why || "Asks to run a command.");
-    if (need.command) lines.push(`\`${need.command}\``);
-  } else if (need?.kind === "failures") {
-    lines.push("", need.reason);
-  } else if (card.outcomeView) {
-    lines.push("", card.outcomeView.sentence);
-    for (const b of card.outcomeView.bullets) lines.push(`- ${b}`);
-  } else if (card.status === "working" && card.now) {
-    lines.push("", card.now.code ? `${card.now.verb} ${card.now.code}` : card.now.verb);
-  } else if (card.outcome) {
-    lines.push("", card.outcome);
+    return ["Needs you: " + need.text, ...need.options.map((o) => `- ${o}`)].join("\n");
   }
-  return lines.join("\n");
+  if (need?.kind === "approval") {
+    return [
+      `Needs you: ${need.why || "Asks to run a command."}`,
+      ...(need.command ? [`\`${need.command}\``] : []),
+    ].join("\n");
+  }
+  return "Needs you.";
+}
+
+export function taskWaitingText(card: WorkCard): string {
+  return card.need?.kind === "failures" ? `Blocked: ${card.need.reason}` : "Blocked: waiting on something.";
+}
+
+export function taskFailedText(card: WorkCard): string {
+  const why = card.need?.kind === "failures" ? card.need.reason : card.outcome;
+  return why ? `Failed: ${why}` : "Failed.";
+}
+
+/** The result as the Room card says it: the outcome sentence and bullets, else the settled outcome line. */
+export function taskResultText(card: WorkCard): string {
+  const lines: string[] = [];
+  if (card.outcomeView) {
+    lines.push(card.outcomeView.sentence);
+    for (const b of card.outcomeView.bullets) lines.push(`- ${b}`);
+  } else if (card.outcomeText ?? card.outcome) {
+    lines.push((card.outcomeText ?? card.outcome) as string);
+  }
+  return lines.length ? lines.join("\n") : "Done.";
+}
+
+export function taskDoneLineText(card: WorkCard): string {
+  return `Done: ${card.title}`;
 }
