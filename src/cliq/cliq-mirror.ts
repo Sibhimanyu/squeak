@@ -250,7 +250,7 @@ export interface StartCliqMirrorDeps {
   room: RoomMirrorOptions["room"];
   feed: RoomMirrorOptions["feed"];
   postById: RoomMirrorOptions["postById"];
-  avatarUrl?: RoomMirrorOptions["avatarUrl"];
+  duckImageUrl?: RoomMirrorOptions["duckImageUrl"];
   personAvatarUrl?: RoomMirrorOptions["personAvatarUrl"];
   taskCards?: RoomMirrorOptions["taskCards"];
   adapter?: MirrorAdapter;
@@ -329,7 +329,7 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
     },
     accounts: { accountOf: (p, org, user) => link.service?.accountOf(p, org, user) ?? null },
     postById: d.postById,
-    ...(d.avatarUrl ? { avatarUrl: d.avatarUrl } : {}),
+    ...(d.duckImageUrl ? { duckImageUrl: d.duckImageUrl } : {}),
     ...(d.personAvatarUrl ? { personAvatarUrl: d.personAvatarUrl } : {}),
     ...(d.taskCards ? { taskCards: d.taskCards } : {}),
     ...(d.threadsOn ? { threadsOn: d.threadsOn } : {}),

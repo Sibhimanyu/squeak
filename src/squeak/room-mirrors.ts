@@ -11,6 +11,7 @@ import {
 import { parseCliqTarget } from "../cliq/cliq-mirror-adapter.js";
 import { CLIQ_MIRROR_STATE_FILE } from "../cliq/mirror-setup.js";
 import type { MirrorMembersPort, RoomMirrorOptions } from "../mirror/room-mirror.js";
+import { duckImageUrl } from "../shared/duck-colour.js";
 import { DEFAULT_POLICY, type PondPolicy } from "../shared/pond-policy.js";
 import type { Role } from "../shared/pond-wire.js";
 import { MirrorStore } from "../mirror/mirror-store.js";
@@ -144,6 +145,7 @@ export function startRoomMirrors(d: {
       room: d.room,
       feed: { store: d.store, turnsOf: (id) => d.room.turnsOf(id) },
       postById: (id) => d.store.roomPostById(id),
+      duckImageUrl,
       ...(d.taskCards ? { taskCards: d.taskCards } : {}),
     });
     if (running) {
