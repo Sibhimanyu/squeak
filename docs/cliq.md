@@ -186,7 +186,7 @@ answers within a second. `grep -i cliq ~/Library/Logs/squeak/squeak.log` shows a
 One guided flow replaces the separate Owner, Bot logo, Replies and Room in Cliq cards: Start, Make the bot, Give Squeak a
 key, Paste Squeak's code, Say hi, Bring a Pond in, Connected. The daemon owns all of it (`src/cliq/wizard.ts`): `GET
 /control/cliq/wizard` is the one view (step, steps, pieces with their code, who said hi, Ponds, status) and POST actions
-under `/control/cliq/wizard/` (`host`, `bot`, `token`, `owner`, `pond/link`, `pond/unlink`, `disconnect`, `check`) each
+under `/control/cliq/wizard/` (`host`, `bot`, `token`, `owner`, `pond/link`, `pond/unlink`, `ponds/skip`, `disconnect`, `check`) each
 answer the new view. The wire shape is `.context/room-mirror/wizard-contract.md`; the Mac's fixtures are real views,
 written by `src/cliq/wizard.test.ts` into `macos/Tests/SqueakMacCoreTests/Fixtures/cliq-wizard/`.
 
@@ -203,7 +203,7 @@ written by `src/cliq/wizard.test.ts` into `macos/Tests/SqueakMacCoreTests/Fixtur
   `SQUEAK_CLIQ_OWNER_ID` from the signed record's id (never from the request, never from the email alone) and restarts.
 - The Button and Reply functions tick from a setup test card (a webhook post with two buttons, `setup-test` and Reply) the
   daemon sends once the Message handler is heard, at most every 90 s. The Participation handler ticks when the bot is
-  added to a channel or hears one; Cliq has no earlier event for it.
+  added to a channel or hears one; Cliq has no earlier event for it, so it does not gate the code step. After hi the flow holds at the Ponds step until a Pond is linked or the owner skips (`pondsSkipped`).
 - `create-channel` reports `threads`: whether Cliq took the thread setting (Squeak asks for it in the create call), shown per
   linked Pond.
 - Fix in this change: the generated Incoming Webhook handler had a stray duplicate of the `line`/`card` block after its

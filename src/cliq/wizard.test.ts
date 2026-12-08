@@ -161,7 +161,7 @@ describe("hearing the pieces", () => {
     expect(Object.keys(state.heard).sort()).toEqual(["button", "incoming", "participation", "reply"]);
   });
 
-  it("shows heard and not heard per piece, in Cliq's order, and unlocks the code step only when all five are heard", async () => {
+  it("shows heard and not heard per piece, in Cliq's order, and unlocks the code step when the four that can be heard now are (the Participation handler waits for a channel)", async () => {
     const h = harness({
       env:
         "SQUEAK_CLIQ_RELAY_ID=relay1\nSQUEAK_CLIQ_RELAY_SECRET=" +
@@ -175,17 +175,40 @@ describe("hearing the pieces", () => {
     expect(view.pieces.every((p) => p.code.length > 50 && p.where.length > 5)).toBe(true);
     expect(view.step).toBe("code");
     expect(view.steps.find((s) => s.id === "code")!.done).toBe(false);
-    h.wizard.observe(record({ kind: "joined", src: "participation", userId: "u" }));
     h.wizard.observe(record({ kind: "result", src: "incoming" }));
     h.wizard.observe(record({ kind: "button", src: "squeakbutton", userId: "u" }));
     view = await h.wizard.view();
-    expect(view.pieces.filter((p) => p.heard).map((p) => p.id)).toEqual(["participation", "incoming", "button"]);
+    expect(view.pieces.filter((p) => p.heard).map((p) => p.id)).toEqual(["incoming", "button"]);
     h.wizard.observe(record({ kind: "message", userId: "u", src: "message" }));
     h.wizard.observe(record({ kind: "reply", userId: "u" }));
     view = await h.wizard.view();
-    expect(view.pieces.every((p) => p.heard)).toBe(true);
+    // Message, incoming, button and reply are heard; the Participation handler is not, and does not hold the step.
+    expect(view.pieces.find((p) => p.id === "participation")!.heard).toBe(false);
     expect(view.steps.find((s) => s.id === "code")!.done).toBe(true);
     expect(view.step).toBe("hi");
+    // It becomes heard from the first joined or room record, whenever that comes.
+    h.wizard.observe(record({ kind: "room", userId: "u" }));
+    view = await h.wizard.view();
+    expect(view.pieces.find((p) => p.id === "participation")!.heard).toBe(true);
+  });
+
+  it("each of the four still holds the step while it is missing", async () => {
+    for (const missing of ["message", "incoming", "button", "reply"] as const) {
+      const h = harness({
+        env:
+          "SQUEAK_CLIQ_RELAY_ID=relay1\nSQUEAK_CLIQ_RELAY_SECRET=" +
+          SECRET +
+          "\nSQUEAK_CLIQ_WEBHOOK_URL=https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=KEY12345\n",
+      });
+      const all: Record<string, CliqInboxRecord> = {
+        message: record({ kind: "message", userId: "u", src: "message" }),
+        incoming: record({ kind: "result", src: "incoming" }),
+        button: record({ kind: "button", userId: "u" }),
+        reply: record({ kind: "reply", userId: "u" }),
+      };
+      for (const [id, r] of Object.entries(all)) if (id !== missing) h.wizard.observe(r);
+      expect((await h.wizard.view()).step).toBe("code");
+    }
   });
 
   it("asks the Incoming Webhook handler to say hello while the code step is open, and sends the test card once the Message handler is heard", async () => {
@@ -345,6 +368,56 @@ describe("the steps", () => {
   });
 });
 
+describe("Ponds step", () => {
+  it("holds the flow after hi until a Pond is linked or the owner skips; linking later still works", async () => {
+    const h = harness({ env: "", ponds: [{ pondId: "p2", pondName: "heresay" }] });
+    await h.wizard.token({ token: "abcdefgh12345678" });
+    for (const r of [
+      HI,
+      record({ kind: "result", src: "incoming" }),
+      record({ kind: "button", userId: "u-42" }),
+      record({ kind: "reply", userId: "u-42" }),
+    ]) {
+      h.wizard.observe(r);
+    }
+    await h.wizard.owner({ confirm: true });
+    let view = await h.wizard.view();
+    expect(view.step).toBe("ponds");
+    expect(view.steps.find((s) => s.id === "connected")!.done).toBe(false);
+    view = await h.wizard.pondsSkip();
+    expect(view.step).toBe("connected");
+    expect(view.steps.find((s) => s.id === "ponds")!.done).toBe(true);
+    // Persisted: a new wizard on the same files still says connected.
+    expect(JSON.parse(fs.readFileSync(path.join(h.dir, "cliq-wizard.json"), "utf8")).pondsSkipped).toBe(true);
+    await h.wizard.pondLink({ pondId: "p2" });
+    expect(h.bound).toContain("p2");
+  });
+
+  it("a linked Pond ends the step without a skip", async () => {
+    const OWNED =
+      "SQUEAK_CLIQ_RELAY_ID=relay1\nSQUEAK_CLIQ_RELAY_SECRET=" +
+      SECRET +
+      "\nSQUEAK_CLIQ_OWNER_ID=o1\nSQUEAK_CLIQ_OWNER_EMAIL=owner@example.com\nSQUEAK_CLIQ_WEBHOOK_URL=https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=KEY12345\n";
+    const h = harness({ env: OWNED });
+    await h.wizard.view(); // an install from before the wizard
+    fs.writeFileSync(
+      path.join(h.dir, "cliq-wizard.json"),
+      JSON.stringify({ started: true, botMade: true, heard: { message: "x", incoming: "x", button: "x", reply: "x" } }),
+    );
+    expect((await h.wizard.view()).step).toBe("ponds");
+    h.mirror.bindings.push({
+      pondId: "a",
+      pondName: "g",
+      channelName: "n",
+      chatId: "CT_1",
+      since: "x",
+      botInChannel: false,
+      threads: null,
+    });
+    expect((await h.wizard.view()).step).toBe("connected");
+  });
+});
+
 describe("Ponds and disconnecting", () => {
   const OWNED =
     "SQUEAK_CLIQ_RELAY_ID=relay1\nSQUEAK_CLIQ_RELAY_SECRET=" +
@@ -426,7 +499,13 @@ describe("what the Mac is given", () => {
     const asJson = (view: WizardView) => JSON.parse(JSON.stringify(view)) as WizardView;
 
     // start
-    const fresh = harness({ env: "" });
+    const fresh = harness({
+      env: "",
+      ponds: [
+        { pondId: "p2", pondName: "heresay" },
+        { pondId: "p3", pondName: "rasanai" },
+      ],
+    });
     const start = await fresh.wizard.view();
     expect(start.step).toBe("start");
     write("start", start);
@@ -446,9 +525,8 @@ describe("what the Mac is given", () => {
     const busy = await fresh.wizard.token({ token: "1001.abcdef0123456789.fedcba" });
     expect(busy.busy).not.toBeNull();
     write("busy", busy);
-    // code: two pieces heard
+    // code: one piece heard
     fresh.wizard.observe(record({ kind: "result", src: "incoming" }));
-    fresh.wizard.observe(record({ kind: "joined", userId: "u" }));
     const code = await fresh.wizard.view();
     expect(code.step).toBe("code");
     write("code", code);
@@ -460,7 +538,13 @@ describe("what the Mac is given", () => {
     expect(hi.step).toBe("hi");
     expect(hi.heardOwner).not.toBeNull();
     write("hi", hi);
-    // ponds and connected (an owned install with one Pond linked, one waiting for the bot)
+    // ponds: the owner said yes, no Pond is linked and none skipped yet
+    await fresh.wizard.owner({ confirm: true });
+    const pondsStep = await fresh.wizard.view();
+    expect(pondsStep.step).toBe("ponds");
+    expect(pondsStep.steps.find((s) => s.id === "connected")!.done).toBe(false);
+    write("ponds", pondsStep);
+    // connected (an owned install with one Pond linked, one waiting for the bot)
     const owned = harness({
       env: OWNED,
       bindings: [
@@ -481,7 +565,6 @@ describe("what the Mac is given", () => {
     });
     const connected = await owned.wizard.view();
     expect(connected.step).toBe("connected");
-    write("ponds", connected);
     write("connected", connected);
     expect(asJson(connected).pieces).toHaveLength(5);
     expect(signCliqBox(SECRET, "x")).toHaveLength(64);

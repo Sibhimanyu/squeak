@@ -103,6 +103,8 @@ interface WizardState {
   helloAt?: number;
   /** An install made before the wizard: its code step counts as done. */
   legacy?: boolean;
+  /** The owner chose to bring a Pond in later: the Ponds step stops holding the flow. */
+  pondsSkipped?: boolean;
 }
 
 const STATE_FILE = "cliq-wizard.json";
@@ -241,7 +243,7 @@ export class CliqWizard {
         ...(evidence.participationAt ? { participation: evidence.participationAt } : {}),
         ...(evidence.checkOk ? { incoming: new Date(this.now()).toISOString() } : {}),
       };
-      const state: WizardState = { started: true, botMade: true, legacy: true, heard };
+      const state: WizardState = { started: true, botMade: true, legacy: true, pondsSkipped: true, heard };
       this.writeState(state);
       return state;
     }
@@ -352,7 +354,8 @@ export class CliqWizard {
       const at = state.heard?.[id] ?? null;
       return { id, ...PIECES[id], code: code[id], heard: at !== null, heardAt: at };
     });
-    const allHeard = pieces.every((p) => p.heard);
+    // The Participation handler cannot be heard before the bot is in a channel (step 6), so it does not gate this step.
+    const allHeard = pieces.filter((p) => p.id !== "participation").every((p) => p.heard);
 
     const done: Record<WizardStepId, boolean> = {
       start: Boolean(state.started) || tokenSaved,
@@ -389,8 +392,8 @@ export class CliqWizard {
         ];
       }
     }
-    done.ponds = ponds.some((p) => p.linked);
-    const required: WizardStepId[] = ["start", "bot", "key", "code", "hi"];
+    done.ponds = ponds.some((p) => p.linked) || Boolean(state.pondsSkipped);
+    const required: WizardStepId[] = ["start", "bot", "key", "code", "hi", "ponds"];
     done.connected = required.every((id) => done[id]);
     const step: WizardStepId = required.find((id) => !done[id]) ?? "connected";
 
@@ -676,6 +679,10 @@ export class CliqWizard {
       const outcome = await this.o.mirrorSetup.unbind(pondIdOf(request));
       if (!outcome.ok) this.error = outcome.reason;
     });
+  }
+
+  pondsSkip(): Promise<WizardView> {
+    return this.act(() => this.update((s) => ({ ...s, pondsSkipped: true })));
   }
 
   check(): Promise<WizardView> {

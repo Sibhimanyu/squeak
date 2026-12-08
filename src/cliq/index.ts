@@ -76,6 +76,7 @@ export interface CliqControlRoutes {
   cliqWizardPondLink(request: unknown): Promise<WizardView>;
   cliqWizardPondUnlink(request: unknown): Promise<WizardView>;
   cliqWizardDisconnect(): Promise<WizardView>;
+  cliqWizardPondsSkip(): Promise<WizardView>;
   cliqWizardCheck(): Promise<WizardView>;
 }
 
@@ -209,6 +210,7 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
       cliqWizardPondLink: (request) => wizard.pondLink(request),
       cliqWizardPondUnlink: (request) => wizard.pondUnlink(request),
       cliqWizardDisconnect: () => wizard.disconnect(),
+      cliqWizardPondsSkip: () => wizard.pondsSkip(),
       cliqWizardCheck: () => wizard.check(),
     },
     nativeRoutes: { mirrorInbound: (body) => deps.nativeHost.mirrorInbound(body) },
