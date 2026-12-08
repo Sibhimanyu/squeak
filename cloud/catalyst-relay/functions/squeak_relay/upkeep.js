@@ -14,6 +14,8 @@ const {
   INVITE_MAIL_PK,
   ZOHO_PK,
   MACLINKS_PK,
+  CLIQ_NONCES_PK,
+  CLIQ_PENDING_PK,
   kindPk,
 } = require("./relay-keys");
 const { createFeed } = require("./feed");
@@ -171,6 +173,9 @@ async function runUpkeep({
   await rows("rate-avatar", AVATAR_RATE_PK, olderThan("since", RATE_STALE_MS));
   await rows("rate-invite-mail", INVITE_MAIL_PK, olderThan("since", RATE_STALE_MS));
   await rows("zoho-photo", ZOHO_PK, olderThan("at", ZOHO_STALE_MS));
+  // Connect Squeak tickets (and their single-use marks) and links waiting for a Yes: each row names its own expiry.
+  await rows("cliq-link-nonces", CLIQ_NONCES_PK, olderThan("exp", 0));
+  await rows("cliq-links-pending", CLIQ_PENDING_PK, olderThan("exp", 0));
   if (job === "hourly") return out;
 
   // Heavy: slices of Ponds and Macs, a cursor each.

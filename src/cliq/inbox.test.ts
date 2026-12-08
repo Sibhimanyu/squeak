@@ -59,6 +59,74 @@ describe("CliqRelayInbox", () => {
     ]);
   });
 
+  it("reads a thread message's chat type, parent channel and title", async () => {
+    const t = setup([
+      {
+        id: "1",
+        doc: signed({
+          kind: "room",
+          body: "in thread",
+          userid: "7",
+          chatid: "CT_1-T-9",
+          chattype: "thread",
+          parentchatid: "CT_1",
+          title: "kick off",
+          messageid: "5_6",
+          sentat: 100,
+        }),
+      },
+      {
+        id: "2",
+        doc: signed({ kind: "room", body: "plain", userid: "7", chatid: "CT_1", messageid: "5_7", sentat: 101 }),
+      },
+    ]);
+    const [thread, plain] = await t.inbox.list();
+    expect(thread!.room).toMatchObject({
+      chatId: "CT_1-T-9",
+      chatType: "thread",
+      parentChatId: "CT_1",
+      title: "kick off",
+    });
+    expect(plain!.room).toMatchObject({ chatId: "CT_1", chatType: "", parentChatId: "", title: "" });
+  });
+
+  it("reads an edited or deleted message's action, and none for a new one", async () => {
+    const t = setup([
+      {
+        id: "1",
+        doc: signed({
+          kind: "room",
+          action: "edited",
+          body: "b",
+          userid: "7",
+          chatid: "CT_1",
+          messageid: "5_6",
+          sentat: 1,
+        }),
+      },
+      {
+        id: "2",
+        doc: signed({ kind: "room", action: "deleted", userid: "7", chatid: "CT_1", messageid: "5_6", sentat: 2 }),
+      },
+      {
+        id: "3",
+        doc: signed({
+          kind: "room",
+          action: "sent",
+          body: "c",
+          userid: "7",
+          chatid: "CT_1",
+          messageid: "5_7",
+          sentat: 3,
+        }),
+      },
+    ]);
+    const [edited, deleted, sent] = await t.inbox.list();
+    expect(edited!.room!.action).toBe("edited");
+    expect(deleted!.room!.action).toBe("deleted");
+    expect(sent!.room!.action).toBeUndefined();
+  });
+
   it("deletes unread anything unsigned, signed with another secret, or altered", async () => {
     const good = signed({ kind: "message", body: "go", userid: "7", sentat: 1 });
     const t = setup([

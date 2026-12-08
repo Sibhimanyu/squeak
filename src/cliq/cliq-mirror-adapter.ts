@@ -1,6 +1,7 @@
 import type { MirrorAdapter, MirrorMessage } from "../mirror/mirror-types.js";
 import { BridgeError, type CliqBridge, type RecentMessage } from "./cliq-bridge.js";
 import { markdownToCliq } from "./client.js";
+import { canonicalMessageId } from "./inbox.js";
 
 /** Cliq's own cap is higher; staying under it leaves room for the markup conversion. */
 const MAX_TEXT = 4000;
@@ -52,7 +53,79 @@ export function pickMessageId(recent: RecentMessage[], sentText: string, claimed
   return best?.id ?? null;
 }
 
+/**
+ * Remembers what the Owner's own connection just posted, so the Participation handler's echo of it (a post as a real user
+ * is heard like anyone's message) is dropped. Registered BEFORE the post goes out, so an echo that beats the returned id
+ * is still recognised; each entry is spent once and expires.
+ */
+export class EchoGuard {
+  private readonly pending = new Map<string, number[]>();
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly ttlMs = 2 * 60_000,
+  ) {}
+  expect(text: string): void {
+    const key = squash(markdownToCliq(text));
+    this.pending.set(key, [...this.live(key), this.now() + this.ttlMs]);
+  }
+  /** Gives back an expectation that never turned into a post (the send failed). */
+  forget(text: string): void {
+    const key = squash(markdownToCliq(text));
+    const left = this.live(key).slice(1);
+    if (left.length) this.pending.set(key, left);
+    else this.pending.delete(key);
+  }
+  /** True once per expected post whose text this is. */
+  consume(text: string): boolean {
+    const key = squash(text);
+    const left = this.live(key);
+    if (left.length === 0) return false;
+    if (left.length > 1) this.pending.set(key, left.slice(1));
+    else this.pending.delete(key);
+    return true;
+  }
+  private live(key: string): number[] {
+    const t = this.now();
+    return (this.pending.get(key) ?? []).filter((exp) => exp > t);
+  }
+}
+
+/** Who is in the Cliq channel, by the name a Room message would @mention: seen when they spoke, never guessed. */
+export class PeopleBook {
+  private readonly byName = new Map<string, string>();
+  remember(name: string, cliqUserId: string): void {
+    const key = name.trim().toLowerCase();
+    if (key && cliqUserId) this.byName.set(key, cliqUserId);
+  }
+  /** The name a user id was heard under (as typed), or null. */
+  nameOf(cliqUserId: string): string | null {
+    for (const [name, id] of this.byName) if (id === cliqUserId) return name;
+    return null;
+  }
+  /** Names longest first, so "Ann Lee" is tried before "Ann". */
+  names(): Array<{ name: string; id: string }> {
+    return [...this.byName].map(([name, id]) => ({ name, id })).sort((a, b) => b.name.length - a.name.length);
+  }
+}
+
+/**
+ * `@Name` of a person Squeak has heard in the channel becomes Cliq's mention markup `{@<user id>}`. The markup is from
+ * Cliq's bot-message docs and NOT yet seen working live; an unknown name stays plain `@Name`.
+ */
+export function applyMentions(text: string, book: PeopleBook): string {
+  let out = text;
+  for (const { name, id } of book.names()) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    out = out.replace(new RegExp(`@${escaped}(?![\\p{L}\\p{N}_])`, "giu"), `{@${id}}`);
+  }
+  return out;
+}
+
 export interface CliqMirrorAdapterOptions {
+  /** The Owner's own posts are expected back as echoes: this remembers them. */
+  echoes?: EchoGuard;
+  /** Who can be @mentioned for real. */
+  people?: PeopleBook;
   bridge: Pick<CliqBridge, "run">;
   /** The picture a Duck or person line carries when it has none: one public https image. Absent: the bot's own. */
   defaultImage?: string;
@@ -64,8 +137,8 @@ const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms)
 
 /**
  * The Room mirror's Cliq side. Chat lines go out as the Duck's (or person's) own name and picture, once, never edited.
- * A milestone card goes out as the bot itself and is edited in place (an edit cannot keep a custom sender). Cliq's post
- * returns no id, so the id is read back from the channel's recent messages.
+ * A milestone card goes out as the bot itself and is edited in place (an edit cannot keep a custom sender). The post goes through Cliq's REST API,
+ * which returns the id; only a handler that predates that (or a refusal of the scope) falls back to reading the id back.
  */
 export class CliqMirrorAdapter implements MirrorAdapter {
   readonly platform = "cliq";
@@ -78,15 +151,46 @@ export class CliqMirrorAdapter implements MirrorAdapter {
 
   async post(target: string, msg: MirrorMessage): Promise<string | null> {
     const { unique, chatId } = parseCliqTarget(target);
-    const text = clip(markdownToCliq(msg.text));
+    const mentioned = this.o.people ? applyMentions(markdownToCliq(msg.text), this.o.people) : markdownToCliq(msg.text);
+    const text = clip(mentioned);
     // The core sends a `room` sender for a card (and for Squeak's own lines): the bot's own identity, no override.
     const card = msg.sender.kind === "room";
     const image = msg.sender.avatarUrl ?? this.o.defaultImage ?? "";
+    const named = { name: msg.sender.name, ...(image ? { image } : {}) };
+    // The Owner speaks as themselves: the connection posts with no bot at all (their real Cliq identity).
+    const self = !card && msg.sender.self === true;
+    const who = card ? {} : self ? { asUser: "1" } : named;
+    const thread = msg.thread;
+    // Through Cliq's REST post, which gives the message's id back and can start or join a thread.
+    const fields = {
+      channel: unique,
+      chat: chatId,
+      text,
+      ...(thread ? { thread: thread.rootExternalId } : {}),
+      ...(thread?.chatId ? { threadChat: thread.chatId } : {}),
+    };
+    let sent;
+    if (self) this.o.echoes?.expect(text);
+    try {
+      sent = await this.o.bridge.run("send", { ...fields, ...who });
+    } catch (error) {
+      if (!self) throw error;
+      // The connection could not post as the person (a scope it lacks): the bot posts it under their name instead.
+      this.o.echoes?.forget(text);
+      sent = await this.o.bridge.run("send", { ...fields, ...named });
+    }
+    if (sent.rest) {
+      if (sent.recent) this.lastRecent.set(chatId, sent.recent);
+      const id = canonicalMessageId(sent.messageId);
+      if (id) this.claimed.add(id);
+      return id;
+    }
+    // A handler pasted before `send` existed answered a bare ok and posted nothing: send it the old way (no thread, no id).
     const result = await this.o.bridge.run(card ? "card" : "line", {
       channel: unique,
       chat: chatId,
       text,
-      ...(card ? {} : { name: msg.sender.name, ...(image ? { image } : {}) }),
+      ...(card ? {} : named),
     });
     if (result.recent) this.lastRecent.set(chatId, result.recent);
     return null;
@@ -118,7 +222,8 @@ export class CliqMirrorAdapter implements MirrorAdapter {
   }
 
   async edit(target: string, externalId: string, msg: MirrorMessage): Promise<boolean> {
-    const { chatId } = parseCliqTarget(target);
+    // A post inside a thread lives in the thread's own chat.
+    const chatId = msg.thread?.chatId ?? parseCliqTarget(target).chatId;
     try {
       await this.o.bridge.run("edit", { chat: chatId, messageId: externalId, text: clip(markdownToCliq(msg.text)) });
       return true;

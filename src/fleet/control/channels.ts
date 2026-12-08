@@ -29,6 +29,12 @@ export interface ChannelsDeps {
   cliqMirrorCheck?(): unknown;
   cliqMirrorBind?(request: unknown): unknown;
   cliqMirrorUnbind?(request: unknown): unknown;
+  /**
+   * Settings, Account, "Linked accounts": `GET /control/cliq/links` (the Cliq users linked to the signed-in account, how
+   * each was verified, the history) and `POST /control/cliq/links/unlink` with `{ id }` (cliq/linked-accounts.ts).
+   */
+  cliqLinks?(): unknown;
+  cliqUnlink?(request: unknown): unknown;
   /** Which channels are set up and healthy. Never carries a secret. */
   channels?(): unknown;
   /** Chats that messaged the Telegram bot without being allowed. */
@@ -78,6 +84,8 @@ export function registerChannelsRoutes(routes: ControlRoutes<ChannelsDeps>): voi
     "/control/cliq/mirror/check": ["POST", "cliqMirrorCheck", false],
     "/control/cliq/mirror/bind": ["POST", "cliqMirrorBind", true],
     "/control/cliq/mirror/unbind": ["POST", "cliqMirrorUnbind", true],
+    "/control/cliq/links": ["GET", "cliqLinks", false],
+    "/control/cliq/links/unlink": ["POST", "cliqUnlink", true],
   } as const;
   for (const [path, [method, key, withBody]] of Object.entries(mirror)) {
     routes.route([method], path, async (c) => {

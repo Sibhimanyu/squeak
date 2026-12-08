@@ -15,6 +15,9 @@ export interface CliqInboxRecord {
   msgid: string | null;
   body: string;
   userId: string;
+  /** The sender's Zoho organisation and name, when the handler carries them (a message to the bot, a channel message). */
+  orgId?: string;
+  name?: string;
   sentAt: number | null;
   /** `room`: a message in a mirrored channel (the Participation handler, docs/cliq.md). Ids are in `canonicalMessageId` form. */
   room?: {
@@ -24,6 +27,13 @@ export interface CliqInboxRecord {
     name: string;
     messageId: string;
     replyToId: string | null;
+    /** `thread` when the message is inside a Cliq thread (then `chatId` is the thread's chat, `parentChatId` the channel's). */
+    /** `edited` or `deleted` for a message heard before (the Participation handler's message_edited / message_deleted). */
+    action?: string;
+    chatType?: string;
+    parentChatId?: string;
+    /** A thread's title: the text of the message it was opened on (clipped). */
+    title?: string;
   };
   /** `joined`: carries `room.chatId` and `room.channelId` only (the bot was added to a channel). */
   /** `result`: the command a bridge result answers (the Incoming Webhook handler's relay fallback). */
@@ -260,6 +270,8 @@ export class CliqRelayInbox {
       msgid: canonicalMessageId(asString(value.msgid)),
       body: asString(value.body),
       userId: asString(value.userid),
+      ...(asString(value.orgid) ? { orgId: asString(value.orgid) } : {}),
+      ...(asString(value.name) ? { name: asString(value.name) } : {}),
       sentAt: Number.isFinite(sentAt) && sentAt > 0 ? sentAt : null,
       ...(kind === "room" || kind === "joined"
         ? {
@@ -270,6 +282,10 @@ export class CliqRelayInbox {
               name: asString(value.name),
               messageId: canonicalMessageId(asString(value.messageid)) ?? "",
               replyToId: canonicalMessageId(asString(value.replytoid)),
+              ...(value.action === "edited" || value.action === "deleted" ? { action: value.action } : {}),
+              chatType: asString(value.chattype),
+              parentChatId: asString(value.parentchatid),
+              title: asString(value.title),
             },
           }
         : {}),

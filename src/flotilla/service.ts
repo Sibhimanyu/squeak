@@ -15,6 +15,7 @@ import {
   hasRole,
   isOwnerMember,
   isOwnerRole,
+  roleOfMember,
   type PondStanding,
   runsOwnDucks,
   standingOf,
@@ -1537,6 +1538,25 @@ export class FlotillaService extends EventEmitter {
     if (!departed) return undefined;
     for (const d of Object.values(departed)) if (d.ids.includes(authorId)) return d.former ? "former" : "left";
     return undefined;
+  }
+
+  /**
+   * Who a Squeak account is in a project's shared Pond, for the Room's outside mirrors (a Cliq user linked to that
+   * account): by account id, never email, and only a current Member (a person who left has no document). The Owner's own
+   * account is the Owner. Null: not shared, or not a Member.
+   */
+  async memberForAccount(
+    projectId: string,
+    accountId: string,
+  ): Promise<{ memberId: string; role: "owner" | "member" | "viewer"; policy: PondPolicy } | null> {
+    const pondId = this.sharedPondOfProject(projectId);
+    const pond = pondId ? this.registry.get(pondId) : undefined;
+    if (!pond) return null;
+    const found = [...(await this.members(pond)).values()].find((m) => m.accountId === accountId);
+    if (!found) return null;
+    const policy = this.policyOf(pond);
+    if (isOwnerMember(found)) return { memberId: "owner", role: "owner", policy };
+    return { memberId: found.id, role: roleOfMember(found), policy };
   }
 
   /** The name this Mac goes by in one pond: what was typed at joining, else its own. */

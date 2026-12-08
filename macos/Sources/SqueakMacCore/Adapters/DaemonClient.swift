@@ -330,6 +330,23 @@ public struct DaemonClient: Sendable {
         return try decode(CliqMirrorOutcome.self, r.body)
     }
 
+    // MARK: Linked accounts: Cliq users linked to this account (nil means the daemon predates the routes)
+
+    public func cliqLinkedAccounts() async throws -> CliqLinkedAccounts? {
+        let r = try await get("/control/cliq/links", token: true)
+        if r.status == 404 || r.status == 503 { return nil }
+        try Self.check(r.status)
+        return try decode(CliqLinkedAccounts.self, r.body)
+    }
+
+    public func cliqUnlink(id: String) async throws -> CliqMirrorOutcome? {
+        struct Body: Encodable { var id: String }
+        let r = try await post("/control/cliq/links/unlink", body: try JSONEncoder().encode(Body(id: id)), timeout: 20)
+        if r.status == 404 || r.status == 503 { return nil }
+        try Self.check(r.status)
+        return try decode(CliqMirrorOutcome.self, r.body)
+    }
+
     // MARK: Notification settings (nil means the daemon predates the route: 404)
 
     public func notifySettings() async throws -> NotifySettings? {

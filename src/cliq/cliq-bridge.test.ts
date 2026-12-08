@@ -74,6 +74,16 @@ describe("parseBridgeResult", () => {
     });
   });
 
+  it("reads a REST post's message id and the handler's rest marker", () => {
+    expect(parseBridgeResult('{"ok":true,"rest":true,"message_id":"1796693689711%2061526902127"}')).toEqual({
+      ok: true,
+      rest: true,
+      messageId: "1796693689711%2061526902127",
+    });
+    // An older pasted handler ignores `send`: no marker.
+    expect(parseBridgeResult('{"ok":true}')).not.toHaveProperty("rest");
+  });
+
   it("finds a result one level down, and refuses what has no ok", () => {
     expect(parseBridgeResult({ output: { ok: true } })).toEqual({ ok: true });
     expect(() => parseBridgeResult("{}")).toThrow(BridgeError);

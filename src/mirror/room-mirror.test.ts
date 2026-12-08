@@ -72,10 +72,24 @@ function setup(opts: { adapter?: FakeAdapter; role?: Role | null; linked?: boole
         level: input.level ?? "room",
         text: input.text,
         toSessionId: null,
+        ...(input.threadOf ? { threadOf: input.threadOf } : {}),
         at: Date.now(),
       });
       room.emit("post", row);
       return row;
+    },
+    replyRef: (_projectId: string, id: string) => ({ threadOf: id }),
+    editPost: (id: string, actor: { id: string }, text: unknown) => {
+      const r = store.roomPostById(id)!;
+      if ((r.authorId ?? "owner") !== actor.id) throw new Error("You can only change your own posts.");
+      store.editRoomPost(id, String(text), Date.now());
+      return store.roomPostById(id)!;
+    },
+    deletePost: (id: string, actor: { id: string }) => {
+      const r = store.roomPostById(id)!;
+      if ((r.authorId ?? "owner") !== actor.id) throw new Error("You can only change your own posts.");
+      store.tombstoneRoomPost(id, Date.now());
+      return store.roomPostById(id)!;
     },
     senderName: (r: RoomPostRow) => r.authorName,
   });

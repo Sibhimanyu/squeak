@@ -8,6 +8,7 @@ struct AccountSettings: View {
     @Environment(AppModel.self) private var app
     @State private var confirmSignOut = false
     @State private var removing: AccountDeviceRow?
+    @State private var unlinking: CliqLinkedAccounts.Row?
     private var m: AccountModel { app.account }
 
     var body: some View {
@@ -62,12 +63,19 @@ struct AccountSettings: View {
                 if let n = m.notice { Footnote(n) }
             }
             if m.email != nil { yourDevices }
+            if m.email != nil, app.channels.cliqLinked.visible { linkedAccounts }
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 28)
         .onDisappear { m.cancelPending(only: [.connect, .photo]) }
         .task { await m.refresh(); await app.cloud.refresh(); await app.cloud.pollWhileConnecting() }
         .task { await pondsModel.loadDevices() }
+        .task { if !app.channels.demo { await app.channels.cliqLinked.load() } }
+        .confirmationDialog("Unlink this Cliq account?", isPresented: Binding(get: { unlinking != nil }, set: { if !$0 { unlinking = nil } }), presenting: unlinking) { row in
+            Button("Unlink \(row.name)", role: .destructive) { Task { await app.channels.cliqLinked.unlink(row.id) } }
+        } message: { row in
+            Text("\(row.name) will no longer be able to post in your Ponds' Rooms from Cliq. They can connect again from Cliq.")
+        }
         .confirmationDialog("Remove this device?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { row in
             Button("Remove \(row.name)", role: .destructive) { Task { await pondsModel.removeDevice(row.id) } }
         } message: { row in
@@ -119,6 +127,40 @@ struct AccountSettings: View {
             Footnote(YourDevices.footnote)
         }
     }
+
+    /// Settings › Account › Linked accounts: the Cliq users who can post in a Room as this account. The daemon wrote every
+    /// sentence; each row has its own Unlink, and the history says what happened to the links.
+    @ViewBuilder private var linkedAccounts: some View {
+        let model = app.channels.cliqLinked
+        if let view = model.view {
+            SettingsCard(title: "Linked accounts", subtitle: "Cliq people who post in a Room as your Squeak account.", symbol: "link") {
+                ForEach(view.links) { row in
+                    HStack(spacing: Space.m) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(verbatim: row.name).font(Typo.label).foregroundStyle(Theme.ink)
+                            Text(verbatim: row.where).font(Typo.meta).foregroundStyle(Theme.muted)
+                            Text(verbatim: "\(row.how) \u{00B7} \(Self.linkedOn(row.at))").font(Typo.meta).foregroundStyle(Theme.muted)
+                        }
+                        Spacer()
+                        if model.working == row.id { ProgressView().controlSize(.small) }
+                        else {
+                            Button("Unlink\u{2026}") { unlinking = row }
+                                .buttonStyle(DestructiveButtonStyle()).disabled(model.working != nil)
+                                .accessibilityLabel("Unlink \(row.name)")
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                }
+                if view.links.isEmpty { Footnote("Nobody is linked yet. In Cliq, type connect to the Squeak bot.") }
+                ForEach(view.history.prefix(5)) { event in
+                    Text(verbatim: "\(Self.linkedOn(event.at)) \u{00B7} \(event.text)").font(Typo.meta).foregroundStyle(Theme.muted)
+                }
+                if let n = view.note ?? model.notice { Footnote(n) }
+            }
+        }
+    }
+
+    private static func linkedOn(_ iso: String) -> String { CliqLinkedAccounts.when(iso) }
 
     @ViewBuilder private var pendingLine: some View {
         if m.busy, let t = m.flow.line {

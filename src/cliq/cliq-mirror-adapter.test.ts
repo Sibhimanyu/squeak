@@ -35,19 +35,30 @@ describe("target", () => {
   });
 });
 
+const restOk = (messageId = "1796693689711%2061526902127"): BridgeResult => ({ ok: true, rest: true, messageId });
+
 describe("CliqMirrorAdapter.post", () => {
-  it("sends a Duck line with the Duck's own name and picture", async () => {
-    const bridge = fakeBridge(() => ({ ok: true }));
+  it("sends a Duck line through the REST post with the Duck's own name and picture, and returns Cliq's id", async () => {
+    const bridge = fakeBridge(() => restOk());
     const a = new CliqMirrorAdapter({ bridge, defaultImage: "https://img/default.png" });
-    expect(await a.post(TARGET, duck)).toBeNull();
-    expect(bridge.calls[0]).toEqual({
-      op: "line",
-      fields: { channel: "squeakpond", chat: "CT_1", text: "*Pip* is done", name: "Pip", image: "https://img/pip.png" },
-    });
+    // The id comes back in the form handler payloads use, so a reply to the message finds it.
+    expect(await a.post(TARGET, duck)).toBe("1796693689711_61526902127");
+    expect(bridge.calls).toEqual([
+      {
+        op: "send",
+        fields: {
+          channel: "squeakpond",
+          chat: "CT_1",
+          text: "*Pip* is done",
+          name: "Pip",
+          image: "https://img/pip.png",
+        },
+      },
+    ]);
   });
 
   it("falls back to the default picture, and sends none when there is none", async () => {
-    const bridge = fakeBridge(() => ({ ok: true }));
+    const bridge = fakeBridge(() => restOk());
     const msg = { ...duck, sender: { kind: "duck" as const, name: "Pip" } };
     await new CliqMirrorAdapter({ bridge, defaultImage: "https://img/default.png" }).post(TARGET, msg);
     await new CliqMirrorAdapter({ bridge }).post(TARGET, msg);
@@ -55,14 +66,48 @@ describe("CliqMirrorAdapter.post", () => {
     expect(bridge.calls[1]!.fields).not.toHaveProperty("image");
   });
 
-  it("sends a card as the bot itself: the card op, no name override", async () => {
-    const bridge = fakeBridge(() => ({ ok: true }));
+  it("sends a card as the bot itself: no name override", async () => {
+    const bridge = fakeBridge(() => restOk());
+    await new CliqMirrorAdapter({ bridge }).post(TARGET, { ...duck, sender: { kind: "room", name: "Squeak" } });
+    expect(bridge.calls[0]!.op).toBe("send");
+    expect(bridge.calls[0]!.fields).not.toHaveProperty("name");
+  });
+
+  it("starts a thread under the root's Cliq message while the thread's chat is unknown", async () => {
+    const bridge = fakeBridge(() => restOk());
+    await new CliqMirrorAdapter({ bridge }).post(TARGET, { ...duck, thread: { rootExternalId: "1_2", chatId: null } });
+    expect(bridge.calls[0]!.fields).toMatchObject({ thread: "1_2" });
+    expect(bridge.calls[0]!.fields).not.toHaveProperty("threadChat");
+  });
+
+  it("posts into the thread's own chat once it is known", async () => {
+    const bridge = fakeBridge(() => restOk());
     await new CliqMirrorAdapter({ bridge }).post(TARGET, {
       ...duck,
-      sender: { kind: "room", name: "Squeak" },
+      thread: { rootExternalId: "1_2", chatId: "CT_1-T-9" },
     });
-    expect(bridge.calls[0]!.op).toBe("card");
-    expect(bridge.calls[0]!.fields).not.toHaveProperty("name");
+    expect(bridge.calls[0]!.fields).toMatchObject({ thread: "1_2", threadChat: "CT_1-T-9" });
+  });
+
+  it("sends the old way when the pasted handler predates the REST post (it answers a bare ok)", async () => {
+    const bridge = fakeBridge(() => ({ ok: true }));
+    expect(await new CliqMirrorAdapter({ bridge }).post(TARGET, duck)).toBeNull();
+    expect(bridge.calls.map((c) => c.op)).toEqual(["send", "line"]);
+    const card = fakeBridge(() => ({ ok: true }));
+    await new CliqMirrorAdapter({ bridge: card }).post(TARGET, { ...duck, sender: { kind: "room", name: "Squeak" } });
+    expect(card.calls.map((c) => c.op)).toEqual(["send", "card"]);
+  });
+
+  it("gives no id when the REST post answered without one (the handler fell back to a plain post and read back)", async () => {
+    const bridge = fakeBridge(() => ({
+      ok: true,
+      rest: true,
+      recent: [{ id: "5_1", sender: "Squeak", text: "Pip is done" }],
+    }));
+    const a = new CliqMirrorAdapter({ bridge, sleep: async () => {} });
+    expect(await a.post(TARGET, { ...duck, text: "Pip is done" })).toBeNull();
+    expect(await a.resolveId(TARGET, { ...duck, text: "Pip is done" })).toBe("5_1");
+    expect(bridge.calls.map((c) => c.op)).toEqual(["send"]);
   });
 });
 
@@ -94,7 +139,7 @@ describe("CliqMirrorAdapter.resolveId", () => {
     const a = new CliqMirrorAdapter({ bridge, sleep: async () => {} });
     await a.post(TARGET, { ...duck, text: "Pip is done" });
     expect(await a.resolveId(TARGET, { ...duck, text: "Pip is done" })).toBe("5_1");
-    expect(bridge.calls.map((c) => c.op)).toEqual(["line"]);
+    expect(bridge.calls.map((c) => c.op)).toEqual(["send", "line"]);
   });
 
   it("asks again when the post's read-back was too early, then gives up with null", async () => {
@@ -120,6 +165,13 @@ describe("CliqMirrorAdapter.edit", () => {
       op: "edit",
       fields: { chat: "CT_1", messageId: "5_1", text: "*Pip*\nnow merged" },
     });
+  });
+
+  it("edits a post inside a thread in the thread's own chat", async () => {
+    const bridge = fakeBridge(() => ({ ok: true }));
+    const a = new CliqMirrorAdapter({ bridge });
+    await a.edit(TARGET, "5_1", { ...duck, text: "x", thread: { rootExternalId: "1_2", chatId: "CT_1-T-9" } });
+    expect(bridge.calls[0]!.fields.chat).toBe("CT_1-T-9");
   });
 
   it("reports a refusal as false (the core posts a new line) but lets a network failure throw", async () => {

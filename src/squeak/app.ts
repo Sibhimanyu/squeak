@@ -59,7 +59,9 @@ import { NotificationChoicesStore, noticeWanted } from "../native/notification-c
 import { TelegramAvatar } from "../telegram/avatar.js";
 import { TelegramStatus } from "./telegram-status.js";
 import { TelegramHost } from "../telegram/telegram-host.js";
-import { createCliqChannel } from "../cliq/cliq-host.js";
+import { buildCliqLinks, createCliqChannel } from "../cliq/cliq-host.js";
+import type { CliqLinks } from "../cliq/cliq-links.js";
+import { LinkedAccounts } from "../cliq/linked-accounts.js";
 import { CliqStore } from "../cliq/cliq-store.js";
 import { hookStatus } from "./hook-status.js";
 import { VoiceHost } from "../voice/voice-host.js";
@@ -112,6 +114,9 @@ export class SqueakApp {
   private readonly cliqHandlers: CliqHandlers;
   /** Room in Cliq, guided (`/control/cliq/mirror`). */
   private readonly cliqMirror: CliqMirrorSetup;
+  /** Linking Cliq people to Squeak accounts; null until Cliq is two-way here. */
+  private cliqLinks: CliqLinks | null = null;
+  private readonly cliqLinked = new LinkedAccounts(() => this.cliqLinks);
   /** What Telegram and Cliq may push (notify-settings.json), edited from the Mac app and the phone. */
   private readonly notifySettings: NotifySettingsStore;
   private readonly projectInference: ProjectInference;
@@ -529,6 +534,7 @@ export class SqueakApp {
         telegramAvatar: this.telegramAvatar,
         cliqHandlers: this.cliqHandlers,
         cliqMirror: this.cliqMirror,
+        cliqLinked: this.cliqLinked,
         voice: this.voiceHost.control(),
         hooks: this.hooksSetup(),
       }),
@@ -565,7 +571,13 @@ export class SqueakApp {
         },
       ],
     });
+    this.cliqLinks = buildCliqLinks({
+      config,
+      cloud: () => activeLocation(readCloudConfig(config.supportDir), config.remoteDatabaseUrl),
+      accountUrl: () => this.hosted.view().accountUrl ?? null,
+    });
     this.cliq = createCliqChannel({
+      links: this.cliqLinks,
       config,
       cloud: () => this.cloud,
       monitor: () => this.runtime.monitor,

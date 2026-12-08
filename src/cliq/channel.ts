@@ -71,6 +71,11 @@ export interface CliqInbound {
   onRoom?: ((record: CliqInboxRecord) => Promise<void> | void) | null;
   /** A bridge command's result that came back on the relay (kind `result`, the webhook-return fallback). */
   onResult?: ((record: CliqInboxRecord) => void) | null;
+  /**
+   * A message to the bot or a button tap that may be about linking a Cliq user to a Squeak account ("connect", "unlink",
+   * a Yes/No on the confirm card). Anyone may ask, not only the owner. True when it was one, so nothing else acts on it.
+   */
+  onLink?: ((record: CliqInboxRecord) => Promise<boolean>) | null;
   /** The bot was added to a channel (kind `joined`): the Room in Cliq setup ticks its participation step. */
   onJoined?: ((record: CliqInboxRecord) => void) | null;
 }
@@ -241,6 +246,9 @@ export class CliqChannel {
     }
     if (record.kind === "joined") {
       inbound.onJoined?.(record);
+      return;
+    }
+    if ((record.kind === "message" || record.kind === "button") && inbound.onLink && (await inbound.onLink(record))) {
       return;
     }
     if (record.userId !== inbound.ownerId) {

@@ -90,7 +90,14 @@ describe("the Room in Cliq view", () => {
     expect(v.bindings).toEqual([]);
     expect(v.connection).toEqual({
       name: "squeakmirror",
-      scopes: ["Channels.CREATE", "Channels.READ", "Channels.UPDATE", "Messages.READ", "Messages.UPDATE"],
+      scopes: [
+        "Channels.CREATE",
+        "Channels.READ",
+        "Channels.UPDATE",
+        "Messages.READ",
+        "Messages.UPDATE",
+        "Webhooks.CREATE",
+      ],
     });
     expect(v.mirrorRunning).toBe(true);
     expect(v.note).toBeUndefined();
