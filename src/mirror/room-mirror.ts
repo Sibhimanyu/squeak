@@ -16,7 +16,13 @@ import {
   taskWaitingText,
 } from "./task-card-text.js";
 import { MirrorStore, OUTBOX_WINDOW_MS, type MirrorKind, type OutboxRow } from "./mirror-store.js";
-import type { MirrorAdapter, MirrorMessage, MirrorSender, MirrorThreadRef } from "./mirror-types.js";
+import {
+  PostAnswerLost,
+  type MirrorAdapter,
+  type MirrorMessage,
+  type MirrorSender,
+  type MirrorThreadRef,
+} from "./mirror-types.js";
 
 /**
  * Every post the mirror writes into the Room from outside has an id that starts with this. It is the echo marker: the
@@ -76,8 +82,6 @@ export interface RoomMirrorOptions {
   taskCards?: MirrorTaskCardsPort;
   /** A Duck's picture for chat, from its `colourSeed` (what the Mac colours it from), a public https URL. Absent: none. */
   duckImageUrl?(colourSeed: string): string | undefined;
-  /** Whether a binding's channel has threads on. Absent: yes, when the adapter has threads. */
-  threadsOn?(pondId: string, platform: string): boolean;
   room: MirrorRoomPort;
   /** The feed rule's inputs: the same rule a person's Room page reads through (`readerRows`). */
   feed: FeedRuleDeps;
@@ -486,6 +490,31 @@ export class RoomMirror {
     try {
       id = await adapter.post(target, op.msg);
     } catch (error) {
+      if (error instanceof PostAnswerLost) {
+        // The webhook took the command, but that does not prove Cliq posted (its handler can fail before posting). Look:
+        // not there means not posted, so the failure stands and the send is retried; there means it is this post. Only
+        // when nothing can be looked up either is it taken as posted, without an id, and said once in the log.
+        let looked = false;
+        id = null;
+        if (adapter.findPosted) {
+          try {
+            id = await adapter.findPosted(target, op.msg);
+            looked = true;
+          } catch {
+            looked = false;
+          }
+        }
+        if (looked && !id) throw error;
+        if (!looked)
+          logger.warn("room mirror took a post as sent: Cliq's answer and the read-back were both lost", {
+            platform: adapter.platform,
+          });
+        state.posted = true;
+        state.id = id;
+        this.o.store.outboxPosted(rowId, id);
+        this.rememberPost(adapter, op, id);
+        return;
+      }
       // The call failed, but the platform may have taken the post (a timeout, an answer that never came): look before a
       // retry posts it again. Found: it is this post. Not found, or no way to look: the failure stands and is retried.
       const found = adapter.findPosted ? await adapter.findPosted(target, op.msg).catch(() => null) : null;

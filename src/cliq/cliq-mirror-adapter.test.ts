@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { BridgeError, type BridgeOp, type BridgeResult } from "./cliq-bridge.js";
 import { CliqMirrorAdapter, cliqTarget, parseCliqTarget, pickMessageId } from "./cliq-mirror-adapter.js";
-import type { MirrorMessage } from "../mirror/mirror-types.js";
+import { PostAnswerLost, type MirrorMessage } from "../mirror/mirror-types.js";
 
 const TARGET = cliqTarget("squeakpond", "CT_1");
 
@@ -205,8 +205,9 @@ describe("CliqMirrorAdapter.findPosted", () => {
       bridge: fakeBridge(() => ({ ok: true, recent: [{ id: "1_1", sender: "Pip", text: "other" }] })),
     });
     expect(await none.findPosted(TARGET, sent)).toBeNull();
+    // A read that fails knows nothing: it throws instead of saying "not there".
     const down = new CliqMirrorAdapter({ bridge: fakeBridge(() => new Error("offline")) });
-    expect(await down.findPosted(TARGET, sent)).toBeNull();
+    await expect(down.findPosted(TARGET, sent)).rejects.toThrow("offline");
   });
 });
 
@@ -280,5 +281,25 @@ describe("CliqMirrorAdapter direct bot post", () => {
     const error = await a.post(TARGET, duck).catch((e: Error) => e);
     expect((error as Error).message).toBe("Cliq refused the post (400 bot_not_member)");
     expect((error as Error).message).not.toContain("SECRETTOKEN123");
+  });
+});
+
+describe("CliqMirrorAdapter relay answer lost", () => {
+  it("a relay command the webhook took but nobody answered is PostAnswerLost, not a failure to retry", async () => {
+    const bridge = fakeBridge(() => new BridgeError("Cliq did not answer in time", { answerLost: true }));
+    await expect(new CliqMirrorAdapter({ bridge }).post(TARGET, duck)).rejects.toBeInstanceOf(PostAnswerLost);
+    expect(bridge.calls).toHaveLength(1);
+  });
+
+  it("an Owner post whose answer is lost is not re-sent as the bot under their name", async () => {
+    const bridge = fakeBridge(() => new BridgeError("Cliq did not answer in time", { answerLost: true }));
+    const self = { ...duck, sender: { kind: "person" as const, name: "Sibhi", self: true as const } };
+    await expect(new CliqMirrorAdapter({ bridge }).post(TARGET, self)).rejects.toBeInstanceOf(PostAnswerLost);
+    expect(bridge.calls).toHaveLength(1);
+  });
+
+  it("a plain failure still throws as itself", async () => {
+    const bridge = fakeBridge(() => new BridgeError("Cliq returned 500"));
+    await expect(new CliqMirrorAdapter({ bridge }).post(TARGET, duck)).rejects.toThrow("Cliq returned 500");
   });
 });
