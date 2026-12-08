@@ -35,6 +35,8 @@ export interface MirrorRoomPort {
   /** How a reply to a post is posted: a thread reply, or the comment path for a card. */
   replyRef(projectId: string, id: string): { replyTo: string } | { threadOf: string };
   senderName(row: RoomPostRow): string;
+  /** The colour seed of the Duck that wrote a post, or null/absent when unknown. */
+  colourSeedOf?(row: RoomPostRow): string | null;
 }
 
 /** Who a Pond's Members are, and what the Owner allowed them: the Owner's Mac answers both. */
@@ -85,8 +87,6 @@ export interface RoomMirrorOptions {
   /** Resolves an outside user (never by email) to the Squeak account they linked, or null: not linked. */
   accounts: MirrorAccountsPort;
   postById(id: string): RoomPostRow | null;
-  /** A Duck's picture, a public https URL. Absent: none. */
-  avatarUrl?(pondId: string, row: RoomPostRow): string | undefined;
   /** A linked person's Squeak photo, only when it is a public https URL. Absent: none. */
   personAvatarUrl?(pondId: string, row: RoomPostRow): string | undefined;
   /** Waits between the quick retries of one send; tests pass an instant one. */
@@ -191,11 +191,16 @@ export class RoomMirror {
     return readerRows(this.o.feed, [row]).length === 1;
   }
 
+  /** A Duck as a sender: its picture comes only from its own colour seed, through `duckImageUrl`. */
+  private duckSender(name: string, seed: string | null): MirrorSender {
+    const image = seed ? this.o.duckImageUrl?.(seed) : undefined;
+    return { kind: "duck", name, ...(seed ? { colourSeed: seed } : {}), ...(image ? { avatarUrl: image } : {}) };
+  }
+
   private senderOf(row: RoomPostRow): MirrorSender {
     const name = this.o.room.senderName(row);
     if (row.authorKind === "agent") {
-      const avatarUrl = this.o.avatarUrl?.(row.projectId, row);
-      return { kind: "duck", name, ...(avatarUrl ? { avatarUrl } : {}) };
+      return this.duckSender(name, this.o.room.colourSeedOf?.(row) ?? null);
     }
     if (row.authorKind === "person") {
       // The Owner speaks as themselves; anyone else is spoken for by the bot, named as who they are and how.
@@ -269,13 +274,7 @@ export class RoomMirror {
     const card = this.o.taskCards?.card(taskId);
     if (!card) return;
     const seed = card.duck.colourSeed ?? card.duck.duckId;
-    const image = this.o.duckImageUrl?.(seed);
-    const sender: MirrorSender = {
-      kind: "duck",
-      name: card.duck.name,
-      colourSeed: seed,
-      ...(image ? { avatarUrl: image } : {}),
-    };
+    const sender = this.duckSender(card.duck.name, seed);
     const root = `${TASK_CARD_ID_PREFIX}${taskId}`;
     for (const b of bindings) {
       const adapter = this.byPlatform.get(b.platform);

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { NewRoomPost } from "../native/room.js";
 import { NativeStore, type RoomPostRow } from "../native/store.js";
+import { duckImageUrl } from "../shared/duck-colour.js";
 import { DEFAULT_POLICY } from "../shared/pond-policy.js";
 import type { Role } from "../shared/pond-wire.js";
 import { MirrorStore, OUTBOX_WINDOW_MS } from "./mirror-store.js";
@@ -16,6 +17,8 @@ import { RoomMirror } from "./room-mirror.js";
 import { logger } from "../utils/logger.js";
 
 const dirs: string[] = [];
+/** Each Duck's own colour seed, by the author id its posts carry (never the session id). */
+const DUCK_SEEDS: Record<string, string> = { s1: "seed-pip", s2: "seed-bo" };
 afterEach(() => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
@@ -99,6 +102,8 @@ function setup(opts: { adapter?: FakeAdapter; role?: Role | null; linked?: boole
       return store.roomPostById(id)!;
     },
     senderName: (r: RoomPostRow) => r.authorName,
+    // A Duck is known by its post's author id here; the colour seed is its own, never the session id.
+    colourSeedOf: (r: RoomPostRow) => (r.authorKind === "agent" ? (DUCK_SEEDS[r.authorId ?? ""] ?? null) : null),
   });
   const adapter = opts.adapter ?? new FakeAdapter({ edit: true, customSender: true });
   const posted: NewRoomPost[] = [];
@@ -116,7 +121,7 @@ function setup(opts: { adapter?: FakeAdapter; role?: Role | null; linked?: boole
       policyOf: () => DEFAULT_POLICY,
     },
     postById: (id) => store.roomPostById(id),
-    avatarUrl: () => "https://img/duck.png",
+    duckImageUrl,
     sleep: async () => {},
   });
   const stop = mirror.start();
@@ -150,7 +155,34 @@ describe("RoomMirror outbound", () => {
     t.emit(t.add({ level: "agents", text: "private" }));
     await t.mirror.idle();
     expect(t.adapter.posts.map((p) => p.msg.text)).toEqual(["hi"]);
-    expect(t.adapter.posts[0]!.msg.sender).toEqual({ kind: "duck", name: "Pip", avatarUrl: "https://img/duck.png" });
+    expect(t.adapter.posts[0]!.msg.sender).toEqual({
+      kind: "duck",
+      name: "Pip",
+      colourSeed: "seed-pip",
+      avatarUrl: duckImageUrl("seed-pip"),
+    });
+  });
+
+  it("gives each Duck its own picture from its own colour seed, and none when the seed is unknown", async () => {
+    const t = setup();
+    t.emit(t.add({ authorId: "s1", authorName: "Pip", text: "one" }));
+    t.emit(t.add({ authorId: "s2", authorName: "Bo", text: "two" }));
+    t.emit(t.add({ authorId: "ghost", authorName: "Zed", text: "three" }));
+    await t.mirror.idle();
+    const senders = t.adapter.posts.map((p) => p.msg.sender);
+    expect(senders[0]!.avatarUrl).toBe(duckImageUrl("seed-pip"));
+    expect(senders[1]!.avatarUrl).toBe(duckImageUrl("seed-bo"));
+    expect(duckImageUrl("seed-pip")).not.toBe(duckImageUrl("seed-bo"));
+    expect(senders[2]).toEqual({ kind: "duck", name: "Zed" });
+  });
+
+  it("leaves the owner's posts and a linked person's \"via Squeak\" posts without a Duck picture", async () => {
+    const t = setup();
+    t.emit(t.add({ authorKind: "person", authorId: "owner", authorName: "Sam", text: "mine" }));
+    t.emit(t.add({ authorKind: "person", authorId: "acct-1", authorName: "Asha", text: "hers" }));
+    await t.mirror.idle();
+    expect(t.adapter.posts[0]!.msg.sender).toEqual({ kind: "person", name: "Sam", self: true });
+    expect(t.adapter.posts[1]!.msg.sender).toEqual({ kind: "person", name: "Asha \u00b7 via Squeak" });
   });
 
   it("skips working lines", async () => {

@@ -1133,6 +1133,12 @@ export class Room extends EventEmitter {
    * post, so a name given back to the pool never rewrites history). Only a row with no stored name is resolved from
    * the Duck's identity: its last name, else its chat title. With no identity at all the row says "A Duck".
    */
+  /** The colour seed of the Duck that wrote a post (what the Mac colours it from), or null: not a Duck's post. */
+  colourSeedOf(r: RoomPostRow): string | null {
+    if (r.authorKind !== "agent" || !r.sessionId) return null;
+    return this.store.duckBySession(r.sessionId)?.colourSeed ?? null;
+  }
+
   senderName(r: RoomPostRow): string {
     if (r.authorKind !== "agent") return r.authorName;
     const d = r.sessionId ? this.store.duckBySession(r.sessionId) : null;
