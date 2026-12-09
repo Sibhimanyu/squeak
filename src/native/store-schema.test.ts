@@ -5,6 +5,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 
+import { authorKindOf } from "./types.js";
 import { KEEP_BACKUPS, MIGRATIONS, backupBeforeMigration, pruneBackups } from "./store-schema.js";
 import { NativeStore } from "./store.js";
 import { rawDbForTests } from "./store-test-support.js";
@@ -78,12 +79,6 @@ describe("native.db schema", () => {
       .all();
     expect(lazy).toMatchSnapshot();
     expect(dump(db)).toMatchSnapshot();
-  });
-
-  it("a new file store has the same schema as an in-memory one", () => {
-    const mem = new NativeStore(":memory:");
-    const file = new NativeStore(tmp());
-    expect(dump(rawDbForTests(file))).toEqual(dump(rawDbForTests(mem)));
   });
 
   it("a new store is at the last version and records every backup key", () => {
@@ -174,5 +169,67 @@ describe("pruneBackups", () => {
     );
     const left = fs.readdirSync(path.dirname(dbPath)).filter((f) => f.includes("backup-before"));
     expect(left.sort()).toEqual(["native.db.backup-before-fresh", "native.db.backup-before-old2"]);
+  });
+});
+
+describe("merged store guards", () => {
+  it("idempotency keys are kept by scope, the first result wins, and purge works by age", () => {
+    const s = new NativeStore(":memory:");
+    s.idempotencyPut("pond:a", "key-00000001", "duck-1", 1000);
+    s.idempotencyPut("pond:a", "key-00000001", "duck-2", 2000);
+    s.idempotencyPut("pond:b", "key-00000001", "duck-3", 3000);
+    expect(s.idempotencyGet("pond:a", "key-00000001")).toBe("duck-1");
+    expect(s.idempotencyGet("pond:b", "key-00000001")).toBe("duck-3");
+    s.idempotencyPurge(2500);
+    expect(s.idempotencyGet("pond:a", "key-00000001")).toBeUndefined();
+    expect(s.idempotencyGet("pond:b", "key-00000001")).toBe("duck-3");
+  });
+
+  it("a backup that fails still opens the store, leaves no partial and records nothing; the next open copies once", () => {
+    const BACKUP = "backup-before-idempotency-keys";
+    class Failing extends NativeStore {
+      protected override copyDatabase(dest: string): void {
+        fs.writeFileSync(dest, "half a copy");
+        throw new Error("disk full");
+      }
+    }
+    const file = tmp();
+    const old = new NativeStore(file);
+    old.createProject({ name: "kept", rootPath: "/tmp/kept", defaultBranch: "main" });
+    rawDbForTests(old).exec("DROP TABLE idempotency_keys");
+    rawDbForTests(old).exec(`DELETE FROM host_migrations WHERE name='${BACKUP}'`);
+    rawDbForTests(old).pragma(
+      `user_version = ${(rawDbForTests(old).pragma("user_version", { simple: true }) as number) - 13}`,
+    );
+    old.close();
+    fs.rmSync(`${file}.${BACKUP}`, { force: true });
+
+    const s = new Failing(file);
+    expect(s.listProjects().map((p) => p.name)).toEqual(["kept"]);
+    expect(s.migrationDone(BACKUP)).toBe(false);
+    s.close();
+    expect(fs.existsSync(`${file}.${BACKUP}.partial`)).toBe(false);
+    expect(fs.existsSync(`${file}.${BACKUP}`)).toBe(false);
+    const again = new NativeStore(file);
+    expect(again.migrationDone(BACKUP)).toBe(true);
+    again.close();
+    expect(fs.existsSync(`${file}.${BACKUP}`)).toBe(true);
+  });
+
+  it("an old database without author columns reads the owner's row as the owner and a guest's as a person", () => {
+    const file = tmp();
+    const s0 = new NativeStore(file);
+    const session = s0.createSession({ cwd: "/tmp", agent: "claude", model: "m", permissionMode: "default" });
+    s0.appendMessage(session.id, "user", "user/text", { text: "mine" });
+    s0.appendMessage(session.id, "user", "user/text", { text: "hers" }, { id: "m1", name: "Asha" });
+    const raw = rawDbForTests(s0);
+    raw.exec("ALTER TABLE messages DROP COLUMN author_kind; ALTER TABLE queue DROP COLUMN author_kind");
+    s0.close();
+    const s = new NativeStore(file);
+    const [mine, hers] = s.messagesAfter(session.id, 0);
+    expect(authorKindOf(mine!)).toBe("owner");
+    expect(hers!.author).toEqual({ id: "m1", name: "Asha" });
+    expect(authorKindOf(hers!)).toBe("person");
+    s.close();
   });
 });

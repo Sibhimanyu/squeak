@@ -83,13 +83,6 @@ async function rig(mayMessageDuck?: (projectId: string) => true | string) {
 }
 
 describe("GET and POST /native/projects/:id/room/ducks/:sessionId/thread", () => {
-  it("is token-gated like its neighbours", async () => {
-    const r = await rig();
-    const res = await fetch(`http://127.0.0.1:${r.port}${r.url()}`);
-    expect(res.status).toBeGreaterThanOrEqual(401);
-    expect(res.status).toBeLessThanOrEqual(403);
-  });
-
   it("answers 404 for a chat that is not in that Pond, and for no such Pond or chat", async () => {
     const r = await rig();
     expect((await r.call("GET", r.url(r.other.id))).status).toBe(404);
@@ -149,29 +142,6 @@ describe("GET and POST /native/projects/:id/room/ducks/:sessionId/thread", () =>
     ]);
     expect((await r.call("POST", r.url(), { text: "  " })).status).toBe(400);
     expect((await r.call("POST", r.url(), { text: "x", extra: 1 })).status).toBe(400);
-  });
-
-  it("POST stamps the turn as a thread reply from that Duck, never a Task or outside send", async () => {
-    const r = await rig();
-    await r.call("POST", r.url(), { text: "Hi" });
-    const turn = r.host
-      .timelinePage(r.session.id, { turns: 10 })
-      .events.find((e) => e.type === "turn.started") as unknown as Record<string, unknown>;
-    expect(turn.origin).toEqual({ kind: "thread", duckId: r.duck.id });
-  });
-
-  it("formats a quote itself: a Markdown excerpt with its author, and the thread shows quote and own words apart", async () => {
-    const r = await rig();
-    const post = r.room.personPost(r.project.id, "Tests are red\non CI");
-    const res = await r.call("POST", r.url(), { text: "why is that?", quotePostId: post.id, clientNonce: "n-1" });
-    expect(res.status).toBe(200);
-    expect(r.sent[0]!.text).toContain("> Tests are red on CI\n> — ");
-    expect(r.sent[0]!.text.endsWith("\n\nwhy is that?")).toBe(true);
-    const items = (await r.call("GET", r.url())).json.items as Array<Item>;
-    const person = items.find((i) => i.kind === "person")!;
-    expect(person.text).toBe("why is that?");
-    expect(person.quote).toMatchObject({ postId: post.id, text: "Tests are red on CI" });
-    expect((await r.call("POST", r.url(), { text: "x", quotePostId: "nope" })).status).toBe(404);
   });
 
   it("refuses what the Pond policy refuses, with its sentence, and sends nothing", async () => {

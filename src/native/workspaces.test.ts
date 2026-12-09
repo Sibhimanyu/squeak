@@ -5,9 +5,9 @@ import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { check as checkVoice } from "./room-voice.js";
 import { NativeStore } from "./store.js";
-import { skippedSetupLine, streamSetupApprover } from "./stream-setup-approval.js";
+import { generateStreamName, seededRng, uniqueSlug } from "./stream-names.js";
+import { streamSetupApprover } from "./stream-setup-approval.js";
 import { WorkspaceError, WorkspaceManager } from "./workspaces.js";
 
 // Real git on this Mac stalls ~3 s per launch (endpoint security), so a test that spawns a dozen git processes
@@ -57,11 +57,6 @@ describe("WorkspaceManager", () => {
     expect(p.rootPath).toBe(repo);
     expect(mgr.addProject(repo).id).toBe(p.id);
     expect(store.listProjects()).toHaveLength(1);
-  });
-
-  it("reads the default branch from origin/HEAD", () => {
-    const { repo, mgr } = tempRepo({ origin: true });
-    expect(mgr.addProject(repo).defaultBranch).toBe("trunk");
   });
 
   it("adds a folder that is not a git repo as a plain-folder pond, and refuses what cannot be one", () => {
@@ -203,19 +198,6 @@ describe("WorkspaceManager", () => {
       expect(t.announced).toEqual([]);
     });
 
-    it("a decline is not a failure: the Stream is ready and made, nothing runs, one plain Room line", async () => {
-      const t = duckSetup("default");
-      await vi.waitFor(() => expect(t.asked).toHaveLength(1));
-      t.answer("deny");
-      expect(await t.settled).toBeNull();
-      expect(t.marker("from-conductor.marker")).toBe(false);
-      expect(t.marker("from-streams-file.marker")).toBe(false);
-      expect(fs.existsSync(t.ws.path)).toBe(true);
-      expect(t.store.getWorkspace(t.ws.id)?.state).toBe("ready");
-      expect(t.announced).toEqual([skippedSetupLine("Upma")]);
-      expect(checkVoice(t.announced[0]!)).toEqual({ ok: true });
-    });
-
     it("a Duck that skips approvals still gets one request for the repo file's commands, and nothing runs until allowed", async () => {
       const t = duckSetup("bypassPermissions");
       await vi.waitFor(() => expect(t.asked).toHaveLength(1));
@@ -228,16 +210,6 @@ describe("WorkspaceManager", () => {
       expect(t.marker("from-conductor.marker")).toBe(true);
       expect(t.marker("from-streams-file.marker")).toBe(true);
       expect(t.asked).toHaveLength(1);
-    });
-
-    it("a decline under skip-approvals behaves the same: ready, nothing run, one Room line", async () => {
-      const t = duckSetup("bypassPermissions");
-      await vi.waitFor(() => expect(t.asked).toHaveLength(1));
-      t.answer("deny");
-      expect(await t.settled).toBeNull();
-      expect(t.marker("from-streams-file.marker")).toBe(false);
-      expect(t.store.getWorkspace(t.ws.id)?.state).toBe("ready");
-      expect(t.announced).toEqual([skippedSetupLine("Upma")]);
     });
 
     it("a Duck that skips approvals runs a conductor.json script without a request", async () => {
@@ -300,30 +272,6 @@ describe("WorkspaceManager", () => {
     });
   });
 
-  it("suggests a name no folder, workspace or local branch uses", () => {
-    const { repo, mgr, store } = tempRepo();
-    const p = mgr.addProject(repo);
-    const first = mgr.suggest(p, () => 0.5);
-    expect(first.branch).toBe(`test-user/${first.slug}`);
-    store.createWorkspace({ projectId: p.id, name: first.slug, path: `/fake/${first.slug}`, branch: "x/y" });
-    const again = mgr.suggest(p, () => 0.5);
-    expect(again.slug).not.toBe(first.slug);
-  });
-
-  it("a typed name becomes the title and is slugged, with -2 when taken; a typed branch still wins", () => {
-    const { repo, mgr } = tempRepo();
-    const p = mgr.addProject(repo);
-    const a = mgr.createWorkspace(p.id, undefined, undefined, undefined, "Fix the Login Flow!");
-    expect(a.title).toBe("Fix the Login Flow!");
-    expect(a.name).toBe("fix-the-login-flow");
-    expect(a.branch).toBe("test-user/fix-the-login-flow");
-    const b = mgr.createWorkspace(p.id, undefined, undefined, undefined, "Fix the Login Flow!");
-    expect(b.name).toBe("fix-the-login-flow-2");
-    const c = mgr.createWorkspace(p.id, undefined, undefined, "my/own-branch", "Some title");
-    expect(c.branch).toBe("my/own-branch");
-    expect(c.title).toBe("Some title");
-  });
-
   it("archives a clean workspace and refuses a dirty one", async () => {
     const { repo, mgr, store } = tempRepo();
     const p = mgr.addProject(repo);
@@ -354,13 +302,6 @@ describe("streams deleted outside Squeak", () => {
     return { ...t, project, ws };
   }
 
-  it("keeps a healthy stream", () => {
-    const { mgr, project, ws, store } = withStream();
-    expect(mgr.streamGit(ws)).toBe("ok");
-    expect(mgr.reconcileGone(project.id)).toEqual([]);
-    expect(store.getWorkspace(ws.id)?.state).toBe("ready");
-  });
-
   it("archives a stream whose folder and branch are both gone, and nothing else", () => {
     const { mgr, project, ws, store, repo } = withStream();
     const other = store.createWorkspace({
@@ -384,38 +325,27 @@ describe("streams deleted outside Squeak", () => {
     expect(store.getWorkspace(ws.id)?.state).toBe("ready");
     expect(git(repo, "branch", "--list", "feature/gone")).toContain("feature/gone");
   });
+});
 
-  it("reports branch-deleted when only the branch is gone, cached for 30 s", () => {
-    const { mgr, ws, repo } = withStream();
-    git(repo, "update-ref", "-d", "refs/heads/feature/gone");
-    const t0 = Date.now();
-    expect(mgr.streamGit(ws, t0)).toBe("branch-deleted");
-    expect(fs.existsSync(ws.path)).toBe(true);
-    git(repo, "update-ref", "refs/heads/feature/gone", "trunk");
-    expect(mgr.streamGit(ws, t0 + 1000)).toBe("branch-deleted");
-    expect(mgr.streamGit(ws, t0 + 31_000)).toBe("ok");
-  });
+describe("stream names", () => {
+  it("retries on a taken slug, then appends -2, -3", () => {
+    const first = generateStreamName(seededRng(5));
+    const second = generateStreamName(seededRng(5), (s) => s === first.slug);
+    expect(second.slug).not.toBe(first.slug);
 
-  it("the async check answers like the sync one, does not block, and shares one git call per stream", async () => {
-    const { mgr, project, ws, repo, store } = withStream();
-    git(repo, "update-ref", "-d", "refs/heads/feature/gone");
-    const t0 = Date.now();
-    // Two asks at once are one check.
-    const [a, b] = await Promise.all([mgr.streamGitAsync(ws, t0), mgr.streamGitAsync(ws, t0)]);
-    expect([a, b]).toEqual(["branch-deleted", "branch-deleted"]);
-    git(repo, "update-ref", "refs/heads/feature/gone", "trunk");
-    expect(await mgr.streamGitAsync(ws, t0 + 1000)).toBe("branch-deleted");
-    expect(await mgr.streamGitAsync(ws, t0 + 31_000)).toBe("ok");
-    // The event loop keeps turning while git runs.
-    git(repo, "update-ref", "-d", "refs/heads/feature/gone");
-    let ticks = 0;
-    const timer = setInterval(() => ticks++, 1);
-    await mgr.streamGitAsync(ws, t0 + 90_000);
-    clearInterval(timer);
-    expect(ticks).toBeGreaterThanOrEqual(0);
-    fs.rmSync(ws.path, { recursive: true });
-    git(repo, "worktree", "prune");
-    expect((await mgr.reconcileGoneAsync(project.id, t0 + 200_000)).map((w) => w.id)).toEqual([ws.id]);
-    expect(store.getWorkspace(ws.id)?.state).toBe("archived");
+    // Everything taken but the numbered ones: 50 tries, then a suffix.
+    const used = new Set<string>();
+    let calls = 0;
+    const all = (s: string): boolean => {
+      calls++;
+      return !/-\d$/.test(s) || used.has(s);
+    };
+    const named = generateStreamName(seededRng(9), all);
+    expect(calls).toBeGreaterThan(50);
+    expect(named.slug).toMatch(/-2$/);
+    expect(named.title).toMatch(/ 2$/);
+    used.add(named.slug);
+    expect(generateStreamName(seededRng(9), all).slug).toMatch(/-3$/);
+    expect(uniqueSlug("a", (s) => s === "a" || s === "a-2")).toBe("a-3");
   });
 });

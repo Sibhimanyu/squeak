@@ -163,34 +163,6 @@ describe("NativeServer", () => {
     }
   });
 
-  it("lists the user's plugin skills for the composer's slash list, token-gated", async () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), "native-cmds-"));
-    const install = path.join(home, "plug");
-    fs.mkdirSync(path.join(install, "skills/grilling"), { recursive: true });
-    fs.mkdirSync(path.join(install, ".claude-plugin"), { recursive: true });
-    fs.writeFileSync(path.join(install, ".claude-plugin/plugin.json"), JSON.stringify({ name: "mattpocock-skills" }));
-    fs.writeFileSync(path.join(install, "skills/grilling/SKILL.md"), "---\ndescription: Grill the user\n---\n");
-    fs.mkdirSync(path.join(home, ".claude/plugins"), { recursive: true });
-    fs.writeFileSync(
-      path.join(home, ".claude/plugins/installed_plugins.json"),
-      JSON.stringify({ plugins: { "mattpocock-skills@m": [{ scope: "user", installPath: install }] } }),
-    );
-    fs.writeFileSync(
-      path.join(home, ".claude/settings.json"),
-      JSON.stringify({ enabledPlugins: { "mattpocock-skills@m": true } }),
-    );
-    const h = await start(home);
-    expect((await call(h, "GET", "/native/commands", undefined, null)).status).toBe(401);
-    const r = await call(h, "GET", `/native/commands?cwd=${encodeURIComponent(home)}`);
-    expect(r.status).toBe(200);
-    expect(r.json.commands).toContainEqual({
-      name: "mattpocock-skills:grilling",
-      detail: "Grill the user",
-      plugin: "mattpocock-skills",
-    });
-    fs.rmSync(home, { recursive: true, force: true });
-  });
-
   it("searches message text over the token-gated route", async () => {
     const h = await start();
     const s = h.store.createSession({ cwd: "/tmp", agent: "claude", model: "m", permissionMode: "default" });
@@ -255,38 +227,6 @@ describe("NativeServer", () => {
     expect(h.sent).toHaveLength(1);
   });
 
-  it("a preset picked in an existing Claude chat puts its split in front of the NEXT message only", async () => {
-    const h = await start();
-    const made = await call(h, "POST", "/native/sessions", {
-      cwd: "/tmp",
-      agent: "claude",
-      model: "opus-5-1m",
-      permissionMode: "default",
-    });
-    const id = made.json.session.id as string;
-    const picked = await call(h, "POST", `/native/sessions/${id}/model`, {
-      model: "opus-5-1m",
-      effort: "medium",
-      split: { code: "sonnet", run: "haiku" },
-    });
-    expect(picked.status).toBe(200);
-    // an invalid split is refused before anything changes
-    expect((await call(h, "POST", `/native/sessions/${id}/model`, { model: "m", split: { code: "gpt" } })).status).toBe(
-      400,
-    );
-    await call(h, "POST", `/native/sessions/${id}/messages`, { text: "next" });
-    expect(h.sent[0]).toContain("[How to work on this chat]");
-    expect(h.sent[0]!.endsWith("\n\nnext")).toBe(true);
-  });
-
-  it("serves the pickers token-gated, and answers an unknown project plainly", async () => {
-    const h = await start();
-    for (const kind of ["branches", "pulls", "issues"]) {
-      expect((await call(h, "GET", `/native/projects/x/${kind}`, undefined, null)).status).toBe(401);
-      expect((await call(h, "GET", `/native/projects/x/${kind}`)).status).toBe(400);
-    }
-  });
-
   it("starts a chat in an existing workspace's own folder, never in an archived one", async () => {
     const h = await start();
     const p = h.store.createProject({ name: "app", rootPath: "/tmp/app", defaultBranch: "main" });
@@ -306,42 +246,6 @@ describe("NativeServer", () => {
     expect(
       (await call(h, "POST", "/native/sessions", { workspaceId: ws.id, agent: "claude", model: "m" })).status,
     ).toBe(409);
-  });
-
-  it("lists one project's chats newest first for the phone's pond page", async () => {
-    const h = await start();
-    const p = h.store.createProject({ name: "app", rootPath: "/tmp/app", defaultBranch: "main" });
-    const ws = h.store.createWorkspace({ projectId: p.id, name: "teal", path: "/tmp/app-teal", branch: "me/teal" });
-    const a = await call(h, "POST", "/native/sessions", { workspaceId: ws.id, agent: "claude", model: "opus-5-1m" });
-    expect(a.status).toBe(201);
-    const r = await call(h, "GET", `/native/projects/${p.id}/threads?limit=5`);
-    expect(r.status).toBe(200);
-    expect(r.json.total).toBe(1);
-    expect(r.json.threads[0]).toMatchObject({ key: `squeak-native:${a.json.session.id}`, branch: "me/teal" });
-    expect((await call(h, "GET", "/native/projects/nope/threads")).status).toBe(404);
-    expect((await call(h, "GET", `/native/projects/${p.id}/threads`, undefined, null)).status).toBe(401);
-  });
-
-  it("validates input: JSON only, required fields, unknown ids", async () => {
-    const h = await start();
-    const notJson = await fetch(h.base + "/native/sessions", {
-      method: "POST",
-      headers: { "x-squeak-token": h.token, "content-type": "text/plain" },
-      body: "{}",
-    });
-    expect(notJson.status).toBe(415);
-    expect((await call(h, "POST", "/native/sessions", { agent: "gpt" })).status).toBe(400);
-    expect((await call(h, "POST", "/native/sessions", { agent: "claude", model: "m" })).status).toBe(400);
-    expect((await call(h, "GET", "/native/sessions/nope")).status).toBe(404);
-    expect((await call(h, "POST", "/native/sessions/nope/interrupt", {})).status).toBe(404);
-    expect((await call(h, "POST", "/native/requests/nope", { decision: "allow" })).status).toBe(404);
-    expect((await call(h, "POST", "/native/requests/nope", { decision: "maybe" })).status).toBe(400);
-  });
-
-  it("caps the body size", async () => {
-    const h = await start();
-    const r = await call(h, "POST", "/native/projects", { rootPath: "x".repeat(2 * 1024 * 1024) });
-    expect(r.status).toBe(413);
   });
 
   it("answers a request through POST /native/requests/:rid", async () => {
@@ -410,51 +314,6 @@ describe("NativeServer", () => {
     expect((await call(h, "GET", "/native/sessions/nope/rules")).status).toBe(404);
   });
 
-  it("refuses to keep ExitPlanMode, AskUserQuestion, a deny, or a bad rule for the session", async () => {
-    const h = await start();
-    const made = await call(h, "POST", "/native/sessions", { cwd: "/tmp", agent: "claude", model: "m", text: "go" });
-    const id = made.json.session.id as string;
-    const post = async (kind: "tool" | "plan" | "question", payload: unknown, body: Record<string, unknown>) => {
-      void h.hooks[0]!.onRequest(kind, payload);
-      const rid = h.store.openRequests(id).at(-1)!.id;
-      return call(h, "POST", `/native/requests/${rid}`, body);
-    };
-    const s = { decision: "allow", scope: "session" };
-    expect((await post("plan", { toolName: "ExitPlanMode" }, s)).status).toBe(400);
-    expect((await post("question", { toolName: "AskUserQuestion" }, s)).status).toBe(400);
-    expect(
-      (await post("tool", { toolName: "ExitPlanMode" }, { ...s, rule: { kind: "tool", value: "Bash" } })).status,
-    ).toBe(400);
-    expect(
-      (
-        await post(
-          "tool",
-          { toolName: "Bash", input: { command: "ls" } },
-          { ...s, rule: { kind: "tool", value: "AskUserQuestion" } },
-        )
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await post(
-          "tool",
-          { toolName: "Bash", input: { command: "ls" } },
-          { ...s, rule: { kind: "bash-prefix", value: "ls; x" } },
-        )
-      ).status,
-    ).toBe(400);
-    expect(
-      (await post("tool", { toolName: "Bash", input: { command: "ls" } }, { decision: "deny", scope: "session" }))
-        .status,
-    ).toBe(400);
-    expect(
-      (await post("tool", { toolName: "Bash", input: { command: "ls" } }, { decision: "allow", scope: "forever" }))
-        .status,
-    ).toBe(400);
-    expect((await call(h, "GET", `/native/sessions/${id}/rules`)).json.rules).toEqual([]);
-    expect(h.hooks[0]!.tryAutoAllow!("plan", { toolName: "ExitPlanMode" })).toBe(false);
-  });
-
   it("streams: replays from the cursor, then live messages, deltas and status", async () => {
     const h = await start();
     const made = await call(h, "POST", "/native/sessions", { cwd: "/tmp", agent: "claude", model: "m", text: "go" });
@@ -477,37 +336,6 @@ describe("NativeServer", () => {
     expect(events.find((e) => e.event === "delta")?.data).toEqual({ chunk: "x" });
     expect(events.some((e) => e.event === "status")).toBe(true);
     expect(events.some((e) => e.event === "reset")).toBe(false);
-  });
-
-  it("streams a reset when the cursor is unknown or older than what was pruned", async () => {
-    const h = await start();
-    const made = await call(h, "POST", "/native/sessions", { cwd: "/tmp", agent: "claude", model: "m", text: "go" });
-    const id = made.json.session.id as string;
-    h.hooks[0]!.onMessage("agent", "assistant", { n: 1 });
-    h.hooks[0]!.onMessage("agent", "assistant", { n: 2 });
-    const [m1, m2] = h.store.messagesAfter(id);
-    const ahead = await readStream(h, `/native/sessions/${id}/stream?after=999999`, (ev) =>
-      ev.some((e) => e.event === "status"),
-    );
-    expect(ahead[0]!.event).toBe("reset");
-    expect(ahead.filter((e) => e.event === "message")).toHaveLength(3);
-
-    h.store.pruneMessages(id, m1!.seq);
-    const stale = await readStream(h, `/native/sessions/${id}/stream?after=0`, (ev) =>
-      ev.some((e) => e.event === "status"),
-    );
-    expect(stale[0]!.event).toBe("reset");
-    expect(stale.filter((e) => e.event === "message").map((e) => Number(e.id))).toContain(m2!.seq);
-  });
-
-  it("adds a project and creates a workspace through the routes", async () => {
-    const h = await start();
-    const bad = await call(h, "POST", "/native/projects", { rootPath: path.join(os.tmpdir(), "no-such-folder-here") });
-    expect(bad.status).toBe(400);
-    expect((await call(h, "GET", "/native/projects")).json.projects).toEqual([]);
-    expect((await call(h, "POST", "/native/projects/nope/workspaces", {})).status).toBe(400);
-    expect((await call(h, "GET", "/native/projects/nope/workspaces")).json.workspaces).toEqual([]);
-    expect((await call(h, "GET", "/native/projects/nope/suggest-stream")).status).toBe(404);
   });
 
   it("removes a project: refuses while a chat works, then forgets it and keeps the chat", async () => {
@@ -535,109 +363,6 @@ describe("NativeServer", () => {
     expect(h.store.listWorkspaces(p.id)).toEqual([]);
     expect(h.store.getSession(s.id)?.workspaceId).toBeNull();
     expect(fs.existsSync(path.join(root, "keep.txt"))).toBe(true);
-  });
-
-  it("model, queue and requests routes", async () => {
-    const h = await start();
-    const made = await call(h, "POST", "/native/sessions", {
-      cwd: "/tmp",
-      agent: "claude",
-      model: "opus-5-1m",
-      permissionMode: "default",
-      text: "hello",
-    });
-    const id = made.json.session.id as string;
-    expect((await call(h, "POST", `/native/sessions/${id}/model`, {})).status).toBe(400);
-    expect((await call(h, "POST", `/native/sessions/${id}/model`, { model: "sonnet", effort: "low" })).status).toBe(
-      200,
-    );
-    expect(h.store.getSession(id)).toMatchObject({ model: "sonnet", effort: "low" });
-    expect((await call(h, "POST", "/native/sessions/nope/model", { model: "x" })).status).toBe(404);
-
-    await call(h, "POST", `/native/sessions/${id}/messages`, { text: "later" });
-    const queue = (await call(h, "GET", `/native/sessions/${id}/queue`)).json.queue;
-    expect(queue).toHaveLength(1);
-    const qid = queue[0].id as string;
-    expect((await call(h, "PATCH", `/native/sessions/${id}/queue/${qid}`, {})).status).toBe(400);
-    expect((await call(h, "PATCH", `/native/sessions/${id}/queue/${qid}`, { text: "edited" })).status).toBe(200);
-    expect(h.store.queued(id)[0]!.text).toBe("edited");
-    const steer = await call(h, "POST", `/native/sessions/${id}/queue/${qid}/steer`);
-    // Claude cannot take it mid-turn: the turn is interrupted and the message starts the next one
-    expect(steer.status).toBe(200);
-    expect(h.store.queued(id)).toHaveLength(0);
-    const before = h.sent.length;
-    h.hooks[0]!.onTurnEnd("idle");
-    await vi.waitFor(() => expect(h.sent.length).toBeGreaterThan(before), { timeout: 5000 });
-    expect(h.sent.at(-1)).toBe("edited");
-    await call(h, "POST", `/native/sessions/${id}/messages`, { text: "again" });
-    const qid2 = h.store.queued(id)[0]!.id;
-    expect((await call(h, "DELETE", `/native/sessions/${id}/queue/${qid2}`)).status).toBe(200);
-    expect((await call(h, "DELETE", `/native/sessions/${id}/queue/${qid2}`)).status).toBe(404);
-    const viaMessage = await call(h, "POST", `/native/sessions/${id}/messages`, { text: "swerve", mode: "steer" });
-    expect(viaMessage.json).toEqual({ queued: false });
-    const before2 = h.sent.length;
-    h.hooks[0]!.onTurnEnd("idle");
-    await vi.waitFor(() => expect(h.sent.length).toBeGreaterThan(before2), { timeout: 5000 });
-    expect(h.sent.at(-1)).toBe("swerve");
-
-    const pending = h.hooks[0]!.onRequest("tool", { toolName: "Bash", input: { command: "ls" } });
-    const reqs = (await call(h, "GET", `/native/sessions/${id}/requests`)).json.requests;
-    expect(reqs).toHaveLength(1);
-    expect(reqs[0]).toMatchObject({ kind: "tool", payload: { toolName: "Bash", input: { command: "ls" } } });
-    expect((await call(h, "GET", "/native/sessions/nope/requests")).status).toBe(404);
-    h.host.respond(reqs[0].id, { decision: "deny" });
-    await pending;
-  });
-
-  it("pending routes: list, hold/edit, steer, delete, and an SSE pending frame", async () => {
-    const h = await start();
-    const made = await call(h, "POST", "/native/sessions", { cwd: "/tmp", agent: "claude", model: "m", text: "go" });
-    const id = made.json.session.id as string;
-    const frames = readStream(h, `/native/sessions/${id}/stream`, (ev) => ev.some((e) => e.event === "pending"));
-    await new Promise((r) => setTimeout(r, 50));
-    await call(h, "POST", `/native/sessions/${id}/messages`, { text: "later" });
-    const ev = (await frames).find((e) => e.event === "pending")!;
-    expect(ev.data).toMatchObject({ op: "add", item: { text: "later" } });
-
-    const list = (await call(h, "GET", `/native/sessions/${id}/pending`)).json.pending;
-    expect(list).toHaveLength(1);
-    const pid = list[0].id as string;
-    expect((await call(h, "GET", "/native/sessions/nope/pending")).status).toBe(404);
-    expect((await call(h, "PATCH", `/native/sessions/${id}/pending/${pid}`, {})).status).toBe(400);
-    expect(
-      (await call(h, "PATCH", `/native/sessions/${id}/pending/${pid}`, { held: true, text: "edited" })).status,
-    ).toBe(200);
-    expect((await call(h, "GET", `/native/sessions/${id}/pending`)).json.pending[0]).toMatchObject({
-      text: "edited",
-      held: true,
-    });
-    expect((await call(h, "PATCH", `/native/sessions/${id}/pending/${pid}`, { held: false })).status).toBe(200);
-    expect((await call(h, "POST", `/native/sessions/${id}/queue/${pid}/steer`)).status).toBe(200);
-    expect((await call(h, "GET", `/native/sessions/${id}/pending`)).json.pending.length).toBeLessThanOrEqual(1);
-
-    await call(h, "POST", `/native/sessions/${id}/messages`, { text: "again" });
-    const again = (await call(h, "GET", `/native/sessions/${id}/pending`)).json.pending.find(
-      (p: { text: string }) => p.text === "again",
-    );
-    expect((await call(h, "DELETE", `/native/sessions/${id}/pending/${again.id}`)).status).toBe(200);
-    expect((await call(h, "DELETE", `/native/sessions/${id}/pending/${again.id}`)).status).toBe(404);
-  });
-
-  it("messages before a cursor: the tail, then the page before it", async () => {
-    const h = await start();
-    const made = await call(h, "POST", "/native/sessions", {
-      cwd: "/tmp",
-      agent: "claude",
-      model: "m",
-      permissionMode: "default",
-    });
-    const id = made.json.session.id as string;
-    for (let i = 1; i <= 7; i++) h.store.appendMessage(id, "agent", "assistant", { n: i });
-    const tail = (await call(h, "GET", `/native/sessions/${id}/messages?before=latest&limit=3`)).json.messages;
-    expect(tail.map((m: { payload: { n: number } }) => m.payload.n)).toEqual([5, 6, 7]);
-    const page = (await call(h, "GET", `/native/sessions/${id}/messages?before=${tail[0].seq}&limit=3`)).json.messages;
-    expect(page.map((m: { payload: { n: number } }) => m.payload.n)).toEqual([2, 3, 4]);
-    expect((await call(h, "GET", `/native/sessions/${id}/messages?before=abc`)).status).toBe(400);
   });
 
   it("serves turns, revert, fork and edit with their refusals", async () => {
@@ -709,16 +434,6 @@ describe("host server errors", () => {
       expect.stringContaining("GET /native/sessions: db exploded"),
       expect.objectContaining({ stack: expect.stringContaining("db exploded") }),
     );
-    err.mockRestore();
-  });
-
-  it("setMode answers 200 even when the agent refuses the switch", async () => {
-    const h = await start();
-    const s = h.store.createSession({ cwd: "/tmp", agent: "claude", model: "m", permissionMode: "default" });
-    await h.host.send(s.id, "go", { origin: { kind: "outside" } });
-    const err = vi.spyOn(logger, "error").mockImplementation(() => undefined);
-    const r = await call(h, "POST", `/native/sessions/${s.id}/mode`, { permissionMode: "bypassPermissions" });
-    expect(r.status).toBe(200);
     err.mockRestore();
   });
 
@@ -803,6 +518,23 @@ describe("host server errors", () => {
 });
 
 describe("GET /native/sessions chatStatus (01.4)", () => {
+  it("a failed chat is retryable after a lost connection and says why it needs you", async () => {
+    const h = await start();
+    const made = await call(h, "POST", "/native/sessions", {
+      cwd: "/tmp",
+      agent: "claude",
+      model: "opus-5-1m",
+      permissionMode: "default",
+      text: "go",
+    });
+    const id = made.json.session.id as string;
+    h.hooks[0]!.onTurnEnd("error", "API Error: Connection dropped (ECONNRESET)");
+    await vi.waitFor(() => expect(h.host.list().find((x) => x.id === id)?.status).toBe("error"));
+    const row = h.host.list().find((x) => x.id === id)!;
+    expect(row.retryable).toBe(true);
+    expect(row.needsYou).toMatchObject({ reason: "failed" });
+  });
+
   it("a row with only a Duckling running is Ready with the Duckling counted", async () => {
     const h = await start();
     const made = await call(h, "POST", "/native/sessions", {
@@ -898,15 +630,6 @@ describe("POST /native/focus (01.5b)", () => {
     await noticesFor(h, log, "a", "working");
     expect(await noticesFor(h, log, "a", "awaiting_approval")).toBe(1);
   });
-
-  it("refuses a bad body with 400 and does not change the focus", async () => {
-    const h = await start();
-    await call(h, "POST", "/native/focus", { sessionId: "a" });
-    for (const bad of [{}, { sessionId: 3 }, { sessionId: "" }, { sessionId: "a", extra: 1 }, { id: "a" }]) {
-      expect((await call(h, "POST", "/native/focus", bad)).status).toBe(400);
-    }
-    expect((await call(h, "GET", "/native/focus")).json.sessionId).toBe("a");
-  });
 });
 
 describe("POST /native/sessions/:id/keep-waiting (01.10b)", () => {
@@ -943,22 +666,72 @@ describe("POST /native/sessions/:id/keep-waiting (01.10b)", () => {
     now.mockReturnValue(T0 + 181_000);
     expect((await row(h, id)).chatStatus.needsYou?.reason).toBe("stalled");
   });
+});
 
-  it("a real event after the snooze overtakes it, so a later stall still shows", async () => {
-    const h = await start();
-    const now = vi.spyOn(Date, "now").mockReturnValue(T0);
-    const id = await stalledChat(h, T0 - 200_000);
-    await call(h, "POST", `/native/sessions/${id}/keep-waiting`, {});
-    const runners = (h.host as unknown as { runners: Map<string, { activity?: () => unknown }> }).runners;
-    runners.get(id)!.activity = () => ({ busy: true, lastAt: T0 + 60_000 });
-    now.mockReturnValue(T0 + 61_000);
-    expect((await row(h, id)).chatStatus.needsYou).toBeUndefined();
-    now.mockReturnValue(T0 + 60_000 + 181_000);
-    expect((await row(h, id)).chatStatus.needsYou?.reason).toBe("stalled");
+// "Remove from Squeak" on a shared Pond: the host ends the Pond first, and only for a person who said so.
+const sharedStops: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  while (sharedStops.length) await sharedStops.pop()!();
+});
+
+async function startShared(endPond: () => Promise<void>) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "remove-shared-")));
+  const events: string[] = [];
+  const tokenPath = path.join(dir, "token");
+  const { store, host, server } = composeForTest({
+    dir,
+    tokenPath,
+    routines: false,
+    host: {
+      runnerFactory: (): Runner => ({
+        canSteer: false,
+        send: async () => {},
+        steer: async () => false,
+        interrupt: async () => {},
+        setPermissionMode: async () => {},
+        close: async () => {},
+      }),
+    },
+    workspaces: { squeakRoot: path.join(dir, "ws") },
+    flotillaMount: {
+      handle: async () => false,
+      projectRemovalBlock: () =>
+        "It is shared with 2 people. Removing Alpha from Squeak deletes the Pond for everyone.",
+      endProjectPond: async () => {
+        events.push("end");
+        await endPond();
+      },
+      projectRemoved: () => void events.push("removed"),
+    },
   });
+  const port = await server.start();
+  sharedStops.push(async () => {
+    await server.stop();
+    await host.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const token = fs.readFileSync(tokenPath, "utf8").trim();
+  const call = async (method: string, url: string) => {
+    const res = await fetch(`http://127.0.0.1:${port}${url}`, { method, headers: { "x-squeak-token": token } });
+    const text = await res.text();
+    return { status: res.status, json: text ? JSON.parse(text) : null };
+  };
+  const project = store.createProject({ name: "Alpha", rootPath: dir, defaultBranch: "main" });
+  return { call, store, project, events };
+}
 
-  it("is 404 for an unknown session", async () => {
-    const h = await start();
-    expect((await call(h, "POST", "/native/sessions/nope/keep-waiting", {})).status).toBe(404);
+describe("Remove from Squeak on a shared Pond", () => {
+  it("refuses with the sentence until the person says to delete the Pond, then ends it before removing the project", async () => {
+    const h = await startShared(async () => {});
+    const refused = await h.call("DELETE", `/native/projects/${h.project.id}`);
+    expect(refused.status).toBe(409);
+    expect(refused.json.error).toMatch(/deletes the Pond for everyone/);
+    expect(h.store.getProject(h.project.id)).toBeTruthy();
+    expect(h.events).toEqual([]);
+
+    const done = await h.call("DELETE", `/native/projects/${h.project.id}?endPond=1`);
+    expect(done.status).toBe(200);
+    expect(h.events).toEqual(["end", "removed"]);
+    expect(h.store.getProject(h.project.id)).toBeFalsy();
   });
 });

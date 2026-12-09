@@ -322,5 +322,22 @@ describe("the work-state fixtures the Mac decodes", () => {
     const parsed = JSON.parse(mentionables) as { ducks: { colourSeed: string }[] };
     parsed.ducks[0]!.colourSeed = "seed-pip";
     check("quick-send.json", { mentionables: parsed, ponds: stable });
+    // A Room post carries a screen PNG and a file, and answers with the post id.
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    const res = await fetch(`http://127.0.0.1:${port}/native/projects/${pond.id}/room`, {
+      method: "POST",
+      headers: { "x-squeak-token": token, "content-type": "application/json" },
+      body: JSON.stringify({
+        text: "look at this",
+        attachments: [
+          { name: "screen.png", data: png },
+          { name: "notes.txt", data: Buffer.from("hello").toString("base64") },
+        ],
+      }),
+    });
+    expect(res.status).toBe(201);
+    const post = ((await res.json()) as { post: { id: string; attachments: { kind: string }[] } }).post;
+    expect(typeof post.id).toBe("string");
+    expect(post.attachments.map((x) => x.kind).sort()).toEqual(["file", "image"]);
   });
 });

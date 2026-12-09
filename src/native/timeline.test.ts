@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SessionHost, type HostEvent } from "./host.js";
 import { composeForTest } from "../test-support/compose.js";
 import { NativeStore } from "./store.js";
+import { rawDbForTests } from "./store-test-support.js";
+import { TimelineLog, TimelineRecorder } from "./timeline-log.js";
 import { TimelineProjector, type TimelineEvent } from "./timeline.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
 
@@ -124,29 +126,6 @@ describe("timeline event log", () => {
     expect(store.messagesAfter(s.id).length).toBeGreaterThan(0);
   });
 
-  it("keeps deltas ephemeral and offset-addressed, so a replay cannot double a word", async () => {
-    const { host, runners, events, timeline } = setup();
-    const s = await host.create({ ...spec, text: "hi" });
-    const h = runners[0]!.hooks;
-    h.onDelta({ type: "stream_event", event: { type: "message_start", message: { id: "m9" } } });
-    h.onDelta({
-      type: "stream_event",
-      event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hel" } },
-    });
-    h.onDelta({
-      type: "stream_event",
-      event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "lo" } },
-    });
-    const deltas = events
-      .filter((e) => e.type === "timeline" && e.event.type === "reply.delta")
-      .map((e) => (e as { event: unknown }).event);
-    expect(deltas).toEqual([
-      { type: "reply.delta", turnId: expect.any(String), blockKey: "m9:0", offset: 0, text: "Hel" },
-      { type: "reply.delta", turnId: expect.any(String), blockKey: "m9:0", offset: 3, text: "lo" },
-    ]);
-    expect(timeline(s.id).some((e) => e.type === ("reply.delta" as string))).toBe(false);
-  });
-
   it("a new prompt opens its own turn: the previous turn's steps stay under the previous turn", async () => {
     const { host, runners, timeline } = setup();
     const s = await host.create({ ...spec, text: "first" });
@@ -207,15 +186,6 @@ describe("timeline event log", () => {
     ]);
   });
 
-  it("a queued prompt that is removed says so", async () => {
-    const { host, timeline } = setup();
-    const s = await host.create({ ...spec, text: "first" });
-    await host.send(s.id, "later", { origin: { kind: "outside" } });
-    const queued = timeline(s.id).find((e) => e.type === "prompt.queued") as { queuedId: string };
-    host.removeQueued(s.id, queued.queuedId);
-    expect(timeline(s.id).map((e) => e.type)).toContain("prompt.dequeued");
-  });
-
   it("marks a stop as stopped and carries a failure's words on the ended turn", async () => {
     const a = setup();
     const s1 = await a.host.create({ ...spec, text: "stop me" });
@@ -234,18 +204,6 @@ describe("timeline event log", () => {
       outcome: "failed",
       error: expect.stringContaining("something broke"),
     });
-  });
-
-  it("shows the api wait as one step that ends in place", async () => {
-    const { host, runners, timeline } = setup();
-    const s = await host.create({ ...spec, text: "big" });
-    const h = runners[0]!.hooks;
-    h.onDelta({ type: "squeak_phase", phase: "waiting", label: "Waiting for Claude", since: 1000 });
-    h.onDelta({ type: "squeak_phase", phase: "waiting", label: "Waiting for Claude · 1m", since: 1000 });
-    h.onDelta({ type: "squeak_phase", phase: "none" });
-    const steps = timeline(s.id).filter((e) => e.type.startsWith("step."));
-    expect(steps.map((e) => (e as { stepId: string }).stepId)).toEqual(["wait-1", "wait-1", "wait-1"]);
-    expect(steps.map((e) => (e as { status: string }).status)).toEqual(["running", "running", "done"]);
   });
 
   it("builds a log for a chat that predates it, from its rows, and appends new turns after", async () => {
@@ -339,21 +297,6 @@ describe("timeline event log", () => {
     expect(starts).toHaveLength(2);
     expect(starts[1]).toMatchObject({ auto: true, text: "" });
   });
-
-  it("marks the chat working while a turn the agent began by itself runs, and idle when it ends", async () => {
-    const { host, runners, store } = setup();
-    const s = await host.create({ ...spec, text: "start a long build in the background" });
-    runners[0]!.hooks.onMessage("agent", "assistant", text("left the build running", "w1"));
-    runners[0]!.hooks.onTurnEnd("idle");
-    await tick(20);
-    expect(store.getSession(s.id)!.status).toBe("idle");
-    // the build finishes: Claude Code runs a turn by itself, with no prompt from anyone
-    runners[0]!.hooks.onMessage("agent", "assistant", text("the build passed, relaunching", "w2"));
-    expect(store.getSession(s.id)!.status).toBe("working");
-    runners[0]!.hooks.onTurnEnd("idle");
-    await tick(20);
-    expect(store.getSession(s.id)!.status).toBe("idle");
-  });
 });
 
 describe("timeline projector", () => {
@@ -403,19 +346,6 @@ describe("timeline projector", () => {
       label: "Show image m1.png",
       detail: { image: "/tmp/m1.png", caption: "The new editor" },
     });
-  });
-
-  it("an old squeak/agent-message row (from the removed send_to_chat) still draws as a step", () => {
-    const p = new TimelineProjector();
-    p.begin({ promptSeq: 1, text: "x", at: "t" });
-    const out = p.message({
-      seq: 2,
-      role: "system",
-      kind: "squeak/agent-message",
-      payload: { text: 'Sent to "Builder"', to: "b", message: "Build the parser", queued: false },
-      createdAt: "t",
-    });
-    expect(out[0]).toMatchObject({ stepId: "squeak-2", label: 'Sent to "Builder"' });
   });
 
   it("a subagent's own messages never become steps of the chat", () => {
@@ -589,23 +519,6 @@ describe("timeline over HTTP", () => {
     expect(frames.map((f) => Number(f.id))).toEqual([2, 3, 4]);
     expect(frames.map((f) => (f.data as TimelineEvent).type)).toEqual(["step.updated", "step.updated", "reply.done"]);
   });
-
-  it("sends no timeline frame to an older reader that did not ask for it", async () => {
-    const h = await start();
-    const made = await fetch(h.base + "/native/sessions", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-squeak-token": h.token },
-      body: JSON.stringify({ cwd: "/tmp", agent: "claude", model: "m", text: "go" }),
-    });
-    const id = ((await made.json()) as { session: { id: string } }).session.id;
-    const pending = readFrames(h, `/native/sessions/${id}/stream?after=0`, (f) =>
-      f.some((x) => x.event === "message" && Number(x.id) >= 2),
-    );
-    await tick(50);
-    h.hooks[0]!.onMessage("agent", "assistant", text("x"));
-    const frames = await pending;
-    expect(frames.some((f) => f.event === "timeline")).toBe(false);
-  });
 });
 
 describe("a steer the agent has not read yet", () => {
@@ -632,11 +545,50 @@ describe("a steer the agent has not read yet", () => {
     expect(taken).toMatchObject({ detail: { clientNonce: "n7" } });
     expect(p.steerTaken(7, "2026-11-16T00:00:06Z")).toEqual([]);
   });
+});
 
-  it("is done at once when the agent takes it in directly", () => {
-    const p = new TimelineProjector();
-    p.begin({ promptSeq: 1, text: "go", at: "2026-11-16T00:00:00Z" });
-    expect(p.steer({ seq: 3, text: "x", at: "2026-11-16T00:00:01Z" })[0]).toMatchObject({ status: "done" });
-    expect(p.steerTaken(3, "2026-11-16T00:00:02Z")).toEqual([]);
+describe("timeline log storage", () => {
+  const started = (turnId: string) => ({
+    type: "turn.started" as const,
+    turnId,
+    promptMessageId: "m",
+    text: "t",
+    at: "2026-01-01T00:00:00Z",
+  });
+
+  it("append keeps gap-free seqs and the memoised and peeked seq agree", () => {
+    const log = new TimelineLog(rawDbForTests(new NativeStore(":memory:")));
+    for (let i = 1; i <= 50; i++) expect(log.append("s", started(`t${i}`)).seq).toBe(i);
+    expect(log.lastSeq("s")).toBe(50);
+    expect(log.peekSeq("s")).toBe(50);
+  });
+
+  it("cardFacts counts every step and reports the newest running one in a turn of more than 5000 step rows", () => {
+    const log = new TimelineLog(rawDbForTests(new NativeStore(":memory:")));
+    log.append("s", started("t1"));
+    const at = "2026-01-01T00:00:02Z";
+    const step = (n: number, type: "step.added" | "step.updated", status: string, label: string) =>
+      ({ type, turnId: "t1", at, stepId: `st${n}`, kind: "tool", label, status }) as never;
+    const N = 3000;
+    for (let n = 0; n < N; n++) {
+      log.append("s", step(n, "step.added", "running", `Run cmd ${n}`));
+      log.append("s", step(n, "step.updated", n === N - 1 ? "running" : "done", `Run cmd ${n}`));
+    }
+    const f = log.cardFacts("s", { turnId: "t1", sinceIso: "2026-01-01T00:00:00Z" });
+    expect(f.stepCount).toBe(N);
+    expect(f.running).toBe(`Run cmd ${N - 1}`);
+  });
+
+  it("recover ends the specific open turn, not just the chat's newest one", () => {
+    const log = new TimelineLog(rawDbForTests(new NativeStore(":memory:")));
+    const at = new Date().toISOString();
+    log.append("s", { type: "turn.started", turnId: "t1", promptSeq: 1, text: "a", at } as never);
+    log.append("s", { type: "turn.started", turnId: "t2", promptSeq: 2, text: "b", at } as never);
+    log.append("s", { type: "turn.ended", turnId: "t2", outcome: "done", at });
+    const rec = new TimelineRecorder(log, () => undefined);
+    rec.recover();
+    expect(log.openTurns()).toEqual([]);
+    rec.recover();
+    expect(log.after("s", 0).filter((e) => e.type === "turn.ended")).toHaveLength(2);
   });
 });

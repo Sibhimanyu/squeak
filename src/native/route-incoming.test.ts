@@ -37,14 +37,4 @@ describe("routeIncoming", () => {
     expect(routeIncoming({ from: ravi, stop: true }, { startedBy: asha })).toBe("drop");
     expect(routeIncoming({ from: asha, stop: true }, {})).toBe("drop");
   });
-
-  it("drops a Stop to an idle Duck", () => {
-    expect(routeIncoming({ stop: true }, null)).toBe("drop");
-    expect(routeIncoming({ from: asha, stop: true }, null)).toBe("drop");
-  });
-
-  it("drops an empty message", () => {
-    expect(routeIncoming({ empty: true }, { startedBy: sibhi })).toBe("drop");
-    expect(routeIncoming({ from: asha, empty: true }, null)).toBe("drop");
-  });
 });

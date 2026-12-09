@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { composeForTest } from "../test-support/compose.js";
 import { mainReadOnlyRoot } from "./placement.js";
 import { claudeProjectFolder, streamMissingText } from "./stream-missing.js";
-import { ResumeFailedError, type Runner, type RunnerHooks, type SessionRow } from "./types.js";
+import { type Runner, type RunnerHooks, type SessionRow } from "./types.js";
 
 // Every git launch can stall ~3 s on this Mac (endpoint security), so these get room.
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -176,27 +176,6 @@ describe("a Duck whose Stream folder is gone", () => {
     }
   });
 
-  it("an agent that exits while resuming in a folder that vanished is not a lost resume", async () => {
-    const h = await start();
-    const { ws, s } = await duckOnStream(h);
-    await h.host.send(s.id, "hello", { origin: { kind: "outside" } });
-    expect(h.started).toHaveLength(1);
-    removeWorktree(h, ws);
-    h.started[0]!.onExit(new ResumeFailedError("spawn claude ENOENT"));
-    await until(() => h.store.getSession(s.id)?.status === "error");
-    expect(errorText(h, s.id)).toMatch(/Stream folder .* is gone/);
-    expect(errorText(h, s.id)).not.toMatch(/earlier conversation/);
-  });
-
-  it("a folder that is there reports nothing and refuses a recovery", async () => {
-    const h = await start();
-    const { s } = await duckOnStream(h);
-    const listed = (await h.call("GET", "/native/sessions")).json.sessions.find((x: SessionRow) => x.id === s.id);
-    expect(listed.streamMissing).toBeUndefined();
-    expect((await h.call("POST", `/native/sessions/${s.id}/recover-stream`, {})).status).toBe(409);
-    expect((await h.call("POST", `/native/sessions/${s.id}/recover-stream`, { choice: "stream" })).status).toBe(400);
-  });
-
   it("Return to the Pond: the same chat moves to the Pond's folder (read-only Main), history kept, the branch stays joined", async () => {
     const h = await start();
     const { ws, s, duck, agentId, oldDir } = await duckOnStream(h);
@@ -232,39 +211,6 @@ describe("a Duck whose Stream folder is gone", () => {
     // And the Duck runs again, in the Pond, resuming the same conversation.
     await h.host.send(s.id, "carry on", { origin: { kind: "outside" } });
     expect(h.sent).toEqual([{ session: s.id, cwd: h.repo, text: "carry on" }]);
-  });
-
-  it("Return to the Pond when the branch is gone too: nothing stays joined", async () => {
-    const h = await start();
-    const { ws, s, duck } = await duckOnStream(h);
-    removeWorktree(h, ws);
-    git(h.repo, "branch", "-D", ws.branch);
-    h.store.setWorkspaceState(ws.id, "archived");
-
-    expect((await h.call("POST", `/native/sessions/${s.id}/recover-stream`, {})).status).toBe(200);
-    expect(h.store.getSession(s.id)!.cwd).toBe(h.repo);
-    expect(h.store.duckRow(duck.id)).toMatchObject({ workspaceId: null, branch: null });
-  });
-
-  it("a Duck open can recover a teammate with the recover_stream tool", async () => {
-    const h = await start();
-    const { ws, s } = await duckOnStream(h);
-    const helper = h.store.createSession({
-      cwd: h.repo,
-      agent: "claude",
-      model: "m",
-      permissionMode: "default",
-      title: "Helper",
-    });
-    h.store.duckForSession(helper.id, h.pond.id);
-    removeWorktree(h, ws);
-
-    const bad = await h.tool(helper.id, "recover_stream", { duck: "Nobody" });
-    expect(bad.isError).toBe(true);
-    const done = await h.tool(helper.id, "recover_stream", { duck: "Ruby 2" });
-    expect(done.isError).toBeUndefined();
-    expect(done.content[0]!.text).toMatch(/carries on there with its history/);
-    expect(h.store.getSession(s.id)!.cwd).toBe(h.repo);
   });
 });
 

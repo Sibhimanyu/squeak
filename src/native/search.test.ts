@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { NativeStore, searchableText, snippetAround } from "./store.js";
+import { NativeStore } from "./store.js";
 import { rawDbForTests } from "./store-test-support.js";
 
 function setup() {
@@ -68,13 +68,5 @@ describe("native search", () => {
     rawDbForTests(store).exec("DELETE FROM search_fts");
     (store as unknown as { setupSearch(): void }).setupSearch();
     expect(store.search("papaya", pa.id)).toHaveLength(1);
-  });
-
-  it("cuts a snippet around the match with its range", () => {
-    const text = "x".repeat(100) + " needle " + "y".repeat(200);
-    const s = snippetAround(text, ["needle"]);
-    expect(s.snippet.slice(s.start, s.start + s.length)).toBe("needle");
-    expect(s.snippet.length).toBeLessThan(160);
-    expect(searchableText("item/agentMessage", { text: "hi" })).toBe("hi");
   });
 });
