@@ -67,7 +67,7 @@ export interface DuckThreadPort {
     sessionId: string,
     text: string,
     o: { author?: { id: string; name: string }; clientNonce: string },
-  ): Promise<unknown>;
+  ): Promise<void | { refused: string }>;
   /** Answers on a Duck-thread ask card (the Task id is `dt_<duck id>`). Absent: the card has no taps. */
   asks?: AsksPort;
 }
@@ -100,6 +100,8 @@ export interface DuckThreadInbound {
   pondId: string;
   /** The thread's root (a Room post id or the Duck's `dt-root:` line), as `mirror_thread` has it. */
   rootPostId: string;
+  /** A quoted entry can name the Duck even when the quote was posted in the channel. */
+  quotedDuckId?: string;
   externalMessageId: string;
   externalUser: { orgId: string; userId: string; name: string; accountId?: string };
   text: string;
@@ -310,10 +312,12 @@ export class DuckThreadMirror {
    * never a Room post. The Pond policy's `message-duck` decides (a refusal is a dead letter with its words). Null: the root is
    * not a Duck thread, and the caller treats the message as an ordinary Room thread reply.
    */
-  inbound(m: DuckThreadInbound): MirrorInboundResult | null {
+  private readonly inboundSends = new Map<string, Promise<MirrorInboundResult>>();
+
+  async inbound(m: DuckThreadInbound): Promise<MirrorInboundResult | null> {
     const { store, sink, port } = this.o;
-    const dt = store.duckThreadOfRoot(m.platform, m.pondId, m.rootPostId);
-    if (!dt) return null;
+    const duckId = m.quotedDuckId ?? store.duckThreadOfRoot(m.platform, m.pondId, m.rootPostId)?.duckId;
+    if (!duckId) return null;
     if (!store.getBinding(m.pondId, m.platform)?.enabled)
       return { ok: false, reason: "not-bound", message: "This Pond is not mirrored here." };
     const accountId =
@@ -328,21 +332,35 @@ export class DuckThreadMirror {
       sink.members.policyOf(m.pondId),
     );
     if (!verdict.ok) return { ok: false, reason: "refused", message: verdict.reason };
-    const sessionId = port.sessionOf(dt.duckId);
-    if (!sessionId) return { ok: false, reason: "rejected", message: "That Duck is gone." };
+    const sessionId = port.sessionOf(duckId);
+    if (!sessionId || port.pondOf(sessionId) !== m.pondId)
+      return { ok: false, reason: "rejected", message: "That Duck is no longer in this Pond." };
     const postId = `${DT_INBOUND_PREFIX}${m.externalMessageId}`;
     if (store.postIdOf(m.platform, m.pondId, m.externalMessageId)) return { ok: true, postId, duplicate: true };
-    // Kept before the send: a redelivery of this Cliq message finds it and sends nothing a second time.
-    store.setMessage(m.platform, m.pondId, postId, m.externalMessageId, "line");
+    const key = JSON.stringify([m.platform, m.pondId, m.externalMessageId]);
+    const pending = this.inboundSends.get(key);
+    if (pending) {
+      const result = await pending;
+      return result.ok ? { ...result, duplicate: true } : result;
+    }
     const author = member.role === "owner" ? undefined : { id: member.memberId, name: m.externalUser.name };
-    void port
-      .send(sessionId, m.text, {
+    const send = async (): Promise<MirrorInboundResult> => {
+      const result = await port.send(sessionId, m.text, {
         ...(author ? { author } : {}),
         clientNonce: `${DT_NONCE_PREFIX}${m.externalMessageId}`,
-      })
-      .catch((error: unknown) =>
-        logger.warn("duck thread mirror: a Cliq reply did not reach the Duck", { error: String(error) }),
-      );
-    return { ok: true, postId, duplicate: false };
+      });
+      if (result) return { ok: false, reason: "refused", message: result.refused };
+      // A synchronous timeline notification may already have mapped the real thread entry.
+      if (!store.postIdOf(m.platform, m.pondId, m.externalMessageId))
+        store.setMessage(m.platform, m.pondId, postId, m.externalMessageId, "line");
+      return { ok: true, postId, duplicate: false };
+    };
+    const delivery = send();
+    this.inboundSends.set(key, delivery);
+    try {
+      return await delivery;
+    } finally {
+      this.inboundSends.delete(key);
+    }
   }
 }

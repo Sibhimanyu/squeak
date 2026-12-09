@@ -24,6 +24,20 @@ export class CliqStore {
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
 
+      CREATE TABLE IF NOT EXISTS cliq_duck_entry (
+        pond_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        duck_id TEXT NOT NULL,
+        PRIMARY KEY (pond_id, item_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS cliq_reconcile_cursor (
+        pond_id TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        through_at INTEGER NOT NULL,
+        PRIMARY KEY (pond_id, chat_id)
+      );
+
       CREATE TABLE IF NOT EXISTS cliq_people (
         k TEXT PRIMARY KEY,
         people TEXT NOT NULL,
@@ -105,6 +119,38 @@ export class CliqStore {
     } catch {
       return [];
     }
+  }
+
+  /** Remember addresses outside the Duck panel's bounded history. Only the mirror's message map permits a quote. */
+  indexDuckEntries(pondId: string, duckId: string, itemIds: string[]): void {
+    if (itemIds.length === 0) return;
+    this.db
+      .prepare(`INSERT OR IGNORE INTO cliq_duck_entry (pond_id, duck_id, item_id) SELECT ?, ?, value FROM json_each(?)`)
+      .run(pondId, duckId, JSON.stringify(itemIds));
+  }
+
+  duckOfEntry(pondId: string, itemId: string): string | null {
+    const row = this.db
+      .prepare(`SELECT duck_id FROM cliq_duck_entry WHERE pond_id = ? AND item_id = ?`)
+      .get(pondId, itemId) as { duck_id: string } | undefined;
+    return row?.duck_id ?? null;
+  }
+
+  /** Last time fully covered by history, independent of newer messages heard live. */
+  cursor(pondId: string, chatId: string): number | null {
+    const row = this.db
+      .prepare(`SELECT through_at FROM cliq_reconcile_cursor WHERE pond_id = ? AND chat_id = ?`)
+      .get(pondId, chatId) as { through_at: number } | undefined;
+    return row?.through_at ?? null;
+  }
+
+  advance(pondId: string, chatId: string, through: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO cliq_reconcile_cursor (pond_id, chat_id, through_at) VALUES (?, ?, ?)
+       ON CONFLICT(pond_id, chat_id) DO UPDATE SET through_at = MAX(through_at, excluded.through_at)`,
+      )
+      .run(pondId, chatId, through);
   }
 
   hasSeenCliqSignature(sig: string): boolean {

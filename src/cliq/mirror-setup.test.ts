@@ -101,6 +101,7 @@ describe("the Room in Cliq view", () => {
         "Channels.CREATE",
         "Channels.READ",
         "Channels.UPDATE",
+        "Chats.READ",
         "Messages.READ",
         "Messages.UPDATE",
         "Messages.DELETE",

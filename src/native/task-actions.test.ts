@@ -8,8 +8,8 @@ const ids = (...a: Parameters<typeof taskActionsOf>) => taskActionsOf(...a).map(
 const handed = { sessionId: "s1", title: "Pip", newThread: false };
 
 describe("taskActionsOf", () => {
-  it("a queued Task can be paused or dropped", () => {
-    expect(ids(base, "waiting")).toEqual(["pause", "drop"]);
+  it("a queued Task can be re-routed, paused or dropped", () => {
+    expect(ids(base, "waiting")).toEqual(["reroute", "pause", "drop"]);
   });
 
   it("a working Task can be paused or dropped", () => {
@@ -17,7 +17,7 @@ describe("taskActionsOf", () => {
   });
 
   it("a paused Task (waiting or working) offers Resume, not Pause", () => {
-    expect(ids({ ...base, paused: { at: 1 } }, "waiting")).toEqual(["resume", "drop"]);
+    expect(ids({ ...base, paused: { at: 1 } }, "waiting")).toEqual(["reroute", "resume", "drop"]);
     expect(ids({ ...base, paused: { at: 1 } }, "working")).toEqual(["resume", "drop"]);
   });
 
@@ -34,7 +34,7 @@ describe("taskActionsOf", () => {
   });
 
   it("a stop only holds a working Task", () => {
-    expect(ids({ ...base, stopped: { by: "Sam", at: 1 } }, "waiting")).toEqual(["pause", "drop"]);
+    expect(ids({ ...base, stopped: { by: "Sam", at: 1 } }, "waiting")).toEqual(["reroute", "pause", "drop"]);
   });
 
   it("a Task that needs a person (three failures) with a Duck offers Resume and Drop", () => {
@@ -51,8 +51,13 @@ describe("taskActionsOf", () => {
     expect(ids({ ...base, plan: { state: "approved" } }, "working")).toEqual(["pause", "drop"]);
   });
 
-  it("a Member's Task waiting for the Owner's approval offers only Drop", () => {
-    expect(ids({ ...base, approval: { by: "m1", name: "Ana" } }, "waiting")).toEqual(["drop"]);
+  it("a Member's Task waiting for the Owner's approval offers Approve, Re-route and Drop", () => {
+    const actions = taskActionsOf({ ...base, approval: { by: "m1", name: "Ana" } }, "waiting");
+    expect(actions.map((x) => [x.id, x.who])).toEqual([
+      ["approve", "owner"],
+      ["reroute", "owner"],
+      ["drop", "anyone"],
+    ]);
   });
 
   it("a Suggested Task offers Go and Drop, New Duck only when Go names a Duck", () => {

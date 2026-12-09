@@ -288,7 +288,7 @@ function createRelay(rawDeps) {
     usageCache: deps.usageCache,
     ownerCache: deps.ownerCache,
   });
-  const cliqLinks = createCliqLinks({ store: deps.store, tenants, now: deps.now });
+  const cliqLinks = createCliqLinks({ store: deps.store, tenants, people: deps.people, now: deps.now });
 
   /**
    * Wakes the watchers after a write. Self-hosted: {"p":"channels/<id>/<kind>"}. Hosted (SQUEAK_RELAY_HOSTED=1, one shared

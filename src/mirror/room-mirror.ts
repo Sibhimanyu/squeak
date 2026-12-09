@@ -459,6 +459,7 @@ ${body}`;
     const card = this.o.taskCards?.card(taskId);
     if (!card) {
       this.askCards(pondId, taskId, root, onlyPlatform);
+      this.controlCards(pondId, taskId, root, onlyPlatform);
       return;
     }
     const seed = card.duck.colourSeed ?? card.duck.duckId;
@@ -599,7 +600,7 @@ ${body}`;
           text: controlText(f),
           sender,
           buttons: controlButtons(f),
-          ...(threads ? { threadUnder: root } : {}),
+          ...(threads && !f.pending ? { threadUnder: root } : {}),
         };
         this.enqueue(adapter, { kind: "post", as: "card", postId: post, msg });
         for (const v of versions().filter((n) => n < f.version)) {

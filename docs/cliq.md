@@ -229,9 +229,11 @@ written by `src/cliq/wizard.test.ts` into `macos/Tests/SqueakMacCoreTests/Fixtur
   added to a channel or hears one; Cliq has no earlier event for it, so it does not gate the handlers (the person may skip it forward).
 - Handler version 5: an Owner as-you `send` that starts a thread puts `thread_message_id` (it posted top level before); if Cliq
   refuses the as-you thread post, the handler retries once as the bot in the SAME thread and answers `fallback:true`, and
-  refuses if that fails too (never top level). New `history` op: `chat` (CT\_...), `fromtime` (epoch ms), optional `limit`
+  refuses if that fails too (never top level). New `history` op: `chat` (CT\_...), `fromtime` (epoch ms), optional `totime`, optional `limit`
   (default and cap 100) -> `GET /chats/<chat>/messages?fromtime=&limit=`, answered as `history` rows (`parseHistory`,
-  `HISTORY_OP` in `cliq-bridge.ts`). `edit` URL-encodes the message id (`encodeUrl`; Cliq's raw id has a space). The
+  `HISTORY_OP` in `cliq-bridge.ts`, with `reply_to_id` and `truncated`), plus `discover` (unique channel name) ->
+  `GET /chats/<chat>/threads` (falling back to `GET /channels/<id>/threads`, scope `ZohoCliq.Chats.READ`), answered as
+  `history_threads` (`chat_id`, `thread_message_id`) and `history_next_token`. `edit` URL-encodes the message id (`encodeUrl`; Cliq's raw id has a space). The
   squeakbutton and squeakreply records carry an explicit `v`, so the wizard shows every piece stale at v4 until re-pasted.
 - Handler version 5 also puts `v` and `cmdid` (the command id) in every result body, and `repair` reads the channel's
   thread mode back (`GET /channels/<id>`, `config.reply_mode`, UNCONFIRMED live) as `threads_on`. A wait is matched by
@@ -314,6 +316,7 @@ button. The owner does this once:
    hears a channel (a message, or being added to one).
 3. In Cliq make a connection: Integrations, Connections, Create, Default Services, Zoho Cliq, named `squeakmirror`
    (another name goes in `SQUEAK_CLIQ_MIRROR_CONNECTION`), scopes Channels.CREATE, Channels.READ, Channels.UPDATE,
+   Chats.READ (`ZohoCliq.Chats.READ`, new in v5: thread discovery in `history`; reconnect the connection to add it),
    Messages.READ, Messages.UPDATE, Messages.DELETE (new in v5: the `delete` op; reconnect the connection to add it), Webhooks.CREATE (new: posts with ids and threads; add it to an existing connection and
    reconnect it, then paste handler 1 again). Connect it with your own account. The step ticks when Check finds it working.
 4. Paste handler 1 into Bots, Squeak, Edit Handlers, Incoming Webhook Handler, and handler 2 into the Participation
@@ -520,14 +523,20 @@ An inbound Cliq record is never lost and never silently dropped (`src/cliq/cliq-
   While an Owner post is still going out, an Owner message that is not yet known is held (the host answers `retry`, the
   journal asks again), so the echo that beats the answer is dropped by id and identical words are never eaten.
 - **Quote-reply.** Cliq's hover Reply arrives top-level with the replied-to id. When that id is a mirrored message the
-  message is a reply in that post's Room thread; otherwise it is a normal post.
+  message is a reply in that post's Room thread; when it is a Duck-thread entry (`dt:<item>`, resolved through the
+  persistent `cliq_duck_entry` index or the projection; legacy entries beyond both dead-letter with a reason) it goes to
+  that Duck thread; when it is a Squeak card (`task:`, `suggest:`, `ctl:`, `ask:`) it goes to that card's Task thread;
+  otherwise it is a normal post.
 - **Reconcile from history.** The host reads each bound channel's history through the bridge (`history` op) at start, when the
   daemon hears a Deluge piece change version (`{kind: "reconcile"}`), and every 10 minutes (retrying sooner, with backoff,
-  after a failure). It reads from the newest mirrored message's time (at most 24 hours back) and imports every person message with no `mirror_message` row through the
+  after a failure). A per-chat reconcile cursor (`cliq_reconcile_cursor`), capped at 7 days (`RECONCILE_LOOKBACK_MS`),
+  tracks what has been covered; each pass discovers threads via `history` `discover` (`/chats/<id>/threads` or
+  `/channels/<id>/threads`), resolves linked Members from the Pond member directory (`POST /account/cliq/lookup {dc, pondId}`),
+  and imports every person message with no `mirror_message` row through the
   same `CliqMirrorService.receive` a live message uses, so running it twice imports nothing new. The bot's messages, our own
   posts and messages younger than a minute are left alone. `CliqReconciler.onReconcile(hook)` is where outbound reconcile
-  hangs off the same triggers. Known limits: history carries no organisation, so only the Owner and already-known people are
-  resolved. Thread replies live in the thread's own chat: each known thread chat (`mirror_thread`) is read the same way.
+  hangs off the same triggers. Thread replies live in the thread's own chat: each known or discovered thread chat is read
+  the same way.
 - **Owner edit or delete.** An Owner's edit or delete in Cliq of a message the Room sent as them is applied to that Room post
   through the Room's own edit and delete; if the Room refuses, it is a dead letter with the Room's reason.
 - **A Duck's thread (ADR 0010).** The Mac's Duck-thread panel and a Cliq thread are one conversation. The mirror's second
@@ -536,5 +545,6 @@ An inbound Cliq record is never lost and never silently dropped (`src/cliq/cliq-
   the same outbox. Root: the Room message the thread hangs from when it is mirrored, else ONE line from the Duck, "Thread
   with You" (Owner) or "Thread with <Name>" (Member), kept in `mirror_duck_thread`. Senders: the Owner as-user, a Member
   "Name · via Squeak", the Duck as the Duck. An ask in the thread is an ask card (`dt_<duck id>` as its Task id). A reply
-  typed in that Cliq thread is the same thread turn (`origin: thread`, gated by `message-duck`), never a Room post; a refusal
-  is a dead letter with its reason. Parity: a Duck's thread, both ways; tool runs are not mirrored (no equivalent).
+  typed in that Cliq thread is awaited single-flight before mapping (`origin: thread`, gated by `message-duck`), never a
+  Room post; a refusal is a dead letter with its reason, and a transient failure keeps the journal entry to retry. Parity:
+  a Duck's thread, both ways; tool runs are not mirrored (no equivalent).

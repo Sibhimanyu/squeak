@@ -38,7 +38,7 @@ describe("cliqMirrorHandlerBlocks", () => {
       }
     }
     const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
-    expect(incoming.match(/connection:"squeakmirror"/g)).toHaveLength(17);
+    expect(incoming.match(/connection:"squeakmirror"/g)).toHaveLength(20);
     // The ping asks for one channel through the connection: a cheap call that proves the connection works.
     expect(incoming).toContain('"https://cliq.zoho.in/api/v2/channels?limit=1"');
     expect(incoming).toContain('"https://cliq.zoho.in/api/v2/channels"');

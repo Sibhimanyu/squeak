@@ -5,12 +5,14 @@ import {
   CLIQ_PLATFORM,
   handleMirrorInbound,
   handleMirrorTap,
-  pondOfInbound,
   pondOfTap,
   startCliqMirror,
   type RunningCliqMirror,
+  type CliqRoomMessage,
 } from "../cliq/cliq-mirror.js";
 import { parseCliqTarget } from "../cliq/cliq-mirror-adapter.js";
+import { CliqLinks, dcOfCliqHost, type LinkedPondMember } from "../cliq/cliq-links.js";
+import { activeLocation, readCloudConfig } from "../cloud/config.js";
 import { CliqStore } from "../cliq/cliq-store.js";
 import { CLIQ_MIRROR_STATE_FILE } from "../cliq/mirror-setup.js";
 import type { MirrorMembersPort, RoomMirrorOptions } from "../mirror/room-mirror.js";
@@ -56,7 +58,7 @@ export function cliqThreadsOn(store: MirrorStore, supportDir: string): (pondId: 
 
 type CliqSettings = {
   cliqWebhookUrl: string | null;
-  cliqTwoWay: { relaySecret: string; ownerId: string; ownerEmail?: string } | null;
+  cliqTwoWay: { relayId?: string; relaySecret: string; ownerId: string; ownerEmail?: string } | null;
 };
 
 /**
@@ -69,12 +71,15 @@ export function currentCliqSettings(envPath: string = resolveSqueakEnvPath()): C
   const secret = env.SQUEAK_CLIQ_RELAY_SECRET?.trim();
   const ownerId = env.SQUEAK_CLIQ_OWNER_ID?.trim();
   const ownerEmail = env.SQUEAK_CLIQ_OWNER_EMAIL?.trim();
-  const ready = env.SQUEAK_CLIQ_RELAY_ID?.trim() && secret && ownerId && ownerEmail;
+  const relayId = env.SQUEAK_CLIQ_RELAY_ID?.trim();
+  const ready = relayId && secret && ownerId && ownerEmail;
   for (const value of [webhook, secret, ownerId]) registerSecret(value);
   return {
     cliqWebhookUrl: webhook,
     cliqTwoWay:
-      ready && secret && ownerId ? { relaySecret: secret, ownerId, ...(ownerEmail ? { ownerEmail } : {}) } : null,
+      ready && secret && ownerId
+        ? { relayId, relaySecret: secret, ownerId, ...(ownerEmail ? { ownerEmail } : {}) }
+        : null,
   };
 }
 
@@ -178,6 +183,7 @@ export function startRoomMirrors(d: {
   link: MirrorLink;
   /** Where Task cards come from (WorkState's feed and the card projection). Absent: Task cards are not mirrored. */
   taskCards?: RoomMirrorOptions["taskCards"];
+  taskPostId?(taskId: string): string | null;
   /** The Suggested Task card's Task side (RoomTasks): its buttons act through it. Absent: no Suggested card. */
   suggestions?: SuggestionsPort;
   /** The question and Allow / Deny cards' Task side (RoomTasks). Absent: no ask cards. */
@@ -188,6 +194,11 @@ export function startRoomMirrors(d: {
   duckThreads?: DuckThreadPort;
   /** Who a linked Squeak account is in a Pond (Flotilla's Member documents). Absent: only the Owner can post from Cliq. */
   members?: Parameters<typeof memberPort>[0];
+  /** Shared cloud Pond id of a local project. Local Ponds have no linked Member directory. */
+  sharedPondOfProject?(projectId: string): string | null;
+  /** Tests can provide a local link directory. */
+  linkedMembers?(pondId: string): Promise<LinkedPondMember[]>;
+  transport?: import("../cliq/cliq-bridge.js").BridgeTransport;
   /** The Room's Tasks: a Member's "make it a task" from Cliq goes through its approval gate (`withMemberPost`). Absent: fails closed. */
   tasks?: RoomMirrorOptions["tasks"];
   /** The per-Member hourly post quota, the Mac path's own. Absent: the mirror keeps its own. */
@@ -203,15 +214,60 @@ export function startRoomMirrors(d: {
     const config = d.settings ?? currentCliqSettings();
     if (!config.cliqWebhookUrl || !config.cliqTwoWay) return null;
     const members = d.members ? memberPort(d.members) : null;
-    // @mentions: the Owner is seeded from the Room's own name; people heard in Cliq are kept in squeak.db across restarts.
     const cliqStore = new CliqStore(d.store.sharedDb());
     const ownerCliqId = config.cliqTwoWay.ownerId;
     const mirrorStore = new MirrorStore(d.store.sharedDb());
+    const dc = dcOfCliqHost(new URL(config.cliqWebhookUrl).hostname);
+    const links =
+      dc && d.supportDir && config.cliqTwoWay.relayId
+        ? new CliqLinks({
+            cloud: () => activeLocation(readCloudConfig(d.supportDir!), null),
+            dc,
+            channel: config.cliqTwoWay.relayId,
+            accountUrl: () => null,
+          })
+        : null;
+    const directoryOf = d.linkedMembers ?? (links ? (pondId: string) => links.pondDirectory(pondId) : null);
+    const directories = new Map<string, LinkedPondMember[]>();
+    const preparePeople = async (projectId: string): Promise<void> => {
+      const shared = d.sharedPondOfProject?.(projectId);
+      if (!shared || !directoryOf) return;
+      const directory = await directoryOf(shared);
+      directories.set(projectId, directory);
+      for (const { name, cliqUserId } of directory) if (name) cliqStore.setCliqPerson(name, cliqUserId);
+    };
+    const preparePerson = async (projectId: string, m: CliqRoomMessage): Promise<CliqRoomMessage> => {
+      if (!directories.has(projectId)) await preparePeople(projectId).catch(() => undefined);
+      if (m.userId === ownerCliqId) return { ...m, name: d.room.ownerName() };
+      const candidates = m.orgId
+        ? []
+        : (directories.get(projectId) ?? []).filter((person) => person.cliqUserId === m.userId);
+      const historicalAccount = candidates[0]?.accountId;
+      const accountId =
+        m.accountId ?? (candidates.every((p) => p.accountId === historicalAccount) ? historicalAccount : undefined);
+      if (!members || !accountId) return m;
+      await members.prime(projectId, accountId);
+      const name = members.nameOf(projectId, accountId);
+      return { ...m, accountId, ...(name ? { name } : {}) };
+    };
     const running = startCliqMirror({
+      ...(d.transport ? { transport: d.transport } : {}),
       people: {
         storage: { load: () => cliqStore.listCliqPeople(), save: (name, id) => cliqStore.setCliqPerson(name, id) },
-        seed: () => [{ name: d.room.ownerName(), id: ownerCliqId }],
+        seed: () => [
+          ...[...directories.values()].flatMap((directory) =>
+            directory.map(({ name, cliqUserId }) => ({ name, id: cliqUserId })),
+          ),
+          { name: d.room.ownerName(), id: ownerCliqId },
+        ],
       },
+      preparePerson,
+      preparePeople,
+      cliqStore,
+      personNameOf: (projectId, userId) =>
+        userId === ownerCliqId
+          ? d.room.ownerName()
+          : directories.get(projectId)?.find((person) => person.cliqUserId === userId)?.name || null,
       ...(d.tasks ? { tasks: d.tasks } : {}),
       ...(d.memberSlots ? { memberSlots: d.memberSlots } : {}),
       ...(members ? { members: members.port } : {}),
@@ -241,6 +297,7 @@ export function startRoomMirrors(d: {
       postById: (id) => d.store.roomPostById(id),
       duckImageUrl,
       ...(d.taskCards ? { taskCards: d.taskCards } : {}),
+      ...(d.taskPostId ? { taskPostId: d.taskPostId } : {}),
     });
     if (running) {
       running.reconciler.onReconcile(() => {
@@ -271,17 +328,9 @@ export function startRoomMirrors(d: {
         // A linked person (the daemon found their account on the relay): read their Membership before they are heard.
         const accountId = typeof body.accountId === "string" ? body.accountId : "";
         const tapped = body.kind === "tap" || body.kind === "card-reply";
-        const pondId = members && accountId ? (tapped ? pondOfTap(running, body) : pondOfInbound(running, body)) : null;
-        if (members && pondId) await members.prime(pondId, accountId).catch(() => undefined);
-        // A person is named as Squeak names them, not as Cliq does.
-        if (body.kind === "room") {
-          const named = squeakNameOf({
-            ownerId: config.cliqTwoWay!.ownerId,
-            ownerName: () => d.room.ownerName(),
-            userId: typeof body.userId === "string" ? body.userId : "",
-            memberName: members && pondId && accountId ? members.nameOf(pondId, accountId) : null,
-          });
-          if (named) body = { ...body, name: named };
+        if (tapped && members && accountId) {
+          const pondId = pondOfTap(running, body);
+          if (pondId) await members.prime(pondId, accountId);
         }
         // A tap on a Room card's button goes through the one seam (`mirror/room-card-taps.ts`), not the message path.
         if (tapped) return handleMirrorTap(running, body);
@@ -315,6 +364,7 @@ export function manageRoomMirrors(d: RoomMirrorDeps): { ensure(): RunningCliqMir
       return [
         config.cliqWebhookUrl,
         config.cliqTwoWay.relaySecret,
+        config.cliqTwoWay.relayId ?? "",
         config.cliqTwoWay.ownerId,
         config.cliqTwoWay.ownerEmail ?? "",
       ].join("\u0000");

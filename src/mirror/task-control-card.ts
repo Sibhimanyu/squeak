@@ -9,9 +9,10 @@ import type { MirrorButton } from "./mirror-types.js";
 export const CONTROL_FAMILY = "t";
 /** The typed words of an "Ask for changes" (the reply form's text), as the seam hands them over. Never a button. */
 export const CONTROL_CHANGES_TYPED = "x";
+export const CONTROL_REROUTE_TYPED = "u";
 
-type ControlKind = Exclude<TaskActionId, "go" | "new-duck">;
-type ControlAction = TaskAction & { id: ControlKind };
+export type ControlKind = Exclude<TaskActionId, "go" | "new-duck">;
+export type ControlAction = TaskAction & { id: ControlKind };
 
 const LETTERS: Record<ControlKind, string> = {
   ship: "s",
@@ -21,6 +22,8 @@ const LETTERS: Record<ControlKind, string> = {
   resume: "r",
   continue: "c",
   "approve-plan": "a",
+  approve: "m",
+  reroute: CONTROL_REROUTE_TYPED,
   drop: "d",
 };
 
@@ -32,6 +35,8 @@ const VERBS: Record<ControlKind, string> = {
   resume: "Resumed",
   continue: "Continued",
   "approve-plan": "Plan approved",
+  approve: "Approved",
+  reroute: "Re-routed",
   drop: "Dropped",
 };
 
@@ -41,6 +46,8 @@ export interface ControlFacts {
   taskId: string;
   /** The sub-Task a split parent's result or failure belongs to. */
   momentTaskId?: string;
+  /** Before a Duck has the Task, there is no thread under an On it line yet. */
+  pending?: boolean;
   pondId: string;
   /** The work card's version: the card is for this one version. */
   version: number;
@@ -81,9 +88,9 @@ export function controlButtons(f: ControlFacts): MirrorButton[] {
     encodeCardKey({ family, action, taskId: f.taskId, ref: String(f.version) });
   return f.actions.map(({ id, label }) => ({
     label,
-    // "Ask for changes" opens the reply form the Cliq handler shows for a Reply button (`rc:q:r:`); the typed words come back
+    // "Ask for changes" and "Re-route" open the reply form the Cliq handler shows for a Reply button (`rc:q:r:`); the typed words come back
     // as `CONTROL_CHANGES_TYPED` on this family. The `q` key here only names the form to open and never acts.
-    key: id === "changes" ? key("q", "r") : key(CONTROL_FAMILY, LETTERS[id]),
+    key: id === "changes" || id === "reroute" ? key("q", "r") : key(CONTROL_FAMILY, LETTERS[id]),
   }));
 }
 
@@ -168,6 +175,7 @@ export function controlFamily(port: ControlsPort): CardFamily {
         typed = (text ?? "").trim();
         if (!typed) return { acted: false, reply: "Type what to change, then send." };
       }
+      if (kind === "reroute") typed = (text ?? "").trim();
       const key = actionKey(kind, live.version, who.memberId, typed);
       // Result and failure controls use the sub-Task their moment names. Lifecycle controls act on the card's own Task.
       const target = kind === "ship" || kind === "changes" || kind === "retry" ? (live.momentTaskId ?? taskId) : taskId;

@@ -14,6 +14,12 @@ export interface LinkedCliqUser {
   at: number;
 }
 
+export interface LinkedPondMember {
+  accountId: string;
+  cliqUserId: string;
+  name: string;
+}
+
 export interface LinkAuditEvent {
   at: number;
   event: string;
@@ -113,6 +119,16 @@ export class CliqLinks {
       users,
     });
     return r.links ?? {};
+  }
+
+  /** The same Cliq grants, restricted to current members of a Pond this account owns. */
+  async pondDirectory(pondId: string): Promise<LinkedPondMember[]> {
+    const result = await this.call<{ links: LinkedPondMember[] }>("POST", "/account/cliq/lookup", {
+      dc: this.o.dc,
+      pondId,
+    });
+    if (!Array.isArray(result.links)) throw new CliqLinksError("The relay did not return a Pond directory.", null);
+    return result.links;
   }
 
   async unlinkFromCliq(user: { orgId: string; cliqUserId: string }): Promise<boolean> {

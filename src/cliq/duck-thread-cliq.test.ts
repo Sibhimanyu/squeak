@@ -17,6 +17,9 @@ import type { NewRoomPost } from "../native/room.js";
 import { NativeStore, type RoomPostRow } from "../native/store.js";
 import type { TimelineBody, TimelineEvent } from "../native/timeline.js";
 import { DEFAULT_POLICY, type PondPolicy } from "../shared/pond-policy.js";
+import { CliqInboundJournal } from "./cliq-inbound.js";
+import { mirrorHooks } from "./cliq-host.js";
+import type { CliqInboxRecord } from "./inbox.js";
 import type { HistoryMessage } from "./cliq-bridge.js";
 import { CliqReconciler } from "./cliq-reconcile.js";
 import { handleMirrorInbound, startCliqMirror, type CliqRoomMessage } from "./cliq-mirror.js";
@@ -319,7 +322,7 @@ describe("a reply in a Duck's Cliq thread", () => {
 
   it("reaches the Duck as a thread turn, is not a Room post, and does not come back out as a second line", async () => {
     const { t, rootExternal } = await opened();
-    const heard = t.running.service.receive(inThread(rootExternal, { text: "and the tests?" }));
+    const heard = await t.running.service.receive(inThread(rootExternal, { text: "and the tests?" }));
     expect(heard).toMatchObject({ ok: true, duplicate: false });
     await vi.waitFor(() => expect(t.thread.sent).toHaveLength(1));
     expect(t.thread.sent[0]).toMatchObject({ sessionId: SESSION, text: "and the tests?" });
@@ -336,10 +339,150 @@ describe("a reply in a Duck's Cliq thread", () => {
     expect(t.mstore.postIdOf("cliq", t.project.id, "2000_5")).toBeTruthy();
   });
 
+  it("a quote of a Duck entry from the channel reaches that Duck as a thread turn", async () => {
+    const { t } = await opened();
+    // The address still works after the visible Duck-thread slice has rolled over.
+    t.thread.port.read = () => null;
+    const quote = t.ids[t.sent.findIndex((post) => post.postId.startsWith("dt:d-"))]!;
+    expect(await t.running.service.receive(msg({ replyToId: quote, text: "quote this line" }))).toMatchObject({
+      ok: true,
+    });
+    expect(t.thread.sent).toMatchObject([{ sessionId: SESSION, text: "quote this line" }]);
+    expect(t.posted).toHaveLength(0);
+    // A legacy Duck-thread entry outside both the index and the projection dead-letters with a reason.
+    t.mstore.setMessage("cliq", t.project.id, "dt:legacy-1", "9999_1", "line");
+    expect(await t.running.service.receive(msg({ replyToId: "9999_1", messageId: "2000_6", text: "too old" }))).toEqual(
+      {
+        ok: false,
+        reason: "rejected",
+        message: "That Duck thread entry is no longer available.",
+      },
+    );
+  });
+
+  it("delivers concurrent copies of the same Duck-thread message single-flight", async () => {
+    const { t, rootExternal } = await opened();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const calls: string[] = [];
+    const baseSend = t.thread.port.send;
+    t.thread.port.send = async (sessionId, text, o) => {
+      calls.push(text);
+      await gate;
+      return baseSend(sessionId, text, o);
+    };
+    const first = t.running.service.receive(inThread(rootExternal, { messageId: "2000_8", text: "once only" }));
+    const second = t.running.service.receive(inThread(rootExternal, { messageId: "2000_8", text: "once only" }));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    release();
+    expect(await first).toMatchObject({ ok: true, duplicate: false });
+    expect(await second).toMatchObject({ ok: true, duplicate: true });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("keeps the journal entry through a rejected Duck delivery and clears it after acceptance", async () => {
+    const { t, rootExternal } = await opened();
+    let clock = Date.now();
+    const journal = new CliqInboundJournal(new Database(":memory:"), { now: () => clock });
+    const { onRoom } = mirrorHooks((body) => handleMirrorInbound(t.running, body));
+    const record: CliqInboxRecord = {
+      id: "delivery",
+      kind: "room",
+      arg: "",
+      msgid: null,
+      body: "try again",
+      userId: OWNER,
+      sentAt: clock,
+      room: {
+        chatId: "CT_1-T-77",
+        channelId: "P1",
+        orgId: "org1",
+        name: "Sib",
+        messageId: "2000_5",
+        replyToId: null,
+        chatType: "thread",
+        parentChatId: "CT_1",
+        parentMessageId: rootExternal,
+      },
+    };
+    let attempted = false;
+    let rejectSend!: (reason: Error) => void;
+    const failure = new Promise<never>((_resolve, reject) => {
+      rejectSend = reject;
+    });
+    const accepted = t.thread.port.send;
+    t.thread.port.send = () => {
+      attempted = true;
+      return failure;
+    };
+    let listed = true;
+    const handling = journal.drain(
+      {
+        list: async () => (listed ? [record] : []),
+        delete: async () => {
+          listed = false;
+        },
+      },
+      onRoom,
+    );
+    await vi.waitFor(() => expect(attempted).toBe(true));
+    expect(journal.pending()).toBe(1);
+    rejectSend(new Error("temporary runner failure"));
+    await handling;
+    expect(journal.pending()).toBe(1);
+    expect(t.thread.sent).toHaveLength(0);
+    t.thread.port.send = accepted;
+    clock += 5_000;
+    await journal.run(onRoom);
+    expect(journal.pending()).toBe(0);
+    expect(journal.deadLetters().count).toBe(0);
+    expect(t.thread.sent).toMatchObject([{ sessionId: SESSION, text: "try again" }]);
+  });
+
+  it("dead-letters a Duck's permanent refusal with its reason", async () => {
+    const { t, rootExternal } = await opened();
+    const journal = new CliqInboundJournal(new Database(":memory:"));
+    const { onRoom } = mirrorHooks((body) => handleMirrorInbound(t.running, body));
+    t.thread.port.send = async () => ({ refused: "That Duck has closed." });
+    await journal.drain(
+      {
+        list: async () => [
+          {
+            id: "refusal",
+            kind: "room",
+            arg: "",
+            msgid: null,
+            body: "hello",
+            userId: OWNER,
+            sentAt: Date.now(),
+            room: {
+              chatId: "CT_1-T-77",
+              channelId: "P1",
+              orgId: "org1",
+              name: "Sib",
+              messageId: "2000_5",
+              replyToId: null,
+              chatType: "thread",
+              parentChatId: "CT_1",
+              parentMessageId: rootExternal,
+            },
+          },
+        ],
+        delete: async () => {},
+      },
+      onRoom,
+    );
+    expect(journal.pending()).toBe(0);
+    expect(journal.deadLetters().reasons).toEqual([{ reason: "That Duck has closed.", count: 1 }]);
+    expect(t.thread.sent).toHaveLength(0);
+  });
+
   it("a redelivery of the same Cliq message reaches the Duck once", async () => {
     const { t, rootExternal } = await opened();
-    t.running.service.receive(inThread(rootExternal, { text: "once" }));
-    const again = t.running.service.receive(inThread(rootExternal, { text: "once" }));
+    await t.running.service.receive(inThread(rootExternal, { text: "once" }));
+    const again = await t.running.service.receive(inThread(rootExternal, { text: "once" }));
     expect(again.ok === false ? again.reason : "ok").toBe("ignored");
     await vi.waitFor(() => expect(t.thread.sent).toHaveLength(1));
   });
@@ -349,7 +492,7 @@ describe("a reply in a Duck's Cliq thread", () => {
     const turn = t.thread.personSays("hi");
     t.thread.duckAnswers(turn, "Hello");
     await vi.waitFor(() => expect(t.sent).toHaveLength(3));
-    const heard = t.running.service.receive(
+    const heard = await t.running.service.receive(
       inThread(t.ids[0]!, { userId: "777", accountId: "acct-asha", text: "psst" }),
     );
     expect(heard.ok).toBe(false);
@@ -366,7 +509,7 @@ describe("a reply in a Duck's Cliq thread", () => {
     const turn = t.thread.personSays("hi");
     t.thread.duckAnswers(turn, "Hello");
     await vi.waitFor(() => expect(t.sent).toHaveLength(3));
-    const heard = t.running.service.receive(
+    const heard = await t.running.service.receive(
       inThread(t.ids[0]!, { userId: "777", accountId: "acct-asha", name: "Asha", text: "me too" }),
     );
     expect(heard).toMatchObject({ ok: true });
@@ -376,7 +519,7 @@ describe("a reply in a Duck's Cliq thread", () => {
 
   it("reaches the Duck through the host's inbound handler, carrying the parent message id", async () => {
     const { t, rootExternal } = await opened();
-    const result = handleMirrorInbound(t.running, {
+    const result = await handleMirrorInbound(t.running, {
       kind: "room",
       chatId: "CT_1-T-77",
       messageId: "2000_9",
@@ -419,7 +562,7 @@ describe("a Cliq thread is matched to its root by the parent message id", () => 
     await vi.waitFor(() => expect(t.sent).toHaveLength(2));
     const alphaExternal = t.mstore.externalIdOf("cliq", t.project.id, alpha.id)!;
     // The title says "beta plan", the parent message is alpha's: alpha wins.
-    const heard = t.running.service.receive({
+    const heard = await t.running.service.receive({
       ...msg({ chatId: "CT_1-T-5", messageId: "3000_1", text: "in the thread" }),
       thread: { parentChatId: "CT_1", title: "beta plan", parentMessageId: alphaExternal },
     });
@@ -444,7 +587,7 @@ describe("a Cliq thread is matched to its root by the parent message id", () => 
     });
     t.room.emit("post", post);
     await vi.waitFor(() => expect(t.sent).toHaveLength(1));
-    t.running.service.receive({
+    await t.running.service.receive({
       ...msg({ chatId: "CT_1-T-6", messageId: "3000_2" }),
       thread: { parentChatId: "CT_1", title: "kick off the plan", parentMessageId: "999_999" },
     });
@@ -474,7 +617,7 @@ describe("an Owner's edit or delete in Cliq of a post the Room sent as them", ()
   it("edits the Room post", async () => {
     const t = setup();
     const { post, external } = await ownerPost(t);
-    const out = t.running.service.receive(msg({ messageId: external, action: "edited", text: "final draft" }));
+    const out = await t.running.service.receive(msg({ messageId: external, action: "edited", text: "final draft" }));
     expect(out).toMatchObject({ ok: true, postId: post.id });
     expect(t.store.roomPostById(post.id)!.text).toBe("final draft");
   });
@@ -482,7 +625,7 @@ describe("an Owner's edit or delete in Cliq of a post the Room sent as them", ()
   it("deletes the Room post (a tombstone)", async () => {
     const t = setup();
     const { post, external } = await ownerPost(t);
-    expect(t.running.service.receive(msg({ messageId: external, action: "deleted", text: "" }))).toMatchObject({
+    expect(await t.running.service.receive(msg({ messageId: external, action: "deleted", text: "" }))).toMatchObject({
       ok: true,
     });
     expect(t.store.roomPostById(post.id)!.deletedAt).not.toBeNull();
@@ -491,7 +634,7 @@ describe("an Owner's edit or delete in Cliq of a post the Room sent as them", ()
   it("is a dead letter with the Room's reason when the Room refuses", async () => {
     const t = setup({ editFails: true });
     const { post, external } = await ownerPost(t);
-    const out = t.running.service.receive(msg({ messageId: external, action: "edited", text: "nope" }));
+    const out = await t.running.service.receive(msg({ messageId: external, action: "edited", text: "nope" }));
     expect(out).toMatchObject({ ok: false, reason: "rejected", message: "That post can no longer be changed." });
     expect(t.store.roomPostById(post.id)!.text).toBe("first draft");
   });
@@ -513,7 +656,9 @@ describe("an Owner's edit or delete in Cliq of a post the Room sent as them", ()
     t.room.emit("post", duckLine);
     await vi.waitFor(() => expect(t.sent).toHaveLength(1));
     const external = t.mstore.externalIdOf("cliq", t.project.id, duckLine.id)!;
-    expect(t.running.service.receive(msg({ messageId: external, action: "edited", text: "mine now" }))).toMatchObject({
+    expect(
+      await t.running.service.receive(msg({ messageId: external, action: "edited", text: "mine now" })),
+    ).toMatchObject({
       ok: false,
       reason: "ignored",
     });
@@ -554,13 +699,15 @@ describe("a quote-reply to a thread-reply post", () => {
     t.room.emit("post", reply);
     await vi.waitFor(() => expect(t.sent).toHaveLength(2));
     const replyExternal = t.mstore.externalIdOf("cliq", t.project.id, reply.id)!;
-    const heard = t.running.service.receive(msg({ messageId: "4000_1", replyToId: replyExternal, text: "agreed" }));
+    const heard = await t.running.service.receive(
+      msg({ messageId: "4000_1", replyToId: replyExternal, text: "agreed" }),
+    );
     expect(heard).toMatchObject({ ok: true });
     expect(t.posted.at(-1)).toMatchObject({ threadOf: root.id, text: "agreed" });
   });
 });
 
-describe("history reconcile reads threads, from the newest mirrored time", () => {
+describe("history reconcile reads each thread’s own chat", () => {
   const row = (over: Partial<HistoryMessage> = {}): HistoryMessage => ({
     id: "1796628000000 111",
     time: String(Date.now() - 5 * 60_000),
@@ -573,14 +720,14 @@ describe("history reconcile reads threads, from the newest mirrored time", () =>
     ...over,
   });
 
-  it("starts at the newest mirrored message (at most a day back) and reads each known thread's own chat", async () => {
+  it("reads each known thread and recovers its missed replies", async () => {
     const t = setup();
     const turn = t.thread.personSays("hi");
     t.thread.duckAnswers(turn, "Hello");
     await vi.waitFor(() => expect(t.sent).toHaveLength(3));
     const rootExternal = t.ids[0]!;
     // The thread's chat becomes known with a first reply.
-    t.running.service.receive(inThread(rootExternal, { messageId: "2000_1", text: "first" }));
+    await t.running.service.receive(inThread(rootExternal, { messageId: "2000_1", text: "first" }));
     expect(t.mstore.threadsWithChat("cliq", t.project.id)).toHaveLength(1);
 
     const calls: Array<Record<string, string>> = [];
@@ -607,11 +754,12 @@ describe("history reconcile reads threads, from the newest mirrored time", () =>
       ownerId: OWNER,
     });
     const report = await reconciler.trigger("manual");
-    const newest = t.mstore.newestMessageAt("cliq", t.project.id)!;
-    expect(newest).toBeGreaterThan(Date.now() - 60_000);
-    // Both chats were read, from the newest mirrored time, not a day back.
-    expect(calls.map((c) => c.chat).sort()).toEqual(["CT_1", "CT_1-T-77"]);
-    for (const c of calls) expect(Number(c.fromtime)).toBe(newest);
+    expect(
+      calls
+        .filter((c) => !c.discover)
+        .map((c) => c.chat)
+        .sort(),
+    ).toEqual(["CT_1", "CT_1-T-77"]);
     // The missed thread reply reached the Duck, once.
     expect(report.imported).toBe(1);
     await vi.waitFor(() => expect(t.thread.sent.map((s) => s.text)).toEqual(["first", "missed in the thread"]));
@@ -619,7 +767,7 @@ describe("history reconcile reads threads, from the newest mirrored time", () =>
     expect(t.thread.sent).toHaveLength(2);
   });
 
-  it("starts a day back when nothing has been mirrored yet", async () => {
+  it("caps the initial scan at seven days when nothing has been reconciled", async () => {
     const t = setup();
     const run = vi.fn(async () => ({ ok: true, history: [] }));
     const reconciler = new CliqReconciler({
@@ -632,7 +780,7 @@ describe("history reconcile reads threads, from the newest mirrored time", () =>
     await reconciler.trigger("manual");
     expect(run).toHaveBeenCalledWith(
       "history",
-      expect.objectContaining({ fromtime: String(1_800_000_000_000 - 86_400_000) }),
+      expect.objectContaining({ fromtime: String(1_800_000_000_000 - 7 * 86_400_000 - 1) }),
     );
   });
 });

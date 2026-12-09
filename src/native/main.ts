@@ -69,6 +69,7 @@ export async function runHost(supportDir: string): Promise<void> {
     supportDir,
     room: graph.room,
     link: mirrorLink,
+    taskPostId: (id) => graph.tasks.get(id)?.task.messageId ?? null,
     taskCards: { watch: (fn) => graph.work.watch(fn), card: (id) => graph.tasks.cardOf(id) },
     // The Suggested Task card and its Go / New Duck / Drop buttons act through RoomTasks, like the Mac's.
     suggestions: suggestionPort(graph.tasks, { ownerName: () => graph.room.ownerName() }),
@@ -81,7 +82,10 @@ export async function runHost(supportDir: string): Promise<void> {
         has: (scope, key) => store.idempotencyGet(scope, key) !== undefined,
         put: (scope, key) => store.idempotencyPut(scope, key, "done", Date.now()),
       },
-      { ownerName: () => graph.room.ownerName() },
+      {
+        ownerName: () => graph.room.ownerName(),
+        ducksIn: (pondId) => store.listDucks(pondId).map((duck) => ({ id: duck.id, name: duck.name ?? duck.id })),
+      },
     ),
     // A Duck's thread in Cliq is the same conversation as the Mac's panel: read through the same view, written as a thread turn.
     duckThreads: duckThreadPort({ store, room: graph.room, host: graph.host }),
@@ -89,6 +93,7 @@ export async function runHost(supportDir: string): Promise<void> {
     members: {
       memberFor: (projectId, accountId) => graph.flotilla?.service?.memberForAccount(projectId, accountId) ?? null,
     },
+    sharedPondOfProject: (projectId) => graph.flotilla?.service?.sharedPondOfProject(projectId) ?? null,
     // A Member's "make it a task" from Cliq goes through the same approval gate as the Mac path, and the same hourly quota.
     tasks: graph.tasks,
     ...(graph.flotilla?.roomSync ? { memberSlots: graph.flotilla.roomSync.slots } : {}),

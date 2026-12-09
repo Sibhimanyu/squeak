@@ -4,7 +4,7 @@
 import { DT_ASK_PREFIX, type DuckThreadPort } from "../mirror/duck-thread-mirror.js";
 import type { AskDecision, AskFacts, AsksPort } from "../mirror/ask-card.js";
 import { readDuckThread, type DuckThreadViewDeps } from "./duck-thread-view.js";
-import type { HostEvent, SessionHost } from "./host.js";
+import { HostError, type HostEvent, type SessionHost } from "./host.js";
 
 export interface DuckThreadPortDeps extends DuckThreadViewDeps {
   host: SessionHost;
@@ -98,12 +98,17 @@ export function duckThreadPort(d: DuckThreadPortDeps): DuckThreadPort {
     async send(sessionId, text, o) {
       if (d.restoreWoken) await d.restoreWoken(sessionId);
       const duckId = store.duckBySession(sessionId)?.id ?? sessionId;
-      return host.send(sessionId, text, {
-        origin: { kind: "thread", duckId },
-        mode: "steer",
-        clientNonce: o.clientNonce,
-        ...(o.author ? { author: { id: o.author.id, name: o.author.name, kind: "person" as const } } : {}),
-      });
+      try {
+        await host.send(sessionId, text, {
+          origin: { kind: "thread", duckId },
+          mode: "steer",
+          clientNonce: o.clientNonce,
+          ...(o.author ? { author: { id: o.author.id, name: o.author.name, kind: "person" as const } } : {}),
+        });
+      } catch (error) {
+        if (error instanceof HostError && [400, 403, 404].includes(error.status)) return { refused: error.message };
+        throw error;
+      }
     },
     asks,
   };

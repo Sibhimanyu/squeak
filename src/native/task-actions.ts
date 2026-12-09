@@ -12,6 +12,8 @@ export type TaskActionId =
   | "go"
   | "new-duck"
   | "approve-plan"
+  | "approve"
+  | "reroute"
   | "continue"
   | "resume"
   | "pause"
@@ -36,6 +38,8 @@ const ACTIONS: Record<TaskActionId, Omit<TaskAction, "id">> = {
   go: { label: "Go", order: 10, who: "owner" },
   "new-duck": { label: "New Duck", order: 20, who: "owner" },
   "approve-plan": { label: "Approve plan", order: 30, who: "owner" },
+  approve: { label: "Approve", order: 32, who: "owner" },
+  reroute: { label: "Re-route", order: 34, who: "owner" },
   continue: { label: "Continue", order: 40, who: "anyone" },
   resume: { label: "Resume", order: 50, who: "anyone" },
   pause: { label: "Pause", order: 60, who: "anyone" },
@@ -52,6 +56,7 @@ export type TaskActionFacts = Pick<
   RoomTask,
   | "proposed"
   | "parentTaskId"
+  | "split"
   | "suggestion"
   | "suggestionVersion"
   | "carries"
@@ -87,6 +92,10 @@ export function taskActionsOf(task: TaskActionFacts, state: TaskState, moment?: 
     const buttons = suggestionCardOf({ ...task, state } as RoomTask)?.buttons ?? ["go"];
     if (buttons.includes("go")) out.push("go");
     if (buttons.includes("newDuck")) out.push("new-duck");
+  }
+  if (waiting && !suggested && !(task.split && !task.split.undone)) {
+    if (approval) out.push("approve");
+    out.push("reroute");
   }
   if (planReady) out.push("approve-plan");
   if (stopped) out.push("continue");
