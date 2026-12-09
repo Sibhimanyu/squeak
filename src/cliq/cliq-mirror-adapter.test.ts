@@ -373,7 +373,7 @@ describe("CliqMirrorAdapter relay answer lost", () => {
     await new CliqMirrorAdapter({ bridge }).post(TARGET, self as never);
     expect(bridge.calls[0]).toMatchObject({
       op: "send",
-      fields: { asUser: "1", name: "Sibhi", image: "https://img/s.png", thread: "1_1", threadChat: "CT_t" },
+      fields: { asUser: "1", name: "Sibhi", image: "https://img/s.png", thread: "1 1", threadChat: "CT_t" },
     });
   });
 
