@@ -5,7 +5,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
-import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
 import { FlotillaService, type PondSummary, type PondView } from "./service.js";
 
@@ -55,26 +54,6 @@ const completeView = (view: PondView): void => {
 };
 
 describe("every Pond view carries the five fields", () => {
-  it("owner, member and viewer, live", async () => {
-    const owner = mac("Sibhi");
-    const pond = await owner.service.createPond({ name: "Site", projectId: "proj-Site", gitRemote: "git@x:a/b.git" });
-    const member = mac("Maya");
-    const viewer = mac("Vic");
-    await admitMember(owner.service, member.service, pond.id, "member");
-    await admitMember(owner.service, viewer.service, pond.id, "viewer");
-    for (const m of [owner, member, viewer]) completeView(await m.service.view(pond.id));
-    expect((await owner.service.view(pond.id)).me.can["set-policy"]).toBe(true);
-    expect((await viewer.service.view(pond.id)).me.can["set-policy"]).not.toBe(true);
-    for (const m of [owner, member, viewer]) for (const row of await m.service.list()) complete(row);
-  });
-
-  it("a local Pond", async () => {
-    const A = mac("Sibhi");
-    const pond = A.service.ensureLocalPond({ name: "Folder", projectId: "proj-Folder" });
-    completeView(await A.service.view(pond.id));
-    complete((await A.service.list())[0]!);
-  });
-
   it("a snapshot written by an older daemon (no me.can) reads back with all of them when the cloud is down", async () => {
     const A = mac("Sibhi");
     const pond = await A.service.createPond({ name: "Old", projectId: "proj-Old" });

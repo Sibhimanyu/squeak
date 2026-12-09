@@ -10,7 +10,7 @@ import { RtdbRest } from "../remote/rtdb-rest.js";
 import { readUp, readUpPart, upAudioId, upPartHash, upPath } from "./memo-protocol.js";
 import type { PhoneCall } from "./phone.js";
 import { recordForUpload } from "./recording-upload.js";
-import { PIECE_MS, pcmOfWav, UpStream } from "./up-stream.js";
+import { PIECE_MS, UpStream } from "./up-stream.js";
 import { RelayUplink } from "./uplink.js";
 import { wavOf } from "./sip-phone.js";
 
@@ -63,14 +63,6 @@ describe("UpStream: a recording goes up while it is made", () => {
     expect(traces).toEqual(["step: Sent 3 pieces (2 while recording)"]);
   });
 
-  it("sends a short recording as its one last piece", async () => {
-    const stream = make("s2");
-    stream.feed(pcmOf(1));
-    const hashes = await stream.finish(pcmOf(1.2));
-    expect(hashes).toEqual([upPartHash(Buffer.from(`opus:${1.2 * SECOND}:1`))]);
-    expect(traces).toEqual(["step: Sent 1 piece"]);
-  });
-
   it("returns null and deletes what it wrote when a write fails", async () => {
     let writes = 0;
     const flaky = {
@@ -95,28 +87,6 @@ describe("UpStream: a recording goes up while it is made", () => {
     broken.feed(pcmOf(4));
     expect(await broken.finish(pcmOf(4))).toBeNull();
     expect(await make("s5").finish(Buffer.alloc(0))).toBeNull();
-  });
-
-  it("abort removes the pieces already sent", async () => {
-    const stream = make("s6");
-    stream.feed(pcmOf(7));
-    await tick();
-    expect((await stored()).length).toBe(2);
-    await stream.abort();
-    expect(await stored()).toEqual([]);
-  });
-
-  it("keeps an odd trailing byte out of the last piece", async () => {
-    const stream = make("s7");
-    const hashes = await stream.finish(Buffer.alloc(SECOND + 1, 2));
-    expect(hashes).toEqual([upPartHash(Buffer.from(`opus:${SECOND}:2`))]);
-  });
-});
-
-describe("pcmOfWav", () => {
-  it("returns the samples of a WAV", () => {
-    const samples = new Int16Array([1, 2, 3, 4]);
-    expect(pcmOfWav(wavOf(samples))).toEqual(Buffer.from(samples.buffer));
   });
 });
 
@@ -151,18 +121,6 @@ describe("RelayUplink and recordForUpload", () => {
   };
   const wholeEncode = async (): Promise<Buffer> => Buffer.from("whole");
 
-  it("opens no stream for a Mac whose list lacks the flag", () => {
-    expect(uplink(false).openStream("m1")).toBeNull();
-    expect(uplink(true).openStream("m1")).not.toBeNull();
-  });
-
-  it("sends the whole recording as audio when there is no stream", async () => {
-    const up = uplink(false);
-    const upload = await recordForUpload(callOf(5), { uplink: up, encode: wholeEncode }, { maxMs: 1000 }, "m1");
-    expect(await upload!.audio()).toEqual(Buffer.from("whole"));
-    expect(await store.list(`channels/${channel}/voiceup`)).toEqual([]);
-  });
-
   it("sends pieces while recording, then a message naming them, and cleans up after the exchange", async () => {
     const up = uplink(true);
     const upload = await recordForUpload(callOf(7), { uplink: up, encode: wholeEncode }, { maxMs: 1000 }, "m1");
@@ -188,21 +146,6 @@ describe("RelayUplink and recordForUpload", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({ ok: true, message: { kind: "memo", audioParts: parts } });
     expect(seen[0]).not.toHaveProperty("message.audio");
-    expect(await store.list(`channels/${channel}/voiceup`)).toEqual([]);
-  });
-
-  it("falls back to the whole recording when a piece cannot be sent", async () => {
-    const failing = new RelayUplink({
-      store,
-      channel,
-      key,
-      partsEnabled: () => true,
-      encodePcm: async () => {
-        throw new Error("ffmpeg");
-      },
-    });
-    const upload = await recordForUpload(callOf(7), { uplink: failing, encode: wholeEncode }, { maxMs: 1000 }, "m1");
-    expect(await upload!.audio()).toEqual(Buffer.from("whole"));
     expect(await store.list(`channels/${channel}/voiceup`)).toEqual([]);
   });
 

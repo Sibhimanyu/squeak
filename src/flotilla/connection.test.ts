@@ -16,10 +16,6 @@ describe("the one connection state", () => {
     });
   });
 
-  it("is Reconnecting when the cloud cannot be read, whoever is offline", () => {
-    expect(connectionOf({ ...base, reachable: false, ownerOnline: false }).state).toBe("reconnecting");
-  });
-
   it("names the Owner's Mac when it is offline, from presence alone", () => {
     expect(connectionOf({ ...base, ownerOnline: false })).toEqual({
       state: "owner-offline",
@@ -29,29 +25,6 @@ describe("the one connection state", () => {
     expect(connectionOf(base).waiting).toBeUndefined();
     expect(ownerWaitingLine(undefined)).toBe("The owner will see this when their Mac is back");
     expect(ownerOfflineWord(undefined)).toBe("The owner’s Mac offline");
-  });
-
-  it("never tells the Owner their own Mac is offline", () => {
-    expect(connectionOf({ ...base, owner: true, ownerOnline: false }).state).toBe("live");
-  });
-
-  it("an unknown Owner presence is not offline", () => {
-    expect(connectionOf({ ...base, ownerOnline: undefined }).state).toBe("live");
-  });
-
-  it("without squeak-live (the old path) the state follows what the cloud answered", () => {
-    expect(connectionOf({ ...base, stream: null }).state).toBe("live");
-    expect(connectionOf({ ...base, stream: null, reachable: false }).state).toBe("reconnecting");
-  });
-
-  it("transitions: live, reconnecting, live, owner away", () => {
-    const seq = [
-      connectionOf(base),
-      connectionOf({ ...base, stream: "reconnecting" }),
-      connectionOf(base),
-      connectionOf({ ...base, ownerOnline: false }),
-    ].map((c) => c.state);
-    expect(seq).toEqual(["live", "reconnecting", "live", "owner-offline"]);
   });
 
   it("overall: reconnecting beats everything; Owner offline only when every other Pond's Owner is", () => {

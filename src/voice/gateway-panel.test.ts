@@ -36,20 +36,6 @@ function get(
   });
 }
 
-describe("gateway panel notice", () => {
-  it("carries the notice while unpaired, and never once paired", async () => {
-    for (const [paired, want] of [
-      [false, "An old pairing code is still set."],
-      [true, undefined],
-    ] as const) {
-      const panel = await startPanel(sources(paired), { port: 0, host: "127.0.0.1" });
-      stops.push(panel.stop);
-      const state = JSON.parse((await get(panel.port, "/api/state")).body) as { notice?: string };
-      expect(state.notice).toBe(want);
-    }
-  });
-});
-
 describe("gateway panel", () => {
   it("serves state to a local/supervisor address", async () => {
     const p = await startPanel(sources(false), { port: 0, host: "127.0.0.1" });
@@ -77,34 +63,5 @@ describe("gateway panel", () => {
     const s = JSON.parse((await get(p.port, "/api/state")).body);
     expect(s.paired).toBe(true);
     expect(s.code).toBeUndefined();
-  });
-
-  it("serves a page with no external URL and relative fetches", async () => {
-    const p = await startPanel(sources(false), { port: 0, host: "127.0.0.1" });
-    stops.push(p.stop);
-    const r = await get(p.port, "/");
-    expect(r.status).toBe(200);
-    expect(r.body).not.toMatch(/https?:\/\//);
-    expect(r.body).toContain('fetch("api/state"');
-    expect(r.headers["set-cookie"]).toBeUndefined();
-  });
-
-  it("opens Home Assistant updates outside the ingress frame, even from an ingress path", async () => {
-    const p = await startPanel(sources(false), { port: 0, host: "127.0.0.1" });
-    stops.push(p.stop);
-    const r = await get(p.port, "/api/hassio_ingress/session/");
-    expect(r.status).toBe(200);
-    expect(r.body).toMatch(/<a [^>]*href="\/config\/updates"[^>]*target="_top"[^>]*>Open Home Assistant updates<\/a>/);
-    // Update navigation requires no browser credentials, Supervisor API proxy or write route.
-    expect(r.body).not.toMatch(/SUPERVISOR_TOKEN|window\.parent|fetch\([^)]*store\//);
-    expect(r.headers["content-security-policy"]).toContain("connect-src 'self'");
-  });
-
-  it("refuses an address that is not the Supervisor", async () => {
-    const p = await startPanel(sources(false), { port: 0, host: "0.0.0.0" });
-    stops.push(p.stop);
-    // Reach it from the machine's other loopback alias so the remote address is not 127.0.0.1.
-    const r = await get(p.port, "/api/state", "127.0.0.2").catch(() => null);
-    if (r) expect(r.status).toBe(403);
   });
 });

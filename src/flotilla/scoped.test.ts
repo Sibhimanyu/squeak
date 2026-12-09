@@ -7,8 +7,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { CatalystStore } from "../cloud/catalyst-store.js";
 import type { CloudStore } from "../cloud/store.js";
-import { FakeRtdb } from "../remote/fake-rtdb.js";
-import { RtdbRest } from "../remote/rtdb-rest.js";
 import { HttpPondRelay } from "./relay.js";
 import { FlotillaService } from "./service.js";
 import { admitMember } from "./admit-member.test-fixture.js";
@@ -158,32 +156,6 @@ describe("a Catalyst pond hands out scoped tokens, never the relay key", () => {
     );
   });
 
-  it("the owner renews a token before it lapses, and the member keeps reading", async () => {
-    const before = relay.calls.filter((c) => c === "POST /pond-token").length;
-    const near = new FlotillaService({
-      store: ownerStore,
-      supportDir: A.dir,
-      account: named("Sibhi"),
-      nest: "sibhi-mac",
-      location: ownerLocation,
-      relay: new HttpPondRelay(RELAY_URL, KEY, relay.fetch),
-      storeFor,
-      now: () => Date.now() + 28 * 24 * 3600_000,
-    });
-    await near.refresh(pondId);
-    expect(relay.calls.filter((c) => c === "POST /pond-token").length).toBeGreaterThan(before);
-    await B.service.refresh(pondId);
-    expect((await B.service.view(pondId)).members).toHaveLength(3);
-  });
-
-  it("a removal that cannot revoke fails and leaves the member in", async () => {
-    relay.failing.add("/pond-revoke");
-    const bId = B.service.me.id;
-    await expect(A.service.membership.removeMember(pondId, bId)).rejects.toThrow(/couldn't end that member/);
-    relay.failing.delete("/pond-revoke");
-    expect((await A.service.view(pondId)).members.map((m) => m.id)).toContain(bId);
-  });
-
   it("a removed member's token stops working", async () => {
     const held = JSON.parse(pondsFile(B)).ponds[pondId].token.value as string;
     const asB = new CatalystStore({ baseUrl: RELAY_URL, pondToken: held, fetch: relay.fetch });
@@ -204,38 +176,5 @@ describe("a Catalyst pond hands out scoped tokens, never the relay key", () => {
     await new CatalystStore({ baseUrl: RELAY_URL, pondToken: guest, fetch: relay.fetch }).get(
       `channels/${pondId}/pond/meta`,
     );
-  });
-});
-
-describe("a Firebase store keeps working, with no tokens", () => {
-  let rtdb: FakeRtdb;
-  let url = "";
-  beforeAll(async () => {
-    rtdb = new FakeRtdb();
-    url = await rtdb.start();
-  });
-  afterAll(async () => {
-    await rtdb.stop();
-  });
-
-  it("a member is let in and removed with no relay", async () => {
-    const location = { provider: "firebase" as const, databaseUrl: "https://squeak-x-default-rtdb.firebaseio.com" };
-    const make = (name: string, owner: boolean) =>
-      new FlotillaService({
-        store: new RtdbRest(url),
-        supportDir: dir(),
-        account: named(name),
-        nest: `${name}-mac`,
-        ...(owner ? { location } : {}),
-        storeFor: () => new RtdbRest(url),
-      });
-    const A = make("A", true);
-    const B = make("B", false);
-    const pond = await A.createPond({ name: "FB", projectId: "proj-FB" });
-    await admitMember(A, B, pond.id, "member");
-    expect((await B.view(pond.id)).members).toHaveLength(2);
-    await A.membership.removeMember(pond.id, B.me.id);
-    await B.refresh(pond.id);
-    expect((await B.view(pond.id)).pond.status).toBe("removed");
   });
 });

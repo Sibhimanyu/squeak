@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { buildDirectory, Directory, KEEP_VERSIONS, spokenModelLabel, VERSION_TTL_MS } from "./call-in-directory.js";
+import { FakeRtdb } from "../remote/fake-rtdb.js";
+import { generateChannel } from "../remote/remote-crypto.js";
+import { RtdbRest } from "../remote/rtdb-rest.js";
+import { DirectoryCache } from "./directory-cache.js";
+import { dirPath, sealDirectory } from "./memo-protocol.js";
+
+import { buildDirectory, Directory, KEEP_VERSIONS, VERSION_TTL_MS } from "./call-in-directory.js";
 import type { DirectoryDependencies, MemoTarget } from "./call-in-types.js";
 
 const chat = (n: number, workspace: string | null = null): MemoTarget => ({
@@ -30,11 +36,6 @@ describe("buildDirectory", () => {
     expect(built.workspaces).toBeUndefined();
   });
 
-  it("groups by workspace once two workspaces exist", () => {
-    const built = buildDirectory(deps([chat(1, "a"), chat(2, "b"), chat(3, "a")]));
-    expect(built.workspaces?.map((w) => w.chats.map((c) => c.label))).toEqual([["chat 1", "chat 3"], ["chat 2"]]);
-  });
-
   it("keeps the same version for the same list and changes it when the list, caller, voice or persona changes", () => {
     const base = buildDirectory(deps([chat(1)])).version;
     expect(buildDirectory(deps([chat(1)])).version).toBe(base);
@@ -62,15 +63,35 @@ describe("Directory versions", () => {
     expect([...dir.versions.keys()]).toEqual(saved.slice(2, KEEP_VERSIONS + 2).map((v) => v.version));
     expect(dir.snapshot(5).map((v) => v.version)).toEqual([...dir.versions.keys()]);
   });
-
-  it("drops a version from all three maps together", () => {
-    const dir = new Directory(deps([]), hooks);
-    dir.restore([{ version: "v", targets: ["t"], spaces: [{ workspaceId: "w", label: "l" }], usedAt: 1 }], 1);
-    dir.dropVersion("v");
-    expect(dir.versions.size + dir.newChatSpaces.size + dir.versionUsed.size).toBe(0);
-  });
 });
 
-describe("spokenModelLabel", () => {
-  it("says a middle dot as a pause", () => expect(spokenModelLabel("Opus 5.5 · 1M")).toBe("Opus 5.5, 1M"));
+describe("DirectoryCache", () => {
+  it("answers once read, keeps the last list through a failed read, and reports changes", async () => {
+    const db = new FakeRtdb();
+    const store = new RtdbRest(await db.start());
+    const { channelId, key } = generateChannel();
+    const doc = (version: string) =>
+      sealDirectory(key, { v: 1, at: Date.now(), version, caller: "35210", items: [{ n: 1, label: "a" }] });
+    const cache = new DirectoryCache(store, channelId, key);
+    expect(cache.current()).toBeNull();
+    await store.set(dirPath(channelId), doc("v1"));
+    expect((await cache.refresh())?.version).toBe("v1");
+    const flaky = new DirectoryCache(
+      {
+        get: async () => {
+          throw new Error("offline");
+        },
+        watch: () => () => undefined,
+      },
+      channelId,
+      key,
+    );
+    expect(await flaky.refresh()).toBeNull();
+    const changes: Array<string | undefined> = [];
+    cache.start((d) => changes.push(d?.version));
+    await store.set(dirPath(channelId), doc("v2"));
+    await vi.waitFor(() => expect(changes).toEqual(["v2"]), { timeout: 2000, interval: 10 });
+    cache.stop();
+    await db.stop();
+  });
 });

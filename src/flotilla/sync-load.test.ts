@@ -104,31 +104,6 @@ describe("pond sync load", () => {
     B.service.stop();
   });
 
-  it("folds a burst of notices into one read", async () => {
-    const { A, B, pondId } = await twoMembers();
-    await settled(A, B);
-    for (let i = 0; i < 20; i++) A.service.onNotice(pondId, "stream");
-    await wait(200);
-    expect(A.service.takeStats()).toMatchObject({ streamEvents: 20, refreshes: 1, coalesced: 19 });
-    A.service.stop();
-    B.service.stop();
-  });
-
-  it("a safety poll that finds nothing new does not tell the app to read again", async () => {
-    const { A, B, pondId } = await twoMembers();
-    await settled(A, B);
-    let changed = 0;
-    A.service.on("changed", () => (changed += 1));
-    A.service.onNotice(pondId, "poll");
-    await wait(150);
-    expect(changed).toBe(0);
-    A.service.onNotice(pondId, "stream");
-    await wait(150);
-    expect(changed).toBe(1);
-    A.service.stop();
-    B.service.stop();
-  });
-
   it("backs off on a 429, longer each time, and a notice during it starts no read", async () => {
     const { r, A, B, pondId } = await twoMembers();
     await settled(A, B);

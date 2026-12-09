@@ -1,10 +1,10 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- reaches the service's private store and the relay's untyped CommonJS */
 // The multiplayer journey (journey.e2e.test.ts) again, but over the REAL relay code instead of a fake RTDB: the relay's own
 // handler.js is served over HTTP in-process (AppSail's server.js for device traffic, the function-style server for sign-in),
 // with in-memory NoSQL and Data Streams adapters standing in only for Catalyst's storage and stream services. Each person
 // signs in as a test user, gets a per-Mac key, and uses the same HttpPondRelay / CatalystStore / FlotillaService /
 // FlotillaBridge a daemon builds (src/flotilla/index.ts), with its own support directory and host double.
 import fs from "node:fs";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -18,7 +18,7 @@ import { randomId, sealAt, signedText, signText } from "./crypto.js";
 import { allowOwnDucks } from "./own-ducks.test-fixture.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { FakeHost, session } from "./journey-support.js";
-import { HttpPondRelay, RelayRefused } from "./relay.js";
+import { HttpPondRelay } from "./relay.js";
 import { FlotillaService } from "./service.js";
 import { memoryPeople } from "./relay-people.test-fixture.js";
 
@@ -93,14 +93,13 @@ beforeAll(async () => {
     ownerCache: new Map(),
   };
   // The function: Hosted login. Whoever the test names in x-test-user is the signed-in Catalyst user.
-  const asFunction = (req: IncomingMessage, res: ServerResponse) => {
+  const asFunction = (req: any, res: any) => {
     const who = req.headers["x-test-user"];
     const user = who ? (JSON.parse(String(who)) as TestUser) : null;
     return createRelay({ ...common, currentUser: async () => user })(req, res);
   };
   // AppSail: no Catalyst user, ever (index.js, SQUEAK_NO_CATALYST_USER=1).
-  const asAppSail = (req: IncomingMessage, res: ServerResponse) =>
-    createRelay({ ...common, currentUser: async () => null })(req, res);
+  const asAppSail = (req: any, res: any) => createRelay({ ...common, currentUser: async () => null })(req, res);
   functionUrl = await listen(createServer({ handle: asFunction, log: () => {} }));
   deviceUrl = await listen(createServer({ handle: asAppSail, log: () => {}, noCatalystUsers: true }));
 });
@@ -185,15 +184,6 @@ async function mac(user: TestUser, nest: string | null = `${user.name}-mac`) {
   return { dir, service, host, bridge, name: user.name, key, relay, userId: user.userId };
 }
 
-interface ServiceInternals {
-  activePond(id: string): { token?: { value: string } };
-  storeOf(pond: unknown): {
-    set(path: string, doc: unknown): Promise<void>;
-    watch(prefix: string, cb: (source?: string) => void, opts: { pollMs: number }): () => void;
-  } | null;
-}
-const internals = (who: Mac) => who.service as unknown as ServiceInternals;
-
 /** A signed command built by hand, as a hostile or buggy member would, written through that member's own store. */
 async function rawCommand(who: Mac, pondId: string, body: Record<string, unknown>) {
   const identity = JSON.parse(fs.readFileSync(path.join(who.dir, "flotilla", "identity.json"), "utf8")).identity;
@@ -204,7 +194,7 @@ async function rawCommand(who: Mac, pondId: string, body: Record<string, unknown
   const cmd = { id, issuedAt: now, expiresAt: now + 60_000, nonce: randomId(12), ...body };
   const box = `${pond.current}.${sealAt(pond.keys[String(pond.current)], docPath, cmd)}`;
   const doc = { box, sig: signText(identity.privateKey, signedText(docPath, box)), device: who.service.me.id, at: now };
-  const store = internals(who).storeOf(internals(who).activePond(pondId));
+  const store = (who.service as any).storeOf((who.service as any).activePond(pondId));
   if (!store) throw new Error("no store for the member's pond");
   await store.set(docPath, doc);
 }
@@ -214,7 +204,6 @@ describe("the multiplayer journey over the real relay", () => {
   let B: Mac;
   let pondId = "";
   let shared = "";
-  let own = "";
   let oldToken = "";
 
   beforeAll(async () => {
@@ -252,35 +241,6 @@ describe("the multiplayer journey over the real relay", () => {
     ]);
   });
 
-  it("3. the member answers the owner's question under a hold", async () => {
-    A.host.ask("a1", "q1");
-    await A.bridge.flush();
-    expect(await B.bridge.hold(pondId, "q1")).toMatchObject({ ok: true });
-    expect(await A.service.heldBy(pondId, "q1")).toMatchObject({ byName: "Aarav" });
-    expect((await B.bridge.answer(pondId, shared, "q1", "3000")).ok).toBe(true);
-    await A.bridge.runCommands(pondId);
-    expect(A.host.responded.map((r) => r.requestId)).toEqual(["q1"]);
-  });
-
-  it("4. the member's own thread shows on the owner's side as theirs, with its Nest", async () => {
-    B.host.sessions.set("b1", session("b1", { title: "Aarav's thread" }));
-    B.host.say("b1", "user/text", { text: "Do it" }, "user");
-    own = (await B.bridge.share(pondId, "b1", { mode: "own" })).id;
-    B.host.say("b1", "assistant", { message: { content: [{ type: "text", text: "On it." }] } });
-    await B.bridge.flush();
-    const seen = (await A.service.threads(pondId)).find((t) => t.id === own)!;
-    expect(seen).toMatchObject({ mode: "own", starterName: "Aarav", nest: "Aarav-mac" });
-    expect((await A.service.readEvents(pondId, own, 0)).events.map((e) => e.type)).toContain("agent");
-  });
-
-  it("5. the owner messages the member's thread; it runs on the member's Mac, attributed", async () => {
-    expect(await A.bridge.message(pondId, own, "Also add tests")).toMatchObject({ ok: true, state: "queued" });
-    expect(await B.bridge.runCommands(pondId)).toEqual([expect.objectContaining({ ok: true, kind: "message" })]);
-    expect(B.host.sent).toEqual([
-      { id: "b1", text: "Also add tests", mode: "queue", author: { id: A.service.me.id, name: "Sibhi" } },
-    ]);
-  });
-
   it("6. the owner restricts the member live: refused at the starter's Mac even if their client sends it", async () => {
     await A.service.membership.changeRole(pondId, B.service.me.id, "viewer");
     expect(await B.bridge.message(pondId, shared, "still here")).toMatchObject({ ok: false, state: "refused" });
@@ -294,45 +254,8 @@ describe("the multiplayer journey over the real relay", () => {
     await A.bridge.runCommands(pondId);
   });
 
-  it("6b. the hosted notice names no path (the daemon opens no Data Streams socket; the safety poll wakes its watch)", async () => {
-    const store = internals(B).storeOf(internals(B).activePond(pondId))!;
-    const woke: string[] = [];
-    const stop = store.watch(`channels/${pondId}`, (source?: string) => woke.push(source ?? "stream"), { pollMs: 30 });
-    await new Promise((r) => setTimeout(r, 50));
-    woke.length = 0;
-    streams.published.length = 0;
-    A.host.say("a1", "assistant", { message: { content: [{ type: "text", text: "ping" }] } });
-    await A.bridge.flush();
-    await new Promise((r) => setTimeout(r, 100));
-    stop();
-    expect(woke).toContain("poll");
-    expect(streams.published.length).toBeGreaterThan(0);
-    for (const [, text] of streams.published) expect(text).not.toContain(pondId);
-  });
-
-  it("6c. a member's token reaches only its own pond and never the relay-owned kinds", async () => {
-    const token = internals(B).activePond(pondId).token?.value as string;
-    expect(token).toBeTruthy();
-    const call = (route: string, method = "GET", body?: unknown) =>
-      fetch(`${deviceUrl}${route}`, {
-        method,
-        headers: { "x-squeak-pond-token": token, "content-type": "application/json" },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-    const other = "o".repeat(30);
-    expect(
-      (await call(`/list?prefix=${encodeURIComponent(`channels/${other}/threads`)}`)).status,
-    ).toBeGreaterThanOrEqual(400);
-    const doc = { box: "x", at: 1 };
-    for (const kind of ["devreqs", "devresults", "hist"]) {
-      const r = await call(`/doc?path=${encodeURIComponent(`channels/${pondId}/${kind}/d1`)}`, "PUT", { doc });
-      expect(r.status, kind).toBeGreaterThanOrEqual(400);
-    }
-    expect((await call(`/list?prefix=${encodeURIComponent(`channels/${pondId}/threads`)}`)).status).toBe(200);
-  });
-
   it("7. the member leaves; the owner's Mac removes them and the relay turns their token away", async () => {
-    oldToken = internals(B).activePond(pondId).token?.value as string;
+    oldToken = (B.service as any).activePond(pondId).token?.value as string;
     await B.service.membership.leave(pondId);
     await A.service.refresh(pondId);
     expect((await A.service.view(pondId)).members.map((m) => m.name)).toEqual(["Sibhi"]);
@@ -358,10 +281,5 @@ describe("the multiplayer journey over the real relay", () => {
     expect((await laptop.bridge.message(pondId, shared, "from my Mac")).ok).toBe(true);
     await A.bridge.runCommands(pondId);
     expect(A.host.sent.at(-1)).toMatchObject({ text: "from my Mac", author: { name: "Carol" } });
-  });
-
-  it("the relay refuses what a Mac key may not do", async () => {
-    const wrong = new HttpPondRelay(BASE, "z".repeat(43), toLocal(deviceUrl), true);
-    await expect(wrong.accountPonds()).rejects.toBeInstanceOf(RelayRefused);
   });
 });

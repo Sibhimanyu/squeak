@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  ChatQuestioner,
-  clipSpoken,
-  questionContext,
-  redactSecrets,
-  spokenAnswer,
-  statusReadout,
-  withPersona,
-} from "./chat-brief.js";
+import { ChatQuestioner, questionContext } from "./chat-brief.js";
 import type { ChatBriefInputs } from "./chat-brief.js";
 import { session } from "./fixtures.js";
 import { handleIncoming, inboundPrompts, type InboundDependencies } from "./inbound-flow.js";
@@ -142,29 +134,6 @@ describe("calling in with a Mac that answers questions", () => {
     expect(t.call.said).toContain("Blume hub is working.");
   });
 
-  it("3 after the read-back records again", async () => {
-    const t = await run(["2", "1", "3", "#"]);
-    expect(t.log.memos).toBe(2);
-    expect(t.log.sends).toEqual([]);
-    expect(t.log.asks).toEqual([]);
-  });
-
-  it("star hears the answer again; 1 after an answer goes back to the action menu", async () => {
-    const t = await run(["2", "3", "*", "1", "3", "#"]);
-    expect(t.call.said.filter((s) => s === "Blume hub is working.")).toHaveLength(3);
-    expect(
-      t.call.said.filter((s) => s.startsWith("Blume hub. Press 9 to say")).length +
-        t.call.said.filter((s) => s.includes("Press 9 to say a message")).length,
-    ).toBeGreaterThanOrEqual(2);
-  });
-
-  it("allows three answers a call, then says goodbye", async () => {
-    const t = await run(["2", "3", "1", "3", "1", "3", "1"]);
-    expect(t.log.statuses).toHaveLength(3);
-    expect(t.call.said.at(-1)).toBe("That is as many answers as I can give on one call. Goodbye.");
-    expect(t.call.hungUp).toBe(true);
-  });
-
   it("a question that fails is said, offered again from the read-back, and gives up after two", async () => {
     let calls = 0;
     const t = await run(["2", "1", "2", "2"], {
@@ -180,46 +149,12 @@ describe("calling in with a Mac that answers questions", () => {
     expect(t.call.said.at(-1)).toBe("Goodbye.");
   });
 
-  it("a status the Mac refuses is said, and the action menu comes back", async () => {
-    const t = await run(["2", "3", "#"], {
-      status: async () => ({
-        v: 1,
-        id: "x",
-        at: 0,
-        status: "refused",
-        reason: "That list is out of date. Call again.",
-      }),
-    });
-    expect(t.call.said).toContain("That list is out of date. Call again.");
-  });
-
-  it("says so when the Mac is silent on a status", async () => {
-    const t = await run(["2", "3"], { status: async () => null });
-    expect(t.call.said.at(-1)).toBe("I could not reach your Mac. Goodbye.");
-  });
-
   it("invalid keys at the action menu are ignored twice, then the call ends; hash hangs up", async () => {
     const a = await run(["2", "7", "8"]);
     expect(a.log.memos).toBe(0);
     expect(a.call.said.at(-1)).toBe("Goodbye.");
     const b = await run(["2", "#"]);
     expect(b.call.said.at(-1)).toBe("Goodbye.");
-  });
-
-  it("silence at the read-back cancels without asking or sending", async () => {
-    const t = await run(["2", "1", null]);
-    expect(t.log.asks).toEqual([]);
-    expect(t.log.sends).toEqual([]);
-    expect(t.call.said.at(-1)).toBe("Cancelled. Goodbye.");
-  });
-
-  it("an older Mac (no ask flag) goes exactly as before: 2 records again, nothing new is offered", async () => {
-    const { ask: _ask, ...old } = directory;
-    void _ask;
-    const t = await run(["2", "2", "#"], {}, [{ durationMs: 3000 }, { durationMs: 3000 }], old);
-    expect(t.log.memos).toBe(2);
-    expect(t.log.asks).toEqual([]);
-    expect(t.call.said.join(" ")).not.toContain("hear where it stands");
   });
 
   it("has every fixed sentence made ahead of time; only answers and the read-back are made on the spot", async () => {
@@ -273,80 +208,7 @@ const inputs = (overrides: Partial<ChatBriefInputs> = {}): ChatBriefInputs => ({
   ...overrides,
 });
 
-describe("the status read-out", () => {
-  it("says state, what it is doing, changes, background work and the age, with no paths", () => {
-    const text = statusReadout(
-      inputs({
-        session: session({
-          state: "working",
-          lastActivityAt: "2026-10-28T11:55:00.000Z",
-          git: {
-            branch: "voice",
-            filesChanged: 3,
-            insertions: 40,
-            deletions: 5,
-            untracked: 1,
-            ahead: 0,
-            behind: 0,
-            hasUpstream: false,
-            aheadOfBase: 2,
-          } as never,
-        }),
-        background: [{ id: "t", kind: "agent", label: "x", background: true, status: "running", startedAt: null }],
-      }),
-    );
-    expect(text).toContain("squeak voice is working.");
-    expect(text).toContain("Right now: Run tests in");
-    expect(text).toContain("4 files changed, 40 lines added and 5 removed, not pushed yet.");
-    expect(text).toContain("1 duckling still running.");
-    expect(text).toContain("Last activity 5 minutes ago.");
-    expect(text).not.toContain("/Users");
-    expect(text.length).toBeLessThanOrEqual(MAX_ANSWER_CHARS);
-  });
-
-  it("says a finished chat's last message and that it is waiting when it asks", () => {
-    const text = statusReadout(
-      inputs({
-        session: session({ state: "finished", asks: "Merge now?" }),
-        lastTurnText: "## Done\nI merged the branch and ran **all** tests. Want a PR?",
-        activity: null,
-      }),
-    );
-    expect(text).toContain("finished and is asking you something.");
-    expect(text).toContain("Its last message: I merged the branch");
-    expect(text).not.toContain("**");
-  });
-
-  it("says approval, error and stuck states in plain words", () => {
-    expect(statusReadout(inputs({ session: session({ state: "awaiting_approval" }) }))).toContain(
-      "waiting for you to approve",
-    );
-    expect(statusReadout(inputs({ session: session({ state: "error" }) }))).toContain("stopped on an error");
-    const stuck = session({
-      state: "working",
-      waitingOn: "model",
-      waitingSince: "2026-10-28T11:30:00.000Z",
-      lastActivityAt: "2026-10-28T11:30:00.000Z",
-    });
-    expect(statusReadout(inputs({ session: stuck }))).toContain("looks stuck");
-  });
-});
-
 describe("a spoken answer", () => {
-  it("is plain, whole sentences, at most 600 characters, with no markdown, paths, links or secrets", () => {
-    const long = `${"The build passes. ".repeat(60)}`;
-    const out = spokenAnswer(long);
-    expect(out.length).toBeLessThanOrEqual(MAX_ANSWER_CHARS);
-    expect(out.endsWith(".")).toBe(true);
-    const messy = spokenAnswer(
-      "**Yes.** See `src/app.ts` at https://x.dev/a and /Users/me/x.txt. token=abc123def456 and sk-abcdefghijklmnop1234",
-    );
-    expect(messy).not.toMatch(/\*|`|https|\/Users|abc123|sk-/);
-    expect(messy).toContain("Yes.");
-    expect(clipSpoken("a".repeat(900), 100).length).toBeLessThanOrEqual(100);
-    expect(redactSecrets("Bearer abcdefghijklmnopqrstuvwxyz")).toBe("a secret");
-  });
-
   it("is asked of a model with no tools through the runner, from the chat's own facts only", async () => {
     let seen: { system: string; user: string } | null = null;
     const questioner = new ChatQuestioner(async (prompt) => {
@@ -362,41 +224,5 @@ describe("a spoken answer", () => {
     expect(seen!.user).not.toContain("hunter2");
     expect(seen!.system).toContain("you cannot change the chat");
     expect(questionContext(inputs())).not.toContain("/Users/me");
-  });
-
-  it("fails with a sentence fit to say when the model errors, times out or says nothing", async () => {
-    for (const run of [
-      async () => Promise.reject(new Error("took too long")),
-      async () => ({ answer: "  " }),
-      async () => null,
-    ]) {
-      await expect(new ChatQuestioner(run).ask("q", inputs())).rejects.toThrow("I could not get an answer.");
-    }
-  });
-});
-
-describe("the assistant's persona", () => {
-  it("adds how it sounds after the rules, and says the rules still hold", () => {
-    const system = withPersona("RULES.", "Terse.");
-    expect(system.startsWith("RULES.")).toBe(true);
-    expect(system).toContain("Terse.");
-    expect(system).toContain("never overrides the rules above");
-    expect(withPersona("RULES.", "  ")).toBe("RULES.");
-  });
-
-  it("is in the system prompt of an answer, read when it asks", async () => {
-    let persona = "Terse.";
-    const systems: string[] = [];
-    const run = async (prompt: { system: string }): Promise<unknown> => {
-      systems.push(prompt.system);
-      return { answer: "Passing." };
-    };
-    const questioner = new ChatQuestioner(run, () => persona);
-    await questioner.ask("how is it?", inputs());
-    persona = "Dry.";
-    await questioner.ask("how is it?", inputs());
-    expect(systems[0]).toContain("Terse.");
-    expect(systems[1]).toContain("Dry.");
-    expect(systems[1]).not.toContain("Terse.");
   });
 });

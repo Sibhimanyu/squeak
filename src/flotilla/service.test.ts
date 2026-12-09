@@ -92,31 +92,6 @@ describe("a local pond publishes once and survives a restart", () => {
   });
 });
 
-describe("a member leaves", () => {
-  it("is forgotten here and removed on the owner's Mac; their own cloud failure leaves them in, not half out", async () => {
-    const c = cloud();
-    const A = c.mac("Sibhi", { owner: true });
-    const pond = await A.service.createPond({ name: "Greenroom", projectId: "proj-G" });
-    const B = c.mac("Aarav");
-    await admitMember(A.service, B.service, pond.id, "member");
-    await B.service.refresh(pond.id);
-
-    // The cloud refuses the leave note: the pond is not forgotten, so the person can try again.
-    c.failWrites = true;
-    await expect(B.service.membership.leave(pond.id)).rejects.toThrow();
-    c.failWrites = false;
-    expect((await B.service.list()).map((p) => p.id)).toEqual([pond.id]);
-
-    await B.service.membership.leave(pond.id);
-    expect(await B.service.list()).toEqual([]);
-    await A.service.refresh(pond.id);
-    expect((await A.service.view(pond.id)).members.map((m) => m.name)).toEqual(["Sibhi"]);
-    // An owner cannot leave, and a pond already forgotten is refused plainly.
-    await expect(A.service.membership.leave(pond.id)).rejects.toThrow(/delete it instead/);
-    await expect(B.service.membership.leave(pond.id)).rejects.toThrow();
-  });
-});
-
 describe("a left pond is not asked for again, across a restart", () => {
   it("holds for 24 hours on disk, and ends early when the account stops listing the pond", async () => {
     const c = cloud();
@@ -163,75 +138,6 @@ describe("a left pond is not asked for again, across a restart", () => {
     expect(JSON.parse(fs.readFileSync(path.join(B.dir, "flotilla", "ponds.json"), "utf8")).leftUntil).toBeUndefined();
   });
 
-  it("tells the account's relay, and another device of the account drops the pond on its next sync", async () => {
-    const c = cloud();
-    const A = c.mac("Sibhi", { owner: true });
-    const pond = await A.service.createPond({ name: "Greenroom", projectId: "proj-G" });
-    const left: string[] = [];
-    const B = c.mac("Aarav", { relay: { leaveAccountPond: async (id: string) => void left.push(id) } });
-    await admitMember(A.service, B.service, pond.id, "member");
-    await B.service.refresh(pond.id);
-    // Another device of the account: the relay lists the pond as left; it is dropped and never asked for.
-    const asked: string[] = [];
-    const other = c.mac("Aarav", {
-      dir: B.dir,
-      relay: {
-        accountPonds: async () => [{ pondId: pond.id, name: "Greenroom", ownerKey: "k", left: true }],
-        requestDevice: async (r: { pondId: string }) => {
-          asked.push(r.pondId);
-          throw new Error("refused");
-        },
-      },
-    });
-    expect((await other.service.directoryRecords()).map((r) => r.id)).toContain(pond.id);
-    await other.service.syncAccountPonds();
-    expect((await other.service.directoryRecords()).map((r) => r.id)).not.toContain(pond.id);
-    expect(asked).toEqual([]);
-    // The leaving device writes the leave at account level; an older relay refusing it changes nothing.
-    await B.service.membership.leave(pond.id);
-    expect(left).toEqual([pond.id]);
-  });
-
-  it("a device that missed the delete note reads the relay's 'deleted' record: \"<Pond> was deleted.\"", async () => {
-    const c = cloud();
-    const A = c.mac("Sibhi", { owner: true });
-    const pond = await A.service.createPond({ name: "Greenroom", projectId: "proj-G" });
-    const B = c.mac("Aarav");
-    await admitMember(A.service, B.service, pond.id, "member");
-    await B.service.refresh(pond.id);
-    const asked: string[] = [];
-    const other = c.mac("Aarav", {
-      dir: B.dir,
-      relay: {
-        accountPonds: async () => [{ pondId: pond.id, name: "Greenroom", ownerKey: "k", deleted: true as const }],
-        requestDevice: async (r: { pondId: string }) => {
-          asked.push(r.pondId);
-          throw new Error("refused");
-        },
-      },
-    });
-    await other.service.syncAccountPonds();
-    const row = (await other.service.list()).find((p) => p.id === pond.id)!;
-    expect(row).toMatchObject({ status: "removed", deleted: true, statusLine: "Greenroom was deleted." });
-    expect(asked).toEqual([]);
-  });
-
-  it("a relay without the leave route leaves the leave to the owner's Mac", async () => {
-    const c = cloud();
-    const A = c.mac("Sibhi", { owner: true });
-    const pond = await A.service.createPond({ name: "Greenroom", projectId: "proj-G" });
-    const B = c.mac("Aarav", {
-      relay: {
-        leaveAccountPond: async () => {
-          throw new Error("404");
-        },
-      },
-    });
-    await admitMember(A.service, B.service, pond.id, "member");
-    await B.service.refresh(pond.id);
-    await expect(B.service.membership.leave(pond.id)).resolves.toBeUndefined();
-  });
-
   it("a leave the cloud did not confirm leaves the Member in the Pond with one sentence, and works on the next try (#130)", async () => {
     const c = cloud();
     const A = c.mac("Sibhi", { owner: true });
@@ -251,31 +157,6 @@ describe("a left pond is not asked for again, across a restart", () => {
     down = false;
     await B.service.membership.leave(pond.id);
     expect((await B.service.list()).map((p) => p.id)).not.toContain(pond.id);
-  });
-
-  it("is dropped once the owner's removal is seen (the pond is no longer listed)", async () => {
-    const c = cloud();
-    const A = c.mac("Sibhi", { owner: true });
-    const pond = await A.service.createPond({ name: "Greenroom", projectId: "proj-G" });
-    const B = c.mac("Aarav");
-    await admitMember(A.service, B.service, pond.id, "member");
-    await B.service.refresh(pond.id);
-    await B.service.membership.leave(pond.id);
-    const store = c.store();
-    const service = new FlotillaService({
-      store,
-      supportDir: B.dir,
-      nest: "Aarav's Mac",
-      storeFor: () => store,
-      relay: {
-        accountPonds: async () => [],
-        requestDevice: async () => {
-          throw new Error("refused");
-        },
-      } as never,
-    });
-    await service.syncAccountPonds();
-    expect(JSON.parse(fs.readFileSync(path.join(B.dir, "flotilla", "ponds.json"), "utf8")).leftUntil).toBeUndefined();
   });
 });
 

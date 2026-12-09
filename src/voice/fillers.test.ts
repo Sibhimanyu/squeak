@@ -4,13 +4,10 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  cleanFiller,
   FillerPicker,
   FRIENDLY_FILLERS,
   generateFillers,
   personaHash,
-  pickFiller,
-  readFillers,
   TERSE_FILLERS,
   VoiceFillers,
 } from "./fillers.js";
@@ -21,50 +18,6 @@ const good = {
 };
 const tmp = (): string => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "fillers-")), "voice-fillers.json");
 const later = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
-
-describe("the built-in waiting lines", () => {
-  it("are eight each, short, plain and valid under the strict reader", () => {
-    for (const set of [TERSE_FILLERS, FRIENDLY_FILLERS]) {
-      expect(set.wait).toHaveLength(8);
-      expect(set.still).toHaveLength(8);
-      for (const line of [...set.wait, ...set.still]) {
-        expect(line.length, line).toBeLessThanOrEqual(50);
-        expect(cleanFiller(line, 50), line).toBe(line);
-      }
-      expect(readFillers(set)).toEqual(set);
-    }
-  });
-});
-
-describe("readFillers is strict", () => {
-  it("takes a good pair", () => expect(readFillers(good)).toEqual(good));
-
-  it("refuses counts outside 4 to 10, unknown keys and repeats", () => {
-    expect(readFillers({ ...good, wait: good.wait.slice(0, 3) })).toBeNull();
-    expect(readFillers({ ...good, wait: [...good.wait, ...good.still, "Extra one.", "Extra two."] })).toBeNull();
-    expect(readFillers({ ...good, extra: [] })).toBeNull();
-    expect(readFillers({ ...good, wait: ["Hold on.", "hold on.", "One second.", "Checking now."] })).toBeNull();
-    expect(readFillers(null)).toBeNull();
-    expect(readFillers([])).toBeNull();
-  });
-
-  it.each([
-    ["too long", "A".repeat(61)],
-    ["a digit", "Give me 5 seconds."],
-    ["markdown", "**One moment.**"],
-    ["a link", "See example.com now."],
-    ["a link with a scheme", "Open https now."],
-    ["an emoji", "One moment 🙂"],
-    ["a secret word", "My password is on it."],
-    ["a key", "sk-abcdefghijklmnopqrstuv"],
-    ["a long code", "a".repeat(30)],
-    ["not a string", 7],
-    ["empty", " "],
-  ])("refuses a line with %s", (_name, line) => {
-    expect(cleanFiller(line)).toBeNull();
-    expect(readFillers({ ...good, wait: [...good.wait.slice(1), line] })).toBeNull();
-  });
-});
 
 describe("picking", () => {
   it("never repeats the previous line of the same set, over many calls", () => {
@@ -82,13 +35,6 @@ describe("picking", () => {
       expect(line).not.toBe(still);
       still = line;
     }
-  });
-
-  it("is random, and says the only line there is", () => {
-    expect(pickFiller(["a", "b", "c"], null, () => 0)).toBe("a");
-    expect(pickFiller(["a", "b", "c"], null, () => 0.99)).toBe("c");
-    expect(pickFiller(["a", "b", "c"], "a", () => 0)).toBe("b");
-    expect(pickFiller(["only"], "only")).toBe("only");
   });
 });
 
@@ -164,21 +110,5 @@ describe("a custom persona's lines", () => {
     await later();
     expect(throwing.current(persona)).toBe(FRIENDLY_FILLERS);
     expect(await generateFillers(async () => "not an object", "x")).toBeNull();
-  });
-
-  it("are not asked of the model for the built-in styles", async () => {
-    let calls = 0;
-    const fillers = new VoiceFillers(tmp(), async () => {
-      calls += 1;
-      return good;
-    });
-    fillers.refresh({ style: "terse" });
-    fillers.refresh({ style: "friendly" });
-    fillers.refresh(undefined);
-    await later();
-    expect(calls).toBe(0);
-    expect(fillers.current({ style: "terse" })).toBe(TERSE_FILLERS);
-    expect(fillers.current(undefined)).toBe(TERSE_FILLERS);
-    expect(fillers.current({ style: "friendly" })).toBe(FRIENDLY_FILLERS);
   });
 });

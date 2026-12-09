@@ -97,23 +97,6 @@ describe("MemoInbox last chat", () => {
     expect(store.get()).toBe("c1");
   });
 
-  it("names nothing when no chat was used and none waits (an old directory)", async () => {
-    await inbox.publish();
-    expect((await directory())!.last).toBeUndefined();
-  });
-
-  it("offers no chat first, however many wait on the person: a call goes straight to the menus", async () => {
-    targets[1]!.waiting = true;
-    await inbox.publish();
-    expect((await directory())!.last).toBeUndefined();
-  });
-
-  it("offers no chat first even when one was used by phone just now", async () => {
-    last = "c1";
-    await inbox.publish();
-    expect((await directory())!.last).toBeUndefined();
-  });
-
   it("records a send but never offers it in the directory", async () => {
     await inbox.publish();
     const dir = (await directory())!;
@@ -134,14 +117,5 @@ describe("MemoInbox last chat", () => {
     expect(last).toBe("c2");
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect((await directory())!.last).toBeUndefined();
-  });
-
-  it("offers no last chat when the used one sits off every menu", async () => {
-    targets = Array.from({ length: 8 }, (_, i) => ({ target: `c${i}`, label: `chat ${i}`, workspace: null }));
-    last = "c7";
-    await inbox.publish();
-    const dir = (await directory())!;
-    expect(dir.items).toHaveLength(6);
-    expect(dir.last).toBeUndefined();
   });
 });

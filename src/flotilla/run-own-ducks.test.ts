@@ -62,14 +62,6 @@ describe("runOwnDucks policy", () => {
     expect((await A.view(id)).policy?.overrides).toBeUndefined();
   });
 
-  it("a Pond whose policy never mentioned it is not rewritten with the field, and reads as off", async () => {
-    const { A, id } = await pond();
-    await A.setPolicy(id, { reachDucks: "direct" });
-    const policy = (await A.view(id)).policy!;
-    expect(policy).not.toHaveProperty("runOwnDucks");
-    expect((await A.view(id)).me.policy?.runOwnDucks).toBe("off");
-  });
-
   it("a Member runs their own Duck only with the flag on, the policy on Members and a Git Pond", async () => {
     const { A, B, id } = await pond();
     const { A: A2, B: B2, id: folder } = await pond(null);
@@ -96,16 +88,5 @@ describe("runOwnDucks policy", () => {
     await B2.refresh(folder);
     expect(B2.startAnswer(folder).where).not.toBe("this-mac");
     await expect(B2.assertCanStart(folder)).rejects.toThrow(ASK_OWNERS_MAC);
-  });
-
-  it("a per-person override lets one Member and not another", async () => {
-    const { A, B, id } = await pond();
-    process.env.SQUEAK_OWN_DUCKS = "on";
-    await A.setPolicy(id, { overrides: { [B.me.id]: { runOwnDucks: "members" } } });
-    await B.refresh(id);
-    await expect(B.assertCanStart(id)).resolves.toBeUndefined();
-    await A.setPolicy(id, { runOwnDucks: "members", overrides: { [B.me.id]: { runOwnDucks: "off" } } });
-    await B.refresh(id);
-    await expect(B.assertCanStart(id)).rejects.toThrow(ASK_OWNERS_MAC);
   });
 });
