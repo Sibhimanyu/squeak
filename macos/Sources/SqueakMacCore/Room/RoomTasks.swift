@@ -784,7 +784,12 @@ public struct RoomTaskCard: Sendable, Equatable, Identifiable {
     public var status: String { stateLabel }
     /// The buttons the card offers, in order: a stopped Task offers Continue first.
     public var actions: [Action] = []
-    public enum Action: Sendable, Equatable { case `continue`, drop, pause, resume, approvePlan }
+    /// `go` and `newDuck` are a Suggested card's own buttons: Go starts it on the suggested Duck (nil: a new Duck), New Duck on a fresh one.
+    public enum Action: Sendable, Equatable, Hashable { case `continue`, drop, pause, resume, approvePlan, go(sessionId: String?, name: String?), newDuck }
+    /// A Suggested card only: what a pressed Go or New Duck is doing ("Handing over\u{2026}"); the buttons are gone meanwhile.
+    public var pendingNote: String? = nil
+    /// A Suggested card only: where the work would happen, with its Change menu.
+    public var place: RoomPlaceChip? = nil
     public var error: String?
     /// The one quiet routing line ("Pixel is on it \u{00B7} related to icon work"); nil until the decider has chosen.
     public var routing: RoomRoutingLine? = nil
@@ -836,7 +841,21 @@ extension RoomTasks {
         var label = stopper.map { "Stopped by \($0)" } ?? (approval != nil ? approvalLabel(memberView: memberView) : task.proposed && task.state == .waiting ? "Suggested" : task.state.label)
         if held { label = "Paused" } else if planReady { label = "Plan ready" }
         var actions: [RoomTaskCard.Action] = []
+        let suggested = task.proposed && task.state == .waiting
+        var pendingNote: String?
+        if suggested && !memberView {
+            switch local?.pending {
+            case .go: pendingNote = "Handing over\u{2026}"
+            case .newThread: pendingNote = "Starting a new duck\u{2026}"
+            default: break
+            }
+        }
         if local?.pending == nil {
+            // One Suggested card holds every button: Go (the suggested Duck, or a new one), New Duck only when Go names a Duck.
+            if suggested && !memberView {
+                actions.append(.go(sessionId: task.suggestion?.sessionId, name: task.suggestion?.title))
+                if task.suggestion != nil { actions.append(.newDuck) }
+            }
             if planReady && !memberView { actions.append(.approvePlan) }
             if stopper != nil { actions.append(.continue) }
             if held || stuck { actions.append(.resume) } else if (task.state == .waiting || task.state == .working) && !task.proposed && approval == nil && stopper == nil { actions.append(.pause) }
@@ -859,6 +878,7 @@ extension RoomTasks {
             card.carries = task.carries.flatMap { $0.count > 0 ? $0 : nil }
             card.goesTo = goesToLine(suggestionTitle: task.suggestion?.title)
         }
+        card.pendingNote = pendingNote
         card.milestonePoints = task.milestonePoints
         card.milestoneDetails = task.milestoneDetails
         if task.state == .waiting, !task.proposed, approval == nil, let m = task.planMode, !memberView {
@@ -932,13 +952,16 @@ extension RoomTasks {
     /// The routing line and, while the Task waits, the other Ducks it could go to.
     public static func routingLine(for task: RoomTask) -> RoomRoutingLine? {
         guard let r = task.routing, task.state != .dropped else { return nil }
-        let text = routingText(kind: r.kind, name: r.name ?? task.suggestion?.title, reason: r.reason, state: task.state)
+        // A Suggested card already says where it goes ("Goes to: ..."): its routing line is only the decider's reason, and Change.
+        let suggested = task.proposed && task.state == .waiting
+        let text = suggested ? r.reason.trimmingCharacters(in: .whitespacesAndNewlines) : routingText(kind: r.kind, name: r.name ?? task.suggestion?.title, reason: r.reason, state: task.state)
         guard task.state == .waiting else { return RoomRoutingLine(text: text, choices: []) }
         var choices = task.candidates.compactMap { c -> RoomRoutingLine.Choice? in
             guard let id = c.duckId, id != r.duckId else { return nil }
             return .init(duckId: id, name: c.title)
         }
         if r.kind != "hatch" { choices.append(.init(duckId: nil, name: "A new duck")) }
+        if text.isEmpty && choices.isEmpty { return nil }
         return RoomRoutingLine(text: text, choices: choices)
     }
 
