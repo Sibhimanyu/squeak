@@ -10,6 +10,7 @@ import { defaultNotifySettings, shouldPushRoomMomentTo, type NotifySettings } fr
 import {
   renderApprovalCard,
   renderAskCard,
+  needAnnouncer,
   renderBlockedCard,
   RoomMomentNotifier,
   type RoomMomentPort,
@@ -43,12 +44,13 @@ function setup(settings: NotifySettings = defaultNotifySettings(), now = NOW) {
     allowed: (kind) => shouldPushRoomMomentTo(channel, kind, settings, now),
     push: async (card) => void pushed.push({ channel, ...card }),
   });
-  const make = () =>
+  const make = (channelMirrored?: (pondId: string, channel: "telegram" | "cliq") => boolean) =>
     new RoomMomentNotifier({
       port,
       sinks: [sink("telegram"), sink("cliq")],
       file: path.join(dir, "room-moments.json"),
       now: () => now,
+      ...(channelMirrored ? { channelMirrored } : {}),
     });
   return { state, act, pushed, make };
 }
@@ -201,5 +203,44 @@ describe("push rules", () => {
     expect(await run(s, now.getTime())).toEqual(["**Shop** · Aarav's task needs your OK"]);
     now.setHours(12, 0, 0, 0);
     expect(await run(s, now.getTime())).toHaveLength(3);
+  });
+});
+
+describe("one announcer per Need", () => {
+  const need = (): RoomMoments => ({
+    ...quiet(),
+    needs: [
+      { id: "t1", requestId: "r1", kind: "question", title: "Ship", duck: "Maple", text: "Which db?", updatedAt: NOW },
+    ],
+  });
+
+  it("the decision: the channel owns a Need only on Cliq and only when the Pond is mirrored there", () => {
+    expect(needAnnouncer({ channel: "cliq", mirroredToChannel: true })).toBe("channel");
+    expect(needAnnouncer({ channel: "cliq", mirroredToChannel: false })).toBe("dm");
+    expect(needAnnouncer({ channel: "telegram", mirroredToChannel: true })).toBe("dm");
+  });
+
+  it("a mirrored Pond's Need gets no Cliq DM (the channel ask card announces it); Telegram still does", async () => {
+    const t = setup();
+    const n = t.make((pond, channel) => pond === "p1" && channel === "cliq");
+    t.state.moments = need();
+    await n.pollOnce();
+    expect(t.pushed.map((p) => p.channel)).toEqual(["telegram"]);
+  });
+
+  it("an unmirrored Pond's Need still gets the Cliq DM card", async () => {
+    const t = setup();
+    const n = t.make(() => false);
+    t.state.moments = need();
+    await n.pollOnce();
+    expect(t.pushed.map((p) => p.channel)).toEqual(["telegram", "cliq"]);
+  });
+
+  it("a mirrored Pond's blocked Task still gets its DM (only Needs defer)", async () => {
+    const t = setup();
+    const n = t.make(() => true);
+    t.state.moments = { ...quiet(), blocked: [{ id: "t1", title: "Ship it", updatedAt: NOW }] };
+    await n.pollOnce();
+    expect(t.pushed.map((p) => p.channel)).toEqual(["telegram", "cliq"]);
   });
 });

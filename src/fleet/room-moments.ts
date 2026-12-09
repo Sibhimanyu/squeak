@@ -74,6 +74,16 @@ export function renderApprovalCard(pond: string, task: { title: string; by?: str
   return `**${pond}** · ${task.by ? `${task.by}'s task` : "A task"} needs your OK\n${task.title}`;
 }
 
+/**
+ * THE one decision on who announces a Duck's Need (a question or an approval) to Cliq (ADR 0017). The mirror's channel ask
+ * card owns it when the Pond is mirrored to that channel; the DM card goes only where no channel mirror covers the Pond.
+ * Answering in either place resolves the same WorkState Need, and the mirror edits the card left behind from it. Other
+ * moments (blocked, a Member's Task awaiting approval) are not Needs and keep their DM card.
+ */
+export function needAnnouncer(o: { channel: RoomMomentSink["channel"]; mirroredToChannel: boolean }): "channel" | "dm" {
+  return o.channel === "cliq" && o.mirroredToChannel ? "channel" : "dm";
+}
+
 export class RoomMomentNotifier {
   private state: State;
   private timer: NodeJS.Timeout | null = null;
@@ -87,6 +97,8 @@ export class RoomMomentNotifier {
       file: string;
       pollMs?: number;
       now?: () => number;
+      /** Whether the Pond is mirrored to a channel on this platform (a switched-on binding). Absent: not mirrored. */
+      channelMirrored?: (pondId: string, channel: RoomMomentSink["channel"]) => boolean;
     },
   ) {
     this.state = this.load();
@@ -147,7 +159,7 @@ export class RoomMomentNotifier {
     const moments = await this.deps.port.roomMoments(pond.id, known ?? Number.MAX_SAFE_INTEGER);
     const name = moments.pond || pond.name;
     this.state.cursors[pond.id] = moments.latestSeq;
-    const cards: Array<{ kind: RoomMomentKind; text: string; buttons: RoomMomentButton[] }> = [];
+    const cards: Array<{ kind: RoomMomentKind; text: string; buttons: RoomMomentButton[]; needOf?: string }> = [];
 
     for (const ask of moments.asks) cards.push({ kind: "ask", text: renderAskCard(name, ask), buttons: [] });
 
@@ -162,6 +174,7 @@ export class RoomMomentNotifier {
         kind: "ask",
         text: renderAskCard(name, { duck: need.duck ?? "A Duck", text: need.text }),
         buttons: [],
+        needOf: pond.id,
       });
     }
 
@@ -218,9 +231,23 @@ export class RoomMomentNotifier {
     return approve ? `Approved: ${entry.title}` : `Dropped: ${entry.title}`;
   }
 
-  private async deliver(card: { kind: RoomMomentKind; text: string; buttons: RoomMomentButton[] }): Promise<void> {
+  private async deliver(card: {
+    kind: RoomMomentKind;
+    text: string;
+    buttons: RoomMomentButton[];
+    needOf?: string;
+  }): Promise<void> {
     for (const sink of this.deps.sinks) {
       if (!sink.allowed(card.kind)) continue;
+      // A Need the channel's own ask card announces is not announced a second time as a DM.
+      if (
+        card.needOf !== undefined &&
+        needAnnouncer({
+          channel: sink.channel,
+          mirroredToChannel: this.deps.channelMirrored?.(card.needOf, sink.channel) ?? false,
+        }) === "channel"
+      )
+        continue;
       try {
         await sink.push({ text: card.text, buttons: card.buttons });
       } catch (error) {

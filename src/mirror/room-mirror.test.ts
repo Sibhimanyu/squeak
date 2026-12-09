@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { NewRoomPost } from "../native/room.js";
 import { NativeStore, type RoomPostRow } from "../native/store.js";
@@ -19,7 +19,12 @@ import { logger } from "../utils/logger.js";
 const dirs: string[] = [];
 /** Each Duck's own colour seed, by the author id its posts carry (never the session id). */
 const DUCK_SEEDS: Record<string, string> = { s1: "seed-pip", s2: "seed-bo" };
+beforeEach(() => {
+  // A post is an updatable card only under the `roomCards` flag (the Room's own `toRoomPost` rule).
+  vi.stubEnv("SQUEAK_ROOM_CARDS", "on");
+});
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -142,7 +147,7 @@ function setup(opts: { adapter?: FakeAdapter; role?: Role | null; linked?: boole
     });
   const emit = (row: RoomPostRow, ev: "post" | "post-updated" = "post") => room.emit(ev, row);
   const cardOf = (row: RoomPostRow, text: string) => {
-    const fresh = { ...row, text, card: "{}" };
+    const fresh = { ...row, text, card: JSON.stringify({ headline: "Milestone", status: "Done", points: [] }) };
     return fresh;
   };
   return { store, project, other, mstore, room, adapter, mirror, stop, add, emit, cardOf, posted, db };
