@@ -83,7 +83,7 @@ struct CliqWizardTests {
         #expect(code.pieces.map(\.heard) == [true, true, false, false, false])
         #expect(code.piece == 3 && CliqWizardPage.start(code) == CliqWizardPosition(step: "code", piece: 3))
         #expect(code.pieces[0].heardAt != nil && code.pieces[2].heardAt == nil)
-        #expect(code.key.tokenSaved && code.key.connection.name == "squeakmirror" && code.key.connection.scopes.count == 7)
+        #expect(code.key.tokenSaved && code.key.connection.name == "squeakmirror" && code.key.connection.scopes.count == 8)
         // The daemon sends tokenUrl as words naming where in Cliq, not a link.
         #expect(CliqWizardPage.link(code.key.tokenUrl) == nil && !code.key.tokenUrl.isEmpty)
         let welcome = try fixture("welcome")
