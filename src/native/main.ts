@@ -20,6 +20,7 @@ import { manageRoomMirrors, type MirrorLink } from "../cliq/index.js";
 import { asksPort } from "../mirror/ask-port.js";
 import { duckThreadPort } from "./duck-thread-port.js";
 import { suggestionPort } from "../mirror/suggestion-port.js";
+import { controlsPort } from "../mirror/task-control-port.js";
 import { startLoopMonitor } from "./loop-monitor.js";
 
 /** `squeak host`: Squeak's own session host. `native.db` (not `squeak.db`, which the daemon's bridge already owns). */
@@ -73,6 +74,15 @@ export async function runHost(supportDir: string): Promise<void> {
     suggestions: suggestionPort(graph.tasks, { ownerName: () => graph.room.ownerName() }),
     // The question and Allow / Deny cards decide through RoomTasks too.
     asks: asksPort(graph.tasks, { ownerName: () => graph.room.ownerName() }),
+    // The Task controls card (Ship it, Ask for changes, Retry) acts through RoomTasks and its action key ledger, like the Mac's route.
+    controls: controlsPort(
+      graph.tasks,
+      {
+        has: (scope, key) => store.idempotencyGet(scope, key) !== undefined,
+        put: (scope, key) => store.idempotencyPut(scope, key, "done", Date.now()),
+      },
+      { ownerName: () => graph.room.ownerName() },
+    ),
     // A Duck's thread in Cliq is the same conversation as the Mac's panel: read through the same view, written as a thread turn.
     duckThreads: duckThreadPort({ store, room: graph.room, host: graph.host }),
     // A linked Cliq person is a Member by their Squeak account: the Owner's Mac reads the Pond's Member documents.

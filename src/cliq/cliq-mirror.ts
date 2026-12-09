@@ -31,6 +31,13 @@ import { markdownToCliq } from "./client.js";
 import { RoomCardTaps, type CardTap } from "../mirror/room-card-taps.js";
 import { askFamily, ASK_FAMILY, ASK_TYPED, parseAskPostId, type AsksPort } from "../mirror/ask-card.js";
 import { encodeCardKey } from "../mirror/room-card-taps.js";
+import {
+  controlFamily,
+  CONTROL_CHANGES_TYPED,
+  CONTROL_FAMILY,
+  parseControlPostId,
+  type ControlsPort,
+} from "../mirror/task-control-card.js";
 import { suggestionFamily, SUGGESTION_FAMILY, type SuggestionsPort } from "../mirror/suggestion-card.js";
 
 export const CLIQ_PLATFORM = "cliq";
@@ -383,6 +390,8 @@ export interface StartCliqMirrorDeps {
   suggestions?: SuggestionsPort;
   /** The question and Allow / Deny cards' Task side (RoomTasks). Absent: no ask cards, no taps on them. */
   asks?: AsksPort;
+  /** The Task controls card's Task side (RoomTasks): Ship it, Ask for changes, Retry. Absent: no controls card, no taps on it. */
+  controls?: ControlsPort;
   /** The Duck-thread feed: the same projection the Mac's thread panel draws, and a way to write a turn into it. Absent: Duck threads are not mirrored. */
   duckThreads?: DuckThreadPort;
   /** The Owner's name as the Room has it, for "Started by <name>" when Cliq did not say. */
@@ -489,6 +498,19 @@ function tapKey(
   if (body.kind === "tap") return { key: str(body.key) };
   if (body.kind !== "card-reply") return null;
   const card = running.cardOf(canonicalMessageId(str(body.messageId)) ?? "");
+  const control = card ? parseControlPostId(card.postId) : null;
+  // The words typed on a controls card are the changes asked for.
+  if (control) {
+    return {
+      key: encodeCardKey({
+        family: CONTROL_FAMILY,
+        action: CONTROL_CHANGES_TYPED,
+        taskId: control.taskId,
+        ref: control.version,
+      }),
+      text: str(body.text),
+    };
+  }
   const ask = card ? parseAskPostId(card.postId) : null;
   return ask
     ? {
@@ -540,6 +562,7 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
         ...(d.suggestions
           ? { suggestion: (id) => d.suggestions!.live(id), suggestionOutcome: (id) => d.suggestions!.outcome(id) }
           : {}),
+        ...(d.controls ? { controls: (id) => d.controls!.view(id) } : {}),
         ...(d.asks ? { ask: (id) => d.asks!.live(id), askResolved: (id, rid) => d.asks!.resolved(id, rid) } : {}),
       }
     : undefined;
@@ -580,6 +603,7 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
     families: {
       ...(d.suggestions ? { [SUGGESTION_FAMILY]: suggestionFamily(d.suggestions) } : {}),
       ...(asks ? { [ASK_FAMILY]: askFamily(asks) } : {}),
+      ...(d.controls ? { [CONTROL_FAMILY]: controlFamily(d.controls) } : {}),
     },
     accounts,
     members,
