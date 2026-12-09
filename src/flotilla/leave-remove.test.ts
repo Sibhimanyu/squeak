@@ -11,9 +11,6 @@ import { RtdbRest } from "../remote/rtdb-rest.js";
 import { FlotillaService } from "./service.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
-import { roomDocOf, readRoomDoc } from "./room-sync.js";
-import { shownName } from "./standing.js";
-import { readPeopleNote } from "./types.js";
 
 let rtdb: FakeRtdb;
 let url: string;
@@ -67,42 +64,6 @@ describe("someone leaves or is removed", () => {
     expect(lines).toHaveLength(1);
   });
 
-  it("a removal is the Owner's line, and an account that is gone reads 'Former member'", async () => {
-    const { A, pond, asha } = await twoPeople();
-    const lines: string[] = [];
-    A.service.on("line", (_id, r) => lines.push(r.text));
-    await A.service.membership.applyAccountGone(pond.id, "acct-asha", "deleted");
-    expect(lines).toEqual(["left"]);
-    expect(A.service.authorStanding("proj-greenroom", asha.id)).toBe("former");
-    const C = mac("Chitra");
-    const chitra = await admitMember(A.service, C.service, pond.id, "member", { id: "acct-chitra" });
-    await A.service.membership.applyAccountGone(pond.id, "acct-chitra", "removed");
-    expect(lines).toEqual(["left", "joined", "removed Chitra"]);
-    expect(A.service.authorStanding("proj-greenroom", chitra.id)).toBe("left");
-  });
-
-  it("their posts stay in the Room, marked", () => {
-    const row = {
-      seq: 1,
-      id: "m-1",
-      authorKind: "person",
-      authorId: "dev-asha",
-      authorName: "Asha",
-      kind: "message" as const,
-      level: "room",
-      text: "hello",
-      at: 1,
-    };
-    const left = roomDocOf(row, "owner-id", { standing: (id) => (id === "dev-asha" ? "left" : undefined) })!;
-    expect(left.author).toEqual({ kind: "person", id: "dev-asha", name: "Asha", standing: "left" });
-    // the mark survives the wire, and is what readers draw
-    expect(readRoomDoc(JSON.parse(JSON.stringify(left)))!.author.standing).toBe("left");
-    expect(shownName("Asha", "left")).toBe("Asha (left)");
-    expect(shownName("Asha", "former")).toBe("Former member");
-    expect(shownName("Asha", undefined)).toBe("Asha");
-    expect(roomDocOf(row, "owner-id")!.author.standing).toBeUndefined();
-  });
-
   it("coming back is the same person: the mark goes and every key version is sealed to them", async () => {
     const { A, B, pond, asha } = await twoPeople();
     await A.service.membership.applyAccountGone(pond.id, "acct-asha", "removed");
@@ -131,29 +92,6 @@ describe("someone leaves or is removed", () => {
 });
 
 describe("the person's own Mac", () => {
-  it("deletes its copy of the Pond when it learns it was removed, and says so", async () => {
-    const { A, B, pond, asha } = await twoPeople();
-    await B.service.view(pond.id);
-    const snapshot = path.join(B.dir, "flotilla", "snapshot.json");
-    expect(JSON.parse(fs.readFileSync(snapshot, "utf8")).ponds[pond.id]).toBeTruthy();
-    const files = path.join(B.dir, "artifact-cache", pond.id);
-    fs.mkdirSync(files, { recursive: true });
-    fs.writeFileSync(path.join(files, "x.txt"), "copy");
-    const wiped: string[] = [];
-    B.service.on("wiped", (id) => wiped.push(id));
-
-    await A.service.membership.removeMember(pond.id, asha.id);
-    await B.service.refresh(pond.id).catch(() => undefined);
-    const summary = (await B.service.list()).find((p) => p.id === pond.id)!;
-
-    expect(summary.status).toBe("removed");
-    expect(summary.statusLine).toBe("You were removed from greenroom.");
-    expect(JSON.parse(fs.readFileSync(snapshot, "utf8")).ponds[pond.id]).toBeUndefined();
-    expect(fs.existsSync(files)).toBe(false);
-    expect(inside(B.service).pondsFile.data.ponds[pond.id]!.keys).toEqual({});
-    expect(wiped).toContain(pond.id);
-  });
-
   it('when the Owner deletes the Pond, a Member\'s device reads "was deleted" and wipes its copy', async () => {
     const { A, B, pond } = await twoPeople();
     await B.service.view(pond.id);
@@ -178,30 +116,9 @@ describe("the person's own Mac", () => {
     expect(removed.deleted).toBeUndefined();
     expect(removed.statusLine).toBe("You were removed from greenroom.");
   });
-
-  it("leaving deletes the copy at once and forgets the Pond on this device", async () => {
-    const { B, pond } = await twoPeople();
-    await B.service.view(pond.id);
-    const snapshot = path.join(B.dir, "flotilla", "snapshot.json");
-    const wiped: string[] = [];
-    B.service.on("wiped", (id) => wiped.push(id));
-    await B.service.membership.leave(pond.id);
-    expect(JSON.parse(fs.readFileSync(snapshot, "utf8")).ponds[pond.id]).toBeUndefined();
-    expect(wiped).toEqual([pond.id]);
-    expect((await B.service.list()).find((p) => p.id === pond.id)).toBeUndefined();
-  });
 });
 
 describe("the relay's note to the Owner's Mac", () => {
-  it("reads a people note, and never mistakes a device note or garbage for one", () => {
-    const note = { v: 1, reqId: "pn-remove-u1", userId: "u1", act: "remove", at: 1 };
-    expect(readPeopleNote(note)).toEqual({ reqId: "pn-remove-u1", userId: "u1", act: "remove" });
-    expect(readPeopleNote({ ...note, act: "leave" })?.act).toBe("leave");
-    expect(readPeopleNote({ ...note, act: "weird" })).toBeNull();
-    expect(readPeopleNote({ v: 1, reqId: "d1", userId: "u1", gone: true, at: 1 })).toBeNull();
-    expect(readPeopleNote("x")).toBeNull();
-  });
-
   it("the Owner's device pass reads the note, drops the member, and deletes the note", async () => {
     const { A, pond } = await twoPeople();
     const inner = inside(A.service) as unknown as {

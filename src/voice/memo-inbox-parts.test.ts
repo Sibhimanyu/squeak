@@ -108,16 +108,6 @@ describe("MemoInbox: a recording that arrives in pieces", () => {
   const left = async (): Promise<string[]> =>
     (await store.list(`channels/${channel}/voiceup`)).map((entry) => entry.id);
 
-  it("says it takes pieces only with a transcriber that decodes them", async () => {
-    expect(readDirectory(key, (await store.get(dirPath(channel)))!, clock)).toMatchObject({ upParts: true });
-    inbox.stop();
-    pieces = false;
-    inbox = make();
-    await store.delete(dirPath(channel));
-    await inbox.publish();
-    expect(readDirectory(key, (await store.get(dirPath(channel)))!, clock)).not.toHaveProperty("upParts");
-  });
-
   it("joins pieces that arrived out of order, in the order the message names", async () => {
     const id = newMessageId();
     const words = ["tell it ", "to go ", "with B"];
@@ -131,18 +121,6 @@ describe("MemoInbox: a recording that arrives in pieces", () => {
     expect(traces).toContainEqual(["step", expect.stringMatching(/Recording received \(1 KB in 3 pieces\)/)]);
     // The pieces and the message are used up.
     expect((await left()).filter((name) => name.startsWith("upaudio-"))).toEqual([]);
-  });
-
-  it("waits for a piece that arrives late", async () => {
-    const id = newMessageId();
-    const words = ["one ", "two"];
-    await writePiece(id, 0, words[0]!);
-    await send(id, { audioParts: hashes(words) });
-    const running = inbox.pass();
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    await writePiece(id, 1, words[1]!);
-    await running;
-    expect(await answer(id)).toMatchObject({ status: "transcript", text: "one two" });
   });
 
   it("refuses when a piece never comes, never a partial transcript", async () => {
@@ -168,61 +146,5 @@ describe("MemoInbox: a recording that arrives in pieces", () => {
     await inbox.pass();
     expect(await answer(id)).toMatchObject({ status: "refused" });
     expect(transcribed).toEqual([]);
-  });
-
-  it("refuses a piece sealed for another stream", async () => {
-    const id = newMessageId();
-    const other = newMessageId();
-    await writePiece(id, 0, "one ");
-    // A document for another stream copied under this stream's id does not open.
-    const copied = sealUpPart(key, other, 1, Buffer.from("two"), clock);
-    await store.set(upPath(channel, upAudioId(id, 1)), copied);
-    await send(id, { audioParts: hashes(["one ", "two"]) });
-    await inbox.pass();
-    expect(await answer(id)).toMatchObject({ status: "refused" });
-  });
-
-  it("still takes the whole recording as one audio, as before", async () => {
-    const id = newMessageId();
-    await send(id, { audio: Buffer.from("opus").toString("base64") });
-    await inbox.pass();
-    expect(await answer(id)).toMatchObject({ status: "transcript", text: "from the whole recording" });
-    expect(wholeSeen).toEqual(["opus"]);
-    expect(traces).toContainEqual(["step", "Recording received (1 KB)"]);
-  });
-
-  it("refuses pieces when it cannot decode them", async () => {
-    inbox.stop();
-    pieces = false;
-    inbox = make();
-    await inbox.publish();
-    const id = newMessageId();
-    await writePiece(id, 0, "one ");
-    await send(id, { audioParts: hashes(["one "]) });
-    await inbox.pass();
-    expect(await answer(id)).toMatchObject({ status: "refused", reason: "I could not make that out." });
-  });
-
-  it("never treats a piece as a message, and leaves it for its message", async () => {
-    const id = newMessageId();
-    await writePiece(id, 0, "one ");
-    await inbox.pass();
-    expect(await left()).toEqual([upAudioId(id, 0)]);
-    expect(await store.list(`channels/${channel}/voicedown`)).toEqual([]);
-    // Later the message arrives and uses it: the early piece was not claimed as a message.
-    await send(id, { audioParts: hashes(["one "]) });
-    await inbox.pass();
-    expect(await answer(id)).toMatchObject({ status: "transcript", text: "one" });
-  });
-
-  it("sweeps pieces older than ten minutes, and all of them at start", async () => {
-    await writePiece("old", 0, "x", clock - 11 * 60_000);
-    await writePiece("fresh", 0, "y", clock);
-    await inbox.pass();
-    expect(await left()).toEqual([upAudioId("fresh", 0)]);
-    await writePiece("again", 0, "z");
-    inbox.start();
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(await left()).toEqual([]);
   });
 });

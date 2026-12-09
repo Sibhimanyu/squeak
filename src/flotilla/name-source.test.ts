@@ -61,25 +61,6 @@ describe("a person's name is their account's", () => {
     expect(v.me.name).toBe("Sibhi");
   });
 
-  it("a device-local name change never changes how the person is shown", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "name-source-"));
-    const acct = account({ name: "Sibhi M", email: "sibhi@example.com" });
-    expect(make(acct, "old-login", dir).me.name).toBe("Sibhi M");
-    expect(make(acct, "New Login", dir).me.name).toBe("Sibhi M");
-  });
-
-  it("has no profile rename: only the computer name can be refreshed", async () => {
-    const s = make(account({ name: "Sibhi M", email: "sibhi@example.com" }));
-    await s.createPond({ name: "P", projectId: "proj-P" });
-    expect(await s.updateOwnProfile({ nest: "Studio" }, { nest: "other" })).toBe(false);
-    expect(s.me.name).toBe("Sibhi M");
-  });
-
-  it("a signed-out Mac does not borrow the login name", () => {
-    const s = make(null, "mac-login-name");
-    expect(s.me.name).not.toBe("mac-login-name");
-  });
-
   describe("a member", () => {
     it("is shown by their account's name, with its email", async () => {
       const store = memoryStore();

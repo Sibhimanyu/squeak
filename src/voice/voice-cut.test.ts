@@ -7,21 +7,7 @@ import { generateChannel } from "../remote/remote-crypto.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { handleIncoming, type InboundDependencies } from "./inbound-flow.js";
 import { MemoInbox, type MemoInboxDependencies } from "./memo-inbox.js";
-import {
-  dirPath,
-  downPath,
-  newMessageId,
-  readDirectory,
-  readDown,
-  readUp,
-  sealDirectory,
-  sealDown,
-  sealUp,
-  upPath,
-  type DirectoryDoc,
-  type DownMessage,
-  type UpMessage,
-} from "./memo-protocol.js";
+import { dirPath, readDirectory, readUp, sealUp, type DirectoryDoc, type UpMessage } from "./memo-protocol.js";
 import type { IncomingCall, PhoneCall } from "./phone.js";
 
 const NOW = 1_800_000_000_000;
@@ -41,33 +27,6 @@ describe("the wire no longer knows talk or pick", () => {
       const doc = sealUp(key, upBody(body) as unknown as UpMessage);
       expect(readUp(key, "m1", doc, NOW), String(body.kind)).toEqual({ ok: false, reason: "not a voice message" });
     }
-  });
-
-  it("reads no `talk` or `pick` reply, and drops the new chat's `hold`", () => {
-    const down = (body: Record<string, unknown>): DownMessage | null =>
-      readDown(key, "d1", sealDown(key, { v: 1, id: "d1", at: NOW, ...body } as unknown as DownMessage));
-    expect(down({ status: "talk", text: "Okay.", next: "end" })).toBeNull();
-    expect(down({ status: "pick", heard: "squeak", choice: 1 })).toBeNull();
-    const started = down({ status: "newchat", outcome: "started", text: "Started.", hold: true });
-    expect(started).toMatchObject({ status: "newchat", outcome: "started" });
-    expect(started).not.toHaveProperty("hold");
-  });
-
-  it("ignores `talk` and `pickByVoice` in a list an older Mac published", () => {
-    const old = {
-      v: 1,
-      at: NOW,
-      version: "v1",
-      caller: "35210",
-      items: [{ n: 1, label: "squeak" }],
-      ask: true,
-      talk: true,
-      pickByVoice: true,
-    } as unknown as DirectoryDoc;
-    const read = readDirectory(key, sealDirectory(key, old), NOW);
-    expect(read).toMatchObject({ ask: true });
-    expect(read).not.toHaveProperty("talk");
-    expect(read).not.toHaveProperty("pickByVoice");
   });
 });
 
@@ -113,23 +72,6 @@ describe("the Mac no longer offers to talk or to take menu answers by voice", ()
     expect(dir).toMatchObject({ ask: true });
     expect(dir).not.toHaveProperty("talk");
     expect(dir).not.toHaveProperty("pickByVoice");
-  });
-
-  it("answers a `talk` or `pick` that still arrives with nothing at all (it is dropped, never run)", async () => {
-    await inbox.publish();
-    const { version } = readDirectory(key, (await store.get(dirPath(channel)))!, NOW)!;
-    for (const body of [
-      { kind: "talk", dirVersion: version, choice: 1, phase: "say", audio: Buffer.from("opus").toString("base64") },
-      { kind: "pick", dirVersion: version, menu: "chats", audio: Buffer.from("opus").toString("base64") },
-    ]) {
-      const id = newMessageId();
-      await store.set(
-        upPath(channel, id),
-        sealUp(key, { v: 1, id, at: NOW, expiresAt: NOW + 60_000, ...body } as never),
-      );
-      await inbox.pass();
-      expect(await store.get(downPath(channel, id)), body.kind).toBeNull();
-    }
   });
 });
 

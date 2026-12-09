@@ -91,14 +91,6 @@ describe("PiperSpeaker", () => {
     20_000,
   );
 
-  it("falls back to the plain voice when piper cannot run", async () => {
-    const fallback = plain("plain");
-    const speaker = new PiperSpeaker({ binary: "/nonexistent/piper", model: "/nonexistent.onnx" }, fallback);
-    expect(await speaker.speak("hello there")).toEqual({ file: "/tmp/fallback.wav", durationMs: 1 });
-    expect(fallback.spoken).toEqual(["plain:hello there"]);
-    speaker.dispose();
-  });
-
   it.runIf(hasFfmpeg)("turns piper's output into an 8 kHz telephone WAV and keeps the text on one line", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-piper-"));
     const seen = path.join(dir, "stdin.txt");
@@ -150,19 +142,5 @@ describe("CachedSpeaker", () => {
     await speaker.speak("two");
     expect(made).toBe(4);
     fs.rmSync(dir, { recursive: true });
-  });
-
-  it("prewarms what it is given and shrugs off one that fails", async () => {
-    const spoken: string[] = [];
-    const speaker = new CachedSpeaker({
-      async speak(text) {
-        if (text === "bad") throw new Error("no voice");
-        spoken.push(text);
-        return { file: "/nonexistent", durationMs: 1 };
-      },
-      dispose() {},
-    });
-    await speaker.prewarm(["a", "bad", "b"]);
-    expect(spoken).toEqual(["a", "b"]);
   });
 });

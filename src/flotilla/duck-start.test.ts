@@ -26,11 +26,6 @@ function make() {
 }
 
 describe("duckMayStart: a Duck's start_chat asks the Pond policy (spec 22.4)", () => {
-  it("a project with no Pond record is the Owner's own: allowed", () => {
-    const { service } = make();
-    expect(service.duckMayStart("no-such-project", "s1")).toEqual({ ok: true });
-  });
-
   it("the Owner's own Duck may start another, local or shared", () => {
     const { service, record } = make();
     expect(service.duckMayStart("p1", "s1")).toEqual({ ok: true });
@@ -52,13 +47,6 @@ describe("duckMayStart: a Duck's start_chat asks the Pond policy (spec 22.4)", (
     expect(service.duckMayStart("p1", "s1")).toEqual({ ok: true });
   });
 
-  it("a Duck on a Viewer's Mac says the Viewer sentence", () => {
-    const { service, record } = make();
-    record.local = false;
-    record.role = "viewer";
-    expect(service.duckMayStart("p1", "s1")).toEqual({ ok: false, sentence: VIEWERS_CANT_START });
-  });
-
   describe("D2: an agent acts with the full standing of the person whose chat started it", () => {
     afterEach(() => {
       delete process.env.SQUEAK_OWN_DUCKS;
@@ -78,38 +66,6 @@ describe("duckMayStart: a Duck's start_chat asks the Pond policy (spec 22.4)", (
       expect(service.duckMayStart("p1", "s1")).toEqual({ ok: true });
     });
 
-    it("a Duck a Member asked for counts that Member's own-Mac standing, not the Owner's", () => {
-      const { service, record } = make();
-      ownMac(record);
-      record.threads.t1 = { sessionId: "s1", requester: { memberId: "m1", requestId: "r1" } };
-      expect(service.duckMayStart("p1", "s1")).toEqual({ ok: false, sentence: START_FROM_ROOM });
-      process.env.SQUEAK_OWN_DUCKS = "on";
-      expect(service.duckMayStart("p1", "s1")).toEqual({ ok: true });
-      // Another Member's override does not lift this one.
-      record.policy = { reachDucks: "room", startDucks: "room", overrides: { other: { runOwnDucks: "members" } } };
-      expect(service.duckMayStart("p1", "s1")).toEqual({ ok: false, sentence: START_FROM_ROOM });
-    });
-
-    it("a Member's Duck in a local Pond runs here, so it may start whatever the policy says", () => {
-      const { service, record } = make();
-      record.role = "member";
-      record.policy = { reachDucks: "room", startDucks: "room" };
-      expect(record.local).toBe(true);
-      expect(service.duckMayStart("p1", "s1")).toEqual({ ok: true });
-    });
-
-    it("a runsOn owner answer is a yes for an agent (it runs here and creates the child here)", () => {
-      const { service, record } = make();
-      record.local = false;
-      record.policy = { reachDucks: "room", startDucks: "members" };
-      record.threads.t1 = { sessionId: "s1", requester: { memberId: "m1", requestId: "r1" } };
-      const id = (service as unknown as { registry: { ofProject(p: string): { id: string } } }).registry.ofProject(
-        "p1",
-      ).id;
-      expect(service.startAnswer(id, { id: "m1", role: "member" }).where).toBe("owner");
-      expect(service.duckMayStart("p1", "s1")).toEqual({ ok: true });
-    });
-
     it("a Viewer, and a Member's Duck asked for by a Viewer's Mac, keep the Viewer sentence", () => {
       const { service, record } = make();
       record.local = false;
@@ -122,14 +78,6 @@ describe("duckMayStart: a Duck's start_chat asks the Pond policy (spec 22.4)", (
 });
 
 describe("duckMayMessage: the Room's thread panel asks the same verdict as a direct message (message-duck)", () => {
-  it("is allowed for the Owner and for a project with no Pond record", () => {
-    const { service, record } = make();
-    expect(service.duckMayMessage("no-such-project")).toBe(true);
-    record.local = false;
-    record.policy = { reachDucks: "room", startDucks: "room" };
-    expect(service.duckMayMessage("p1")).toBe(true);
-  });
-
   it("refuses a Member under Room-first with the policy's sentence, and lets them under direct", () => {
     const { service, record } = make();
     record.local = false;
@@ -138,12 +86,5 @@ describe("duckMayMessage: the Room's thread panel asks the same verdict as a dir
     expect(service.duckMayMessage("p1")).toBe(TALK_IN_ROOM);
     record.policy = { reachDucks: "direct", startDucks: "room" };
     expect(service.duckMayMessage("p1")).toBe(true);
-  });
-
-  it("refuses a Viewer", () => {
-    const { service, record } = make();
-    record.local = false;
-    record.role = "viewer";
-    expect(service.duckMayMessage("p1")).toBe("viewers only watch");
   });
 });

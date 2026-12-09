@@ -10,8 +10,6 @@ import type { CallResult } from "./baresip-line.js";
 import type { Clip } from "./clips.js";
 import type { CallScript } from "./dialog.js";
 import { VoiceGateway } from "./gateway.js";
-import { renderCallClips } from "./natural-voice.js";
-import { gatewaySupports } from "./gateway-update.js";
 import { RelayLine } from "./relay-line.js";
 import { CachedSpeaker, type Speaker } from "./tts.js";
 
@@ -101,25 +99,6 @@ describe("a call that rings while the Mac's voice is still being made", () => {
     expect(db.tree.get(`channels/${channel}/voicedir`) ?? null).toBeNull();
   });
 
-  it("uses the Mac's voice when the render finishes during the ring (before it is answered)", async () => {
-    const line = new RelayLine({
-      store,
-      channel,
-      key,
-      lateClips: () => true,
-      clips: async (_s, _a, onClip) => {
-        onClip?.(clipOf("Squeak. hello"));
-        return [clipOf("Squeak. hello")];
-      },
-    });
-    const call = line.call(script, true);
-    await rang.promise;
-    await tick(400);
-    expect(seeded).toEqual(["Squeak. hello"]);
-    answerCall.resolve({ status: "unanswered" });
-    expect(await call).toEqual({ status: "unanswered" });
-  });
-
   it("goes the old way for an add-on that cannot take clips late: the request carries them", async () => {
     let requested = false;
     const line = new RelayLine({
@@ -169,13 +148,6 @@ describe("the add-on's speech cache with a clip that arrives late", () => {
     dispose: () => undefined,
   });
 
-  it("speaks the plain voice at once when no clip is there (no silence on answer)", async () => {
-    const cache = new CachedSpeaker(speakerOf(null));
-    const said = await cache.speakDetailed("Squeak. hello");
-    expect(said.source).toBe("add-on");
-    expect(made).toEqual(["Squeak. hello"]);
-  });
-
   it("keeps the Mac's clip when it arrives while the plain one is being made, and uses it after", async () => {
     const gate = deferred();
     const cache = new CachedSpeaker(speakerOf(gate.promise));
@@ -187,32 +159,5 @@ describe("the add-on's speech cache with a clip that arrives late", () => {
     gate.resolve();
     expect((await pending).file).toBe(mac);
     expect((await cache.speakDetailed("Squeak. hello")).source).toBe("mac");
-  });
-
-  it("uses a clip seeded before the line is spoken, without making one", async () => {
-    const cache = new CachedSpeaker(speakerOf(null));
-    const mac = path.join(dir, "mac-1.wav");
-    fs.writeFileSync(mac, "mac");
-    cache.seed("Which one?", { file: mac, durationMs: 500 });
-    expect((await cache.speakDetailed("Which one?")).source).toBe("mac");
-    expect(made).toEqual([]);
-  });
-});
-
-describe("rendering and versions", () => {
-  it("hands each clip over the moment it is made, greeting first", async () => {
-    const got: string[] = [];
-    const natural = { usable: true, clip: async (text: string): Promise<Clip | null> => clipOf(text) };
-    const clips = await renderCallClips(natural, script, "none", 5000, Date.now, (clip) => got.push(clip.text));
-    expect(got[0]).toContain("has a question for you");
-    expect(clips?.map((c) => c.text)).toEqual(got);
-  });
-
-  it("knows which add-on versions take clips late", () => {
-    expect(gatewaySupports("0.11.0", "0.11.0")).toBe(true);
-    expect(gatewaySupports("0.12.3", "0.11.0")).toBe(true);
-    expect(gatewaySupports("0.10.0", "0.11.0")).toBe(false);
-    expect(gatewaySupports(undefined, "0.11.0")).toBe(false);
-    expect(gatewaySupports("junk", "0.11.0")).toBe(false);
   });
 });

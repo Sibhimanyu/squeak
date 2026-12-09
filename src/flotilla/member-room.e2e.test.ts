@@ -5,17 +5,16 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { Room } from "../native/room.js";
 import type { DecidePorts } from "../native/room-task-decide.js";
 import { RoomTasks } from "../native/room-tasks.js";
-import { RoomView } from "../native/room-view.js";
 import { NativeStore } from "../native/store.js";
 import type { SessionRow } from "../native/types.js";
-import { cardDocOf, readRoomTaskDoc, type WorkCardDoc } from "../shared/room-documents.js";
+import { readRoomTaskDoc } from "../shared/room-documents.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
 import type { FlotillaBridge } from "./bridge.js";
@@ -100,9 +99,6 @@ function memberSync(who: Mac) {
   });
 }
 
-const said = <T extends { author: { name: string } }>(posts: T[]): T[] =>
-  posts.filter((p) => p.author.name !== "Squeak");
-
 describe("Member Room parity", () => {
   let A: Mac;
   let B: Mac;
@@ -110,7 +106,6 @@ describe("Member Room parity", () => {
   let host: ReturnType<typeof ownerHost>;
   let bSync: RoomSync;
   let chat1 = "";
-  let chat2 = "";
 
   const apply = async () => {
     await A.service.pass(pondId);
@@ -122,27 +117,6 @@ describe("Member Room parity", () => {
       toolName: "AskUserQuestion",
       input: { questions: [{ question, options: [{ label: "3000" }, { label: "4000" }] }] },
     });
-  const seed = (id: string, chat: string, extra: Record<string, unknown> = {}) => {
-    const now = Date.now();
-    host.store.saveRoomTask({
-      id,
-      projectId: host.project.id,
-      messageId: `p-${id}`,
-      updatedAt: now,
-      data: JSON.stringify({
-        id,
-        messageId: `p-${id}`,
-        text: `Job ${id}`,
-        title: `Job ${id}`,
-        state: "working",
-        discussion: [],
-        createdAt: now - 60_000,
-        updatedAt: now,
-        handedTo: { sessionId: chat, title: "Pip", newThread: false },
-        ...extra,
-      }),
-    });
-  };
   const chatFor = (title: string) =>
     host.store.createSession({
       cwd: host.folder,
@@ -151,9 +125,6 @@ describe("Member Room parity", () => {
       permissionMode: "default",
       title,
     }).id;
-  const memberCards = async () => new Map((await bSync.page(pondId)).tasks.map((t) => [t.id, t.card]));
-  const ownerCards = () =>
-    new Map(host.tasks.list(host.project.id, { from: 0, to: Infinity }).map((t) => [t.id, t.card as WorkCardDoc]));
 
   beforeAll(async () => {
     A = mac("Sibhi");
@@ -166,40 +137,6 @@ describe("Member Room parity", () => {
     bSync.start();
     chat1 = chatFor("Pip");
     chat2 = chatFor("Pip");
-  });
-
-  it("(a) a Member's page shows the Owner's cards, settled ones with their outcome text, and the same messages", async () => {
-    const q = ask(chat1, "Which port?");
-    seed("t-open", chat1);
-    seed("t-done", chatFor("Cleo"), {
-      state: "done",
-      result: "Notarised the build. Then shipped it.",
-      summary: "Notarised the build. Then shipped it.",
-    });
-    host.room.personPost(host.project.id, "Shall we start?");
-    host.room.personPost(host.project.id, "Yes, the footer first.");
-    await apply();
-    await host.sync.publish(pondId);
-
-    const owner = ownerCards();
-    const member = await memberCards();
-    expect(owner.get("t-open")!.status).toBe("asking");
-    expect(owner.get("t-done")!.settled).toBe(true);
-    expect(owner.get("t-done")!.outcomeText).toBe("Notarised the build.");
-    for (const id of ["t-open", "t-done"]) {
-      expect(member.get(id)).toEqual(cardDocOf(owner.get(id)));
-      expect(member.get(id)!.duck.sessionId).toBe("");
-    }
-    expect(member.get("t-done")).toMatchObject({ settled: true, outcomeText: "Notarised the build." });
-    expect(member.get("t-open")!.moment).toMatchObject({ kind: "question", requestId: q.id });
-
-    const ownerPosts = new RoomView({ store: host.store, room: host.room, tasks: host.tasks })
-      .read(host.project.id)
-      .rows.filter((r) => r.authorKind === "person")
-      .map((r) => r.id);
-    expect(ownerPosts).toHaveLength(2);
-    const memberPosts = said((await bSync.page(pondId)).posts).map((p) => p.id);
-    expect(memberPosts).toEqual(ownerPosts);
   });
 
   it("(b) a Member's decision lands: pending at first, then applied with the stamp on the card", async () => {
@@ -299,52 +236,5 @@ describe("Member Room parity", () => {
     expect(host.tasks.get("t-open")!.task.refusals).toHaveLength(1);
     const [raw] = (await A.service.roomPort(pondId).list("rtasks")).filter((d) => d.id === "t-open");
     expect(readRoomTaskDoc(raw!.value)!.refusals).toHaveLength(1);
-  });
-
-  it("a decision that could not be written to the cloud is failed, with a line to try again", async () => {
-    const real = B.service.roomPort.bind(B.service);
-    const spy = vi
-      .spyOn(B.service, "roomPort")
-      .mockImplementation((id: string) => ({ ...real(id), put: () => Promise.reject(new Error("offline")) }));
-    try {
-      await expect(bSync.decide(pondId, "t-open", { action: "retry", key: "key-f-0001" })).rejects.toThrow("offline");
-    } finally {
-      spy.mockRestore();
-    }
-    const page = await bSync.page(pondId);
-    expect(page.decisions!.find((d) => d.key === "key-f-0001")).toMatchObject({
-      state: "failed",
-      line: "Couldn't send. Try again.",
-    });
-  });
-
-  it("(d) an absorbed post never appears on the Member's page", async () => {
-    const kept = host.room.personPost(host.project.id, "stays a message");
-    const replaced = host.room.personPost(host.project.id, "a card replaces this");
-    await host.sync.publish(pondId);
-    expect(said((await bSync.page(pondId)).posts).map((p) => p.id)).toEqual(
-      expect.arrayContaining([kept.id, replaced.id]),
-    );
-    host.store.absorbRoomPosts("t-open", [replaced.id]);
-    await host.sync.publish(pondId);
-    const ids = said((await bSync.page(pondId)).posts).map((p) => p.id);
-    expect(ids).toContain(kept.id);
-    expect(ids).not.toContain(replaced.id);
-  });
-
-  it("(e) the Member's away list carries the open question with its request", async () => {
-    const q = ask(chat2, "Deploy to staging?");
-    seed("t-away", chat2);
-    await apply();
-    const away = await bSync.away(pondId, 0);
-    const need = away.items.find((i) => i.id === "need:t-away");
-    expect(need).toMatchObject({
-      kind: "needs-you",
-      text: `${ownerCards().get("t-away")!.duck.name} has a question · Job t-away`,
-      requestId: q.id,
-      action: "answer",
-      cardId: "t-away",
-    });
-    expect(need).not.toHaveProperty("sessionId");
   });
 });

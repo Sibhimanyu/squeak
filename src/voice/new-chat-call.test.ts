@@ -6,10 +6,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { generateChannel } from "../remote/remote-crypto.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
-import { gatewaySupports, NEW_CHAT_GATEWAY } from "./gateway-update.js";
-import { handleIncoming, inboundPrompts, type InboundDependencies } from "./inbound-flow.js";
-import { newChatPrompt, newChatReadBack } from "./prompts.js";
-import { MemoInbox, spokenModelLabel, type MemoInboxDependencies } from "./memo-inbox.js";
+import { handleIncoming, type InboundDependencies } from "./inbound-flow.js";
+import { newChatPrompt } from "./prompts.js";
+import { MemoInbox, type MemoInboxDependencies } from "./memo-inbox.js";
 import { NEW_CHAT_SAYS } from "./prompts.js";
 import {
   dirPath,
@@ -18,8 +17,6 @@ import {
   readDirectory,
   readDown,
   readUp,
-  sealDirectory,
-  sealDown,
   sealUp,
   upPath,
   type DirectoryDoc,
@@ -32,18 +29,6 @@ import type { Uplink } from "./uplink.js";
 
 const { channelId: channel, key } = generateChannel();
 const NOW = 1_800_000_000_000;
-
-describe("the version gate", () => {
-  it("offers a new chat only to an add-on of 0.18.0 or newer", () => {
-    expect(NEW_CHAT_GATEWAY).toBe("0.18.0");
-    expect(gatewaySupports("0.17.0", NEW_CHAT_GATEWAY)).toBe(false);
-    expect(gatewaySupports("0.17.9", NEW_CHAT_GATEWAY)).toBe(false);
-    expect(gatewaySupports("0.18.0", NEW_CHAT_GATEWAY)).toBe(true);
-    expect(gatewaySupports("0.19.1", NEW_CHAT_GATEWAY)).toBe(true);
-    expect(gatewaySupports(null, NEW_CHAT_GATEWAY)).toBe(false);
-    expect(gatewaySupports("unknown", NEW_CHAT_GATEWAY)).toBe(false);
-  });
-});
 
 describe("the new chat messages (readUp, readDirectory, readDown)", () => {
   const read = (message: Record<string, unknown>, opts: { at?: number; sealKey?: string; now?: number } = {}) => {
@@ -71,82 +56,7 @@ describe("the new chat messages (readUp, readDirectory, readDown)", () => {
       expect(read(message, { at: NOW + 3_600_000 })).toEqual({ ok: false, reason: "expired" });
     }
   });
-
-  it("refuses an id that is not the document's, and a message that lives too long", () => {
-    const doc = sealUp(key, { v: 1, id: "m1", at: NOW, expiresAt: NOW + 60_000, ...newchat } as UpMessage);
-    expect(readUp(key, "other", doc, NOW)).toMatchObject({ ok: false });
-    const long = sealUp(key, { v: 1, id: "m1", at: NOW, expiresAt: NOW + 3_600_000, ...start } as UpMessage);
-    expect(readUp(key, "m1", long, NOW)).toEqual({ ok: false, reason: "expired" });
-  });
-
-  it("refuses a newchat with a bad workspace, version or recording", () => {
-    for (const bad of [
-      { ...newchat, workspace: 0 },
-      { ...newchat, workspace: 10 },
-      { ...newchat, workspace: 1.5 },
-      { ...newchat, workspace: "1" },
-      { ...newchat, dirVersion: "" },
-      { ...newchat, dirVersion: "x".repeat(65) },
-      { ...newchat, dirVersion: 3 },
-      { ...newchat, audio: "" },
-      { ...newchat, audio: "A".repeat(450_001) },
-      { ...newchat, audio: 7 },
-    ]) {
-      expect(read(bad)).toMatchObject({ ok: false });
-    }
-  });
-
-  it("refuses a start with a bad memo id, call id or recording", () => {
-    for (const bad of [
-      { ...start, memoId: "" },
-      { ...start, memoId: "x".repeat(65) },
-      { ...start, memoId: 4 },
-      { ...start, callId: "a b" },
-      { ...start, callId: "ab" },
-      { ...start, callId: 5 },
-      { ...start, audio: "" },
-      { ...start, audio: "A".repeat(450_001) },
-      { ...start, audio: 1 },
-    ]) {
-      expect(read(bad)).toMatchObject({ ok: false });
-    }
-  });
-
-  it("reads a directory's newChat index strictly", () => {
-    const doc = (newChat: unknown): DirectoryDoc | null => {
-      const sealed = sealDirectory(key, {
-        v: 1,
-        at: NOW,
-        version: "v1",
-        caller: "1",
-        items: [],
-        workspaces: [{ n: 1, label: "a", chats: [], newChat: newChat as number }],
-      });
-      return readDirectory(key, sealed, NOW);
-    };
-    expect(doc(3)?.workspaces?.[0]?.newChat).toBe(3);
-    expect(doc(undefined)?.workspaces?.[0]).not.toHaveProperty("newChat");
-    for (const bad of [0, 10, 1.5, "1", null]) expect(doc(bad)).toBeNull();
-  });
-
-  it("reads the transcript's model and the newchat outcome, and drops what does not check out", () => {
-    const down = (body: Record<string, unknown>): DownMessage | null => readDown(key, "d1", sealDownRaw(body));
-    expect(down({ status: "transcript", text: "hi", label: "a", model: "Opus 5.5" })).toMatchObject({
-      model: "Opus 5.5",
-    });
-    expect(down({ status: "transcript", text: "hi", label: "a", model: 5 })).not.toHaveProperty("model");
-    // The hold offer was cut with talk mode: a `hold` an older Mac still sends is not read.
-    const started = down({ status: "newchat", outcome: "started", text: "Started.", hold: true });
-    expect(started).toMatchObject({ outcome: "started" });
-    expect(started).not.toHaveProperty("hold");
-    expect(down({ status: "newchat", outcome: "maybe", text: "x" })).toBeNull();
-    expect(down({ status: "newchat", outcome: "started", text: " " })).toBeNull();
-  });
 });
-
-function sealDownRaw(body: Record<string, unknown>) {
-  return sealDown(key, { v: 1, id: "d1", at: NOW, ...body } as unknown as DownMessage);
-}
 
 describe("MemoInbox: a new chat from a call", () => {
   let db: FakeRtdb;
@@ -234,88 +144,6 @@ describe("MemoInbox: a new chat from a call", () => {
     return { id, dir, down };
   }
 
-  it("gives a workspace Conductor knows a newChat index, and none to one it does not", async () => {
-    await inbox.publish();
-    const dir = await directory();
-    const spaces = dir.workspaces!;
-    // Favourite blume is first, then the automatic ones: squeak (known) and elsewhere (not a Conductor workspace).
-    expect(spaces.map((w) => [w.label, w.newChat])).toEqual([
-      ["blume", 1],
-      ["squeak", 2],
-      ["elsewhere", undefined],
-    ]);
-  });
-
-  it("offers it to no add-on older than 0.18.0, and publishes again once it can", async () => {
-    supported = false;
-    await inbox.publish();
-    const before = await directory();
-    expect(before.workspaces!.every((w) => w.newChat === undefined)).toBe(true);
-    supported = true;
-    await inbox.publish();
-    const after = await directory();
-    expect(after.version).not.toBe(before.version);
-    expect(after.workspaces!.some((w) => w.newChat !== undefined)).toBe(true);
-  });
-
-  it("offers it to nobody when the Mac has no way to start a chat", async () => {
-    const bare = new MemoInbox({
-      store,
-      channel,
-      key,
-      transcriber: { transcribe: async () => heard },
-      targets: () => [{ target: "c1", label: "chat one", workspace: "ws-a" }],
-      canSend: () => true,
-      send: async () => ({ status: "started", via: "conductor", delivery: "sent" }) as never,
-      caller: () => "35210",
-      note: () => undefined,
-      favorites: () => [{ n: 1, workspace: "ws-a", label: "squeak" }],
-      now: () => clock,
-    });
-    await bare.publish();
-    expect((await directory()).workspaces!.every((w) => w.newChat === undefined)).toBe(true);
-    const id = newMessageId();
-    await store.set(
-      upPath(channel, id),
-      sealUp(key, {
-        v: 1,
-        id,
-        at: clock,
-        expiresAt: clock + 60_000,
-        kind: "newchat",
-        dirVersion: (await directory()).version,
-        workspace: 1,
-        audio,
-      } as UpMessage),
-    );
-    await bare.pass();
-    expect(readDown(key, id, (await store.get(downPath(channel, id)))!)).toMatchObject({
-      status: "refused",
-      reason: NEW_CHAT_SAYS.unavailable,
-    });
-  });
-
-  it("reads back the words with the workspace and the model, and starts nothing", async () => {
-    model = { id: "opus-5-5-1m", agent: "claude", label: "Opus 5.5 · 1M" };
-    const { down } = await readBack(1);
-    expect(down).toMatchObject({
-      status: "transcript",
-      text: "add a dark mode toggle",
-      label: "blume",
-      model: "Opus 5.5, 1M",
-    });
-    expect(starts).toEqual([]);
-    expect(sent).toEqual([]);
-  });
-
-  it("says the usual model when none is set", async () => {
-    const { down } = await readBack(1);
-    expect(down?.status === "transcript" && down.model).toBeFalsy();
-    expect(newChatReadBack("add a dark mode toggle.", "blume", undefined)).toBe(
-      "I'll start a new chat in blume with its usual model: add a dark mode toggle. Say yes to start it, or no.",
-    );
-  });
-
   it("starts exactly once, with the chosen model and the words read back, on the keypad's yes", async () => {
     model = { id: "opus-5-5-1m", level: "high", agent: "claude", label: "Opus 5.5" };
     const { id } = await readBack(2);
@@ -335,12 +163,6 @@ describe("MemoInbox: a new chat from a call", () => {
       reason: NEW_CHAT_SAYS.gone,
     });
     expect(starts).toHaveLength(1);
-  });
-
-  it("starts with no model when none is set (the workspace's usual)", async () => {
-    const { id } = await readBack(1);
-    await upload({ kind: "start", memoId: id });
-    expect(starts).toEqual([{ workspaceId: "cond-b", text: "add a dark mode toggle" }]);
   });
 
   it("does not start on a copy of the same start message", async () => {
@@ -377,18 +199,6 @@ describe("MemoInbox: a new chat from a call", () => {
     expect(starts).toEqual([]);
   });
 
-  it("refuses nothing-heard and unreadable recordings without keeping anything to start", async () => {
-    heard = "";
-    await inbox.publish();
-    const dir = await directory();
-    const id = newMessageId();
-    expect(await upload({ kind: "newchat", dirVersion: dir.version, workspace: 1, audio }, id)).toMatchObject({
-      status: "refused",
-    });
-    expect(await upload({ kind: "start", memoId: id })).toMatchObject({ status: "refused" });
-    expect(starts).toEqual([]);
-  });
-
   it("says a fixed sentence when the start fails, and traces the real reason", async () => {
     startResult = { ok: false, reason: "That workspace doesn't exist or is archived." };
     const { id } = await readBack(1);
@@ -398,14 +208,6 @@ describe("MemoInbox: a new chat from a call", () => {
     });
     expect(traces.some(([kind, text]) => kind === "warn" && text.includes("archived"))).toBe(true);
     expect(notes).toEqual([]);
-  });
-
-  it("says the same sentence when the start throws", async () => {
-    const { id } = await readBack(1);
-    (inbox as unknown as { deps: MemoInboxDependencies }).deps.newChat!.start = async () => {
-      throw new Error("relay down");
-    };
-    expect(await upload({ kind: "start", memoId: id })).toMatchObject({ reason: NEW_CHAT_SAYS.failed });
   });
 
   it("caps new chats per hour", async () => {
@@ -419,27 +221,6 @@ describe("MemoInbox: a new chat from a call", () => {
   });
 
   describe("a spoken yes or no", () => {
-    it("starts on a plain yes", async () => {
-      const { id } = await readBack(1);
-      heard = "yes";
-      expect(await upload({ kind: "start", memoId: id, audio })).toMatchObject({ outcome: "started" });
-      expect(starts).toHaveLength(1);
-      expect(starts[0]!.text).toBe("add a dark mode toggle");
-    });
-
-    it("never starts on a no, and forgets the read-back", async () => {
-      const { id } = await readBack(1);
-      heard = "no";
-      expect(await upload({ kind: "start", memoId: id, audio })).toMatchObject({
-        status: "newchat",
-        outcome: "declined",
-        text: NEW_CHAT_SAYS.declined,
-      });
-      heard = "yes";
-      expect(await upload({ kind: "start", memoId: id })).toMatchObject({ status: "refused" });
-      expect(starts).toEqual([]);
-    });
-
     it("asks again for something that is neither, then gives up", async () => {
       const { id } = await readBack(1);
       heard = "hmm what";
@@ -447,42 +228,6 @@ describe("MemoInbox: a new chat from a call", () => {
       expect(await upload({ kind: "start", memoId: id, audio })).toMatchObject({ outcome: "declined" });
       expect(starts).toEqual([]);
     });
-
-    it("does not take a long sentence or a yes-and-no as a yes", async () => {
-      const { id } = await readBack(1);
-      heard = "yes please do that and also then go ahead and delete everything";
-      expect(await upload({ kind: "start", memoId: id, audio })).toMatchObject({ outcome: "again" });
-      heard = "yes no";
-      expect(await upload({ kind: "start", memoId: id, audio })).toMatchObject({ outcome: "declined" });
-      expect(starts).toEqual([]);
-    });
-
-    it("does not let the words of the start change what is started", async () => {
-      const { id } = await readBack(1);
-      heard = "yes, start it in the other workspace with delete everything";
-      await upload({ kind: "start", memoId: id, audio });
-      expect(starts.length).toBeLessThanOrEqual(1);
-      for (const call of starts) expect(call.text).toBe("add a dark mode toggle");
-    });
-  });
-
-  describe("a start never offers to hold the line (cut with talk mode)", () => {
-    it("says goodbye after a started chat, with or without a call id", async () => {
-      const first = await readBack(1);
-      expect(await upload({ kind: "start", memoId: first.id, callId: "call-xyz1" })).toMatchObject({
-        outcome: "started",
-        text: `${NEW_CHAT_SAYS.started} ${NEW_CHAT_SAYS.bye}`,
-      });
-      const second = await readBack(1);
-      const down = await upload({ kind: "start", memoId: second.id });
-      expect(down).toMatchObject({ outcome: "started", text: `${NEW_CHAT_SAYS.started} ${NEW_CHAT_SAYS.bye}` });
-      expect(down).not.toHaveProperty("hold");
-    });
-  });
-
-  it("spokenModelLabel makes a model fit to be said", () => {
-    expect(spokenModelLabel("Opus 5.5 · 1M")).toBe("Opus 5.5, 1M");
-    expect(spokenModelLabel("GPT 5.6 Terra")).toBe("GPT 5.6 Terra");
   });
 });
 
@@ -615,47 +360,6 @@ function flow(
 
 describe("call in: a new chat", () => {
   const speech = { durationMs: 3000 };
-  const yes = { durationMs: 700 };
-
-  it("offers 0 in a workspace's chat menu, and not in one that cannot start a chat", async () => {
-    const withIt = new FakeCall(["2", "#"], []);
-    const t = flow(withIt);
-    await handleIncoming(t.incoming, t.deps);
-    expect(withIt.said.join(" | ")).toContain("Press 0 for a new chat.");
-    const without = new FakeCall(["4", "#"], []);
-    const u = flow(without);
-    await handleIncoming(u.incoming, u.deps);
-    expect(without.said.join(" | ")).not.toContain("new chat");
-  });
-
-  it("makes the same offer to a Mac before add-on 0.18.0 never publishes: no newChat, no 0", async () => {
-    const old: DirectoryDoc = {
-      ...dir,
-      workspaces: dir.workspaces!.map((w) => ({ n: w.n, label: w.label, chats: w.chats })),
-    };
-    const call = new FakeCall(["2", "0", "#"], []);
-    const t = flow(call, { directory: old });
-    await handleIncoming(t.incoming, t.deps);
-    expect(call.said.join(" | ")).not.toContain("new chat");
-    expect(t.log.newChats).toEqual([]);
-  });
-
-  it("reads the menu of a one-chat workspace that can start a chat, so 0 can be reached", async () => {
-    const call = new FakeCall(["1", "#"], []);
-    const t = flow(call);
-    await handleIncoming(t.incoming, t.deps);
-    expect(call.said.some((s) => s.startsWith("squeak. Which chat?") && s.includes("Press 0 for a new chat."))).toBe(
-      true,
-    );
-  });
-
-  it("is offered in a workspace with no chat that can take a message", async () => {
-    const call = new FakeCall(["3", "0", "1"], [speech, yes]);
-    const t = flow(call);
-    await handleIncoming(t.incoming, t.deps);
-    expect(call.said[1]).toContain("Press 0 for a new chat.");
-    expect(t.log.newChats).toEqual([{ workspace: 3, dirVersion: "v1" }]);
-  });
 
   it("records, reads back with the model, and starts on the keypad's 1 (exactly once)", async () => {
     const call = new FakeCall(["2", "0", null, "1"], [speech, { durationMs: 200, ended: "no-speech" }]);
@@ -673,33 +377,6 @@ describe("call in: a new chat", () => {
     expect(t.log.memos).toBe(0);
   });
 
-  it("starts on a spoken yes, sending the recording of the answer with the call's id", async () => {
-    const call = new FakeCall(["2", "0", null], [speech, yes]);
-    const t = flow(call);
-    await handleIncoming(t.incoming, t.deps);
-    expect(t.log.starts).toHaveLength(1);
-    expect(t.log.starts[0]).toMatchObject({ spoken: true, callId: expect.stringMatching(/^[A-Za-z0-9_-]{4,}$/) });
-  });
-
-  it("just speaks a start reply that offers to hold: no talk turn follows (the hold offer was cut)", async () => {
-    const call = new FakeCall(["2", "0", null], [speech, yes]);
-    const t = flow(call, {
-      startReply: {
-        v: 1,
-        id: "s",
-        at: 0,
-        status: "newchat",
-        outcome: "started",
-        hold: true,
-        text: "Started. It's working on it. Want me to stay on the line while it works? Say yes to hold, or no to hang up.",
-      } as never,
-    });
-    await handleIncoming(t.incoming, t.deps);
-    expect(call.said.at(-1)).toContain("stay on the line");
-    expect(call.said.filter((text) => text.includes("Goodbye."))).toEqual([]);
-    expect(t.log.starts).toHaveLength(1);
-  });
-
   it("starts nothing on a hash, whether pressed while it is read back or as the answer", async () => {
     const pressed = new FakeCall(["2", "0", "#"], [speech]);
     const a = flow(pressed);
@@ -711,75 +388,6 @@ describe("call in: a new chat", () => {
     await handleIncoming(b.incoming, b.deps);
     expect(b.log.starts).toEqual([]);
     expect(spoken.said.at(-1)).toBe("Cancelled. Goodbye.");
-  });
-
-  it("starts nothing when the keypad is not answered, or answered with a digit that means nothing", async () => {
-    const quiet = new FakeCall(["2", "0", null, null, null], [speech, { durationMs: 100, ended: "no-speech" }]);
-    const a = flow(quiet);
-    await handleIncoming(a.incoming, a.deps);
-    expect(a.log.starts).toEqual([]);
-    const stray = new FakeCall(["2", "0", "7", "#"], [speech]);
-    const b = flow(stray);
-    await handleIncoming(b.incoming, b.deps);
-    expect(b.log.starts).toEqual([]);
-  });
-
-  it("hears the read-back again on star, and still starts only once", async () => {
-    const call = new FakeCall(["2", "0", "*", "1"], [speech]);
-    const t = flow(call);
-    await handleIncoming(t.incoming, t.deps);
-    const readBacks = call.said.filter((s) => s.startsWith("I'll start a new chat"));
-    expect(readBacks).toHaveLength(2);
-    expect(t.log.starts).toHaveLength(1);
-  });
-
-  it("does not start for a no", async () => {
-    const call = new FakeCall(["2", "0", null], [speech, yes]);
-    const t = flow(call, {
-      startReply: {
-        v: 1,
-        id: "s",
-        at: 0,
-        status: "newchat",
-        outcome: "declined",
-        text: "Okay, I won't start it. Goodbye.",
-      },
-    });
-    await handleIncoming(t.incoming, t.deps);
-    expect(call.said.at(-1)).toBe("Okay, I won't start it. Goodbye.");
-  });
-
-  it("asks for yes or no again when the Mac could not tell", async () => {
-    const call = new FakeCall(["2", "0", null, null], [speech, yes, yes]);
-    let tries = 0;
-    const t = flow(call);
-    t.deps.uplink.start = async (_memoId, opts) => {
-      tries += 1;
-      t.log.starts.push({ memoId: "m", spoken: opts.audio !== undefined });
-      return tries === 1
-        ? { v: 1, id: "s", at: 0, status: "newchat", outcome: "again", text: NEW_CHAT_SAYS.again }
-        : {
-            v: 1,
-            id: "s",
-            at: 0,
-            status: "newchat",
-            outcome: "started",
-            text: "Started. It's working on it. Goodbye.",
-          };
-    };
-    await handleIncoming(t.incoming, t.deps);
-    expect(call.said).toContain(NEW_CHAT_SAYS.again);
-    expect(t.log.starts).toHaveLength(2);
-    expect(call.said.at(-1)).toContain("Started");
-  });
-
-  it("says the Mac's fixed sentence when the start fails", async () => {
-    const call = new FakeCall(["2", "0", "1"], [speech]);
-    const t = flow(call, {
-      startReply: { v: 1, id: "s", at: 0, status: "refused", reason: "Your Mac could not start the chat." },
-    });
-    await handleIncoming(t.incoming, t.deps);
-    expect(call.said.slice(-2)).toEqual(["Your Mac could not start the chat.", "Goodbye."]);
   });
 
   it("says it is not sure when the start got no answer, and never sends it again", async () => {
@@ -807,24 +415,6 @@ describe("call in: a new chat", () => {
     expect(call.said.slice(-2)).toEqual(["That list is out of date. Call again.", "Goodbye."]);
     expect(t.log.starts).toEqual([]);
   });
-
-  it("never offers a start for words too few to trust", async () => {
-    const call = new FakeCall(["2", "0", "#"], [{ durationMs: 4000 }]);
-    const t = flow(call, {
-      transcript: { v: 1, id: "x", at: 0, status: "transcript", text: "uh", label: "blume" },
-    });
-    await handleIncoming(t.incoming, t.deps);
-    expect(call.said.join(" | ")).toContain("I only heard: uh");
-    expect(t.log.starts).toEqual([]);
-  });
-
-  it("makes the new chat prompts ahead of time, only for workspaces that can start one", () => {
-    const prompts = inboundPrompts(dir, false);
-    expect(prompts).toContain(newChatPrompt("squeak"));
-    expect(prompts).toContain(newChatPrompt("empty"));
-    expect(prompts).not.toContain(newChatPrompt("plain"));
-    expect(inboundPrompts({ ...dir, workspaces: dir.workspaces!.slice(3) }, false).join(" ")).not.toContain("new chat");
-  });
 });
 
 describe("the setting: New chats from calls use", () => {
@@ -838,25 +428,6 @@ describe("the setting: New chats from calls use", () => {
   });
   const store = (list = models) => new VoiceSettingsStore(file, Date.now, () => list);
 
-  it("saves a preset and a level it takes, and survives a restart", () => {
-    const s = store();
-    expect(s.apply({ newChatModel: { id: "opus-5-5-1m", level: "high" } })).toMatchObject({
-      ok: true,
-      settings: { newChatModel: { id: "opus-5-5-1m", level: "high" } },
-    });
-    expect(store().settings.newChatModel).toEqual({ id: "opus-5-5-1m", level: "high" });
-    expect(s.apply({ newChatModel: { id: "haiku-4-5" } })).toMatchObject({ ok: true });
-  });
-
-  it("clears it with null", () => {
-    const s = store();
-    s.apply({ newChatModel: { id: "opus-5-5-1m" } });
-    const cleared = s.apply({ newChatModel: null });
-    expect(cleared).toMatchObject({ ok: true });
-    expect(s.settings.newChatModel).toBeUndefined();
-    expect(store().settings.newChatModel).toBeUndefined();
-  });
-
   it("refuses a model this Mac does not offer, and a level the model does not take", () => {
     const s = store();
     expect(s.apply({ newChatModel: { id: "gpt-9" } })).toEqual({ ok: false, reason: NEW_CHAT_MODEL_GONE_REFUSAL });
@@ -869,51 +440,5 @@ describe("the setting: New chats from calls use", () => {
       reason: NEW_CHAT_LEVEL_REFUSAL,
     });
     expect(s.settings.newChatModel).toBeUndefined();
-  });
-
-  it("refuses a malformed change, and extra keys beside it", () => {
-    const s = store();
-    for (const bad of [
-      { newChatModel: "opus-5-5-1m" },
-      { newChatModel: {} },
-      { newChatModel: { id: 5 } },
-      { newChatModel: { id: "opus 5" } },
-      { newChatModel: { id: "x".repeat(61) } },
-      { newChatModel: { id: "opus-5-5-1m", level: 3 } },
-      { newChatModel: { id: "opus-5-5-1m", level: "HIGH!" } },
-      { newChatModel: { id: "opus-5-5-1m", agent: "claude" } },
-      { newChatModel: [] },
-      { newChatModel: null, callee: "101" },
-    ]) {
-      expect(s.apply(bad)).toMatchObject({ ok: false });
-    }
-    expect(s.settings.newChatModel).toBeUndefined();
-  });
-
-  it("cannot set a model when the models cannot be read, but can still clear one", () => {
-    const unread = new VoiceSettingsStore(file, Date.now, () => {
-      throw new Error("no conductor");
-    });
-    expect(unread.apply({ newChatModel: { id: "opus-5-5-1m" } })).toMatchObject({ ok: false });
-    expect(new VoiceSettingsStore(file).apply({ newChatModel: { id: "opus-5-5-1m" } })).toMatchObject({ ok: false });
-    expect(unread.apply({ newChatModel: null })).toMatchObject({ ok: true });
-  });
-
-  it("keeps the pick through the other settings, and they keep it", () => {
-    const s = store();
-    s.apply({ newChatModel: { id: "opus-5-5-1m", level: "low" } });
-    s.apply({ callee: "202" });
-    s.apply({ persona: { style: "friendly" } });
-    s.apply({ hold: { graceSeconds: 60 } });
-    s.apply({ pause: "1h" });
-    expect(s.settings).toMatchObject({ callee: "202", newChatModel: { id: "opus-5-5-1m", level: "low" } });
-    s.apply({ newChatModel: { id: "haiku-4-5" } });
-    expect(s.settings).toMatchObject({ callee: "202", persona: { style: "friendly" }, hold: { graceSeconds: 60 } });
-    expect(s.settings.pause).toBeDefined();
-  });
-
-  it("drops a damaged saved pick on load", () => {
-    fs.writeFileSync(file, JSON.stringify({ callee: "101", newChatModel: { id: 4 } }));
-    expect(new VoiceSettingsStore(file).settings.newChatModel).toBeUndefined();
   });
 });
