@@ -319,6 +319,9 @@ public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
     public var ducklingsTotal: Int?
     public var need: Work.Need?
     public var outcomeView: WorkCardExtras.Outcome?
+    /// The daemon's one list of this Task's buttons (the same list its feed item carries). nil from a daemon that sends none: the
+    /// presentation then uses `LegacyTaskActions`.
+    public var actions: [TaskActionItem]?
 
     /// The Task a press on this card's moment acts on: the child it belongs to, else the card's own.
     public var actTaskId: String { momentTaskId ?? id }
@@ -330,8 +333,9 @@ public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
         children: [WorkChild] = [], momentTaskId: String? = nil, settled: Bool? = nil,
         outcomeText: String? = nil, durationMs: Int64? = nil, routing: WorkCardExtras.Routing? = nil, now: WorkCardExtras.Now? = nil,
         ducklings: [WorkCardExtras.Duckling] = [], ducklingsDone: Int? = nil, ducklingsTotal: Int? = nil, need: Work.Need? = nil,
-        outcomeView: WorkCardExtras.Outcome? = nil
+        outcomeView: WorkCardExtras.Outcome? = nil, actions: [TaskActionItem]? = nil
     ) {
+        self.actions = actions
         self.routing = routing; self.now = now; self.ducklings = ducklings; self.ducklingsDone = ducklingsDone
         self.ducklingsTotal = ducklingsTotal; self.need = need; self.outcomeView = outcomeView
         self.outcomeText = outcomeText; self.durationMs = durationMs
@@ -343,7 +347,7 @@ public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, postId, title, askedBy, duck, status, stepCount, currentStep, files, startedAt, endedAt, moment, decisions, outcome, version, children, settled, outcomeText, durationMs
-        case routing, now, ducklings, ducklingsDone, ducklingsTotal, need, outcomeView
+        case routing, now, ducklings, ducklingsDone, ducklingsTotal, need, outcomeView, actions
     }
 
     public init(from decoder: Decoder) throws {
@@ -374,6 +378,7 @@ public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
         ducklingsTotal = try? c.decode(Int.self, forKey: .ducklingsTotal)
         need = try? c.decode(Work.Need.self, forKey: .need)
         outcomeView = try? c.decode(WorkCardExtras.Outcome.self, forKey: .outcomeView)
+        actions = TaskActionItem.decodeList(c, .actions)
         // `moment.taskId` of a question or approval: read apart from the moment so its cases stay as they were.
         if let m = try? c.nestedContainer(keyedBy: ArtifactKeys.self, forKey: .moment) {
             momentTaskId = (try? m.decode(String.self, forKey: .taskId)).flatMap { $0.isEmpty ? nil : $0 }

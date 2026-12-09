@@ -236,6 +236,9 @@ public struct WorkCardPresentation: Sendable, Equatable {
         var out: [Section] = []
         if !card.files.isEmpty { out.append(.files(card.files)) }
         let duck = card.duck.name
+        // The buttons are the daemon's list (no list: the legacy rules); the Mac draws the ones this person may press.
+        let offered = TaskActionItem.drawn(card.actions ?? LegacyTaskActions.of(card: card), memberView: memberView)
+        func drawn(_ id: String) -> TaskActionItem? { offered.first { $0.id == id } }
         switch card.moment {
         case .question(let requestId, let text, let options, let freeText, let answered):
             var buttons: [Button] = []
@@ -272,12 +275,12 @@ public struct WorkCardPresentation: Sendable, Equatable {
             if !url.isEmpty {
                 buttons.append(Button(id: "open", title: release != nil && pr == nil ? "Open release" : "Open PR", role: .secondary, kind: .openURL(url), state: .idle))
             }
-            if !settled, pr != nil, !memberView {
-                buttons.append(Button(id: "ship", title: "Ship it", role: .primary, kind: .act(.ship), state: state(.ship)))
+            if let a = drawn(TaskActionItem.ship) {
+                buttons.append(Button(id: "ship", title: a.label, role: .primary, kind: .act(.ship), state: state(.ship)))
             }
-            if !settled {
+            if let a = drawn(TaskActionItem.changes) {
                 let busy: Button.State = pending == nil && !decisionHeld ? .idle : .disabled
-                buttons.append(Button(id: "changes", title: "Ask for changes", role: .secondary, kind: .askChanges, state: busy))
+                buttons.append(Button(id: "changes", title: a.label, role: .secondary, kind: .askChanges, state: busy))
             }
             out.append(.result(Result(
                 prLabel: pr.map { "#\($0.number)" }, prState: pr.map { WorkCardPresentation.prWord($0.state) },
@@ -285,8 +288,10 @@ public struct WorkCardPresentation: Sendable, Equatable {
                 testsFailed: (tests?.failed ?? 0) > 0, release: release?.version, summary: summary, buttons: buttons, stamp: stampText(shipped),
                 artifacts: card.artifacts)))
         case .failure(let title, let detail, let log, let retryFrom):
-            let retry = Button(id: "retry", title: "Retry", role: .primary, kind: .act(.retry), state: state(.retry))
-            var buttons = [retry]
+            var buttons: [Button] = []
+            if let a = drawn(TaskActionItem.retry) {
+                buttons.append(Button(id: "retry", title: a.label, role: .primary, kind: .act(.retry), state: state(.retry)))
+            }
             if !card.duck.sessionId.isEmpty {
                 buttons.append(Button(id: "chat", title: "Open chat", role: .secondary, kind: .openChat(sessionId: card.duck.sessionId), state: .idle))
             }
