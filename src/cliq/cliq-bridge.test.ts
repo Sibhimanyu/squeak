@@ -7,6 +7,7 @@ import {
   ResultWaiter,
   botNameFrom,
   incomingUrlFrom,
+  HISTORY_OP,
   parseBridgeResult,
   type BridgeTransport,
 } from "./cliq-bridge.js";
@@ -173,5 +174,51 @@ describe("RelayResultTransport (the fallback)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("parses a history answer: messages with sender, time, text and thread info; rows without an id drop", () => {
+    const result = parseBridgeResult(
+      JSON.stringify({
+        ok: true,
+        history: [
+          {
+            id: "1790 22",
+            time: 1790492118179,
+            sender_id: "u1",
+            sender_name: "Sib",
+            sender_type: "user",
+            text: "hi",
+            chat_type: "thread",
+            parent_message_id: "1790 11",
+          },
+          { id: "1790 23", time: "1790492118180", sender_name: "Squeak", sender_type: "bot", text: "hello" },
+          { time: 1, text: "no id" },
+        ],
+      }),
+    );
+    expect(result.history).toEqual([
+      {
+        id: "1790 22",
+        time: "1790492118179",
+        senderId: "u1",
+        senderName: "Sib",
+        senderType: "user",
+        text: "hi",
+        chatType: "thread",
+        parentMessageId: "1790 11",
+      },
+      {
+        id: "1790 23",
+        time: "1790492118180",
+        senderId: "",
+        senderName: "Squeak",
+        senderType: "bot",
+        text: "hello",
+        chatType: "",
+        parentMessageId: "",
+      },
+    ]);
+    expect(HISTORY_OP).toBe("history");
+    expect(parseBridgeResult('{"ok":true,"fallback":true}').fallback).toBe(true);
   });
 });

@@ -215,6 +215,12 @@ written by `src/cliq/wizard.test.ts` into `macos/Tests/SqueakMacCoreTests/Fixtur
 - The Button and Reply functions tick from a setup test card (a webhook post with two buttons, `setup-test` and Reply) the
   daemon sends once the Message handler is heard, at most every 90 s. The Participation handler ticks when the bot is
   added to a channel or hears one; Cliq has no earlier event for it, so it does not gate the handlers (the person may skip it forward).
+- Handler version 5: an Owner as-you `send` that starts a thread puts `thread_message_id` (it posted top level before); if Cliq
+  refuses the as-you thread post, the handler retries once as the bot in the SAME thread and answers `fallback:true`, and
+  refuses if that fails too (never top level). New `history` op: `chat` (CT\_...), `fromtime` (epoch ms), optional `limit`
+  (default and cap 100) -> `GET /chats/<chat>/messages?fromtime=&limit=`, answered as `history` rows (`parseHistory`,
+  `HISTORY_OP` in `cliq-bridge.ts`). `edit` URL-encodes the message id (`encodeUrl`; Cliq's raw id has a space). The
+  squeakbutton and squeakreply records carry an explicit `v`, so the wizard shows every piece stale at v4 until re-pasted.
 - `create-channel` and `repair` (handler version 3) add the bot to the channel and turn threads on, and report `bot_added`
   and `threads` (shown per linked Pond; the Pond popout's Fix button sends `repair`). Both are from Cliq's REST v2 docs,
   not yet run live (verify on the first real create): `POST /api/v2/bots/<bot>/associate {channel_unique_name}`

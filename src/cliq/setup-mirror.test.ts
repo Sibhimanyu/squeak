@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { CLIQ_INCOMING_VERSION, cliqMirrorHandlerBlocks, cliqMirrorHandlerScripts } from "./setup.js";
+import {
+  CLIQ_INCOMING_VERSION,
+  cliqHandlerBlocks,
+  cliqMirrorHandlerBlocks,
+  cliqMirrorHandlerScripts,
+} from "./setup.js";
 
 describe("cliqMirrorHandlerBlocks", () => {
   const relay = { projectId: "p", relayId: "r".repeat(43), secret: "k".repeat(64), databaseUrl: null, catalyst: null };
@@ -32,7 +37,7 @@ describe("cliqMirrorHandlerBlocks", () => {
       }
     }
     const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
-    expect(incoming.match(/connection:"squeakmirror"/g)).toHaveLength(12);
+    expect(incoming.match(/connection:"squeakmirror"/g)).toHaveLength(14);
     // The ping asks for one channel through the connection: a cheap call that proves the connection works.
     expect(incoming).toContain('"https://cliq.zoho.in/api/v2/channels?limit=1"');
     expect(incoming).toContain('"https://cliq.zoho.in/api/v2/channels"');
@@ -102,6 +107,58 @@ describe("cliqMirrorHandlerBlocks", () => {
     expect(send.indexOf("Cliq refused the thread post")).toBeLessThan(send.indexOf("postToChannelAsBot"));
     // The read-back runs only for posts that gave no id.
     expect(incoming).toContain('if(needrecent || op == "recent")');
+  });
+
+  it("v5: an as-you reply starts a thread, falls back to the bot in the SAME thread, never to top level", () => {
+    const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    const send = incoming.slice(
+      incoming.indexOf('if(op == "send")'),
+      incoming.indexOf('if(op == "line" || op == "card")'),
+    );
+    // The as-user branch sets the thread (only when no thread chat is given).
+    expect(send).toContain(
+      'if(cmd.get("asUser") != null && cmd.get("thread") != null && cmd.get("threadChat") == null)\n\t{\n\t\tsendbody.put("thread_message_id",cmd.get("thread"));',
+    );
+    const retry = send.slice(send.indexOf("retrybody = Map()"), send.indexOf("Cliq refused the post as you"));
+    expect(retry).toContain('retrybody.put("thread_message_id",cmd.get("thread"))');
+    expect(retry).toContain("bot_unique_name=squeakbot");
+    expect(retry).toContain('chats/" + cmd.get("threadChat") + "/message?bot_unique_name');
+    expect(retry).toContain('retrybot.put("name",retryname)');
+    expect(retry).toContain('result.put("fallback",true)');
+    // Failing too refuses; nothing in the retry posts top level.
+    expect(retry).toContain("Cliq refused the thread post");
+    expect(retry).not.toContain("postToChannelAsBot");
+    expect(send.indexOf("retrybody = Map()")).toBeLessThan(send.indexOf("postToChannelAsBot"));
+  });
+
+  it("v5: the history op reads GET /chats/<chat>/messages with fromtime and a capped limit", () => {
+    const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    const history = incoming.slice(incoming.indexOf('if(op == "history")'), incoming.indexOf("if(needrecent"));
+    expect(history).toContain(
+      'histurl = "https://cliq.zoho.in/api/v2/chats/" + histchat + "/messages?fromtime=" + histfrom + "&limit=" + histlimit',
+    );
+    expect(history).toContain("histlimit = 100");
+    expect(history).toContain("histlimit > 100");
+    expect(history).toContain('connection:"squeakmirror"');
+    expect(history).toContain("history needs a chat and a fromtime");
+    expect(history).toContain('result.put("history",history)');
+    for (const key of ["sender_id", "sender_name", "sender_type", "chat_type", "parent_message_id"]) {
+      expect(history).toContain(`"${key}"`);
+    }
+  });
+
+  it("v5: the edit op URL-encodes the message id (Cliq's raw form has a space) into a plain variable", () => {
+    const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    expect(incoming).toContain('editid = encodeUrl(cmd.get("messageId"))');
+    expect(incoming).toContain('"/messages/" + editid');
+    expect(incoming).not.toContain('"/messages/" + cmd.get');
+  });
+
+  it("v5: the Button and Reply functions put v in their records", () => {
+    const blocks = cliqHandlerBlocks(catalyst);
+    expect(blocks.squeakbutton).toContain(`record.put("v",${CLIQ_INCOMING_VERSION})`);
+    expect(blocks.squeakreply).toContain(`record.put("v",${CLIQ_INCOMING_VERSION})`);
+    expect(CLIQ_INCOMING_VERSION).toBe(5);
   });
 
   it("the participation handler also forwards an edit and a delete with their action, and a delete needs no text", () => {
