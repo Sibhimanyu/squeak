@@ -35,4 +35,6 @@ import Testing
 
 }
 
+@Suite struct PondPageChromeTests {
+
 }

@@ -2,6 +2,8 @@ import Foundation
 import Testing
 @testable import SqueakMacCore
 
+@Suite struct NewPagesTests {
+
     @Test func noPondSendsThreadsAndStreamsToNewPond() {
         let r = NewPages.resolve(.newThreadShortcut, hasPond: false)
         #expect(r.page == .pond && r.needsPondFirst)
@@ -42,6 +44,7 @@ import Testing
 
 }
 
+@Suite struct NewPondShortcutTests {
 }
 
 @Suite struct NewThreadTargetTests {

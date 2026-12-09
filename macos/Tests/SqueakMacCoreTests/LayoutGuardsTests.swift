@@ -2,6 +2,8 @@ import Foundation
 import Testing
 @testable import SqueakMacCore
 
+@Suite struct LayoutGuardsTests {
+
     @Test func liveAppendIsOneOrTwoRowsAtTheEnd() {
         let old = RowsToken(ids: ["a", "b"])
         #expect(RowsToken.isLiveAppend(old: old, new: RowsToken(ids: ["a", "b", "c"])))

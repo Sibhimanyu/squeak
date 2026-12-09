@@ -115,6 +115,8 @@ struct SwipeFeelTests {
 
 }
 
+@Suite struct SwipeGestureGateTests {
+
     // MARK: Axis lock
 
     private func feedAll(_ d: inout PondDrag, _ steps: [(Double, Double, PondSwipe.Phase, Bool)]) -> [PondDrag.Update] {

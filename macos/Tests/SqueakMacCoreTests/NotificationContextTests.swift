@@ -64,6 +64,8 @@ private func anchor(_ s: TimeInterval?, message: String? = nil, turn: String? = 
 
 }
 
+@Suite struct NotificationContextMergeTests {
+
     @Test func theLiveReadWinsOnASharedId() {
         let cached = [msg("a", .assistant, 10, text: "old text")]
         let live = [msg("a", .assistant, 10, text: "new text")]
@@ -72,7 +74,11 @@ private func anchor(_ s: TimeInterval?, message: String? = nil, turn: String? = 
 
 }
 
+@Suite struct NotificationAnchorTests {
+
 }
+
+@Suite struct ContextGateAndUnreadTests {
 
     @Test func anEventStaysUnreadUntilItsContentIsDisplayed() {
         var u = UnreadTracker()
@@ -99,5 +105,7 @@ private func anchor(_ s: TimeInterval?, message: String? = nil, turn: String? = 
     }
 
 }
+
+@Suite struct BrokerContextTests {
 
 }

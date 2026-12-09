@@ -195,4 +195,6 @@ private final class FakeMemoryHost: MemoryHost, @unchecked Sendable {
     }
 }
 
+@Suite struct MemoryDotTests {
+
 }

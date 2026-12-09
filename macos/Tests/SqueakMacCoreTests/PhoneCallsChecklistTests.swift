@@ -23,6 +23,8 @@ private func facts(_ v: VoiceSettings?, gateway g: GatewayView? = gateway(), set
     PhoneCallsFacts(daemonReachable: reachable, voice: v, voiceOutdated: outdated, gateway: g, naturalSetup: setup, testPlacing: placing, addonUpdate: update)
 }
 
+@Suite("Phone calls checklist") struct PhoneCallsChecklistTests {
+
     @Test func everythingDoneIsReady() {
         let c = PhoneCallsChecklist(facts(voice(readyVoice)))
         #expect(c.steps.map(\.id) == [.gateway, .addonUpdate, .extensionToRing, .pin, .realisticVoice, .testCall])
@@ -51,6 +53,8 @@ private func facts(_ v: VoiceSettings?, gateway g: GatewayView? = gateway(), set
     }
 
 }
+
+@Suite("Realistic voice install client") struct NaturalSetupTests {
 
     private actor Canned: HTTPTransport {
         var seen: [HTTPRequest] = []

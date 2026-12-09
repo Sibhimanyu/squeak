@@ -93,4 +93,6 @@ private func person(_ id: String, _ name: String, _ role: PondRole, online: Bool
 
 }
 
+@Suite struct PondAvatarRowPeopleTests {
+
 }

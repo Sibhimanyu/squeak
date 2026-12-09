@@ -25,4 +25,5 @@ import Testing
 
 }
 
+@Suite struct PondColoursTests {
 }

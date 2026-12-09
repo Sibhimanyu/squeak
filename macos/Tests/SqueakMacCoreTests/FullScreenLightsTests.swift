@@ -28,8 +28,11 @@ import Testing
 
 }
 
+@Suite struct FullScreenLightsLayoutTests {
+
 }
 
+@Suite struct FullScreenStripTests {
 }
 
 @Suite struct FullScreenPushedRowTests {
@@ -37,4 +40,5 @@ import Testing
 
 }
 
+@Suite struct FullScreenPollGateTests {
 }
