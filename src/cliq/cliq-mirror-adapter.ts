@@ -54,39 +54,36 @@ export function pickMessageId(recent: RecentMessage[], sentText: string, claimed
 }
 
 /**
- * Remembers what the Owner's own connection just posted, so the Participation handler's echo of it (a post as a real user
- * is heard like anyone's message) is dropped. Registered BEFORE the post goes out, so an echo that beats the returned id
- * is still recognised; each entry is spent once and expires.
+ * Knows the Owner's own posts by Cliq message id, never by text: a post as a real user is heard back like anyone's
+ * message, and two messages with the same words are two messages. `own` records the id Cliq returned (canonical form).
+ * An echo can beat that answer, so `begin`/`end` count the Owner posts still in flight: while any is, an Owner message
+ * whose id is not known yet is not decided (the caller holds it and asks again, `cliq-mirror.ts`).
  */
 export class EchoGuard {
-  private readonly pending = new Map<string, number[]>();
+  private inflight = 0;
+  private readonly ids = new Map<string, number>();
   constructor(
     private readonly now: () => number = Date.now,
-    private readonly ttlMs = 2 * 60_000,
+    private readonly ttlMs = 60 * 60_000,
   ) {}
-  expect(text: string): void {
-    const key = squash(markdownToCliq(text));
-    this.pending.set(key, [...this.live(key), this.now() + this.ttlMs]);
+  begin(): void {
+    this.inflight += 1;
   }
-  /** Gives back an expectation that never turned into a post (the send failed). */
-  forget(text: string): void {
-    const key = squash(markdownToCliq(text));
-    const left = this.live(key).slice(1);
-    if (left.length) this.pending.set(key, left);
-    else this.pending.delete(key);
+  end(): void {
+    this.inflight = Math.max(0, this.inflight - 1);
   }
-  /** True once per expected post whose text this is. */
-  consume(text: string): boolean {
-    const key = squash(text);
-    const left = this.live(key);
-    if (left.length === 0) return false;
-    if (left.length > 1) this.pending.set(key, left.slice(1));
-    else this.pending.delete(key);
-    return true;
+  inFlight(): number {
+    return this.inflight;
   }
-  private live(key: string): number[] {
+  /** Records a message id (canonical form) Squeak itself posted. */
+  own(id: string): void {
     const t = this.now();
-    return (this.pending.get(key) ?? []).filter((exp) => exp > t);
+    this.ids.set(id, t + this.ttlMs);
+    if (this.ids.size > 500) for (const [k, exp] of this.ids) if (exp <= t) this.ids.delete(k);
+  }
+  isOwn(id: string): boolean {
+    const exp = this.ids.get(id);
+    return exp !== undefined && exp > this.now();
   }
 }
 
@@ -186,12 +183,15 @@ export class CliqMirrorAdapter implements MirrorAdapter {
       const id = await this.postDirect(target, msg, text, card ? undefined : named);
       if (id !== undefined) return id;
     }
+    if (self) this.o.echoes?.begin();
     try {
       return await this.postViaBridge({ unique, chatId, text, fields, who, named, self, card });
     } catch (error) {
       // Cliq's webhook took the command but the handler's answer never came: it ran, so it must not be sent again.
       if (error instanceof BridgeError && error.answerLost) throw new PostAnswerLost();
       throw error;
+    } finally {
+      if (self) this.o.echoes?.end();
     }
   }
 
@@ -207,19 +207,20 @@ export class CliqMirrorAdapter implements MirrorAdapter {
   }): Promise<string | null> {
     const { unique, chatId, text, fields, who, named, self, card } = p;
     let sent;
-    if (self) this.o.echoes?.expect(text);
     try {
       sent = await this.o.bridge.run("send", { ...fields, ...who });
     } catch (error) {
       if (!self || (error instanceof BridgeError && error.answerLost)) throw error;
       // The connection could not post as the person (a scope it lacks): the bot posts it under their name instead.
-      this.o.echoes?.forget(text);
       sent = await this.o.bridge.run("send", { ...fields, ...named });
     }
     if (sent.rest) {
       if (sent.recent) this.lastRecent.set(chatId, sent.recent);
       const id = canonicalMessageId(sent.messageId);
-      if (id) this.claimed.add(id);
+      if (id) {
+        this.claimed.add(id);
+        this.o.echoes?.own(id);
+      }
       return id;
     }
     // A handler pasted before `send` existed answered a bare ok and posted nothing: send it the old way (no thread, no id).

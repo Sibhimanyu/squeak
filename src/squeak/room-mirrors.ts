@@ -158,6 +158,7 @@ export function startRoomMirrors(d: {
         image: process.env.SQUEAK_CLIQ_MIRROR_IMAGE?.trim() || undefined,
       },
       ownerName: () => d.room.ownerName(),
+      reconcile: !d.settings,
       ...(d.suggestions ? { suggestions: d.suggestions } : {}),
       ...(d.asks ? { asks: d.asks } : {}),
       store: new MirrorStore(d.store.sharedDb()),

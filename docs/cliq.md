@@ -451,3 +451,29 @@ the same `squeakreply` form (the button function opens it for `rc:q:r:` keys as 
 `kind: "card-reply"` (`mirrorHooks.onRoomReply`). The host finds the card by its message id (`MirrorStore.cardOfMessage`) and
 answers the request with the typed text. When the request ends the card is edited to "Answered / Allowed / Denied by <name>",
 buttons off ("Answered" or "Resolved" alone when nobody was stamped, named later if the Task stamps it).
+
+## Inbound durability and reconcile (ADR 0017)
+
+An inbound Cliq record is never lost and never silently dropped (`src/cliq/cliq-inbound.ts`, `cliq-reconcile.ts`).
+
+- **Process, then delete.** The daemon writes each verified relay record to `cliq_journal` (squeak.db) before it deletes it
+  from the relay. The entry leaves the journal only when the session host answers ok, or answers ignored with a reason. A
+  host error or a 404 keeps it and retries with backoff (5 s doubling to 1 h) for seven days, then it is a dead letter. A
+  restart replays what is left.
+- **No silent drops.** Each ignore or drop is one log line (kind and reason, never text or ids) and a row in
+  `cliq_dead_letter` (the newest 200). The Pond popout's status list shows "N Cliq messages not shown · why", worded by the
+  daemon (`pond-view.ts`). A bad signature, an unreadable record, a record from someone who is not the owner, and a Room
+  refusal (not linked, not a member, too old, channel not mirrored) are dead letters. Squeak's own post coming back is only
+  logged. Replays are only logged.
+- **Echo by id.** The Owner's as-user post returns its message id; that id (canonical form) is the echo, never the text.
+  While an Owner post is still going out, an Owner message that is not yet known is held (the host answers `retry`, the
+  journal asks again), so the echo that beats the answer is dropped by id and identical words are never eaten.
+- **Quote-reply.** Cliq's hover Reply arrives top-level with the replied-to id. When that id is a mirrored message the
+  message is a reply in that post's Room thread; otherwise it is a normal post.
+- **Reconcile from history.** The host reads each bound channel's history through the bridge (`history` op) at start, when the
+  daemon hears a Deluge piece change version (`{kind: "reconcile"}`), and every 10 minutes (retrying sooner, with backoff,
+  after a failure). It reads back up to 24 hours and imports every person message with no `mirror_message` row through the
+  same `CliqMirrorService.receive` a live message uses, so running it twice imports nothing new. The bot's messages, our own
+  posts and messages younger than a minute are left alone. `CliqReconciler.onReconcile(hook)` is where outbound reconcile
+  hangs off the same triggers. Known limits: history carries no organisation, so only the Owner and already-known people are
+  resolved; thread replies live in the thread's own chat and are not read.

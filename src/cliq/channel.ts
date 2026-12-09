@@ -17,10 +17,12 @@ import type { AssistantAnswer } from "../fleet/assistant.js";
 import type { ClaudeLimits } from "../fleet/claude-limits.js";
 import type { AttentionItem, FleetSession } from "../fleet/types.js";
 import type { NotifyFilter } from "../fleet/notify-settings.js";
-import { logger } from "../utils/logger.js";
 import { isCardKey } from "../mirror/room-card-taps.js";
 import { logCliqFailure, type CliqButton, type CliqWebhook } from "./client.js";
 import type { CliqInboxRecord, CliqRelayInbox } from "./inbox.js";
+import { CliqInboundJournal, type Disposition } from "./cliq-inbound.js";
+import { pieceVersionOf } from "./inbox.js";
+import Database from "better-sqlite3";
 
 /** The Cliq function every card button runs (docs/cliq.md). */
 export const CLIQ_BUTTON_FUNCTION = "squeakbutton";
@@ -69,12 +71,12 @@ export interface CliqInbound {
    * A message in a mirrored channel (kind `room`). Not the owner-only card path: who may speak is the Room mirror's
    * call (it resolves the Zoho user to an account). Absent: such records are dropped.
    */
-  onRoom?: ((record: CliqInboxRecord) => Promise<void> | void) | null;
+  onRoom?: ((record: CliqInboxRecord) => Promise<Disposition> | Disposition) | null;
   /**
    * A tap on a Room card's button (kind `button`, key `rc:...`, `mirror/room-card-taps.ts`). Not the owner-only card path
    * and not its ten-minute window: who may act and whether the card is still the live one is the seam's call. Absent: dropped.
    */
-  onRoomCard?: ((record: CliqInboxRecord) => Promise<void> | void) | null;
+  onRoomCard?: ((record: CliqInboxRecord) => Promise<Disposition> | Disposition) | null;
   /**
    * The reply form's text on a message (kind `reply`) that may be a Room card (a question's Reply button). True when it was
    * one and the Room mirror took it; false: it is not a Room card, and the push-card path below handles it as before.
@@ -87,6 +89,11 @@ export interface CliqInbound {
    * a Yes/No on the confirm card). Anyone may ask, not only the owner. True when it was one, so nothing else acts on it.
    */
   onLink?: ((record: CliqInboxRecord) => Promise<boolean>) | null;
+  /**
+   * A Deluge piece (the Incoming Webhook, the Button or the Reply function) was heard at a different version than before:
+   * the new handler can read what the old one could not, so the Room mirror reads Cliq's history again (ADR 0017).
+   */
+  onVersionChange?: (() => void) | null;
   /** The bot was added to a channel (kind `joined`): the Room in Cliq setup ticks its participation step. */
   onJoined?: ((record: CliqInboxRecord) => void) | null;
 }
@@ -100,6 +107,11 @@ export interface CliqChannelDependencies {
   /** The card, pending-text and seen tables (05.16). */
   cards: Pick<CliqStore, "setCliqCard" | "getCliqCard" | "setCliqPending" | "takeCliqPending">;
   inbound?: CliqInbound | null;
+  /**
+   * Where inbound records are kept until they are handled (squeak.db). Absent: a private in-memory journal, which still
+   * retries within the run but does not survive a restart.
+   */
+  journal?: CliqInboundJournal | null;
   /**
    * Setup's ear (the Cliq setup wizard): sees every signed record first. True means setup consumed it (a setup test
    * tap, or any record while no owner is confirmed yet). `inbox` is given only when there is no two-way inbound, so
@@ -136,10 +148,19 @@ export class CliqChannel {
   /** A record landed during a pass; run another as soon as it ends. */
   private dirty = false;
   private unwatch: (() => void) | null = null;
+  private readonly journal: CliqInboundJournal;
+  /** The version each Deluge piece was last heard at in this run, to notice a change. */
+  private readonly heardV = new Map<string, number>();
 
   constructor(deps: CliqChannelDependencies) {
     this.deps = deps;
     this.now = deps.now ?? Date.now;
+    this.journal = deps.journal ?? new CliqInboundJournal(new Database(":memory:"), { now: this.now });
+  }
+
+  /** The journal, so the Pond popout can say what was not shown. */
+  inboundJournal(): CliqInboundJournal {
+    return this.journal;
   }
 
   /**
@@ -204,23 +225,23 @@ export class CliqChannel {
     if (!inbox) {
       return;
     }
-    const records = await inbox.list();
-    for (const record of records) {
-      // Claim before acting: a record that cannot be deleted is left for the
-      // next pass rather than risking the same reply twice.
-      try {
-        await inbox.delete(record.id);
-      } catch (error) {
-        logCliqFailure("cliq inbox delete failed; will retry", error);
-        continue;
-      }
-      try {
-        if (this.deps.setup?.onSeen(record) || !inbound) continue;
-        await this.handle(record, inbound);
-      } catch (error) {
-        logCliqFailure("cliq inbox record failed", error);
-      }
-    }
+    // Journal, then claim, then handle: a record is deleted from the relay only after it is safely kept here, and leaves the
+    // journal only when it was handled (or ignored with a reason). A failure keeps it for the next pass.
+    await this.journal.drain(inbox, async (record) => {
+      this.noticeVersion(record);
+      if (this.deps.setup?.onSeen(record) || !inbound) return;
+      return this.handle(record, inbound);
+    });
+  }
+
+  /** A Deluge piece that now reports another version than it did: tell the Room mirror to read the history again. */
+  private noticeVersion(record: CliqInboxRecord): void {
+    if (record.kind === "room" || record.kind === "joined" || record.kind === "unknown") return;
+    const piece = record.src ?? record.kind;
+    const v = pieceVersionOf(record);
+    const before = this.heardV.get(piece);
+    this.heardV.set(piece, v);
+    if (before !== undefined && before !== v) this.deps.inbound?.onVersionChange?.();
   }
 
   private schedule(delayMs: number): void {
@@ -239,7 +260,10 @@ export class CliqChannel {
           this.polling = false;
           this.failing = false;
           const idle = this.unwatch ? STREAMED_POLL_MS : (this.deps.inbound?.pollIntervalMs ?? DEFAULT_POLL_MS);
-          this.schedule(this.dirty ? 0 : idle);
+          // A record kept for a retry brings the next pass forward to when it is due.
+          const due = this.journal.nextDueAt();
+          const retry = due === null ? idle : Math.max(1_000, due - this.now());
+          this.schedule(this.dirty ? 0 : Math.min(idle, retry));
         },
         (error) => {
           this.polling = false;
@@ -254,23 +278,23 @@ export class CliqChannel {
     }, delayMs);
   }
 
-  private async handle(record: CliqInboxRecord, inbound: CliqInbound): Promise<void> {
+  private async handle(record: CliqInboxRecord, inbound: CliqInbound): Promise<Disposition> {
     // Signed like every record (the inbox checked), but not a card command: the Room mirror decides who may speak.
     if (record.kind === "result") {
       inbound.onResult?.(record);
       return;
     }
     if (record.kind === "room") {
-      await inbound.onRoom?.(record);
-      return;
+      if (!inbound.onRoom) return { ignored: "the Room mirror is not set up" };
+      return inbound.onRoom(record);
     }
     if (record.kind === "joined") {
       inbound.onJoined?.(record);
       return;
     }
     if (record.kind === "button" && isCardKey(record.arg)) {
-      await inbound.onRoomCard?.(record);
-      return;
+      if (!inbound.onRoomCard) return { ignored: "the Room mirror is not set up" };
+      return inbound.onRoomCard(record);
     }
     // A reply form opened on a Room card (not one of the push cards this Mac made): its text goes to the Room mirror.
     if (
@@ -286,14 +310,13 @@ export class CliqChannel {
       return;
     }
     if (record.userId !== inbound.ownerId) {
-      logger.warn("cliq record from another user ignored", { kind: record.kind });
-      return;
+      return { ignored: "from someone who is not the owner" };
     }
     inbound.onOwnerRecord?.();
     const age = record.sentAt === null ? Number.POSITIVE_INFINITY : this.now() - record.sentAt;
     if (age > MAX_AGE_MS || age < -MAX_CLOCK_SKEW_MS) {
       await this.post("Something you sent from Cliq took over ten minutes to reach the Mac, so I did not act on it.");
-      return;
+      return { ignored: "took over ten minutes to reach the Mac" };
     }
 
     const card = record.msgid ? this.deps.cards.getCliqCard(record.msgid) : null;
@@ -344,12 +367,12 @@ export class CliqChannel {
             this.deps.cards.takeCliqPending(record.msgid!) === null ? "Nothing to cancel." : "Cancelled.",
           );
         } else {
-          logger.warn("cliq button with an unknown key ignored");
+          return { ignored: "a button this version does not know" };
         }
         return;
       }
       default:
-        logger.warn("cliq record of an unknown kind ignored");
+        return { ignored: "a record of an unknown kind" };
     }
   }
 

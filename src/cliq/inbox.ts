@@ -146,6 +146,11 @@ export class CliqRelayInbox {
     catalyst?: boolean;
     /** Catalyst only: the Firebase stores to keep reading while handlers are not yet re-pasted. */
     firebase?: { store: RelayStore } | null;
+    /**
+     * Told of every record deleted unread, with the reason (`bad signature`, `unreadable record`, `replayed`), so it is never
+     * silent: the daemon keeps it as a dead letter. Absent: only a log line.
+     */
+    onDrop?: (reason: string) => void;
   }) {
     this.store = options.store;
     this.collection = options.catalyst ? `channels/${options.relayId}/cliq` : `cliq/${options.relayId}/inbox`;
@@ -158,6 +163,15 @@ export class CliqRelayInbox {
         : null;
     this.secret = options.secret;
     this.seen = options.seen;
+    this.onDrop = options.onDrop ?? null;
+  }
+
+  private readonly onDrop: ((reason: string) => void) | null;
+
+  private dropped(reason: string, line: string): null {
+    logger.warn(line);
+    this.onDrop?.(reason);
+    return null;
   }
 
   async list(): Promise<CliqInboxRecord[]> {
@@ -272,18 +286,16 @@ export class CliqRelayInbox {
     const expected = signCliqBox(this.secret, doc.box);
     const valid = /^[0-9a-f]{64}$/.test(sig) && timingSafeEqual(Buffer.from(sig, "hex"), Buffer.from(expected, "hex"));
     if (!valid) {
-      logger.warn("cliq relay record with a bad signature dropped");
-      return null;
+      return this.dropped("bad signature", "cliq relay record with a bad signature dropped");
     }
     if (this.seen.hasSeenCliqSignature(sig)) {
-      logger.warn("cliq relay record replayed; dropped");
-      return null;
+      return this.dropped("replayed", "cliq relay record replayed; dropped");
     }
     let value: Record<string, unknown>;
     try {
       value = JSON.parse(doc.box) as Record<string, unknown>;
     } catch {
-      return null;
+      return this.dropped("unreadable record", "cliq relay record that is not readable dropped");
     }
     this.pending.set(id, sig);
     const kind = asString(value.kind);

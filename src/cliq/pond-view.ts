@@ -8,6 +8,7 @@ import { readEnvValues } from "../squeak/channels-setup.js";
 import { CLIQ_PLATFORM } from "./cliq-mirror.js";
 import { parseCliqTarget } from "./cliq-mirror-adapter.js";
 import { parseCliqWebhookUrl } from "./client.js";
+import type { DeadLetterSummary } from "./cliq-inbound.js";
 import type { CliqMirrorSetup, MirrorOutcome } from "./mirror-setup.js";
 
 /**
@@ -46,6 +47,8 @@ export interface CliqPondViewsOptions {
   envPath: string;
   supportDir: string;
   mirrorSetup: Pick<CliqMirrorSetup, "bind" | "unbind" | "repair">;
+  /** What the inbound journal could not show (dead letters). Null or absent: nothing to report. */
+  deadLetters?: () => DeadLetterSummary | null;
 }
 
 const WEBHOOK_KEY = "SQUEAK_CLIQ_WEBHOOK_URL";
@@ -146,6 +149,7 @@ export class CliqPondViews {
           fix: "Cliq could not be reached. Squeak keeps trying.",
           repair: false,
         },
+        ...this.notShown(),
       ];
       return {
         ...empty,
@@ -207,6 +211,26 @@ export class CliqPondViews {
       this.errors.set(pondId, "Something went wrong. Try again.");
     }
     return this.view(pondId);
+  }
+
+  /** The Diagnostics row for Cliq messages that reached the Mac and could not be shown, with why; none when all were. */
+  private notShown(): CliqPondView["status"] {
+    let dead: DeadLetterSummary | null;
+    try {
+      dead = this.o.deadLetters?.() ?? null;
+    } catch {
+      dead = null;
+    }
+    if (!dead?.label) return [];
+    return [
+      {
+        id: "not-shown",
+        label: dead.label,
+        ok: false,
+        fix: "These are kept so nothing is lost without a reason.",
+        repair: false,
+      },
+    ];
   }
 
   private channelUrl(unique: string): string | null {
