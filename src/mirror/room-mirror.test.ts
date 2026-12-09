@@ -40,7 +40,7 @@ class FakeAdapter implements MirrorAdapter {
   n = 0;
   /** False: the platform's handler is out of date and nothing can be written. */
   writable = true;
-  batch: MirrorAdapter["batch"];
+  batch?: NonNullable<MirrorAdapter["batch"]> | undefined;
   constructor(readonly capabilities: { edit: boolean; customSender: boolean; threads?: boolean }) {}
   ready() {
     return this.writable;

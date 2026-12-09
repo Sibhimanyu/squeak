@@ -254,7 +254,9 @@ export function startRoomMirrors(d: {
     const running = startCliqMirror({
       ...(d.transport ? { transport: d.transport } : {}),
       // The daemon writes what each pasted handler last reported; this host only reads it (and waits while stale).
-      ...(d.supportDir ? { contract: new HandlerContract({ file: path.join(d.supportDir, CLIQ_HANDLER_CONTRACT_FILE) }) } : {}),
+      ...(d.supportDir
+        ? { contract: new HandlerContract({ file: path.join(d.supportDir, CLIQ_HANDLER_CONTRACT_FILE) }) }
+        : {}),
       people: {
         storage: { load: () => cliqStore.listCliqPeople(), save: (name, id) => cliqStore.setCliqPerson(name, id) },
         seed: () => [

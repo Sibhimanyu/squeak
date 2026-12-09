@@ -119,12 +119,14 @@ export interface MirrorAdapter {
    * due posts in order, up to `limit`, only those `accepts` says may go in a batch, and ends the batch before a post whose
    * thread root or quote is still in it. Absent: one post per call.
    */
-  batch?: {
-    limit: number;
-    accepts(msg: MirrorMessage): boolean;
-    /** One outcome per post that ran, in order; fewer than sent means the run stopped at a refusal (the rest were not tried). May throw as `post` does. */
-    send(target: string, msgs: MirrorMessage[]): Promise<BatchOutcome[]>;
-  };
+  batch?:
+    | {
+        limit: number;
+        accepts(msg: MirrorMessage): boolean;
+        /** One outcome per post that ran, in order; fewer than sent means the run stopped at a refusal (the rest were not tried). May throw as `post` does. */
+        send(target: string, msgs: MirrorMessage[]): Promise<BatchOutcome[]>;
+      }
+    | undefined;
 }
 
 /** What one post of a batch came to: the platform's id for it (null: it gave none), or why it was refused for good. */

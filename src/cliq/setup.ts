@@ -13,7 +13,6 @@ export {
   cliqMirrorHandlerBlocks,
   cliqMirrorHandlerScripts,
 } from "./handler-contract.js";
-import type { RelaySettings } from "./handler-code.js";
 
 export {
   CLIQ_MAX_MESSAGE_CHARS,

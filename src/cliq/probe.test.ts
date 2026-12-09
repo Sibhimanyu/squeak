@@ -100,17 +100,21 @@ describe("squeak cliq probe", () => {
       { lines: ["a", "b", "PASS"], done: true, pass: true },
     ];
     const seen: string[] = [];
-    const fetchFake = vi.fn(async () => ({ ok: true, json: async () => views.shift()! }) as Response);
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchFake = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return { ok: true, json: async () => views.shift()! } as Response;
+    }) as unknown as typeof fetch;
     const ok = await runCliqProbe({
       port: 1,
       tokenPath,
       print: (l) => seen.push(l),
-      fetch: fetchFake as unknown as typeof fetch,
+      fetch: fetchFake,
       pollMs: 1,
     });
     expect(ok).toBe(true);
     expect(seen).toEqual(["a", "b", "PASS"]);
-    expect(fetchFake.mock.calls[0]![1]).toMatchObject({ method: "POST", headers: { "x-squeak-token": "tok" } });
+    expect(calls[0]!.init).toMatchObject({ method: "POST", headers: { "x-squeak-token": "tok" } });
   });
 
   it("says so when Squeak is not running", async () => {
