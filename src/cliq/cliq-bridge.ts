@@ -8,7 +8,17 @@ import { signCliqBox } from "./inbox.js";
  * Incoming Webhook handler, which runs the Cliq work in Deluge (`cliqMirrorHandlerBlocks` in setup.ts). The command is
  * `{box, sig}`: `box` is the JSON text, `sig` its HMAC with the relay secret, the same signing the other handlers use.
  */
-export type BridgeOp = "hello" | "ping" | "send" | "line" | "card" | "recent" | "edit" | "create-channel" | "repair";
+export type BridgeOp =
+  | "hello"
+  | "ping"
+  | "send"
+  | "line"
+  | "card"
+  | "recent"
+  | "history"
+  | "edit"
+  | "create-channel"
+  | "repair";
 
 /** One message of a channel's recent list, as the handler read it back (text clipped). */
 export interface RecentMessage {
@@ -17,10 +27,60 @@ export interface RecentMessage {
   text: string;
 }
 
+/**
+ * One message of a channel's history (`history` op, handler version 5): `GET /chats/<chat>/messages?fromtime=&limit=`.
+ * Empty strings mean Cliq did not say. `parentMessageId` and `chatType` are set on a thread's messages.
+ */
+export interface HistoryMessage {
+  id: string;
+  /** Epoch milliseconds, as Cliq wrote it. */
+  time: string;
+  senderId: string;
+  senderName: string;
+  /** `bot` or `user` when Cliq says. */
+  senderType: string;
+  text: string;
+  chatType: string;
+  parentMessageId: string;
+}
+
+/**
+ * The `history` op's command fields (`bridge.run(HISTORY_OP, ...)`): `chat` is the channel's chat id (`CT_...`),
+ * `fromtime` the epoch-millisecond start, `limit` optional (default 100, capped at 100 by the handler).
+ */
+export const HISTORY_OP = "history" satisfies BridgeOp;
+export interface HistoryCommandFields {
+  chat: string;
+  fromtime: string;
+  limit?: string;
+}
+
+/** Reads the handler's `history` list (the answer to `HISTORY_OP`); rows without an id are dropped. */
+export function parseHistory(raw: unknown): HistoryMessage[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null)
+    .map((r) => ({
+      id: asString(r.id),
+      time: asString(r.time),
+      senderId: asString(r.sender_id),
+      senderName: asString(r.sender_name),
+      senderType: asString(r.sender_type),
+      text: asString(r.text),
+      chatType: asString(r.chat_type),
+      parentMessageId: asString(r.parent_message_id),
+    }))
+    .filter((m) => m.id !== "");
+}
+
 export interface BridgeResult {
   ok: boolean;
   error?: string;
   recent?: RecentMessage[];
+  /** `history`: the messages since `fromtime`. */
+  history?: HistoryMessage[];
+  /** `send`: an as-you thread post was refused, so the bot posted it in the same thread instead. */
+  fallback?: boolean;
   chatId?: string;
   uniqueName?: string;
   /** `send`: the new handler answered (an older pasted one ignores the op and answers a bare ok). */
@@ -115,6 +175,8 @@ export function parseBridgeResult(raw: unknown): BridgeResult {
         .map((r) => ({ id: asString(r.id), sender: asString(r.sender), text: asString(r.text) }))
         .filter((r) => r.id !== "")
     : undefined;
+  const history = Array.isArray(obj.history) ? parseHistory(obj.history) : undefined;
+  const fallback = obj.fallback === true || obj.fallback === "true";
   const chatId = asString(obj.chat_id);
   const uniqueName = asString(obj.unique_name);
   const error = asString(obj.error);
@@ -134,6 +196,8 @@ export function parseBridgeResult(raw: unknown): BridgeResult {
     ...(messageId ? { messageId } : {}),
     ...(error ? { error } : {}),
     ...(recent ? { recent } : {}),
+    ...(history ? { history } : {}),
+    ...(fallback ? { fallback } : {}),
     ...(chatId ? { chatId } : {}),
     ...(uniqueName ? { uniqueName } : {}),
   };

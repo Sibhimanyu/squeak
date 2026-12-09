@@ -139,6 +139,7 @@ if(key == "reply" || key.startsWith("rc:q:r:"))
 record = Map();
 record.put("kind","button");
 record.put("src","squeakbutton");
+record.put("v",${CLIQ_INCOMING_VERSION});
 record.put("arg",key);
 record.put("msgid",message.get("id"));
 record.put("userid",user.get("id"));
@@ -151,6 +152,7 @@ return {"type":"banner","text":"Sent to your Mac","status":"success"};`;
   const formFunction = `record = Map();
 record.put("kind","reply");
 record.put("src","squeakreply");
+record.put("v",${CLIQ_INCOMING_VERSION});
 record.put("body",form.get("values").get("text"));
 record.put("msgid",message.get("id"));
 record.put("userid",user.get("id"));
@@ -202,7 +204,7 @@ export interface MirrorHandlerSettings {
  * The Incoming Webhook handler's version, carried by every result record as `v`. Bump it when the generated code
  * changes in a way the owner must re-paste; the wizard treats an older (or missing) `v` as not heard yet.
  */
-export const CLIQ_INCOMING_VERSION = 4;
+export const CLIQ_INCOMING_VERSION = 5;
 
 export const CLIQ_MIRROR_CONNECTION = "squeakmirror";
 export const CLIQ_MIRROR_SCOPES = [
@@ -395,6 +397,10 @@ if(op == "send")
 	{
 		sendbody.put("thread_message_id",cmd.get("thread"));
 	}
+	if(cmd.get("asUser") != null && cmd.get("thread") != null && cmd.get("threadChat") == null)
+	{
+		sendbody.put("thread_message_id",cmd.get("thread"));
+	}
 	sendparams = sendbody.toString();
 	sent = invokeurl
 	[
@@ -407,6 +413,51 @@ if(op == "send")
 	if(sent != null && sent.get("message_id") != null)
 	{
 		result.put("message_id",sent.get("message_id"));
+	}
+	else if(cmd.get("asUser") != null && (cmd.get("thread") != null || cmd.get("threadChat") != null))
+	{
+		retrybody = Map();
+		retrybody.put("text",cmd.get("text"));
+		retrybody.put("sync_message",true);
+		retryname = cmd.get("name");
+		if(retryname == null)
+		{
+			retryname = "${bot}";
+		}
+		retrybot = Map();
+		retrybot.put("name",retryname);
+		if(cmd.get("image") != null)
+		{
+			retrybot.put("image",cmd.get("image"));
+		}
+		retrybody.put("bot",retrybot);
+		retryurl = "${base}/channelsbyname/" + cmd.get("channel") + "/message?bot_unique_name=${bot}";
+		if(cmd.get("threadChat") != null)
+		{
+			retryurl = "${base}/chats/" + cmd.get("threadChat") + "/message?bot_unique_name=${bot}";
+		}
+		else
+		{
+			retrybody.put("thread_message_id",cmd.get("thread"));
+		}
+		retryparams = retrybody.toString();
+		retried = invokeurl
+		[
+			url :retryurl
+			type :POST
+			parameters:retryparams
+			headers:hdrs
+			connection:"${connection}"
+		];
+		if(retried != null && retried.get("message_id") != null)
+		{
+			result.put("message_id",retried.get("message_id"));
+			result.put("fallback",true);
+		}
+		else
+		{
+${refuse("Cliq refused the thread post", "\t\t\t")}
+		}
 	}
 	else if(cmd.get("asUser") != null)
 	{
@@ -447,7 +498,8 @@ if(op == "line" || op == "card")
 }
 if(op == "edit")
 {
-	editurl = "${base}/chats/" + cmd.get("chat") + "/messages/" + cmd.get("messageId");
+	editid = encodeUrl(cmd.get("messageId"));
+	editurl = "${base}/chats/" + cmd.get("chat") + "/messages/" + editid;
 	editbody = Map();
 	editbody.put("text",cmd.get("text"));
 	editparams = editbody.toString();
@@ -513,6 +565,66 @@ ${refuse("repair needs a channel", "\t\t")}
 	}
 ${indented(associate, "\t")}
 ${indented(threads, "\t")}
+}
+if(op == "history")
+{
+	histchat = cmd.get("chat");
+	histfrom = cmd.get("fromtime");
+	if(histchat == null || histfrom == null)
+	{
+${refuse("history needs a chat and a fromtime", "\t\t")}
+	}
+	histlimit = 100;
+	if(cmd.get("limit") != null)
+	{
+		histlimit = cmd.get("limit").toLong();
+		if(histlimit > 100 || histlimit < 1)
+		{
+			histlimit = 100;
+		}
+	}
+	histurl = "${base}/chats/" + histchat + "/messages?fromtime=" + histfrom + "&limit=" + histlimit;
+	histresp = invokeurl
+	[
+		url :histurl
+		type :GET
+		connection:"${connection}"
+	];
+	if(histresp == null || histresp.get("code") != null)
+	{
+${refuse("Cliq refused the history read", "\t\t")}
+	}
+	history = List();
+	histitems = histresp.get("data");
+	if(histitems != null)
+	{
+		for each hitem in histitems
+		{
+			hrow = Map();
+			hrow.put("id",hitem.get("id"));
+			hrow.put("time",hitem.get("time"));
+			hsender = hitem.get("sender");
+			if(hsender != null)
+			{
+				hrow.put("sender_id",hsender.get("id"));
+				hrow.put("sender_name",hsender.get("name"));
+				hrow.put("sender_type",hsender.get("type"));
+			}
+			if(hitem.get("content") != null)
+			{
+				htext = hitem.get("content").get("text");
+				if(htext != null && htext.length() > 500)
+				{
+					htext = htext.subString(0,500);
+				}
+				hrow.put("text",htext);
+			}
+			hrow.put("chat_type",hitem.get("chat_type"));
+			hrow.put("parent_message_id",hitem.get("parent_message_id"));
+			history.add(hrow);
+		}
+	}
+	result.put("history",history);
 }
 if(needrecent || op == "recent")
 {
