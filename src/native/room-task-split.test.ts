@@ -187,6 +187,16 @@ describe("the one-shot split", () => {
     const approved = await r.tasks.act(r.pid, kids[0]!.id, { action: "approve" });
     expect(approved.approval).toBeUndefined();
   });
+  it("a model that throws or never answers is no split, and the Task still routes", async () => {
+    for (const model of [answer(() => undefined as never), answer("hang")]) {
+      const r = rig(model);
+      const { parent, kids } = await r.make(BIG);
+      expect(kids).toEqual([]);
+      expect(parent.split).toBeUndefined();
+      expect(parent.routing).toMatchObject({ by: "decider" });
+      expect(r.allTasks()).toHaveLength(1);
+    }
+  });
 });
 
 describe("a split parent ends when its sub-Tasks have", () => {
