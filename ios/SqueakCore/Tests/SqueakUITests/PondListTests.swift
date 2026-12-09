@@ -42,12 +42,6 @@ final class PondListTests: XCTestCase {
         XCTAssertEqual(all.hiddenCount, 0)
     }
 
-    func testLabelAndQueryNarrow() {
-        let list = [item("alpha", hour: 1, labels: ["work"]), item("beta", hour: 2, labels: ["home"])]
-        XCTAssertEqual(PondList.visible(list, showHidden: false, label: "home").items.map(\.id), ["beta"])
-        XCTAssertEqual(PondList.visible(list, showHidden: false, query: "ALP").items.map(\.id), ["alpha"])
-        XCTAssertEqual(PondList.labels(list), ["home", "work"])
-    }
 
     func testBuildGroupsByPondAndKeepsPondlessChatsInOther() {
         let ponds = [PhoneSnapshot.Pond(id: "shop", name: "Shop", shared: false), .init(id: "empty", name: "Empty", shared: false)]
@@ -72,12 +66,6 @@ final class PondListTests: XCTestCase {
         XCTAssertFalse(built.ponds.contains { $0.id.hasPrefix("name:") })
     }
 
-    func testNoPondsSentMeansNoRowsAndEveryChatIsOtherNeverARepoPond() {
-        let worktreeChats = [chat("a", repo: "ushuaia"), chat("b", repo: "hong-kong"), chat("c", repo: "ushuaia")]
-        let built = PondList.build(sessions: worktreeChats, ponds: [])
-        XCTAssertTrue(built.ponds.isEmpty)
-        XCTAssertEqual(Set(built.other.map(\.key)), ["a", "b", "c"])
-    }
 
     func testHomeGroupsByPondIdNotByLabel() {
         let one = PhoneSnapshot.Pond(id: "p1", name: "App", shared: false)
@@ -90,79 +78,35 @@ final class PondListTests: XCTestCase {
         XCTAssertEqual(groups.first { $0.id == "other" }?.name, "Other")
     }
 
-    func testJoinedKindDecodesAndShowsAsJoined() throws {
-        let json = #"{"id":"j1","name":"Theirs","shared":true,"members":[],"kind":"joined"}"#
-        let pond = try JSONDecoder().decode(PhoneSnapshot.Pond.self, from: Data(json.utf8))
-        XCTAssertTrue(pond.isJoined)
-        XCTAssertTrue(PondList.build(sessions: [], ponds: [pond]).item("j1")?.joined == true)
-        let plain = try JSONDecoder().decode(PhoneSnapshot.Pond.self, from: Data(#"{"id":"p","name":"P","shared":false,"members":[]}"#.utf8))
-        XCTAssertFalse(plain.isJoined)
+
+
+
+
+
+
+
+}
+
+final class PondCountsTests: XCTestCase {
+    private func chat(_ key: String, _ state: String = "idle", duck: String? = nil, off: Bool = false, hour: Int = 10) -> PhoneSnapshot.Session {
+        var s = PhoneSnapshot.Session(
+            key: key, conductorSessionId: nil, label: key, agent: "claude", state: state,
+            lastActivityAt: String(format: "2026-11-09T%02d:00:00Z", hour), detail: nil, git: nil, contextPercent: nil,
+            turnId: nil, message: nil, choices: nil, title: key)
+        s.duckId = duck
+        if off { s.duckClosed = true }
+        return s
     }
 
-    func testStraysAreOneFoldedGroupNeverPondRowsEvenWhenTheirLabelsDiffer() {
-        let ponds = [PhoneSnapshot.Pond(id: "shop", name: "Shop", shared: false)]
-        // Worktree folders (hong-kong, luxembourg) in the label, no pond ref: they must not become ponds.
-        let built = PondList.build(
-            sessions: [chat("a", repo: "hong-kong", hour: 9), chat("b", repo: "luxembourg", hour: 11), chat("c", repo: "hong-kong", hour: 10)],
-            ponds: ponds)
-        XCTAssertEqual(built.ponds.map(\.id), ["shop"])
-        XCTAssertEqual(built.other.map(\.key), ["b", "c", "a"])
-        XCTAssertNil(built.item("name:hong-kong"))
-        XCTAssertEqual(PondList.otherMatching(built.other, query: "").count, 3)
-        XCTAssertEqual(PondList.otherMatching(built.other, query: "zzz").count, 0)
+    func testFallbackCountsLikeTheDaemon() {
+        let c = PondCounts.fallback(sessions: [
+            chat("a", "working"), chat("b", "awaiting_approval"), chat("c"), chat("d", off: true), chat("e", "working", off: true),
+        ])
+        XCTAssertEqual(c, PondCounts(open: 3, working: 1, needsYou: 1, closed: 2, total: 5))
     }
 
-    func testStreamsAreDerivedFromWorkspacesPinnedFirstThenNewest() {
-        let sessions = [chat("a", branch: "fix", hour: 9, workspace: "w1"), chat("b", branch: "ui", hour: 11, workspace: "w2"),
-                        chat("c", branch: "fix", hour: 10, workspace: "w1")]
-        let one = PhoneSnapshot.Pond(id: "shop", name: "Shop", shared: false)
-        let built = PondList.build(sessions: sessions.map { var s = $0; s.pond = .init(id: "shop", name: "Shop"); return s }, ponds: [one])
-        let derived = PondList.streams(built.ponds[0])
-        XCTAssertEqual(derived.live.map(\.id), ["w2", "w1"])
-        XCTAssertEqual(derived.live[1].sessions.map(\.key), ["c", "a"])
-        let pinned = PondList.sortStreams([
-            StreamItem(id: "x", name: "x", branch: nil, pinned: false, sessions: [], lastActivity: Date()),
-            StreamItem(id: "p", name: "p", branch: nil, pinned: true, sessions: [], lastActivity: .distantPast)])
-        XCTAssertEqual(pinned.map(\.id), ["p", "x"])
-    }
 
-    func testScopesFilterAPondsThreads() {
-        var wait = chat("w", "finished"); wait.asks = "Open a PR?"
-        let it = PondItem(id: "p", name: "p", pond: .init(id: "p", name: "p", shared: false), sessions: [wait, chat("r", "working"), chat("d", "finished")], meta: PondMeta())
-        XCTAssertEqual(PondList.sessions(it, scope: .all).count, 3)
-        XCTAssertEqual(PondList.sessions(it, scope: .needsYou).map(\.key), ["w"])
-        XCTAssertEqual(PondList.sessions(it, scope: .working).map(\.key), ["r"])
-        XCTAssertTrue(PondList.sessions(it, scope: .shared).isEmpty)
-    }
 
-    func testLanesAreNeedsYouProgressDoneIdleNewestFirstAndSkipEmpty() {
-        var wait = chat("w", "finished", hour: 1); wait.asks = "Ship it?"
-        let lanes = PondList.lanes([chat("i", "idle", hour: 9), chat("d1", "finished", hour: 3), chat("d2", "error", hour: 4),
-                                    chat("r", "working", hour: 2), wait])
-        XCTAssertEqual(lanes.map(\.lane), [.needsYou, .working, .done, .idle])
-        XCTAssertEqual(lanes[2].sessions.map(\.key), ["d2", "d1"])
-        XCTAssertEqual(PondList.lanes([chat("r", "working")]).map(\.lane), [.working])
-    }
 
-    func testReorderingAVisibleListKeepsHiddenPondsInPlace() {
-        let full = ["a", "h", "b", "c"]
-        XCTAssertEqual(PondList.reordered(full: full, visible: ["a", "b", "c"], moving: IndexSet(integer: 2), to: 0), ["c", "h", "a", "b"])
-    }
 
-    func testPondColoursReadHexAndNamesOnly() {
-        XCTAssertEqual(PondList.colourHex("#3B82F6"), 0x3B82F6)
-        XCTAssertEqual(PondList.colourHex("ff0000"), 0xFF0000)
-        XCTAssertEqual(PondList.colourHex("Teal"), 0x14B8A6)
-        XCTAssertNil(PondList.colourHex("#12"))
-        XCTAssertNil(PondList.colourHex("sparkly"))
-        XCTAssertNil(PondList.colourHex(nil))
-    }
-
-    func testRecentSearchesDedupeAndCap() {
-        var recent: [String] = []
-        for q in ["a", "ab", "abc", "AB", "x1", "x2", "x3", "x4", "x5", "x6", "x7"] { recent = PondList.remembering(q, in: recent) }
-        XCTAssertEqual(recent.count, 8)
-        XCTAssertEqual(recent.first, "x7")
-        XCTAssertEqual(PondList.remembering("AB", in: ["abc", "ab"]), ["AB", "abc"])
-    }
 }

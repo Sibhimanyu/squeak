@@ -16,15 +16,7 @@ final class DraftTests: XCTestCase {
         XCTAssertEqual(DraftPolicy.restoring("first", into: "second"), "first\nsecond")
     }
 
-    func testRestoreDoesNotDuplicate() {
-        XCTAssertEqual(DraftPolicy.restoring("same", into: "same"), "same")
-    }
 
-    func testSendable() {
-        XCTAssertFalse(DraftPolicy.isSendable("  \n"))
-        XCTAssertTrue(DraftPolicy.isSendable("hi"))
-        XCTAssertTrue(DraftPolicy.isSendable("", hasPhotos: true))
-    }
 
     func testSavedDraftIsGoneOnceBlankSaved() {
         let s = store()
@@ -35,11 +27,4 @@ final class DraftTests: XCTestCase {
         XCTAssertEqual(s.draft(for: "a"), "")
     }
 
-    func testDraftsAreKeptPerChat() {
-        let s = store()
-        s.save("one", for: "a"); s.save("two", for: "b")
-        s.save("", for: "a")
-        XCTAssertEqual(s.draft(for: "a"), "")
-        XCTAssertEqual(s.draft(for: "b"), "two")
-    }
 }

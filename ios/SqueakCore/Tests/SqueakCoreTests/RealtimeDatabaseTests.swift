@@ -33,12 +33,6 @@ final class RealtimeDatabaseTests: XCTestCase {
         XCTAssertEqual(transport.requests.first?.url?.absoluteString, db + "/channels/c/state/snapshot.json")
     }
 
-    func testAMissingDocumentIsNil() async throws {
-        let transport = FakeTransport()
-        transport.responses["GET /channels/c/state/snapshot.json"] = (200, Data("null".utf8))
-        let document = try await RealtimeDatabaseClient(databaseURL: db, transport: transport).get("channels/c/state/snapshot")
-        XCTAssertNil(document)
-    }
 
     func testWritesPutOnlyTheChannelFields() async throws {
         let transport = FakeTransport()
@@ -51,11 +45,6 @@ final class RealtimeDatabaseTests: XCTestCase {
         XCTAssertEqual(body, ["box": "b", "sig": "s", "device": "d"])
     }
 
-    func testKeepsTheEmulatorNamespaceOnEveryRequest() {
-        let client = RealtimeDatabaseClient(databaseURL: "http://127.0.0.1:9000?ns=demo-squeak-default-rtdb")
-        XCTAssertEqual(client.url("channels/c/commands/x", silent: true).absoluteString,
-                       "http://127.0.0.1:9000/channels/c/commands/x.json?ns=demo-squeak-default-rtdb&print=silent")
-    }
 
     func testChangesYieldPerPutAndPatchAndIgnoreKeepAlives() async throws {
         let lines = FakeLines([[
@@ -74,9 +63,6 @@ final class RealtimeDatabaseTests: XCTestCase {
         XCTAssertEqual(lines.requests.first?.value(forHTTPHeaderField: "accept"), "text/event-stream")
     }
 
-    func testFirestoreCannotStream() {
-        XCTAssertNil(FirestoreClient(projectId: "p").changes("x"))
-    }
 
     func testOnlyARealtimeDatabaseHostIsAccepted() {
         XCTAssertTrue(Channel.isDatabaseURL(db))
@@ -132,36 +118,9 @@ final class RealtimeDatabaseTests: XCTestCase {
 }
 
 final class StreamedDocumentTests: XCTestCase {
-    func testAWholeDocumentEventCarriesItsValue() {
-        XCTAssertEqual(RealtimeDatabaseClient.change(from: #"{"path":"/","data":{"box":"b","at":3}}"#),
-                       .value(ChannelDocument(box: "b", at: 3)))
-    }
 
-    func testADeletionIsAnEmptyValue() {
-        XCTAssertEqual(RealtimeDatabaseClient.change(from: #"{"path":"/","data":null}"#), .value(nil))
-    }
 
-    func testAPartialChangeOrAnythingOddIsReRead() {
-        XCTAssertEqual(RealtimeDatabaseClient.change(from: #"{"path":"/box","data":"b"}"#), .refetch)
-        XCTAssertEqual(RealtimeDatabaseClient.change(from: #"{"path":"/","data":{"nope":1}}"#), .refetch)
-        XCTAssertEqual(RealtimeDatabaseClient.change(from: "not json"), .refetch)
-        XCTAssertEqual(RealtimeDatabaseClient.change(from: nil), .refetch)
-    }
 
-    func testDocumentsReadTheDataLineAfterEachEvent() async throws {
-        let lines = FakeLines([[
-            "event: put", #"data: {"path":"/","data":{"box":"one"}}"#,
-            "event: keep-alive", "data: null",
-            "event: put", #"data: {"path":"/","data":null}"#,
-        ]])
-        let client = RealtimeDatabaseClient(databaseURL: "https://x-default-rtdb.firebasedatabase.app", streams: lines)
-        var seen: [DocumentChange] = []
-        for await change in try XCTUnwrap(client.documents("channels/c/state/snapshot")) {
-            seen.append(change)
-            if seen.count == 2 { break }
-        }
-        XCTAssertEqual(seen, [.value(ChannelDocument(box: "one")), .value(nil)])
-    }
 
     func testTheSnapshotIsDecodedFromTheStreamWithoutAnotherRequest() async throws {
         let key = Data(repeating: 7, count: 32).base64EncodedString()

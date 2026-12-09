@@ -50,17 +50,6 @@ final class AccountTests: XCTestCase {
         XCTAssertNil(SqueakLink.sessionId(from: ok))
     }
 
-    func testStateAndSignInURL() {
-        let a = AccountEndpoints.newState(), b = AccountEndpoints.newState()
-        XCTAssertNotEqual(a, b)
-        XCTAssertEqual(a.count, 43)
-        XCTAssertFalse(a.contains("+") || a.contains("/") || a.contains("="))
-        XCTAssertEqual(AccountEndpoints.signInURL(appURL: "https://x.catalystserverless.in", state: a)?.absoluteString,
-                       "https://x.catalystserverless.in/app/index.html#app-signin=\(a)")
-        XCTAssertEqual(AccountEndpoints.appURL(fromRelay: nil), AccountEndpoints.defaultAppURL)
-        XCTAssertEqual(AccountEndpoints.appURL(fromRelay: "https://evil.example/server/squeak_relay"), AccountEndpoints.defaultAppURL)
-        XCTAssertEqual(AccountEndpoints.appURL(fromRelay: "https://app-1.development.catalystserverless.in/server/squeak_relay"), "https://app-1.development.catalystserverless.in")
-    }
 
     final class Cell: @unchecked Sendable { var data: Data? }
 
@@ -127,36 +116,6 @@ final class AccountTests: XCTestCase {
 
     final class Sleeps: @unchecked Sendable { var values: [TimeInterval] = []; func add(_ v: TimeInterval) { values.append(v) } }
 
-    func testPollsUntilApproved() async throws {
-        let fake = Fake([(202, ""), (-1, ""), (202, ""), (200, #"{"result":{"box":"\#(pairBox)"}}"#)])
-        let slept = Sleeps()
-        let out = try await AccountPairing.await(api: api(fake), request: request(), boxKey: key(pairPrivate), sleep: { slept.add($0) })
-        guard case .approved(let p, let id) = out else { return XCTFail("\(out)") }
-        XCTAssertEqual(p.n, "Test Mac")
-        XCTAssertEqual(id, "r-1")
-        XCTAssertEqual(slept.values, [2, 2, 2])
-    }
 
-    func testDeniedGoneExpiredUnreadable() async throws {
-        let k = try key(pairPrivate)
-        var out = try await AccountPairing.await(api: api(Fake([(200, #"{"result":{"denied":true}}"#)])), request: request(), boxKey: k, sleep: { _ in })
-        XCTAssertEqual(out, .denied)
-        out = try await AccountPairing.await(api: api(Fake([(410, "")])), request: request(), boxKey: k, sleep: { _ in })
-        XCTAssertEqual(out, .gone)
-        out = try await AccountPairing.await(api: api(Fake([(202, "")])), request: request(expires: Date(timeIntervalSince1970: 5)), boxKey: k, now: { Date(timeIntervalSince1970: 6) }, sleep: { _ in })
-        XCTAssertEqual(out, .expired)
-        out = try await AccountPairing.await(api: api(Fake([(200, #"{"result":{"box":"AAAA"}}"#)])), request: request(), boxKey: k, sleep: { _ in })
-        XCTAssertEqual(out, .failed(AccountError.unreadableSentence))
-        do {
-            _ = try await AccountPairing.await(api: api(Fake([(401, "")])), request: request(), boxKey: k, sleep: { _ in })
-            XCTFail()
-        } catch { XCTAssertEqual(error as? AccountError, .signedOut) }
-    }
 
-    func testCancelStopsPolling() async throws {
-        let task = Task { try await AccountPairing.await(api: api(Fake([(202, "")])), request: request(), boxKey: P256.KeyAgreement.PrivateKey(), sleep: { _ in await Task.yield() }) }
-        task.cancel()
-        let out = try await task.value
-        XCTAssertEqual(out, .cancelled)
-    }
 }

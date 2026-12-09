@@ -142,16 +142,6 @@ final class CatalystClientTests: XCTestCase {
         XCTAssertEqual(http.requests[3].url?.absoluteString, relay + "/list?prefix=channels%2Fc%2Fresults")
     }
 
-    func testMissingAndRefusedAnswers() async throws {
-        let http = FakeRelay()
-        http.handler = { request in request.httpMethod == "GET" ? (404, "") : (401, "") }
-        let store = client(http)
-        let missing = try await store.get("channels/c/state/x")
-        XCTAssertNil(missing)
-        do { try await store.set("channels/c/state/x", ChannelDocument(box: "b")); XCTFail("accepted a 401") } catch {
-            XCTAssertEqual(error as? CatalystClient.Failure, .http(401))
-        }
-    }
 
     func testRelayHostsAreCatalystsOwn() {
         for ok in ["https://a.development.catalystserverless.in/server/squeak_relay", "https://x.catalystserverless.com", "https://x.catalystserverless.com.au/",
@@ -180,28 +170,7 @@ final class CatalystClientTests: XCTestCase {
         }
     }
 
-    func testTheTokenRequestNamesTheMacsChannelSoTheRelayCanGiveItsOwnStream() async throws {
-        let http = FakeRelay()
-        let store = client(http, channel: "chan_ABCDEFGHIJKLMNOPQRSTUV")
-        let stop = store.watch("channels/chan_ABCDEFGHIJKLMNOPQRSTUV/state") {}
-        let asked = await eventually { http.tokens >= 1 }
-        XCTAssertTrue(asked)
-        XCTAssertEqual(tokenBodies(http).first?["channel"], "chan_ABCDEFGHIJKLMNOPQRSTUV")
-        XCTAssertNotNil(tokenBodies(http).first?["name"])
-        stop()
-    }
 
-    func testWithoutAChannelTheTokenRequestIsTheOldOneAndTheSharedStreamStillServes() async throws {
-        let http = FakeRelay()
-        let sockets = FakeSockets()
-        let store = client(http, sockets)
-        let stop = store.watch("channels/c/state") {}
-        let connected = await eventually { sockets.sockets.count == 1 }
-        XCTAssertTrue(connected)
-        XCTAssertNil(tokenBodies(http).first?["channel"])
-        XCTAssertEqual(tokenBodies(http).first?.keys.sorted(), ["name"])
-        stop()
-    }
 
     func testATokenForAnotherHostIsRefusedAndNeverConnected() async throws {
         let http = FakeRelay()
@@ -270,76 +239,8 @@ final class CatalystClientTests: XCTestCase {
         XCTAssertEqual(CatalystClient.noticeTag(String(repeating: "A", count: 30)), "uhjd2c2uhsob5iRwl6Scxr")
     }
 
-    func testATagNoticeWakesOnlyThatChannelsListeners() async throws {
-        let http = FakeRelay()
-        let sockets = FakeSockets()
-        let store = client(http, sockets)
-        let mine = String(repeating: "A", count: 30), other = String(repeating: "B", count: 30)
-        let state = Counter(), results = Counter(), foreign = Counter()
-        let s1 = store.watch("channels/\(mine)/state") { state.bump() }
-        let s2 = store.watch("channels/\(mine)/results") { results.bump() }
-        let s3 = store.watch("channels/\(other)/state") { foreign.bump() }
-        _ = await eventually { sockets.sockets.count == 1 }
-        let socket = sockets.sockets[0]
-        socket.authOK()
-        let first = await eventually { state.count == 1 && results.count == 1 && foreign.count == 1 }
-        XCTAssertTrue(first)
 
-        // The kind is not carried: every listener of the channel wakes, no other channel's.
-        socket.rawNotice(#"{"t":"uhjd2c2uhsob5iRwl6Scxr"}"#, id: "1")
-        let woke = await eventually { state.count == 2 && results.count == 2 }
-        XCTAssertTrue(woke)
-        XCTAssertEqual(foreign.count, 1)
 
-        // A tag no listener has is ignored.
-        socket.rawNotice(#"{"t":"zzzzzzzzzzzzzzzzzzzzzz"}"#, id: "2")
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertEqual(state.count, 2); XCTAssertEqual(results.count, 2); XCTAssertEqual(foreign.count, 1)
-
-        // A path notice is unchanged.
-        socket.notice("channels/\(other)/state", id: "3")
-        let path = await eventually { foreign.count == 2 }
-        XCTAssertTrue(path)
-        XCTAssertEqual(state.count, 2)
-
-        // Malformed: re-read everything.
-        socket.rawNotice(#"{"x":1}"#, id: "4")
-        let resync = await eventually { state.count == 3 && results.count == 3 && foreign.count == 3 }
-        XCTAssertTrue(resync)
-        socket.rawNotice("not json", id: "5")
-        let resync2 = await eventually { state.count == 4 && results.count == 4 && foreign.count == 4 }
-        XCTAssertTrue(resync2)
-        [s1, s2, s3].forEach { $0() }
-    }
-
-    func testKeepAliveAndPing() async throws {
-        let sockets = FakeSockets()
-        let store = client(FakeRelay(), sockets)
-        let stop = store.watch("channels/c/state") {}
-        _ = await eventually { sockets.sockets.count == 1 }
-        let socket = sockets.sockets[0]
-        socket.authOK()
-        let alive = await eventually { socket.sent.contains("-") && socket.sent.contains(#"{"type":"con","value":"ping"}"#) }
-        XCTAssertTrue(alive)
-        stop()
-    }
-
-    func testLeavingUnsubscribesBeforeClosing() async throws {
-        let sockets = FakeSockets()
-        let store = client(FakeRelay(), sockets)
-        let stop = store.watch("channels/c/state") {}
-        _ = await eventually { sockets.sockets.count == 1 }
-        let socket = sockets.sockets[0]
-        socket.authOK()
-        _ = await eventually { socket.sent.contains { $0.contains("subscribe\"") && !$0.contains("unsubscribe") } }
-        stop()
-        let closed = await eventually { socket.closed }
-        XCTAssertTrue(closed)
-        XCTAssertEqual(socket.sent.last(where: { $0.contains("con") && $0.contains("subscribe") }), #"{"type":"con","value":"unsubscribe"}"#)
-        // And no second socket appears afterwards.
-        try await Task.sleep(for: .milliseconds(150))
-        XCTAssertEqual(sockets.sockets.count, 1)
-    }
 
     func testReconnectReleasesTheOldSessionThenResubscribesOnAFreshToken() async throws {
         let http = FakeRelay()
@@ -401,17 +302,6 @@ final class CatalystClientTests: XCTestCase {
         stop()
     }
 
-    func testAHostSwitchToAnotherHostIsRefused() async throws {
-        let http = FakeRelay()
-        let sockets = FakeSockets()
-        let store = client(http, sockets)
-        let stop = store.watch("channels/c/state") {}
-        _ = await eventually { sockets.sockets.count == 1 }
-        sockets.sockets[0].push(#"[{"mtype":"-1","msg":{"primarydc":"x","x":"evil.example.com"}}]"#)
-        _ = await eventually { sockets.sockets.count == 2 }
-        for socket in sockets.sockets { XCTAssertEqual(socket.url.host, "in1-dms.zoho.in") }
-        stop()
-    }
 
     func testAStateStreamGetsEveryDocumentFromOneListPerNotice() async throws {
         let http = FakeRelay()

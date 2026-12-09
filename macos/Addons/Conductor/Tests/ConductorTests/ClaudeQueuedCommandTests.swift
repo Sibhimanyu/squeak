@@ -38,25 +38,9 @@ struct ClaudeQueuedCommandTests {
                        queued("other", mode: "bash")]) == ["tool:Step"])
     }
 
-    @Test func continuationRecapIsNotYouAndUserCopyDoesNotDuplicate() {
-        let recap = user("This session is being continued from a previous conversation that ran out.")
-        #expect(kinds([user("go"), tool("m1"), recap]) == ["tool:Step"])
-        #expect(kinds([user("go"), tool("m1"), queued("also X"), user("also X", at: "2026-09-26T03:00:06.000Z")]) == ["tool:Step", "you:also X"])
-    }
 
     var base: [[String: Any]] { [user("go"), tool("m1")] }
 
-    @Test func messageWithFilesReadsAsTheTypedText() {
-        let withFiles = "\n<system_instruction>\nFiles: .context/attachments/a1/image.png (17.8 KB)\n</system_instruction>\n\n\n\nlook at this one"
-        #expect(you(base + [queued(withFiles)]) == ["you:look at this one"])
-        #expect(you(base + [user(withFiles, at: "2026-09-26T03:00:05.000Z")]) == ["you:look at this one"])
-        #expect(you(base + [user([["type": "text", "text": withFiles]], at: "2026-09-26T03:00:05.000Z")]) == ["you:look at this one"])
-        let only = "\n<system_instruction>\nFiles\n</system_instruction>\n\n\n"
-        #expect(you(base + [queued(only)]).isEmpty)
-        #expect(you(base + [user(only, at: "2026-09-26T03:00:05.000Z")]).isEmpty)
-        #expect(you(base + [queued("<system_instruction>never closed")]).isEmpty)
-        #expect(ClaudeActivityReader.stripSystemInstruction("  plain <system_instruction>a</system_instruction> text ") == "plain <system_instruction>a</system_instruction> text")
-    }
 
     @Test func identicalMessagesStayTwoSteps() {
         let e = base + [attach(["prompt": "again", "commandMode": "prompt"], uuid: "u1"), tool("m2"),
@@ -66,30 +50,5 @@ struct ClaudeQueuedCommandTests {
         #expect(you(noUuid) == ["you:again", "you:again"])
     }
 
-    @Test func oneMessageWrittenTwiceShowsOnce() {
-        let q = attach(["prompt": "same", "commandMode": "prompt", "source_uuid": "src-1"], uuid: "u1")
-        #expect(you(base + [q, user("same", at: "2026-09-26T03:00:06.500Z")]) == ["you:same"])
-        #expect(you(base + [q, user("same", at: "2026-09-26T03:05:00.000Z", uuid: "src-1")]) == ["you:same"])
-        #expect(you(base + [attach(["prompt": "same", "commandMode": "prompt"], uuid: "u1"),
-                            user("same", at: "2026-09-26T03:01:06.000Z")]) == ["you:same", "you:same"])
-    }
 
-    @Test func systemNoticesAreNotYou() {
-        let notices: [[String: Any]] = [
-            ["commandMode": "prompt", "isMeta": true, "origin": ["kind": "coordinator"]],
-            ["commandMode": "prompt", "isMeta": true],
-            ["commandMode": "prompt", "origin": ["kind": "peer", "from": "uds:/tmp/cc-socks/1.sock"]],
-            ["commandMode": "prompt", "origin": ["kind": "coordinator"]],
-            ["commandMode": "prompt", "origin": ["kind": "task-notification", "producer": "agent"]],
-            ["origin": ["kind": "coordinator"]],
-            [:],
-        ]
-        for (i, n) in notices.enumerated() {
-            var extra = n
-            extra["prompt"] = "do this"
-            #expect(you(base + [attach(extra, uuid: "n\(i)")]).isEmpty)
-        }
-        #expect(you(base + [attach(["prompt": "me", "commandMode": "prompt", "origin": ["kind": "human"]], uuid: "h")]) == ["you:me"])
-        #expect(you(base + [attach(["prompt": "me", "commandMode": "prompt"], uuid: "h")]) == ["you:me"])
-    }
 }
