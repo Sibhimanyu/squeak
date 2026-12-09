@@ -17,7 +17,7 @@ import {
   pickMessageId,
   splitForCliq,
 } from "./cliq-mirror-adapter.js";
-import { PostAnswerLost, type MirrorMessage } from "../mirror/mirror-types.js";
+import { PermanentRefusal, PostAnswerLost, type MirrorMessage } from "../mirror/mirror-types.js";
 
 const TARGET = cliqTarget("squeakpond", "CT_1");
 
@@ -360,6 +360,48 @@ describe("CliqMirrorAdapter direct bot post", () => {
     const error = await a.post(TARGET, duck).catch((e: Error) => e);
     expect((error as Error).message).toBe("Cliq refused the post (400 bot_not_member)");
     expect((error as Error).message).not.toContain("SECRETTOKEN123");
+  });
+
+  it("refuses for good (PermanentRefusal) on a 4xx that a retry cannot fix, and on Cliq's own refusal codes", async () => {
+    for (const [status, body] of [
+      [400, { code: "bot_not_member" }],
+      [404, { code: "channel_not_exists" }],
+      [400, { code: "extra_param_found" }],
+      [400, ""],
+      [422, "nope"],
+    ] as const) {
+      const { a } = make(reply(status, body) as unknown as typeof fetch);
+      const error = await a.post(TARGET, duck).catch((e: Error) => e);
+      expect(error).toBeInstanceOf(PermanentRefusal);
+    }
+  });
+
+  it("keeps a 429, a 408, a 5xx and a network failure retryable (never a PermanentRefusal)", async () => {
+    for (const f of [
+      reply(429, "slow down"),
+      reply(408, ""),
+      (async () => {
+        throw new Error("down");
+      }) as unknown as typeof fetch,
+    ] as unknown as Array<typeof fetch>) {
+      const { a } = make(
+        f,
+        fakeBridge(() => new BridgeError("Cliq returned 500")),
+      );
+      const error = await a.post(TARGET, duck).catch((e: Error) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(PermanentRefusal);
+    }
+  });
+
+  it("a refusal the relay handler reports for a post is permanent; a transport failure is not", async () => {
+    const refused = new CliqMirrorAdapter({
+      bridge: fakeBridge(() => ({ ok: false, error: "Cliq refused the thread post" })),
+    });
+    expect(await refused.post(TARGET, duck).catch((e: Error) => e)).toBeInstanceOf(PermanentRefusal);
+    const down = new CliqMirrorAdapter({ bridge: fakeBridge(() => new BridgeError("Cliq returned 500")) });
+    const error = await down.post(TARGET, duck).catch((e: Error) => e);
+    expect(error).not.toBeInstanceOf(PermanentRefusal);
   });
 });
 

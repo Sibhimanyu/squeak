@@ -13,10 +13,12 @@ import { NativeStore, type RoomPostRow } from "../native/store.js";
 import { signCliqBox } from "./inbox.js";
 import { CliqRelayInbox } from "./inbox.js";
 import type { MirrorMessage } from "../mirror/mirror-types.js";
-import type { MirrorMembersPort } from "../mirror/room-mirror.js";
+import type { MirrorMembersPort, RoomMirrorOptions } from "../mirror/room-mirror.js";
 import { DEFAULT_POLICY } from "../shared/pond-policy.js";
 import {
   bindCliqMirror,
+  buildCliqMirrorParts,
+  CUT_NOTE,
   CliqMirrorService,
   handleMirrorInbound,
   startCliqMirror,
@@ -49,7 +51,15 @@ const adapter: MirrorAdapter = {
   edit: async () => true,
 };
 
-function setup(opts: { bind?: boolean; adapter?: MirrorAdapter; members?: MirrorMembersPort } = {}) {
+function setup(
+  opts: {
+    bind?: boolean;
+    adapter?: MirrorAdapter;
+    members?: MirrorMembersPort;
+    tasks?: RoomMirrorOptions["tasks"];
+    memberSlots?: RoomMirrorOptions["memberSlots"];
+  } = {},
+) {
   const store = new NativeStore(":memory:");
   const project = store.createProject({ name: "app", rootPath: tmp(), defaultBranch: "main", kind: "folder" });
   const mstore = new MirrorStore(new Database(":memory:"));
@@ -105,6 +115,8 @@ function setup(opts: { bind?: boolean; adapter?: MirrorAdapter; members?: Mirror
     postById: (id) => store.roomPostById(id),
     adapter: opts.adapter ?? adapter,
     ...(opts.members ? { members: opts.members } : {}),
+    ...(opts.tasks ? { tasks: opts.tasks } : {}),
+    ...(opts.memberSlots ? { memberSlots: opts.memberSlots } : {}),
   });
   return { store, project, mstore, room, posted, running };
 }
@@ -1066,5 +1078,113 @@ describe("history reconcile", () => {
     });
     expect(handleMirrorInbound(t.running!, { kind: "reconcile" })).toEqual({ ok: true });
     expect(trigger).toHaveBeenCalledWith("version");
+  });
+});
+
+describe("the Member gate is wired into the Cliq mirror", () => {
+  const members: MirrorMembersPort = {
+    memberOf: (_pond, account) => (account === "acct-asha" ? { memberId: "m-asha", role: "member" } : null),
+    policyOf: () => DEFAULT_POLICY,
+  };
+  const ashaSays = (text: string) => msg({ userId: "zu-asha", name: "Asha", accountId: "acct-asha", text });
+
+  it("a Member's 'make it a task' from Cliq runs through withMemberPost with their origin", () => {
+    const seen: Array<{ postId: string; memberId: string; name: string }> = [];
+    const t = setup({
+      members,
+      tasks: {
+        withMemberPost: (postId, origin, fn) => {
+          seen.push({ postId, memberId: origin.memberId, name: origin.name });
+          return fn();
+        },
+      },
+    });
+    const r = t.running!.service.receive(ashaSays("make it a task: fix the footer"));
+    expect(r.ok).toBe(true);
+    expect(seen).toEqual([{ postId: expect.stringMatching(/^mx:cliq:/), memberId: "m-asha", name: "Asha" }]);
+    expect(t.posted).toHaveLength(1);
+  });
+
+  it("the shared quota is the one the Member's post takes a slot from", () => {
+    const take = vi.fn(() => false);
+    const t = setup({ members, memberSlots: { take } });
+    const r = t.running!.service.receive(ashaSays("hello"));
+    expect(take).toHaveBeenCalledWith(`${t.project.id}:m-asha`, undefined);
+    expect(r).toMatchObject({ ok: false, reason: "refused" });
+    expect(t.posted).toHaveLength(0);
+  });
+});
+
+describe("the PeopleBook is passed in, not a module default", () => {
+  const env = { webhookUrl: WEBHOOK, secret: SECRET, ownerId: OWNER };
+
+  it("a restart still resolves @Owner: the book reads the storage and the seed the host passed", () => {
+    const saved = new Map<string, string>();
+    const people = {
+      storage: {
+        load: () => [...saved].map(([name, id]) => ({ name, id })),
+        save: (name: string, id: string) => void saved.set(name, id),
+      },
+      seed: () => [{ name: "Owner", id: OWNER }],
+    };
+    const first = buildCliqMirrorParts(env, { people });
+    first.people.remember("Asha", "zu-asha");
+    // A restart: a new set of parts, the same storage and seed.
+    const second = buildCliqMirrorParts(env, { people });
+    expect(second.people.nameOf(OWNER)).toBe("owner");
+    expect(second.people.nameOf("zu-asha")).toBe("asha");
+    expect(second.people.names().map((n) => n.id)).toEqual(expect.arrayContaining([OWNER, "zu-asha"]));
+  });
+
+  it("two mirrors do not share a book: with nothing passed the book starts empty", () => {
+    buildCliqMirrorParts(env, { people: { seed: () => [{ name: "Owner", id: OWNER }] } });
+    expect(buildCliqMirrorParts(env).people.names()).toEqual([]);
+  });
+});
+
+describe("a Cliq message the handler cut", () => {
+  it("the Room post says it was cut, for a new message and for an edit", () => {
+    const t = setup();
+    const heard = (extra: Record<string, unknown>) =>
+      handleMirrorInbound(t.running!, {
+        kind: "room",
+        chatId: "CT_1",
+        messageId: "1796628054042_22806560652",
+        orgId: "org1",
+        userId: OWNER,
+        name: "Sib",
+        text: "the first 4000 characters",
+        ...extra,
+      });
+    expect(heard({ truncated: true })).toMatchObject({ ok: true });
+    expect(t.posted[0]!.text).toBe(`the first 4000 characters${CUT_NOTE}`);
+    expect(CUT_NOTE).toBe(" … (cut in Cliq)");
+    // A whole message is posted as it was.
+    heard({ messageId: "1796628054042_22806560999" });
+    expect(t.posted[1]!.text).toBe("the first 4000 characters");
+  });
+
+  it("the host forwards the flag from the inbox record", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const hooks = mirrorHooks(async (body) => (sent.push(body), { ok: true }));
+    await hooks.onRoom({
+      id: "1",
+      kind: "room",
+      arg: "",
+      msgid: null,
+      body: "cut text",
+      userId: OWNER,
+      sentAt: 1,
+      room: {
+        chatId: "CT_1",
+        channelId: "P",
+        orgId: "o",
+        name: "Sib",
+        messageId: "1_1",
+        replyToId: null,
+        truncated: true,
+      },
+    });
+    expect(sent[0]).toMatchObject({ kind: "room", truncated: true });
   });
 });

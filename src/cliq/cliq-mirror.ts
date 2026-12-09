@@ -24,7 +24,14 @@ import {
   type BridgeTransport,
 } from "./cliq-bridge.js";
 import { canonicalMessageId } from "./inbox.js";
-import { CliqMirrorAdapter, EchoGuard, PeopleBook, cliqTarget, parseCliqTarget } from "./cliq-mirror-adapter.js";
+import {
+  CliqMirrorAdapter,
+  EchoGuard,
+  PeopleBook,
+  cliqTarget,
+  parseCliqTarget,
+  type PeopleBookOptions,
+} from "./cliq-mirror-adapter.js";
 import { CLIQ_BUTTON_FUNCTION } from "./channel.js";
 import { CliqReconciler } from "./cliq-reconcile.js";
 import { markdownToCliq } from "./client.js";
@@ -54,6 +61,8 @@ export interface CliqRoomMessage {
   name: string;
   text: string;
   sentAt?: number | null;
+  /** The handler cut a very long message at the relay's size limit: the Room post says so. */
+  truncated?: boolean;
   /** `edited`: new text for a message heard before. `deleted`: it is gone. Absent: a new message. */
   action?: "edited" | "deleted";
   /** The Squeak account this user is linked to (the daemon looked it up on the relay); never the owner's. */
@@ -81,6 +90,9 @@ const squash = (s: string): string =>
 /** An ignored message's reason that is not a loss (Squeak's own post coming back): logged, never a dead letter. */
 export const OWN_POST = "our own post";
 export const OWN_MESSAGE = "our own message";
+
+/** What a Room post says after a Cliq message the handler had to cut (the first 4000 characters are all that came). */
+export const CUT_NOTE = " \u2026 (cut in Cliq)";
 
 export type CliqRoomResult =
   | MirrorInboundResult
@@ -211,7 +223,7 @@ export class CliqMirrorService {
     const actor = { kind: "person" as const, id: "owner" };
     try {
       if (m.action === "deleted") this.o.room.deletePost(postId, actor);
-      else this.o.room.editPost(postId, actor, this.mentionsToRoom(m.text));
+      else this.o.room.editPost(postId, actor, this.textOf(m));
       return { ok: true, postId, duplicate: false };
     } catch (error) {
       return { ok: false, reason: "rejected", message: error instanceof Error ? error.message : String(error) };
@@ -232,7 +244,13 @@ export class CliqMirrorService {
       },
     };
     if (m.action === "deleted") return this.o.mirror.remove({ ...base });
-    return this.o.mirror.edit({ ...base, text: this.mentionsToRoom(m.text) });
+    return this.o.mirror.edit({ ...base, text: this.textOf(m) });
+  }
+
+  /** A cut message says so, so the Room never shows half a message as if it were whole. */
+  private textOf(m: CliqRoomMessage): string {
+    const text = this.mentionsToRoom(m.text);
+    return m.truncated ? `${text}${CUT_NOTE}` : text;
   }
 
   /** Cliq's `{@<user id>}` mention becomes the Room's `@Name` for a person heard in the channel; Duck `@names` are plain text already. */
@@ -293,7 +311,7 @@ export class CliqMirrorService {
           name: m.name || "Cliq",
           ...(m.accountId && m.userId !== this.o.ownerId ? { accountId: m.accountId } : {}),
         },
-        text: this.mentionsToRoom(m.text),
+        text: this.textOf(m),
       });
       if (turn) return turn;
     }
@@ -307,7 +325,7 @@ export class CliqMirrorService {
         name: m.name || "Cliq",
         ...(m.accountId && m.userId !== this.o.ownerId ? { accountId: m.accountId } : {}),
       },
-      text: this.mentionsToRoom(m.text),
+      text: this.textOf(m),
       ...(m.replyToId ? { replyToExternalId: m.replyToId } : {}),
       ...(root ? { threadRootPostId: root } : {}),
       ...(m.sentAt ? { sentAt: m.sentAt } : {}),
@@ -337,7 +355,13 @@ export interface CliqMirrorParts {
 /** The bridge and adapter for a Mac's Cliq settings. Never touches the network until a command runs. */
 export function buildCliqMirrorParts(
   env: CliqMirrorEnv,
-  deps: { fetch?: typeof fetch; sleep?: (ms: number) => Promise<void>; transport?: BridgeTransport } = {},
+  deps: {
+    fetch?: typeof fetch;
+    sleep?: (ms: number) => Promise<void>;
+    transport?: BridgeTransport;
+    /** Who can be @mentioned: where the PeopleBook keeps what it learned, and the daemon's directory it is seeded from. */
+    people?: PeopleBookOptions;
+  } = {},
 ): CliqMirrorParts {
   const url = incomingUrlFrom(env.webhookUrl);
   // The direct REST post carries the webhook token in its URL: never let it reach a log.
@@ -346,7 +370,7 @@ export function buildCliqMirrorParts(
   const transport = deps.transport ?? new RelayResultTransport(url, waiter, deps.fetch);
   const bridge = new CliqBridge({ secret: env.secret, transport });
   const echoes = new EchoGuard();
-  const people = new PeopleBook();
+  const people = new PeopleBook(deps.people ?? {});
   const adapter = new CliqMirrorAdapter({
     bridge,
     echoes,
@@ -385,6 +409,12 @@ export interface StartCliqMirrorDeps {
   asks?: AsksPort;
   /** The Duck-thread feed: the same projection the Mac's thread panel draws, and a way to write a turn into it. Absent: Duck threads are not mirrored. */
   duckThreads?: DuckThreadPort;
+  /** The Room's Tasks, so a Member's post that asks for a Task runs through the approval gate (`withMemberPost`). Absent: it fails closed. */
+  tasks?: RoomMirrorOptions["tasks"];
+  /** The per-Member hourly post quota, shared with the Mac path. Absent: the mirror keeps its own. */
+  memberSlots?: RoomMirrorOptions["memberSlots"];
+  /** Where the PeopleBook keeps and reads names (squeak.db and the Room's own people), from the host. */
+  people?: PeopleBookOptions;
   /** The Owner's name as the Room has it, for "Started by <name>" when Cliq did not say. */
   ownerName?: () => string;
   /** Read Cliq's history at start and every ten minutes (the host sets it; a test leaves it off and calls `reconciler.trigger`). */
@@ -436,6 +466,7 @@ export function handleMirrorInbound(
     text: str(body.text),
     sentAt,
     ...(body.action === "edited" || body.action === "deleted" ? { action: body.action } : {}),
+    ...(body.truncated === true ? { truncated: true } : {}),
     ...(str(body.accountId) ? { accountId: str(body.accountId) } : {}),
     ...(body.chatType === "thread"
       ? {
@@ -520,7 +551,10 @@ export function pondOfInbound(running: RunningCliqMirror, body: Record<string, u
  * Pond needs no host restart. An install with no Cliq settings never gets here.
  */
 export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | null {
-  const parts = buildCliqMirrorParts(d.env, d.fetch ? { fetch: d.fetch } : {});
+  const parts = buildCliqMirrorParts(d.env, {
+    ...(d.fetch ? { fetch: d.fetch } : {}),
+    ...(d.people ? { people: d.people } : {}),
+  });
   // The mirror asks `accounts` and the service asks the mirror: one reference closes the loop.
   const link: { service: CliqMirrorService | null } = { service: null };
   const members: RoomMirrorOptions["members"] = d.members ?? {
@@ -555,6 +589,8 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
     ...(d.personAvatarUrl ? { personAvatarUrl: d.personAvatarUrl } : {}),
     ...(taskCards ? { taskCards } : {}),
     ...(d.threadsOn ? { threadsOn: d.threadsOn } : {}),
+    ...(d.tasks ? { tasks: d.tasks } : {}),
+    ...(d.memberSlots ? { memberSlots: d.memberSlots } : {}),
   });
   // The second feed: a Duck's thread, read from the same projection the Mac draws, goes out through the mirror's own queue.
   const duckThreads = d.duckThreads

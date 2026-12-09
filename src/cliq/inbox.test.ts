@@ -359,3 +359,25 @@ describe("CliqRelayInbox on a Catalyst Mac still reading the Firebase inbox", ()
     expect((await t.inbox.list()).map((r) => r.arg)).toEqual(["B"]);
   });
 });
+
+describe("a message the handler cut", () => {
+  const signedRoom = (extra: Record<string, unknown>) => ({
+    kind: "room",
+    userid: "7",
+    chatid: "CT_1",
+    messageid: "5_1",
+    body: "the first 4000",
+    sentat: 100,
+    ...extra,
+  });
+
+  it("the inbox reads truncated:true on a room record, and a record without it carries none", async () => {
+    const t = setup([
+      { id: "1", doc: signed(signedRoom({ truncated: true })) },
+      { id: "2", doc: signed(signedRoom({ messageid: "5_2", sentat: 101 })) },
+    ]);
+    const [cut, whole] = await t.inbox.list();
+    expect(cut!.room?.truncated).toBe(true);
+    expect(whole!.room?.truncated).toBeUndefined();
+  });
+});

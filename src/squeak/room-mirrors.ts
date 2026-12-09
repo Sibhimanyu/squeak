@@ -10,7 +10,7 @@ import {
   startCliqMirror,
   type RunningCliqMirror,
 } from "../cliq/cliq-mirror.js";
-import { configurePeople, parseCliqTarget } from "../cliq/cliq-mirror-adapter.js";
+import { parseCliqTarget } from "../cliq/cliq-mirror-adapter.js";
 import { CliqStore } from "../cliq/cliq-store.js";
 import { CLIQ_MIRROR_STATE_FILE } from "../cliq/mirror-setup.js";
 import type { MirrorMembersPort, RoomMirrorOptions } from "../mirror/room-mirror.js";
@@ -181,6 +181,10 @@ export function startRoomMirrors(d: {
   duckThreads?: DuckThreadPort;
   /** Who a linked Squeak account is in a Pond (Flotilla's Member documents). Absent: only the Owner can post from Cliq. */
   members?: Parameters<typeof memberPort>[0];
+  /** The Room's Tasks: a Member's "make it a task" from Cliq goes through its approval gate (`withMemberPost`). Absent: fails closed. */
+  tasks?: RoomMirrorOptions["tasks"];
+  /** The per-Member hourly post quota, the Mac path's own. Absent: the mirror keeps its own. */
+  memberSlots?: RoomMirrorOptions["memberSlots"];
   /** A person's Squeak picture (a public https URL), by Pond and the post's author id. Absent: the bot's own picture. */
   personAvatar?: (pondId: string, authorId: string) => string | null | undefined;
   /** The support folder (where `cliq-mirror-state.json` lives): per-channel threads state feeds the mirror's `threadsOn`. */
@@ -195,11 +199,13 @@ export function startRoomMirrors(d: {
     // @mentions: the Owner is seeded from the Room's own name; people heard in Cliq are kept in squeak.db across restarts.
     const cliqStore = new CliqStore(d.store.sharedDb());
     const ownerCliqId = config.cliqTwoWay.ownerId;
-    configurePeople({
-      storage: { load: () => cliqStore.listCliqPeople(), save: (name, id) => cliqStore.setCliqPerson(name, id) },
-      seed: () => [{ name: d.room.ownerName(), id: ownerCliqId }],
-    });
     const running = startCliqMirror({
+      people: {
+        storage: { load: () => cliqStore.listCliqPeople(), save: (name, id) => cliqStore.setCliqPerson(name, id) },
+        seed: () => [{ name: d.room.ownerName(), id: ownerCliqId }],
+      },
+      ...(d.tasks ? { tasks: d.tasks } : {}),
+      ...(d.memberSlots ? { memberSlots: d.memberSlots } : {}),
       ...(members ? { members: members.port } : {}),
       env: {
         webhookUrl: config.cliqWebhookUrl,
