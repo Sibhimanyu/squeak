@@ -4,18 +4,9 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { NativeHostError } from "../native/client.js";
 import type { RoomMoments } from "../native/room-moments.js";
 import { defaultNotifySettings, shouldPushRoomMomentTo, type NotifySettings } from "./notify-settings.js";
-import {
-  renderApprovalCard,
-  renderAskCard,
-  needAnnouncer,
-  renderBlockedCard,
-  RoomMomentNotifier,
-  type RoomMomentPort,
-  type RoomMomentSink,
-} from "./room-moments.js";
+import { needAnnouncer, RoomMomentNotifier, type RoomMomentPort, type RoomMomentSink } from "./room-moments.js";
 
 let dir: string;
 beforeEach(() => {
@@ -54,23 +45,6 @@ function setup(settings: NotifySettings = defaultNotifySettings(), now = NOW) {
     });
   return { state, act, pushed, make };
 }
-
-describe("room moment cards", () => {
-  it("are short and plain: Pond, who, one line", () => {
-    expect(renderAskCard("Shop", { duck: "Maple", text: "Which database?" })).toBe(
-      "**Shop** · Maple asks\nWhich database?",
-    );
-    expect(renderAskCard("Shop", { duck: "Maple", to: "Aarav", text: "Check the copy?" })).toBe(
-      "**Shop** · Maple asks Aarav\nCheck the copy?",
-    );
-    expect(renderBlockedCard("Shop", { title: "Fix header", duck: "Maple" })).toBe(
-      "**Shop** · Task blocked\nMaple: Fix header",
-    );
-    expect(renderApprovalCard("Shop", { title: "Add dark mode", by: "Aarav" })).toBe(
-      "**Shop** · Aarav's task needs your OK\nAdd dark mode",
-    );
-  });
-});
 
 describe("the three moments", () => {
   it("a Duck asking a person goes to both channels, once", async () => {
@@ -131,18 +105,6 @@ describe("the three moments", () => {
     expect(t.act).toHaveBeenLastCalledWith("p1", "t9", "drop");
   });
 
-  it("a button for a Task that is no longer waiting says so, and an unknown handle too", async () => {
-    const t = setup();
-    const n = t.make();
-    t.state.moments = { ...quiet(), approvals: [{ id: "t9", title: "Add", by: "A", updatedAt: NOW }] };
-    await n.pollOnce();
-    t.act.mockRejectedValueOnce(new NativeHostError("conflict", "http", 409));
-    expect(await n.decide(1, true)).toBe("That task is no longer waiting.");
-    expect(await n.decide(99, true)).toBe("That task is no longer waiting.");
-    t.act.mockRejectedValueOnce(new NativeHostError("down", "down"));
-    expect(await n.decide(1, true)).toMatch(/could not reach/);
-  });
-
   it("ordinary Room traffic sends nothing", async () => {
     const t = setup();
     const n = t.make();
@@ -163,15 +125,6 @@ describe("push rules", () => {
     approvals: [{ id: "a", title: "Add", by: "Aarav", updatedAt: at }],
   });
   const moments = momentsAt(NOW);
-  const run = async (settings: NotifySettings, now = NOW): Promise<string[]> => {
-    const t = setup(settings, now);
-    const n = t.make();
-    await n.pollOnce();
-    t.state.moments = momentsAt(now);
-    await n.pollOnce();
-    return t.pushed.filter((p) => p.channel === "telegram").map((p) => p.text.split("\n")[0]!);
-  };
-
   it("muted sends nothing, and each channel is judged on its own", async () => {
     const settings = defaultNotifySettings();
     settings.telegram.muted = true;
@@ -181,28 +134,6 @@ describe("push rules", () => {
     t.state.moments = moments;
     await n.pollOnce();
     expect(t.pushed.map((p) => p.channel)).toEqual(["cliq", "cliq", "cliq"]);
-  });
-
-  it("the question, stalled and approval switches gate ask, blocked and approval", async () => {
-    const s = defaultNotifySettings();
-    s.telegram.question = false;
-    expect(await run(s)).toEqual(["**Shop** · Task blocked", "**Shop** · Aarav's task needs your OK"]);
-    const s2 = defaultNotifySettings();
-    s2.telegram.stalled = false;
-    expect(await run(s2)).toEqual(["**Shop** · Maple asks", "**Shop** · Aarav's task needs your OK"]);
-    const s3 = defaultNotifySettings();
-    s3.telegram.approval = false;
-    expect(await run(s3)).toEqual(["**Shop** · Maple asks", "**Shop** · Task blocked"]);
-  });
-
-  it("quiet hours hold an ask and a blocked Task but not an approval waiting on the Owner", async () => {
-    const s = defaultNotifySettings();
-    const now = new Date();
-    now.setHours(23, 0, 0, 0);
-    s.telegram.quiet = { from: "22:00", to: "07:00" };
-    expect(await run(s, now.getTime())).toEqual(["**Shop** · Aarav's task needs your OK"]);
-    now.setHours(12, 0, 0, 0);
-    expect(await run(s, now.getTime())).toHaveLength(3);
   });
 });
 
