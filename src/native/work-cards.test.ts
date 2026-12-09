@@ -132,6 +132,19 @@ describe("WorkCards.project", () => {
     expect(done.version).toBe(second.version + 2);
   });
 
+  it("an action appearing or disappearing moves the card version", () => {
+    const r = rig();
+    const t = r.save({ id: "t1" }, r.session("Pip").id);
+    const first = r.cards.project(t)!;
+    const proposed = r.cards.project({ ...t, plan: { state: "proposed" } })!;
+    expect(first.actions?.map((a) => a.id)).toEqual(["pause", "drop"]);
+    expect(proposed.actions?.map((a) => a.id)).toEqual(["approve-plan", "pause", "drop"]);
+    expect(proposed.version).toBe(first.version + 1);
+    const approved = r.cards.project({ ...t, plan: { state: "approved" } })!;
+    expect(approved.actions).toEqual(first.actions);
+    expect(approved.version).toBe(proposed.version + 1);
+  });
+
   it("a dropped Task's version memory goes: its next card starts on the clock again", () => {
     const r = rig();
     const s = r.session("Pip");

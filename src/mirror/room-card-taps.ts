@@ -42,8 +42,8 @@ export interface CardKey {
  * A key part may itself hold a colon (a Task id is `task:<uuid>`), so parts are escaped: `%` → `%25`, `:` → `%3A`.
  * The family and action are this seam's own letters and never need it.
  */
-const escapePart = (part: string): string => part.replaceAll("%", "%25").replaceAll(":", "%3A");
-const unescapePart = (part: string): string => part.replaceAll("%3A", ":").replaceAll("%25", "%");
+export const escapePart = (part: string): string => part.replaceAll("%", "%25").replaceAll(":", "%3A");
+export const unescapePart = (part: string): string => part.replaceAll("%3A", ":").replaceAll("%25", "%");
 
 export function encodeCardKey(k: CardKey): string {
   for (const part of [k.family, k.action, k.taskId, k.ref]) {

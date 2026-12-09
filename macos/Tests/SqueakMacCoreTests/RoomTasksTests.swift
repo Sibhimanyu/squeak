@@ -309,6 +309,23 @@ struct RoomTasksTests {
         #expect(RoomTasks.card(for: t, among: [t])?.routing == line)
     }
 
+    @Test func approveAndRerouteAreOfferedOnlyWhenTheDaemonListsThem() throws {
+        let json = """
+        {"id":"job:1","messageId":"p1","text":"t","state":"waiting","createdAt":1,"updatedAt":1,
+         "candidates":[{"sessionId":"s2","duckId":"d2","title":"Pip"}],
+         "routing":{"kind":"duck","duckId":"d1","name":"Pixel","reason":"related","by":"decider","at":2},
+         "actions":[{"id":"approve","label":"Let it go","order":32,"who":"owner"},{"id":"drop","label":"Drop","order":100,"who":"anyone"}]}
+        """
+        let t = try JSONDecoder().decode(RoomTask.self, from: Data(json.utf8))
+        // Re-route is not in the list: the routing line keeps its words and offers no other Duck.
+        #expect(RoomTasks.routingLine(for: t)?.choices == [])
+        // Approve is, in the daemon's words.
+        #expect(RoomMessages.approvalLine(t, who: "Aarav", local: nil, at: 1).buttons.map(\.title) == ["Let it go", "Drop"])
+        var noApprove = t; noApprove.actions = [TaskActionItem(id: "reroute", label: "Re-route", order: 34, who: .owner)]
+        #expect(RoomMessages.approvalLine(noApprove, who: "Aarav", local: nil, at: 1).buttons.isEmpty)
+        #expect(RoomTasks.routingLine(for: noApprove)?.choices.map(\.duckId) == ["d2", nil])
+    }
+
     private func decoded(_ extra: String, state: String = "working") throws -> RoomTask {
         let json = #"{"id":"job:1","messageId":"p1","text":"Fix it","state":"\#(state)",\#(extra)"createdAt":1,"updatedAt":1}"#
         return try JSONDecoder().decode(RoomTask.self, from: Data(json.utf8))

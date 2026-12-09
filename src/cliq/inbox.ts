@@ -10,7 +10,7 @@ import { logger } from "../utils/logger.js";
  */
 export interface CliqInboxRecord {
   id: string;
-  kind: "message" | "button" | "reply" | "room" | "joined" | "result" | "unknown";
+  kind: "message" | "button" | "reply" | "room" | "joined" | "result" | "op-seen" | "unknown";
   arg: string;
   msgid: string | null;
   body: string;
@@ -37,12 +37,18 @@ export interface CliqInboxRecord {
     action?: string;
     chatType?: string;
     parentChatId?: string;
+    /** The channel message a thread was opened on, when the Participation handler says (a handler that predates it sends none). */
+    parentMessageId?: string;
     /** A thread's title: the text of the message it was opened on (clipped). */
     title?: string;
+    /** The Participation handler cut a very long message (the first 4000 characters are in `body`). */
+    truncated?: true;
   };
   /** `joined`: carries `room.chatId` and `room.channelId` only (the bot was added to a channel). */
   /** `result`: the command a bridge result answers (the Incoming Webhook handler's relay fallback). */
   cmdId?: string;
+  /** `op-seen`: the name of a Participation operation Squeak does not act on (a probe: does Cliq send reaction events?). */
+  operation?: string;
   /** The Incoming Webhook handler's version (`CLIQ_INCOMING_VERSION`); older handlers send none. */
   v?: number;
 }
@@ -76,6 +82,17 @@ export function canonicalMessageId(raw: string | null | undefined): string | nul
   }
   const parts = decoded.split(/\D+/).filter(Boolean);
   return parts.length > 0 ? parts.join("_") : null;
+}
+
+/**
+ * The inverse of `canonicalMessageId`, for every id that leaves Squeak toward Cliq: Cliq's own id is `a b` (a space;
+ * `a%20b` only once it sits in a URL). The stored `a_b` form is Squeak's key and Cliq does not know it, so a thread
+ * parent or an edit sent in it lands top-level or not at all. JSON bodies and bridge commands carry the raw form;
+ * a URL gets `encodeURIComponent` of it where the URL is built. A chat id (`CT_...`) is not a message id: leave it alone.
+ */
+export function cliqWireId(canonical: string): string {
+  const parts = canonical.split(/\D+/).filter(Boolean);
+  return parts.length > 0 ? parts.join(" ") : canonical;
 }
 
 /** What the handlers sign: `zoho.encryption.hmacsha256(secret, box, "hex")`. */
@@ -135,6 +152,11 @@ export class CliqRelayInbox {
     catalyst?: boolean;
     /** Catalyst only: the Firebase stores to keep reading while handlers are not yet re-pasted. */
     firebase?: { store: RelayStore } | null;
+    /**
+     * Told of every record deleted unread, with the reason (`bad signature`, `unreadable record`, `replayed`), so it is never
+     * silent: the daemon keeps it as a dead letter. Absent: only a log line.
+     */
+    onDrop?: (reason: string) => void;
   }) {
     this.store = options.store;
     this.collection = options.catalyst ? `channels/${options.relayId}/cliq` : `cliq/${options.relayId}/inbox`;
@@ -147,6 +169,15 @@ export class CliqRelayInbox {
         : null;
     this.secret = options.secret;
     this.seen = options.seen;
+    this.onDrop = options.onDrop ?? null;
+  }
+
+  private readonly onDrop: ((reason: string) => void) | null;
+
+  private dropped(reason: string, line: string): null {
+    logger.warn(line);
+    this.onDrop?.(reason);
+    return null;
   }
 
   async list(): Promise<CliqInboxRecord[]> {
@@ -261,21 +292,20 @@ export class CliqRelayInbox {
     const expected = signCliqBox(this.secret, doc.box);
     const valid = /^[0-9a-f]{64}$/.test(sig) && timingSafeEqual(Buffer.from(sig, "hex"), Buffer.from(expected, "hex"));
     if (!valid) {
-      logger.warn("cliq relay record with a bad signature dropped");
-      return null;
+      return this.dropped("bad signature", "cliq relay record with a bad signature dropped");
     }
     if (this.seen.hasSeenCliqSignature(sig)) {
-      logger.warn("cliq relay record replayed; dropped");
-      return null;
+      return this.dropped("replayed", "cliq relay record replayed; dropped");
     }
     let value: Record<string, unknown>;
     try {
       value = JSON.parse(doc.box) as Record<string, unknown>;
     } catch {
-      return null;
+      return this.dropped("unreadable record", "cliq relay record that is not readable dropped");
     }
     this.pending.set(id, sig);
     const kind = asString(value.kind);
+    if (kind === "op-seen") noteOperationSeen(asString(value.operation).slice(0, 60));
     const sentAt = Number(value.sentat);
     return {
       id,
@@ -285,7 +315,8 @@ export class CliqRelayInbox {
         kind === "reply" ||
         kind === "room" ||
         kind === "joined" ||
-        kind === "result"
+        kind === "result" ||
+        kind === "op-seen"
           ? kind
           : "unknown",
       arg: asString(value.arg),
@@ -310,14 +341,28 @@ export class CliqRelayInbox {
               ...(value.action === "edited" || value.action === "deleted" ? { action: value.action } : {}),
               chatType: asString(value.chattype),
               parentChatId: asString(value.parentchatid),
+              ...(asString(value.parentmessageid)
+                ? { parentMessageId: canonicalMessageId(asString(value.parentmessageid)) ?? "" }
+                : {}),
               title: asString(value.title),
+              ...(value.truncated === true ? { truncated: true as const } : {}),
             },
           }
         : {}),
       ...(kind === "result" ? { cmdId: asString(value.cmdid) } : {}),
+      ...(kind === "op-seen" ? { operation: asString(value.operation).slice(0, 60) } : {}),
       ...(Number.isFinite(Number(value.v)) && Number(value.v) > 0 ? { v: Number(value.v) } : {}),
     };
   }
+}
+
+const operationsSeen = new Set<string>();
+
+/** Logs a Participation operation Squeak does not act on, once per name per run. Harmless: the record changes nothing. */
+function noteOperationSeen(operation: string): void {
+  if (!operation || operationsSeen.has(operation)) return;
+  operationsSeen.add(operation);
+  logger.info("cliq participation sent an operation Squeak does not act on", { operation });
 }
 
 function asString(value: unknown): string {

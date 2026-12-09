@@ -4,11 +4,19 @@ import { DEFAULT_POLICY } from "../shared/pond-policy.js";
 import {
   MIRROR_ID_PREFIX,
   RoomMirror,
+  type MirrorRoomPort,
   TASK_CARD_ID_PREFIX,
   type MirrorInboundResult,
   type RoomMirrorOptions,
 } from "../mirror/room-mirror.js";
 import { taskStartText } from "../mirror/task-card-text.js";
+import {
+  DT_POST_PREFIX,
+  DT_ASK_PREFIX,
+  DuckThreadMirror,
+  mergeAsks,
+  type DuckThreadPort,
+} from "../mirror/duck-thread-mirror.js";
 import type { MirrorAdapter } from "../mirror/mirror-types.js";
 import type { MirrorStore } from "../mirror/mirror-store.js";
 import {
@@ -22,12 +30,29 @@ import {
   type BridgeTransport,
 } from "./cliq-bridge.js";
 import { canonicalMessageId } from "./inbox.js";
-import { CliqMirrorAdapter, EchoGuard, PeopleBook, cliqTarget, parseCliqTarget } from "./cliq-mirror-adapter.js";
+import {
+  CliqMirrorAdapter,
+  EchoGuard,
+  PeopleBook,
+  cliqTarget,
+  parseCliqTarget,
+  type PeopleBookOptions,
+} from "./cliq-mirror-adapter.js";
 import { CLIQ_BUTTON_FUNCTION } from "./channel.js";
+import { CliqStore } from "./cliq-store.js";
+import { CliqReconciler } from "./cliq-reconcile.js";
 import { markdownToCliq } from "./client.js";
 import { RoomCardTaps, type CardTap } from "../mirror/room-card-taps.js";
 import { askFamily, ASK_FAMILY, ASK_TYPED, parseAskPostId, type AsksPort } from "../mirror/ask-card.js";
 import { encodeCardKey } from "../mirror/room-card-taps.js";
+import {
+  controlFamily,
+  CONTROL_CHANGES_TYPED,
+  CONTROL_REROUTE_TYPED,
+  CONTROL_FAMILY,
+  parseControlPostId,
+  type ControlsPort,
+} from "../mirror/task-control-card.js";
 import { suggestionFamily, SUGGESTION_FAMILY, type SuggestionsPort } from "../mirror/suggestion-card.js";
 
 export const CLIQ_PLATFORM = "cliq";
@@ -51,15 +76,22 @@ export interface CliqRoomMessage {
   name: string;
   text: string;
   sentAt?: number | null;
+  /** The handler cut a very long message at the relay's size limit: the Room post says so. */
+  truncated?: boolean;
   /** `edited`: new text for a message heard before. `deleted`: it is gone. Absent: a new message. */
   action?: "edited" | "deleted";
   /** The Squeak account this user is linked to (the daemon looked it up on the relay); never the owner's. */
   accountId?: string;
   /** Set when the message is inside a Cliq thread: `chatId` is then the thread's chat. */
-  thread?: { parentChatId: string; title: string };
+  thread?: {
+    parentChatId: string;
+    title: string;
+    /** The channel message the thread was opened on, when Cliq said (a thread's record or its history rows carry it). */
+    parentMessageId?: string;
+  };
 }
 
-/** How many of a Pond's newest mirrored posts a thread opened in Cliq is matched against by title. */
+/** How many of a Pond's newest mirrored posts a thread opened in Cliq is matched against by title (the last fallback). */
 const THREAD_MATCH_WINDOW = 60;
 const THREAD_TITLE_MIN = 3;
 
@@ -70,17 +102,43 @@ const squash = (s: string): string =>
     .trim()
     .toLowerCase();
 
-export type CliqRoomResult = MirrorInboundResult | { ok: false; reason: "ignored"; message: string };
+/** An ignored message's reason that is not a loss (Squeak's own post coming back): logged, never a dead letter. */
+export const OWN_POST = "our own post";
+export const OWN_MESSAGE = "our own message";
+
+/** What a Room post says after a Cliq message the handler had to cut (the first 4000 characters are all that came). */
+export const CUT_NOTE = " \u2026 (cut in Cliq)";
+
+export type CliqRoomResult =
+  | MirrorInboundResult
+  | { ok: false; reason: "ignored"; message: string }
+  /** An Owner message that may be the echo of a post still going out: not decided yet, ask again shortly. */
+  | { ok: false; reason: "retry"; message: string };
 
 export interface CliqMirrorServiceOptions {
   store: MirrorStore;
   mirror: Pick<RoomMirror, "receive" | "edit" | "remove">;
   /** The Owner's own connection posts, expected back as echoes (dropped). */
-  echoes?: Pick<EchoGuard, "consume">;
+  echoes?: Pick<EchoGuard, "isOwn" | "inFlight">;
   /** Who has spoken in the channel, by name, so a Room @mention can become a real Cliq mention. */
   people?: Pick<PeopleBook, "remember" | "nameOf">;
-  /** A Room post by id (a thread's root is read to match its title). */
-  postById(id: string): { text: string } | null;
+  /** A Room post by id (a thread's root is read to match its title; a quote-reply finds its thread's root; an Owner's edit finds its author). */
+  postById(id: string): {
+    text: string;
+    threadOf?: string | null;
+    authorKind?: string;
+    authorId?: string | null;
+    deletedAt?: number | null;
+  } | null;
+  /** The Room's own edit and delete, for an Owner's change in Cliq of a post the Room sent as them. */
+  room?: Pick<MirrorRoomPort, "editPost" | "deletePost">;
+  /** The Duck-thread feed's inbound side: a reply in a thread that is a Duck's thread is a turn on that Duck. */
+  duckThreads?: Pick<DuckThreadMirror, "inbound">;
+  duckOfEntry?(pondId: string, itemId: string): string | null;
+  taskPostId?(taskId: string): string | null;
+  personNameOf?(pondId: string, userId: string): string | null;
+  /** Prepare the person's current Pond identity, for either live ingress or history. */
+  preparePerson?(pondId: string, message: CliqRoomMessage): Promise<CliqRoomMessage>;
   /** The Zoho user id (zuid) of the Owner: the only person heard from Cliq in this step (SQUEAK_CLIQ_OWNER_ID). */
   ownerId: string;
   now?: () => number;
@@ -123,13 +181,35 @@ export class CliqMirrorService {
 
   /**
    * The Room post a Cliq thread hangs from. A thread already known (the Room started it, or an earlier message of it
-   * arrived) is by its chat id. A new one is matched by its title, which Cliq sets to the text of the message the thread
-   * was opened on, against the Pond's newest mirrored posts: the newest match wins, and the pair is kept. Null when
-   * nothing matches (the thread was opened on a message the Room never saw): the message then goes to the main Room.
+   * arrived) is by its chat id. A new one is told by the id of the message it was opened on (`parentMessageId`: Cliq's
+   * own record of it, from the thread's record or its history), looked up among the threads and posts the mirror sent. Only
+   * a thread with no parent id is matched by its title (which Cliq sets to the text of that message) against the Pond's
+   * newest mirrored posts, the last fallback. The pair is kept. Null when nothing matches (the thread was opened on a
+   * message the Room never saw): the message then goes to the main Room.
    */
-  private rootOfThread(pondId: string, threadChatId: string, title: string): string | null {
+  private rootOfThread(
+    pondId: string,
+    threadChatId: string,
+    title: string,
+    parentMessageId: string | undefined,
+  ): string | null {
     const known = this.o.store.threadByChat(CLIQ_PLATFORM, pondId, threadChatId);
     if (known) return known.rootPostId;
+    const parent = parentMessageId ? canonicalMessageId(parentMessageId) : null;
+    if (parent) {
+      const opened = this.o.store.threadByExternalRoot(CLIQ_PLATFORM, pondId, parent);
+      if (opened) {
+        this.o.store.setThread(CLIQ_PLATFORM, pondId, opened.rootPostId, opened.externalRootId, threadChatId);
+        return opened.rootPostId;
+      }
+      const post = this.o.store.postIdOf(CLIQ_PLATFORM, pondId, parent);
+      if (post) {
+        const root = this.rootOfPost(post);
+        this.o.store.setThread(CLIQ_PLATFORM, pondId, root, parent, threadChatId);
+        return root;
+      }
+      return null;
+    }
     const want = squash(title);
     if (want.length < THREAD_TITLE_MIN) return null;
     for (const c of this.o.store.recentMessages(CLIQ_PLATFORM, pondId, THREAD_MATCH_WINDOW)) {
@@ -143,6 +223,31 @@ export class CliqMirrorService {
       return c.postId;
     }
     return null;
+  }
+
+  /** A post's thread root: a reply in a thread is in its root's thread, a post that is not a reply is its own root. */
+  private rootOfPost(postId: string): string {
+    return this.o.postById(postId)?.threadOf || postId;
+  }
+
+  /**
+   * An Owner's edit or delete in Cliq of a message the Room sent as them: the same Room post follows it, through the Room's
+   * own edit and delete (the same as a Mac edit). The Room's refusal comes back as it said it (a dead letter with the reason).
+   * Null: not a Room post of the Owner's (a card, a Duck's line, a Duck-thread entry): nothing for the Room to change.
+   */
+  private ownPostChange(m: CliqRoomMessage, postId: string, pondId: string): CliqRoomResult | null {
+    const row = this.o.postById(postId);
+    const mine = row && row.authorKind === "person" && (row.authorId ?? "owner") === "owner";
+    if (!row || !mine || !this.o.room) return null;
+    if (row.deletedAt != null) return { ok: true, postId, duplicate: true };
+    const actor = { kind: "person" as const, id: "owner" };
+    try {
+      if (m.action === "deleted") this.o.room.deletePost(postId, actor);
+      else this.o.room.editPost(postId, actor, this.textOf(m, pondId));
+      return { ok: true, postId, duplicate: false };
+    } catch (error) {
+      return { ok: false, reason: "rejected", message: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   /** An edit or a delete of a message that came from Cliq: the same Room post follows it. */
@@ -159,18 +264,24 @@ export class CliqMirrorService {
       },
     };
     if (m.action === "deleted") return this.o.mirror.remove({ ...base });
-    return this.o.mirror.edit({ ...base, text: this.mentionsToRoom(m.text) });
+    return this.o.mirror.edit({ ...base, text: this.textOf(m, pondId) });
+  }
+
+  /** A cut message says so, so the Room never shows half a message as if it were whole. */
+  private textOf(m: CliqRoomMessage, pondId: string): string {
+    const text = this.mentionsToRoom(m.text, pondId);
+    return m.truncated ? `${text}${CUT_NOTE}` : text;
   }
 
   /** Cliq's `{@<user id>}` mention becomes the Room's `@Name` for a person heard in the channel; Duck `@names` are plain text already. */
-  private mentionsToRoom(text: string): string {
+  private mentionsToRoom(text: string, pondId: string): string {
     return text.replace(/\{@([A-Za-z0-9_.-]+)\}/g, (_all, id: string) => {
-      const name = this.o.people?.nameOf(id);
+      const name = this.o.personNameOf?.(pondId, id) ?? this.o.people?.nameOf(id);
       return name ? `@${name}` : "@someone";
     });
   }
 
-  receive(m: CliqRoomMessage): CliqRoomResult {
+  async receive(m: CliqRoomMessage): Promise<CliqRoomResult> {
     const ignored = (message: string): CliqRoomResult => ({ ok: false, reason: "ignored", message });
     if (!m.userId || !m.messageId || !m.chatId || (m.text.trim() === "" && m.action !== "deleted"))
       return ignored("not a person's message");
@@ -180,30 +291,89 @@ export class CliqMirrorService {
     }
     const pondId = this.pondOfChat(m.thread ? m.thread.parentChatId : m.chatId);
     if (!pondId) return ignored("this channel is not mirrored");
-    // The Owner's own post through the connection comes back as their message: it is already in the Room.
-    if (m.userId === this.o.ownerId && this.o.echoes?.consume(m.text)) return ignored("our own post");
-    if (m.name && (m.userId === this.o.ownerId || m.accountId)) this.o.people?.remember(m.name, m.userId);
+    if (this.o.preparePerson) m = await this.o.preparePerson(pondId, m);
     // A message Squeak posted itself, should Cliq ever report it back: its id is one we stored when sending.
     const known = this.o.store.postIdOf(CLIQ_PLATFORM, pondId, m.messageId);
-    if (known && !known.startsWith(MIRROR_ID_PREFIX)) return ignored("our own message");
+    if (known && !known.startsWith(MIRROR_ID_PREFIX)) {
+      if (m.action && m.userId === this.o.ownerId) {
+        const applied = this.ownPostChange(m, known, pondId);
+        if (applied) return applied;
+      }
+      return ignored(OWN_MESSAGE);
+    }
+    // The Owner's own post through the connection comes back as their message: it is already in the Room. Known by the
+    // id Cliq answered with, never by its words. The echo can beat that answer: while an Owner post is still going out,
+    // an Owner message that is not yet known is held (asked again), so identical words are never eaten.
+    if (m.userId === this.o.ownerId && !m.action) {
+      if (this.o.echoes?.isOwn(m.messageId)) return ignored(OWN_POST);
+      if (!known && (this.o.echoes?.inFlight() ?? 0) > 0)
+        return { ok: false, reason: "retry", message: "an Owner post is still going out" };
+    }
     if (m.action) return this.change(m, pondId);
-    const root = m.thread ? this.rootOfThread(pondId, m.chatId, m.thread.title) : null;
-    return this.o.mirror.receive({
+    const replyToId = m.replyToId ? canonicalMessageId(m.replyToId) : null;
+    const quoted = replyToId ? this.o.store.postIdOf(CLIQ_PLATFORM, pondId, replyToId) : null;
+    const root = m.thread
+      ? this.rootOfThread(pondId, m.chatId, m.thread.title, m.thread.parentMessageId)
+      : quoted && this.rootOfPost(quoted);
+    const quotedDuckId = quoted?.startsWith(DT_POST_PREFIX)
+      ? this.o.duckOfEntry?.(pondId, quoted.slice(DT_POST_PREFIX.length))
+      : null;
+    if (quoted?.startsWith(DT_POST_PREFIX) && !quotedDuckId)
+      return { ok: false, reason: "rejected", message: "That Duck thread entry is no longer available." };
+    const externalUser = {
+      orgId: m.orgId,
+      userId: m.userId,
+      name: m.name || "Cliq",
+      ...(m.accountId && m.userId !== this.o.ownerId ? { accountId: m.accountId } : {}),
+    };
+    const askTaskId = quoted ? askTaskOfPost(quoted) : null;
+    const askDuck = askTaskId?.startsWith(DT_ASK_PREFIX) ? askTaskId.slice(DT_ASK_PREFIX.length) : null;
+    const quotedDuck = quotedDuckId || askDuck;
+    const quotedTaskId = quoted && taskOfPost(quoted);
+    if ((quotedDuck || (root && !quotedTaskId)) && this.o.duckThreads) {
+      const turn = await this.o.duckThreads.inbound({
+        platform: CLIQ_PLATFORM,
+        pondId,
+        rootPostId: root ?? "",
+        ...(quotedDuck ? { quotedDuckId: quotedDuck } : {}),
+        externalMessageId: m.messageId,
+        externalUser,
+        text: this.textOf(m, pondId),
+      });
+      if (turn) {
+        if (turn.ok && m.name && (m.userId === this.o.ownerId || m.accountId))
+          this.o.people?.remember(m.name, m.userId);
+        return turn;
+      }
+    }
+    const taskId = quotedTaskId || (root && taskOfPost(root));
+    const taskRoot = taskId ? this.o.taskPostId?.(taskId) : null;
+    if (taskId && !taskRoot)
+      return { ok: false, reason: "rejected", message: "That Task thread is no longer available." };
+    const roomRoot = taskRoot ?? root;
+    const result = this.o.mirror.receive({
       platform: CLIQ_PLATFORM,
       pondId,
       externalMessageId: m.messageId,
-      externalUser: {
-        orgId: m.orgId,
-        userId: m.userId,
-        name: m.name || "Cliq",
-        ...(m.accountId && m.userId !== this.o.ownerId ? { accountId: m.accountId } : {}),
-      },
-      text: this.mentionsToRoom(m.text),
-      ...(m.replyToId ? { replyToExternalId: m.replyToId } : {}),
-      ...(root ? { threadRootPostId: root } : {}),
+      externalUser,
+      text: this.textOf(m, pondId),
+      ...(replyToId ? { replyToExternalId: replyToId } : {}),
+      ...(roomRoot ? { threadRootPostId: roomRoot } : {}),
       ...(m.sentAt ? { sentAt: m.sentAt } : {}),
     });
+    if (result.ok && m.name && (m.userId === this.o.ownerId || m.accountId)) this.o.people?.remember(m.name, m.userId);
+    return result;
   }
+}
+
+/** Task and card ids are synthetic addresses, with a separator after the full Task id. */
+function askTaskOfPost(postId: string): string | null {
+  return parseAskPostId(postId)?.taskId ?? /^ask:(.+):[^:]+$/.exec(postId)?.[1] ?? null;
+}
+
+function taskOfPost(postId: string): string | null {
+  if (postId.startsWith(TASK_CARD_ID_PREFIX)) return postId.slice(TASK_CARD_ID_PREFIX.length).split("#", 1)[0] || null;
+  return parseControlPostId(postId)?.taskId ?? /^suggest:(.+):v\d+$/.exec(postId)?.[1] ?? askTaskOfPost(postId);
 }
 
 export interface CliqMirrorEnv {
@@ -228,7 +398,13 @@ export interface CliqMirrorParts {
 /** The bridge and adapter for a Mac's Cliq settings. Never touches the network until a command runs. */
 export function buildCliqMirrorParts(
   env: CliqMirrorEnv,
-  deps: { fetch?: typeof fetch; sleep?: (ms: number) => Promise<void>; transport?: BridgeTransport } = {},
+  deps: {
+    fetch?: typeof fetch;
+    sleep?: (ms: number) => Promise<void>;
+    transport?: BridgeTransport;
+    /** Who can be @mentioned: where the PeopleBook keeps what it learned, and the daemon's directory it is seeded from. */
+    people?: PeopleBookOptions;
+  } = {},
 ): CliqMirrorParts {
   const url = incomingUrlFrom(env.webhookUrl);
   // The direct REST post carries the webhook token in its URL: never let it reach a log.
@@ -237,7 +413,7 @@ export function buildCliqMirrorParts(
   const transport = deps.transport ?? new RelayResultTransport(url, waiter, deps.fetch);
   const bridge = new CliqBridge({ secret: env.secret, transport });
   const echoes = new EchoGuard();
-  const people = new PeopleBook();
+  const people = new PeopleBook(deps.people ?? {});
   const adapter = new CliqMirrorAdapter({
     bridge,
     echoes,
@@ -265,6 +441,7 @@ export interface StartCliqMirrorDeps {
   personAvatarUrl?: RoomMirrorOptions["personAvatarUrl"];
   taskCards?: RoomMirrorOptions["taskCards"];
   adapter?: MirrorAdapter;
+  transport?: BridgeTransport;
   fetch?: typeof fetch;
   /** Who a linked account is in a Pond. Absent: the Owner only. */
   members?: RoomMirrorOptions["members"];
@@ -274,29 +451,57 @@ export interface StartCliqMirrorDeps {
   suggestions?: SuggestionsPort;
   /** The question and Allow / Deny cards' Task side (RoomTasks). Absent: no ask cards, no taps on them. */
   asks?: AsksPort;
+  /** The Task controls card's Task side (RoomTasks): Ship it, Ask for changes, Retry. Absent: no controls card, no taps on it. */
+  controls?: ControlsPort;
+  /** The Duck-thread feed: the same projection the Mac's thread panel draws, and a way to write a turn into it. Absent: Duck threads are not mirrored. */
+  duckThreads?: DuckThreadPort;
+  /** The Room's Tasks, so a Member's post that asks for a Task runs through the approval gate (`withMemberPost`). Absent: it fails closed. */
+  tasks?: RoomMirrorOptions["tasks"];
+  /** The per-Member hourly post quota, shared with the Mac path. Absent: the mirror keeps its own. */
+  memberSlots?: RoomMirrorOptions["memberSlots"];
+  /** Where the PeopleBook keeps and reads names (squeak.db and the Room's own people), from the host. */
+  people?: PeopleBookOptions;
   /** The Owner's name as the Room has it, for "Started by <name>" when Cliq did not say. */
   ownerName?: () => string;
+  /** Read Cliq's history at start and every ten minutes (the host sets it; a test leaves it off and calls `reconciler.trigger`). */
+  reconcile?: boolean;
+  preparePerson?: CliqMirrorServiceOptions["preparePerson"];
+  taskPostId?(taskId: string): string | null;
+  preparePeople?(pondId: string): Promise<void>;
+  cliqStore?: CliqStore;
+  personNameOf?: CliqMirrorServiceOptions["personNameOf"];
 }
 
 export interface RunningCliqMirror {
   service: CliqMirrorService;
+  controls?: Pick<ControlsPort, "view">;
   /** A tap on a Room card's button (the daemon forwarded the signed record). */
   taps: RoomCardTaps;
   /** The Room card a Cliq message is (the Pond and post it was sent as), or null: the reply form's message is found by it. */
   cardOf(messageId: string): { pondId: string; postId: string } | null;
   waiter: ResultWaiter;
+  /** Reads Cliq's history and imports what the Room missed; also the hook outbound reconcile hangs off (`onReconcile`). */
+  reconciler: CliqReconciler;
+  /** The live mirror and Duck-thread feed, handed to outbound reconcile so it enqueues into the same outbox. */
+  mirror: RoomMirror;
+  duckThreads: DuckThreadMirror | null;
   stop(): void;
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
 /** The host's side of `POST /native/mirror/inbound`: what the daemon forwarded from a signed relay record. */
-export function handleMirrorInbound(
+export async function handleMirrorInbound(
   running: RunningCliqMirror,
   body: Record<string, unknown>,
-): Record<string, unknown> {
+): Promise<Record<string, unknown>> {
   // The daemon asking whether a mirror is running at all (Room in Cliq setup): any answer says yes.
   if (body.kind === "status") return { ok: true, running: true };
+  // The daemon heard a Deluge piece change version: read the history again (the new handler can read what the old one could not).
+  if (body.kind === "reconcile") {
+    void running.reconciler.trigger("version").catch(() => undefined);
+    return { ok: true };
+  }
   if (body.kind === "result") {
     try {
       running.waiter.deliver(str(body.cmdId), parseBridgeResult(str(body.body)));
@@ -306,7 +511,7 @@ export function handleMirrorInbound(
     }
   }
   const sentAt = typeof body.sentAt === "number" ? body.sentAt : null;
-  const result = running.service.receive({
+  const result = await running.service.receive({
     chatId: str(body.chatId),
     messageId: str(body.messageId),
     replyToId: str(body.replyToId) || null,
@@ -316,15 +521,26 @@ export function handleMirrorInbound(
     text: str(body.text),
     sentAt,
     ...(body.action === "edited" || body.action === "deleted" ? { action: body.action } : {}),
+    ...(body.truncated === true ? { truncated: true } : {}),
     ...(str(body.accountId) ? { accountId: str(body.accountId) } : {}),
-    ...(body.chatType === "thread" ? { thread: { parentChatId: str(body.parentChatId), title: str(body.title) } } : {}),
+    ...(body.chatType === "thread"
+      ? {
+          thread: {
+            parentChatId: str(body.parentChatId),
+            title: str(body.title),
+            ...(str(body.parentMessageId) ? { parentMessageId: str(body.parentMessageId) } : {}),
+          },
+        }
+      : {}),
   });
-  return result.ok ? { ok: true, duplicate: result.duplicate } : { ok: false, reason: result.reason };
+  return result.ok
+    ? { ok: true, duplicate: result.duplicate }
+    : { ok: false, reason: result.reason, message: result.message };
 }
 
 /** A forwarded Room-card button tap (`kind: "tap"`), handed to the one seam. The answer says what happened, nothing more. */
 export async function handleMirrorTap(
-  running: Pick<RunningCliqMirror, "taps" | "cardOf">,
+  running: Pick<RunningCliqMirror, "taps" | "cardOf" | "controls">,
   body: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
   const found = tapKey(running, body);
@@ -350,15 +566,30 @@ export async function handleMirrorTap(
 
 /**
  * The key a forwarded record acts under. A button tap carries its own. A reply form's text (`card-reply`) carries only the
- * message the form was opened on: when that message is a question card, the text is a typed answer to its request.
+ * message the form was opened on. The text answers a question or asks for changes on a Task controls card.
  */
 function tapKey(
-  running: Pick<RunningCliqMirror, "cardOf">,
+  running: Pick<RunningCliqMirror, "cardOf" | "controls">,
   body: Record<string, unknown>,
 ): { key: string; text?: string } | null {
   if (body.kind === "tap") return { key: str(body.key) };
   if (body.kind !== "card-reply") return null;
   const card = running.cardOf(canonicalMessageId(str(body.messageId)) ?? "");
+  const control = card ? parseControlPostId(card.postId) : null;
+  // The form is shared: a waiting Task accepts a Duck name, a result accepts the changes asked for.
+  if (control) {
+    return {
+      key: encodeCardKey({
+        family: CONTROL_FAMILY,
+        action: running.controls?.view(control.taskId).live?.actions.some((a) => a.id === "reroute")
+          ? CONTROL_REROUTE_TYPED
+          : CONTROL_CHANGES_TYPED,
+        taskId: control.taskId,
+        ref: control.version,
+      }),
+      text: str(body.text),
+    };
+  }
   const ask = card ? parseAskPostId(card.postId) : null;
   return ask
     ? {
@@ -370,7 +601,7 @@ function tapKey(
 
 /** The Pond a forwarded tap's Task is in, so the host can read the tapper's Membership before the tap is handled. */
 export function pondOfTap(
-  running: Pick<RunningCliqMirror, "taps" | "cardOf">,
+  running: Pick<RunningCliqMirror, "taps" | "cardOf" | "controls">,
   body: Record<string, unknown>,
 ): string | null {
   const found = tapKey(running, body);
@@ -390,7 +621,11 @@ export function pondOfInbound(running: RunningCliqMirror, body: Record<string, u
  * Pond needs no host restart. An install with no Cliq settings never gets here.
  */
 export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | null {
-  const parts = buildCliqMirrorParts(d.env, d.fetch ? { fetch: d.fetch } : {});
+  const parts = buildCliqMirrorParts(d.env, {
+    ...(d.transport ? { transport: d.transport } : {}),
+    ...(d.fetch ? { fetch: d.fetch } : {}),
+    ...(d.people ? { people: d.people } : {}),
+  });
   // The mirror asks `accounts` and the service asks the mirror: one reference closes the loop.
   const link: { service: CliqMirrorService | null } = { service: null };
   const members: RoomMirrorOptions["members"] = d.members ?? {
@@ -401,6 +636,8 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
   const accounts: RoomMirrorOptions["accounts"] = {
     accountOf: (p, org, user) => link.service?.accountOf(p, org, user) ?? null,
   };
+  // A question or approval card is a Task's, or a Duck thread's (its Task id is `dt_<duck>`): one port answers both.
+  const asks = mergeAsks(d.asks, d.duckThreads?.asks);
   // The Suggested card reads the Suggestion through the Task cards port: one feed, one projection.
   const taskCards: RoomMirrorOptions["taskCards"] | undefined = d.taskCards
     ? {
@@ -408,6 +645,7 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
         ...(d.suggestions
           ? { suggestion: (id) => d.suggestions!.live(id), suggestionOutcome: (id) => d.suggestions!.outcome(id) }
           : {}),
+        ...(d.controls ? { controls: (id) => d.controls!.view(id) } : {}),
         ...(d.asks ? { ask: (id) => d.asks!.live(id), askResolved: (id, rid) => d.asks!.resolved(id, rid) } : {}),
       }
     : undefined;
@@ -423,14 +661,61 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
     ...(d.personAvatarUrl ? { personAvatarUrl: d.personAvatarUrl } : {}),
     ...(taskCards ? { taskCards } : {}),
     ...(d.threadsOn ? { threadsOn: d.threadsOn } : {}),
+    ...(d.tasks ? { tasks: d.tasks } : {}),
+    ...(d.memberSlots ? { memberSlots: d.memberSlots } : {}),
   });
+  // The second feed: a Duck's thread, read from the same projection the Mac draws, goes out through the mirror's own queue.
+  const cliqStore = d.cliqStore ?? new CliqStore(d.feed.store.sharedDb());
+  const port = d.duckThreads;
+  const duckThreads = port
+    ? new DuckThreadMirror({
+        sink: mirror.sink(),
+        store: d.store,
+        port: {
+          watch: (listener) => port.watch(listener),
+          pondOf: (sessionId) => port.pondOf(sessionId),
+          sessionOf: (duckId) => port.sessionOf(duckId),
+          send: (sessionId, text, o) => port.send(sessionId, text, o),
+          ...(port.asks ? { asks: port.asks } : {}),
+          read(sessionId) {
+            const snapshot = port.read(sessionId);
+            if (snapshot)
+              cliqStore.indexDuckEntries(
+                snapshot.pondId,
+                snapshot.duckId,
+                snapshot.items.filter((item) => item.kind === "person" || item.kind === "duck").map((item) => item.id),
+              );
+            return snapshot;
+          },
+        },
+      })
+    : null;
   const service = new CliqMirrorService({
     store: d.store,
     mirror,
+    room: d.room,
+    ...(duckThreads && port
+      ? {
+          duckThreads,
+          duckOfEntry: (pondId: string, itemId: string) => {
+            const indexed = cliqStore.duckOfEntry(pondId, itemId);
+            if (indexed) return indexed;
+            for (const duck of d.feed.store.listDucks(pondId)) {
+              const snapshot = duck.currentSessionId ? port.read(duck.currentSessionId) : null;
+              if (snapshot?.items.some((i) => i.id === itemId)) return snapshot.duckId;
+            }
+            return null;
+          },
+        }
+      : {}),
+    taskPostId: (id) => d.taskCards?.card(id)?.postId ?? d.taskPostId?.(id) ?? null,
+    ...(d.preparePerson ? { preparePerson: d.preparePerson } : {}),
+    ...(d.personNameOf ? { personNameOf: d.personNameOf } : {}),
     ownerId: d.env.ownerId,
     // A Task's "On it:" line is no Room post: its text is the card's, so a thread opened on it matches by title.
     postById: (id) => {
-      const card = /^task:[^#]+$/.test(id) ? d.taskCards?.card(id.slice(TASK_CARD_ID_PREFIX.length)) : null;
+      const taskId = id.startsWith(TASK_CARD_ID_PREFIX) ? taskOfPost(id) : null;
+      const card = taskId ? d.taskCards?.card(taskId) : null;
       return card ? { text: taskStartText(card) } : d.postById(id);
     },
     echoes: parts.echoes,
@@ -441,7 +726,8 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
   const taps = new RoomCardTaps({
     families: {
       ...(d.suggestions ? { [SUGGESTION_FAMILY]: suggestionFamily(d.suggestions) } : {}),
-      ...(d.asks ? { [ASK_FAMILY]: askFamily(d.asks) } : {}),
+      ...(asks ? { [ASK_FAMILY]: askFamily(asks) } : {}),
+      ...(d.controls ? { [CONTROL_FAMILY]: controlFamily(d.controls) } : {}),
     },
     accounts,
     members,
@@ -450,11 +736,38 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
     bound: (pondId, platform) => d.store.getBinding(pondId, platform)?.enabled === true,
     say: (to) => mirror.say(to),
   });
-  const stop = mirror.start();
+  const stopMirror = mirror.start();
+  const stopThreads = duckThreads?.start() ?? (() => undefined);
+  const reconciler = new CliqReconciler({
+    bridge: parts.bridge,
+    store: d.store,
+    service,
+    echoes: parts.echoes,
+    ownerId: d.env.ownerId,
+    ...(d.preparePeople ? { preparePeople: d.preparePeople } : {}),
+    state: cliqStore,
+  });
+  // Only the host asks for the timer (`reconcile`): a test that starts a mirror never reads Cliq's history unasked.
+  const stopReconcile = d.reconcile ? reconciler.start() : () => undefined;
+  const stop = (): void => {
+    stopReconcile();
+    stopThreads();
+    stopMirror();
+  };
   logger.info("cliq room mirror on", { bound: d.store.listBindings(CLIQ_PLATFORM).length });
   const cardOf = (messageId: string): { pondId: string; postId: string } | null =>
     d.store.cardOfMessage(CLIQ_PLATFORM, messageId);
-  return { service, taps, cardOf, waiter: parts.waiter, stop };
+  return {
+    service,
+    ...(d.controls ? { controls: d.controls } : {}),
+    taps,
+    cardOf,
+    waiter: parts.waiter,
+    reconciler,
+    mirror,
+    duckThreads,
+    stop,
+  };
 }
 
 /**

@@ -12,7 +12,8 @@ import { CliqStore } from "./cliq-store.js";
 import { CliqHandlers } from "./handlers.js";
 import { LinkedAccounts } from "./linked-accounts.js";
 import { CliqMirrorSetup } from "./mirror-setup.js";
-import { CliqPondViews, type CliqPondView } from "./pond-view.js";
+import { CliqPondViews, cliqChannelMirrored, type CliqPondView } from "./pond-view.js";
+import { CliqInboundJournal } from "./cliq-inbound.js";
 import { CliqWizard, type WizardView } from "./wizard.js";
 import { runCliqMirror } from "./cliq-mirror-cli.js";
 import { runCliqRelay } from "./setup.js";
@@ -103,6 +104,8 @@ export interface CliqModule {
   cli: { relay: typeof runCliqRelay; mirror: typeof runCliqMirror };
   /** The two booleans `/state` and the channel settings show. Never a URL, id or secret. */
   state(): { oneWay: boolean; twoWay: boolean };
+  /** Whether a Pond has a switched-on Cliq channel: its Needs are announced there, so they get no Cliq DM. */
+  channelMirrored(pondId: string): boolean;
   /** A Room moment sink for `RoomMomentNotifier`; `allowed` is the notify-settings rule for a kind. */
   roomSink(allowed: (kind: RoomMomentKind) => boolean): RoomMomentSink;
   /** A one-off note through the bot's webhook (an awake session's end). A no-op when Cliq is not configured. */
@@ -123,6 +126,7 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
   let links: CliqLinks | null = null;
   let linksBuilt = false;
   let store: CliqStore | null = null;
+  let journal: CliqInboundJournal | null = null;
   let channel: CliqChannel | null = null;
   let built = false;
   let webhook: CliqWebhook | null = null;
@@ -175,7 +179,14 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
     restart: () => deps.restart(),
   });
 
-  const pondViews = new CliqPondViews({ envPath: deps.envPath, supportDir: config.supportDir, mirrorSetup });
+  /** The inbound journal and its dead letters (squeak.db); built on first need. */
+  const theJournal = (): CliqInboundJournal => (journal ??= new CliqInboundJournal(deps.store().sharedDb()));
+  const pondViews = new CliqPondViews({
+    envPath: deps.envPath,
+    supportDir: config.supportDir,
+    mirrorSetup,
+    deadLetters: () => (config.cliqTwoWay ? theJournal().deadLetters() : null),
+  });
 
   /** Built on first need, once. Null (and nothing else touched) when no webhook is set. */
   function theChannel(): CliqChannel | null {
@@ -189,6 +200,7 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
       monitor: deps.monitor,
       store: deps.store,
       cliqStore: () => (store ??= new CliqStore(deps.store().sharedDb())),
+      journal: theJournal,
       router: deps.router,
       claudeLimits: deps.claudeLimits,
       notifySettings: deps.notifySettings(),
@@ -253,6 +265,7 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
     nativeRoutes: { mirrorInbound: (body) => deps.nativeHost.mirrorInbound(body) },
     cli: { relay: runCliqRelay, mirror: runCliqMirror },
     state: () => ({ oneWay: Boolean(config.cliqWebhookUrl), twoWay: Boolean(config.cliqTwoWay) }),
+    channelMirrored: cliqChannelMirrored(config.supportDir),
     roomSink: (allowed) => ({
       channel: "cliq",
       allowed: (kind) => theChannel() !== null && allowed(kind),

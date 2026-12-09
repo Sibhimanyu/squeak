@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { NewRoomPost } from "../native/room.js";
 import { NativeStore, type RoomPostRow } from "../native/store.js";
@@ -19,7 +19,12 @@ import { logger } from "../utils/logger.js";
 const dirs: string[] = [];
 /** Each Duck's own colour seed, by the author id its posts carry (never the session id). */
 const DUCK_SEEDS: Record<string, string> = { s1: "seed-pip", s2: "seed-bo" };
+beforeEach(() => {
+  // A post is an updatable card only under the `roomCards` flag (the Room's own `toRoomPost` rule).
+  vi.stubEnv("SQUEAK_ROOM_CARDS", "on");
+});
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -35,7 +40,7 @@ class FakeAdapter implements MirrorAdapter {
   gate: Promise<void> | null = null;
   n = 0;
   constructor(
-    readonly capabilities: { edit: boolean; customSender: boolean },
+    readonly capabilities: { edit: boolean; customSender: boolean; threads?: boolean },
     private readonly withResolve = false,
   ) {}
   async post(target: string, msg: MirrorMessage) {
@@ -46,6 +51,11 @@ class FakeAdapter implements MirrorAdapter {
     }
     this.posts.push({ target, msg });
     return this.nextId === undefined ? `ext${++this.n}` : this.nextId;
+  }
+  deletes: { id: string; thread: unknown }[] = [];
+  async delete(_t: string, id: string, thread?: unknown) {
+    this.deletes.push({ id, thread });
+    return true;
   }
   async edit(_t: string, id: string, msg: MirrorMessage) {
     if (this.failEdit) return false;
@@ -142,7 +152,7 @@ function setup(opts: { adapter?: FakeAdapter; role?: Role | null; linked?: boole
     });
   const emit = (row: RoomPostRow, ev: "post" | "post-updated" = "post") => room.emit(ev, row);
   const cardOf = (row: RoomPostRow, text: string) => {
-    const fresh = { ...row, text, card: "{}" };
+    const fresh = { ...row, text, card: JSON.stringify({ headline: "Milestone", status: "Done", points: [] }) };
     return fresh;
   };
   return { store, project, other, mstore, room, adapter, mirror, stop, add, emit, cardOf, posted, db };
@@ -638,5 +648,92 @@ describe("RoomMirror durable outbound queue", () => {
     a.outboxEnqueue({ platform: "cliq", pondId: "p", postId: "x", op: "post", as: "line", msg: "{}" }, 5, null);
     const b = new MirrorStore(db);
     expect(b.outboxCount()).toBe(1);
+  });
+});
+
+describe("RoomMirror delete and edited lines", () => {
+  it("a Room delete of a mirrored post deletes it on the platform, in its thread when it was a reply", async () => {
+    const t = setup();
+    const root = t.add({ text: "root" });
+    t.emit(root);
+    const reply = t.add({ text: "reply", threadOf: root.id });
+    t.emit(reply);
+    await t.mirror.idle();
+    t.store.tombstoneRoomPost(reply.id, Date.now());
+    t.emit(t.store.roomPostById(reply.id)!, "post-updated");
+    t.store.tombstoneRoomPost(root.id, Date.now());
+    t.emit(t.store.roomPostById(root.id)!, "post-updated");
+    await t.mirror.idle();
+    expect(t.adapter.deletes.map((d) => d.id)).toEqual(["ext2", "ext1"]);
+    expect(t.adapter.deletes[0]!.thread).toEqual({ rootExternalId: "ext1", chatId: null });
+    expect(t.adapter.deletes[1]!.thread).toBeUndefined();
+  });
+
+  it("a post that never reached the platform, or that came from it, is not deleted there", async () => {
+    const t = setup();
+    const never = t.add({ text: "never sent" });
+    t.store.tombstoneRoomPost(never.id, Date.now());
+    t.emit(t.store.roomPostById(never.id)!, "post-updated");
+    await t.mirror.idle();
+    expect(t.adapter.deletes).toEqual([]);
+  });
+
+  it("an edited Duck line is not edited in place: its new text goes as 'Edited:' in the line's thread, once per version", async () => {
+    const t = setup({ adapter: new FakeAdapter({ edit: true, customSender: true, threads: true }) });
+    const row = t.add({ text: "a" });
+    t.emit(row);
+    await t.mirror.idle();
+    t.store.editRoomPost(row.id, "b", 1000);
+    const edited = t.store.roomPostById(row.id)!;
+    t.emit(edited, "post-updated");
+    t.emit(edited, "post-updated");
+    await t.mirror.idle();
+    expect(t.adapter.edits).toHaveLength(0);
+    expect(t.adapter.posts).toHaveLength(2);
+    const notice = t.adapter.posts[1]!.msg;
+    expect(notice.text).toBe("Edited: b");
+    expect(notice.sender).toMatchObject({ kind: "duck", name: "Pip" });
+    expect(notice.thread).toEqual({ rootExternalId: "ext1", chatId: null });
+    // A second edit is a new version; a reaction (no new edit) is not.
+    t.store.editRoomPost(row.id, "c", 2000);
+    t.emit(t.store.roomPostById(row.id)!, "post-updated");
+    await t.mirror.idle();
+    expect(t.adapter.posts.map((p) => p.msg.text)).toEqual(["a", "Edited: b", "Edited: c"]);
+  });
+
+  it("where the platform has no threads the edit goes as a plain 'Edited:' line", async () => {
+    const t = setup();
+    const row = t.add({ text: "a" });
+    t.emit(row);
+    await t.mirror.idle();
+    t.store.editRoomPost(row.id, "b", 1000);
+    t.emit(t.store.roomPostById(row.id)!, "post-updated");
+    await t.mirror.idle();
+    expect(t.adapter.posts[1]!.msg).toMatchObject({ text: "Edited: b", sender: { name: "Pip" } });
+    expect(t.adapter.posts[1]!.msg.thread).toBeUndefined();
+  });
+
+  it("an edited Member line is announced as the same Member sender", async () => {
+    const t = setup();
+    const row = t.add({ authorKind: "person", authorId: "acct-1", authorName: "Asha", text: "hers" });
+    t.emit(row);
+    await t.mirror.idle();
+    t.store.editRoomPost(row.id, "hers, fixed", 5);
+    t.emit(t.store.roomPostById(row.id)!, "post-updated");
+    await t.mirror.idle();
+    expect(t.adapter.posts[1]!.msg.sender).toEqual({ kind: "person", name: "Asha \u00b7 via Squeak" });
+    expect(t.adapter.posts[1]!.msg.text).toBe("Edited: hers, fixed");
+  });
+
+  it("an Owner line still edits in place", async () => {
+    const t = setup();
+    const row = t.add({ authorKind: "person", authorId: "owner", authorName: "Sam", text: "mine" });
+    t.emit(row);
+    await t.mirror.idle();
+    t.store.editRoomPost(row.id, "mine v2", 5);
+    t.emit(t.store.roomPostById(row.id)!, "post-updated");
+    await t.mirror.idle();
+    expect(t.adapter.edits.map((e) => e.msg.text)).toEqual(["mine v2"]);
+    expect(t.adapter.posts).toHaveLength(1);
   });
 });

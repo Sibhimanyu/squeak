@@ -301,15 +301,19 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
     public var card: WorkCard?
     /// WorkState's view of this Task (`work`, additive: nil from a daemon without WorkState); the `WorkStore` holds the live copy.
     public var work: Work.TaskView?
+    /// The daemon's one list of this Task's buttons (`src/native/task-actions.ts`). nil from a daemon that sends none: the Mac then
+    /// uses `LegacyTaskActions`.
+    public var actions: [TaskActionItem]?
 
     public init(
         id: String, messageId: String, text: String = "", title: String? = nil, state: RoomTaskState = .waiting, proposed: Bool = false,
         parentTaskId: String? = nil, discussion: [RoomTaskMessage] = [], suggestion: RoomTaskTarget? = nil,
         candidates: [RoomTaskTarget] = [], claim: RoomTaskClaim? = nil, handedTo: RoomTaskHandedTo? = nil, result: String? = nil,
         createdAt: Int64 = 0, updatedAt: Int64 = 0, place: RoomTaskPlace? = nil, routing: RoomTaskRouting? = nil, approvalName: String? = nil,
-        stoppedBy: String? = nil, card: WorkCard? = nil
+        stoppedBy: String? = nil, card: WorkCard? = nil, actions: [TaskActionItem]? = nil
     ) {
         self.card = card
+        self.actions = actions
         self.stoppedBy = stoppedBy
         self.place = place; self.routing = routing; self.approvalName = approvalName
         self.id = id; self.messageId = messageId; self.text = text; self.title = title ?? RoomTasks.title(of: text)
@@ -322,7 +326,7 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, messageId, text, title, state, proposed, parentTaskId, discussion, suggestion, suggestionCard, candidates, routing, place, claim, handedTo, result
         case createdAt, updatedAt, approval, needsApproval, stopped, replyCount, paused, failures, needsYou, files, plan, planMode
-        case milestoneCard, card, work
+        case milestoneCard, card, work, actions
     }
     private struct MilestoneCard: Decodable { var points: [String]; var details: String? }
     private struct Approver: Decodable { var name: String }
@@ -365,6 +369,7 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
         }
         card = try? c.decode(WorkCard.self, forKey: .card)
         work = try? c.decode(Work.TaskView.self, forKey: .work)
+        actions = TaskActionItem.decodeList(c, .actions)
         createdAt = c.ms(.createdAt) ?? 0
         updatedAt = c.ms(.updatedAt) ?? createdAt
     }
@@ -815,6 +820,20 @@ public struct RoomTaskCard: Sendable, Equatable, Identifiable {
     public var actions: [Action] = []
     /// `go` and `newDuck` are a Suggested card's own buttons: Go starts it on the suggested Duck (nil: a new Duck), New Duck on a fresh one.
     public enum Action: Sendable, Equatable, Hashable { case `continue`, drop, pause, resume, approvePlan, go(sessionId: String?, name: String?), newDuck }
+    /// The words on each button, as the daemon's list gave them (a button missing here reads its usual word).
+    public var actionLabels: [Action: String] = [:]
+    public func label(for action: Action) -> String {
+        if let l = actionLabels[action] { return l }
+        switch action {
+        case .continue: return "Continue"
+        case .drop: return "Drop"
+        case .pause: return "Pause"
+        case .resume: return "Resume"
+        case .approvePlan: return "Approve plan"
+        case .go: return "Go"
+        case .newDuck: return "New Duck"
+        }
+    }
     /// A Suggested card only: what a pressed Go or New Duck is doing ("Handing over\u{2026}"); the buttons are gone meanwhile.
     public var pendingNote: String? = nil
     /// A Suggested card only: where the work would happen, with its Change menu.
@@ -850,6 +869,23 @@ public struct RoomTaskCard: Sendable, Equatable, Identifiable {
     public var spoken: String { "Task: \(title). \(stateLabel)" + (result.map { ". \($0)" } ?? "") }
 }
 
+extension RoomTaskCard.Action {
+    /// The Task-card button for a daemon action id; nil for an id a Task card does not draw (Ship it, Ask for changes and Retry are the
+    /// work card's) or does not know.
+    init?(id: String, task: RoomTask) {
+        switch id {
+        case TaskActionItem.go: self = .go(sessionId: task.suggestion?.sessionId, name: task.suggestionCard?.goesTo)
+        case TaskActionItem.newDuck: self = .newDuck
+        case TaskActionItem.approvePlan: self = .approvePlan
+        case TaskActionItem.continue: self = .continue
+        case TaskActionItem.resume: self = .resume
+        case TaskActionItem.pause: self = .pause
+        case TaskActionItem.drop: self = .drop
+        default: return nil
+        }
+    }
+}
+
 extension RoomTasks {
     /// The card for a Task; nil for a dropped one (it leaves the Room, the row stays put).
     public static func card(
@@ -864,11 +900,8 @@ extension RoomTasks {
         let canDrop = task.state != .done
         let planReady = task.state == .working && task.planState == "proposed"
         let held = task.paused && (task.state == .waiting || task.state == .working)
-        // A three-failure stop is resumed from the card; so is a pause.
-        let stuck = task.state == .blocked && task.handedTo != nil && task.needsYouReason != nil
         var label = stopper.map { "Stopped by \($0)" } ?? (approval != nil ? approvalLabel(memberView: memberView) : task.proposed && task.state == .waiting ? "Suggested" : task.state.label)
         if held { label = "Paused" } else if planReady { label = "Plan ready" }
-        var actions: [RoomTaskCard.Action] = []
         let suggested = task.proposed && task.state == .waiting
         var pendingNote: String?
         if suggested && !memberView {
@@ -878,18 +911,15 @@ extension RoomTasks {
             default: break
             }
         }
+        // The buttons are the daemon's list, in its order and words (no list: `LegacyTaskActions`); a press in flight hides them.
+        var actions: [RoomTaskCard.Action] = []
+        var labels: [RoomTaskCard.Action: String] = [:]
         if local?.pending == nil {
-            // One Suggested card holds the buttons the daemon lists: Go (the suggested Duck, or a new one), New Duck only when
-            // Go names a Duck. A Member sees none of the owner's. A daemon with no projection offers Go alone.
-            if suggested && !memberView {
-                let offered = task.suggestionCard?.buttons ?? [.go]
-                if offered.contains(.go) { actions.append(.go(sessionId: task.suggestion?.sessionId, name: task.suggestionCard?.goesTo)) }
-                if offered.contains(.newDuck) { actions.append(.newDuck) }
+            let listed = task.actions ?? LegacyTaskActions.of(task: task)
+            for item in TaskActionItem.drawn(listed, memberView: memberView) {
+                guard let action = RoomTaskCard.Action(id: item.id, task: task) else { continue }
+                actions.append(action); labels[action] = item.label
             }
-            if planReady && !memberView { actions.append(.approvePlan) }
-            if stopper != nil { actions.append(.continue) }
-            if held || stuck { actions.append(.resume) } else if (task.state == .waiting || task.state == .working) && !task.proposed && approval == nil && stopper == nil { actions.append(.pause) }
-            if canDrop { actions.append(.drop) }
         }
         var card = RoomTaskCard(
             taskId: task.id, title: suggested ? (task.suggestionCard?.title ?? task.title) : task.title, state: task.state,
@@ -900,7 +930,7 @@ extension RoomTasks {
             opensTurn: task.handedTo.flatMap { h in h.turnId.map { RoomTurnId.bare($0, session: h.sessionId) } },
             discussion: carried, excluded: excluded.intersection(carried.map(\.id)),
             canDrop: canDrop,
-            actions: actions, error: local?.error, routing: routingLine(for: task), approvalName: approval)
+            actions: actions, actionLabels: labels, error: local?.error, routing: routingLine(for: task), approvalName: approval)
         card.failureLine = failureLine(for: task)
         card.needsYou = task.needsYouReason != nil && task.state != .done && task.state != .dropped
         card.filesLine = filesLine(for: task)
@@ -957,6 +987,10 @@ extension RoomTasks {
         let suggested = task.proposed && task.state == .waiting
         let text = suggested ? r.reason.trimmingCharacters(in: .whitespacesAndNewlines) : routingText(kind: r.kind, name: r.name ?? task.suggestion?.title, reason: r.reason, state: task.state)
         guard task.state == .waiting else { return RoomRoutingLine(text: text, choices: []) }
+        // Re-route is the daemon's to offer on a waiting Task (a Suggested card's Change is its own Go choice).
+        if !suggested, let list = task.actions, TaskActionItem.offered(TaskActionItem.reroute, in: list, memberView: false) == nil {
+            return text.isEmpty ? nil : RoomRoutingLine(text: text, choices: [])
+        }
         var choices = task.candidates.compactMap { c -> RoomRoutingLine.Choice? in
             guard let id = c.duckId, id != r.duckId else { return nil }
             return .init(duckId: id, name: c.title)

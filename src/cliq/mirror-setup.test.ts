@@ -101,8 +101,10 @@ describe("the Room in Cliq view", () => {
         "Channels.CREATE",
         "Channels.READ",
         "Channels.UPDATE",
+        "Chats.READ",
         "Messages.READ",
         "Messages.UPDATE",
+        "Messages.DELETE",
         "Webhooks.CREATE",
       ],
     });
@@ -243,7 +245,7 @@ describe("what a create and a repair learn", () => {
         ),
     );
     await h.setup.bind(h.ids.alpha!);
-    h.reply(() => new Response(JSON.stringify({ ok: true, bot_added: true, threads: true })));
+    h.reply(() => new Response(JSON.stringify({ ok: true, v: 5, bot_added: true, threads: true, threads_on: true })));
     expect(await h.setup.repair(h.ids.alpha!)).toEqual({ ok: true, message: "Fixed." });
     expect(JSON.parse(h.calls.at(-1)!.box)).toMatchObject({ op: "repair", channel: "squeakalpha", chat: "CT_7" });
     const v = await h.setup.view();
@@ -254,15 +256,42 @@ describe("what a create and a repair learn", () => {
     const h = harness();
     h.reply(() => new Response(JSON.stringify({ ok: true, chat_id: "CT_8", unique_name: "squeakalpha" })));
     await h.setup.bind(h.ids.alpha!);
-    h.reply(() => new Response(JSON.stringify({ ok: true, bot_added: false, threads: true })));
+    const answer = (body: Record<string, unknown>) => h.reply(() => new Response(JSON.stringify(body)));
+    answer({ ok: true, v: 5, bot_added: false, threads: true, threads_on: true });
     const noBot = await h.setup.repair(h.ids.alpha!);
     expect(!noBot.ok && noBot.reason).toContain("would not add the bot");
-    h.reply(() => new Response(JSON.stringify({ ok: true, bot_added: true, threads: false })));
+    answer({ ok: true, v: 5, bot_added: true, threads: true, threads_on: false });
     const noThreads = await h.setup.repair(h.ids.alpha!);
     expect(!noThreads.ok && noThreads.reason).toContain("would not turn threads on");
-    h.reply(() => new Response(JSON.stringify({ ok: true })));
-    const old = await h.setup.repair(h.ids.alpha!);
-    expect(!old.ok && old.reason).toContain("out of date");
+  });
+
+  it("repair gives each odd answer its own reason: refused, stale handler, missing field", async () => {
+    const h = harness();
+    h.reply(() => new Response(JSON.stringify({ ok: true, chat_id: "CT_8", unique_name: "squeakalpha" })));
+    await h.setup.bind(h.ids.alpha!);
+    const reason = async (body: Record<string, unknown>) => {
+      h.reply(() => new Response(JSON.stringify(body)));
+      const out = await h.setup.repair(h.ids.alpha!);
+      return out.ok ? "ok" : out.reason;
+    };
+    expect(await reason({ ok: false, error: "Cliq refused the channel" })).toBe(
+      "Cliq refused: Cliq refused the channel",
+    );
+    expect(await reason({ ok: true, bot_added: true, threads: true })).toContain("out of date (older than v5)");
+    expect(await reason({ ok: true, v: 4, bot_added: true, threads: true })).toContain("out of date (v4)");
+    expect(await reason({ ok: true, v: 5, threads_on: true })).toBe("Cliq's answer was missing bot_added.");
+    expect(await reason({ ok: true, v: 5, bot_added: true })).toBe("Cliq's answer was missing threads_on.");
+  });
+
+  it("repair logs the answer's key names and handler version, never values", async () => {
+    const h = harness();
+    h.reply(() => new Response(JSON.stringify({ ok: true, chat_id: "CT_8", unique_name: "squeakalpha" })));
+    await h.setup.bind(h.ids.alpha!);
+    const info = vi.spyOn(logger, "info");
+    h.reply(() => new Response(JSON.stringify({ ok: true, v: 5, bot_added: true, threads_on: true, secretish: "x1" })));
+    await h.setup.repair(h.ids.alpha!);
+    const call = info.mock.calls.find((c) => c[0] === "cliq mirror repair answer");
+    expect(call?.[1]).toEqual({ keys: ["botAdded", "ok", "threadsOn", "v"], v: 5 });
   });
 
   it("repair refuses a Pond that is not linked, without calling Cliq", async () => {

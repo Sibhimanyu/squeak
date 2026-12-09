@@ -541,6 +541,8 @@ export class SqueakApp {
     this.roomMoments = new RoomMomentNotifier({
       port: this.nativeHost,
       file: path.join(config.supportDir, "room-moments.json"),
+      // A Pond with a Cliq channel announces a Need there (its ask card): the Cliq DM would be a second announcement.
+      channelMirrored: (pondId, channel) => channel === "cliq" && this.cliq.channelMirrored(pondId),
       sinks: [
         {
           channel: "telegram",

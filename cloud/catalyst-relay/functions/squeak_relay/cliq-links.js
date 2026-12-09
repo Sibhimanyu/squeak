@@ -51,7 +51,7 @@ const onlyKeys = (body, keys) =>
   body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).every((k) => keys.includes(k));
 
 /** `createCliqLinks({store, tenants, now?})`. Every method answers `{status, body}` (the routes send it as it is). */
-function createCliqLinks({ store, tenants, now = Date.now }) {
+function createCliqLinks({ store, tenants, people, now = Date.now }) {
   const put = (pk, doc, value) => store.put(pk, doc, JSON.stringify(value));
   const read = async (pk, doc) => parse(await store.get(pk, doc));
 
@@ -211,8 +211,31 @@ function createCliqLinks({ store, tenants, now = Date.now }) {
     return { status: 200, body: { ok: true, linked: true, name: p.name } };
   }
 
+  // Start at the owned Pond's current memberships and follow the same grants as the live lookup.
+  async function directory(mac, body) {
+    if (
+      !onlyKeys(body, ["dc", "pondId"]) ||
+      !DC.test(body.dc) ||
+      typeof body.pondId !== "string" ||
+      !CHANNEL.test(body.pondId)
+    )
+      return { status: 400, body: { error: "pond" } };
+    const pond = await people?.getPond(body.pondId);
+    if (!pond || pond.ownerUserId !== mac.userId) return { status: 403, body: { error: "pond" } };
+    const links = [];
+    for (const member of await people.membersOf(body.pondId)) {
+      for (const id of await userLinks(member.userId)) {
+        const row = await read(CLIQ_LINKS_PK, id);
+        if (row?.userId === member.userId && row.dc === body.dc && typeof row.grants?.[mac.userId] === "number")
+          links.push({ accountId: member.userId, name: member.name, cliqUserId: row.cliqUserId });
+      }
+    }
+    return { status: 200, body: { links } };
+  }
+
   /** Who are these Cliq users, among the links this Mac's account was given. A Mac never learns of any other. */
   async function lookup(mac, body) {
+    if (body?.pondId !== undefined) return directory(mac, body);
     if (!onlyKeys(body, ["dc", "users"]) || typeof body.dc !== "string" || !DC.test(body.dc))
       return { status: 400, body: { error: "dc" } };
     const users = Array.isArray(body.users) ? body.users : null;

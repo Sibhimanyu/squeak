@@ -1,3 +1,4 @@
+import type { MirrorMessage } from "./mirror-types.js";
 import type { SharedDb } from "../fleet/fleet-store.js";
 
 /** `line`: a chat line, sent once with its own sender, never edited. `card`: a milestone card, edited in place. */
@@ -11,6 +12,15 @@ export interface MirrorThreadRow {
   threadChatId: string | null;
 }
 
+/** See `MirrorStore.taskPhase`. */
+export interface TaskPhase {
+  run: number;
+  status: string;
+  endedAt: number | null;
+  holder: string | null;
+  handoffs: number;
+}
+
 export interface MirrorBinding {
   pondId: string;
   platform: string;
@@ -22,13 +32,38 @@ export interface MirrorBinding {
 /** How long a queued send to the outside platform is retried before it is given up (the Mac may be offline that long). */
 export const OUTBOX_WINDOW_MS = 7 * 24 * 60 * 60_000;
 
+/** What a queued send does: a new post, an edit of a sent one, or the deletion of one. */
+export type OutboxOp = "post" | "edit" | "delete" | "check";
+
 /** One send waiting for the outside platform: a new post or an edit, kept across a restart. */
+export interface DeliveryPart {
+  part: number;
+  id: string | null;
+  msg: MirrorMessage;
+  at: number;
+  source?: MirrorMessage;
+}
+interface DeliveryPartRow {
+  part: number;
+  external_id: string | null;
+  msg: string;
+  sent_at: number;
+  source: string | null;
+}
+const toDeliveryPart = (row: DeliveryPartRow): DeliveryPart => ({
+  part: row.part,
+  id: row.external_id,
+  msg: JSON.parse(row.msg) as MirrorMessage,
+  at: row.sent_at,
+  ...(row.source ? { source: JSON.parse(row.source) as MirrorMessage } : {}),
+});
+
 export interface OutboxRow {
   id: number;
   platform: string;
   pondId: string;
   postId: string;
-  op: "post" | "edit";
+  op: OutboxOp;
   as: MirrorKind;
   /** The `MirrorMessage` as JSON. Room text and a sender name; never a key or a URL with one. */
   msg: string;
@@ -45,7 +80,7 @@ interface OutboxDbRow {
   platform: string;
   pond_id: string;
   post_id: string;
-  op: "post" | "edit";
+  op: OutboxOp;
   as_kind: MirrorKind;
   msg: string;
   queued_at: number;
@@ -127,6 +162,19 @@ export class MirrorStore {
       );
       CREATE INDEX IF NOT EXISTS mirror_message_external ON mirror_message (platform, pond_id, external_id);
 
+      CREATE TABLE IF NOT EXISTS mirror_delivery_part (
+        platform TEXT NOT NULL,
+        pond_id TEXT NOT NULL,
+        post_id TEXT NOT NULL,
+        part INTEGER NOT NULL,
+        external_id TEXT,
+        msg TEXT NOT NULL,
+        sent_at INTEGER NOT NULL,
+        source TEXT,
+        PRIMARY KEY (platform, pond_id, post_id, part)
+      );
+      CREATE INDEX IF NOT EXISTS mirror_delivery_external ON mirror_delivery_part (platform, pond_id, external_id);
+
       CREATE TABLE IF NOT EXISTS mirror_thread (
         platform TEXT NOT NULL,
         pond_id TEXT NOT NULL,
@@ -137,6 +185,19 @@ export class MirrorStore {
         PRIMARY KEY (platform, pond_id, root_post_id)
       );
       CREATE INDEX IF NOT EXISTS mirror_thread_chat ON mirror_thread (platform, external_thread_chat_id);
+
+      -- Which Duck (and person) a mirrored thread is the conversation of: the Duck's thread in Squeak and this outside thread
+      -- are one conversation (ADR 0010). root_post_id is a Room post the thread hangs from, or dt-root:<duck>:<person>.
+      CREATE TABLE IF NOT EXISTS mirror_duck_thread (
+        platform TEXT NOT NULL,
+        pond_id TEXT NOT NULL,
+        duck_id TEXT NOT NULL,
+        person TEXT NOT NULL,
+        root_post_id TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (platform, pond_id, duck_id, person)
+      );
+      CREATE INDEX IF NOT EXISTS mirror_duck_thread_root ON mirror_duck_thread (platform, pond_id, root_post_id);
 
       CREATE TABLE IF NOT EXISTS mirror_task_state (
         platform TEXT NOT NULL,
@@ -162,6 +223,30 @@ export class MirrorStore {
         posted_id TEXT
       );
       CREATE INDEX IF NOT EXISTS mirror_outbox_lane ON mirror_outbox (platform, pond_id, id);
+
+      CREATE TABLE IF NOT EXISTS mirror_dead_letter (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        platform TEXT NOT NULL,
+        pond_id TEXT NOT NULL,
+        post_id TEXT NOT NULL,
+        op TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        msg TEXT NOT NULL,
+        queued_at INTEGER NOT NULL,
+        dead_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS mirror_task_phase (
+        platform TEXT NOT NULL,
+        pond_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        run INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL,
+        ended_at INTEGER,
+        holder TEXT,
+        handoffs INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (platform, pond_id, task_id)
+      );
     `);
     // A table made before `kind` existed: add it once. Its rows were chat lines.
     const cols = this.db
@@ -254,7 +339,64 @@ export class MirrorStore {
     const row = this.db
       .prepare(`SELECT post_id FROM mirror_message WHERE platform = ? AND pond_id = ? AND external_id = ?`)
       .get(platform, pondId, externalId) as { post_id: string } | undefined;
-    return row?.post_id ?? null;
+    if (row) return row.post_id;
+    const part = this.db
+      .prepare(`SELECT post_id FROM mirror_delivery_part WHERE platform = ? AND pond_id = ? AND external_id = ?`)
+      .get(platform, pondId, externalId) as { post_id: string } | undefined;
+    return part?.post_id ?? null;
+  }
+
+  forgetMessage(platform: string, pondId: string, postId: string): void {
+    this.db
+      .prepare(`DELETE FROM mirror_message WHERE platform = ? AND pond_id = ? AND post_id = ?`)
+      .run(platform, pondId, postId);
+  }
+
+  deliveryParts(platform: string, pondId: string, postId: string): DeliveryPart[] {
+    const query = this.db.prepare(
+      `SELECT * FROM mirror_delivery_part WHERE platform = ? AND pond_id = ? AND post_id = ? ORDER BY part`,
+    ) as unknown as { all(...args: string[]): DeliveryPartRow[] };
+    return query.all(platform, pondId, postId).map(toDeliveryPart);
+  }
+
+  recordDelivery(platform: string, msg: MirrorMessage, parts: DeliveryPart[]): void {
+    const db = this.db as SharedDb & { transaction(fn: () => void): () => void };
+    db.transaction(() => {
+      this.db
+        .prepare(`DELETE FROM mirror_delivery_part WHERE platform = ? AND pond_id = ? AND post_id = ?`)
+        .run(platform, msg.pondId, msg.postId);
+      const put = this.db.prepare(
+        `INSERT INTO mirror_delivery_part (platform, pond_id, post_id, part, external_id, msg, sent_at, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const part of parts)
+        put.run(
+          platform,
+          msg.pondId,
+          msg.postId,
+          part.part,
+          part.id,
+          JSON.stringify(part.msg),
+          part.at,
+          part.part === 0 ? JSON.stringify(msg) : null,
+        );
+      this.db
+        .prepare(
+          `DELETE FROM mirror_delivery_part WHERE NOT EXISTS (
+        SELECT 1 FROM mirror_message AS m WHERE m.platform = mirror_delivery_part.platform
+          AND m.pond_id = mirror_delivery_part.pond_id AND m.post_id = mirror_delivery_part.post_id
+      )`,
+        )
+        .run();
+    })();
+  }
+
+  deliveredPosts(platform: string, pondId: string, since: number): string[] {
+    const query = this.db.prepare(
+      `SELECT post_id FROM mirror_delivery_part WHERE platform = ? AND pond_id = ? AND part = 0 AND sent_at >= ?
+       ORDER BY sent_at`,
+    ) as unknown as { all(platform: string, pondId: string, since: number): Array<{ post_id: string }> };
+    return query.all(platform, pondId, since).map((r) => r.post_id);
   }
 
   /** The post a platform message was sent as, and its Pond, when a card's own message is all that is known of it. */
@@ -277,7 +419,8 @@ export class MirrorStore {
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(platform, pond_id, root_post_id) DO UPDATE SET
            external_root_id = excluded.external_root_id,
-           external_thread_chat_id = COALESCE(excluded.external_thread_chat_id, mirror_thread.external_thread_chat_id)`,
+           external_thread_chat_id = COALESCE(excluded.external_thread_chat_id,
+             CASE WHEN excluded.external_root_id = mirror_thread.external_root_id THEN mirror_thread.external_thread_chat_id END)`,
       )
       .run(platform, pondId, rootPostId, externalRootId, threadChatId ?? null);
     this.db.prepare(`DELETE FROM mirror_thread WHERE created_at < datetime('now', ?)`).run(`-${MIRROR_KEEP_DAYS} days`);
@@ -302,6 +445,83 @@ export class MirrorStore {
       )
       .get(platform, pondId, threadChatId) as ThreadRow | undefined;
     return row ? toThread(row) : null;
+  }
+
+  /** The thread whose outside root message is this one (a thread opened outside is told by its parent message's id). */
+  threadByExternalRoot(platform: string, pondId: string, externalRootId: string): MirrorThreadRow | null {
+    const row = this.db
+      .prepare(
+        `SELECT root_post_id, external_root_id, external_thread_chat_id FROM mirror_thread
+         WHERE platform = ? AND pond_id = ? AND external_root_id = ? ORDER BY rowid DESC LIMIT 1`,
+      )
+      .get(platform, pondId, externalRootId) as ThreadRow | undefined;
+    return row ? toThread(row) : null;
+  }
+
+  /** Every thread of a Pond whose own chat is known: what reconcile reads the history of. */
+  threadsWithChat(platform: string, pondId: string): Array<MirrorThreadRow> {
+    const stmt = this.db.prepare(
+      `SELECT root_post_id, external_root_id, external_thread_chat_id FROM mirror_thread
+       WHERE platform = ? AND pond_id = ? AND external_thread_chat_id IS NOT NULL`,
+    ) as unknown as { all(...a: unknown[]): ThreadRow[] };
+    return stmt.all(platform, pondId).map(toThread);
+  }
+
+  /** The Duck's thread root for a person, once chosen (a Room post, or the Duck's own `dt-root:` line). Kept. */
+  setDuckThread(platform: string, pondId: string, duckId: string, person: string, rootPostId: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO mirror_duck_thread (platform, pond_id, duck_id, person, root_post_id) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(platform, pond_id, duck_id, person) DO UPDATE SET root_post_id = excluded.root_post_id`,
+      )
+      .run(platform, pondId, duckId, person, rootPostId);
+  }
+
+  duckThreadRoot(platform: string, pondId: string, duckId: string, person: string): string | null {
+    const row = this.db
+      .prepare(
+        `SELECT root_post_id FROM mirror_duck_thread WHERE platform = ? AND pond_id = ? AND duck_id = ? AND person = ?`,
+      )
+      .get(platform, pondId, duckId, person) as { root_post_id: string } | undefined;
+    return row?.root_post_id ?? null;
+  }
+
+  /** The Duck and person a thread root is the conversation of, or null: it is an ordinary Room thread. */
+  duckThreadOfRoot(platform: string, pondId: string, rootPostId: string): { duckId: string; person: string } | null {
+    const row = this.db
+      .prepare(
+        `SELECT duck_id, person FROM mirror_duck_thread WHERE platform = ? AND pond_id = ? AND root_post_id = ? LIMIT 1`,
+      )
+      .get(platform, pondId, rootPostId) as { duck_id: string; person: string } | undefined;
+    return row ? { duckId: row.duck_id, person: row.person } : null;
+  }
+
+  /** Whether a send for this post is still waiting in the queue (not yet taken by the platform). */
+  outboxPending(platform: string, pondId: string, postId: string): boolean {
+    return (
+      this.db
+        .prepare(`SELECT 1 AS n FROM mirror_outbox WHERE platform = ? AND pond_id = ? AND post_id = ? LIMIT 1`)
+        .get(platform, pondId, postId) !== undefined
+    );
+  }
+
+  outboxKind(platform: string, pondId: string, postId: string): MirrorKind | null {
+    const row = this.db
+      .prepare(
+        `SELECT as_kind FROM mirror_outbox WHERE platform = ? AND pond_id = ? AND post_id = ? ORDER BY id LIMIT 1`,
+      )
+      .get(platform, pondId, postId) as { as_kind: MirrorKind } | undefined;
+    return row?.as_kind ?? null;
+  }
+
+  /** When the newest sent message of a Pond was recorded (ms epoch), or null: where reconcile starts reading. */
+  newestMessageAt(platform: string, pondId: string): number | null {
+    const row = this.db
+      .prepare(`SELECT MAX(created_at) AS t FROM mirror_message WHERE platform = ? AND pond_id = ?`)
+      .get(platform, pondId) as { t: string | null } | undefined;
+    if (!row?.t) return null;
+    const ms = Date.parse(`${row.t.replace(" ", "T")}Z`);
+    return Number.isFinite(ms) ? ms : null;
   }
 
   /** The newest sent posts of a Pond with their outside ids, newest first: where a thread opened outside finds its root. */
@@ -339,25 +559,102 @@ export class MirrorStore {
     return stmt.all(platform, pondId, taskId).map((r) => r.state);
   }
 
+  /** Every Task id the mirror has recorded a phase or state for on a binding. */
+  mirroredTaskIds(platform: string, pondId: string): string[] {
+    const stmt = this.db.prepare(
+      `SELECT task_id FROM mirror_task_phase WHERE platform = ? AND pond_id = ?
+       UNION
+       SELECT task_id FROM mirror_task_state WHERE platform = ? AND pond_id = ?`,
+    ) as unknown as { all(...a: unknown[]): Array<{ task_id: string }> };
+    return stmt.all(platform, pondId, platform, pondId).map((r) => r.task_id);
+  }
+
+  /**
+   * Where a Task is in its life on a binding: which round of work it is on (`run`, 1 for the first), the status last
+   * announced, when that round ended, who holds it and how many hand-offs were announced. Each new round (a re-run, a
+   * "changes" round: it left done or failed, or ended again) is a new `run`, so its Started/Done/Failed announce again.
+   */
+  taskPhase(platform: string, pondId: string, taskId: string): TaskPhase | null {
+    const row = this.db
+      .prepare(
+        `SELECT run, status, ended_at, holder, handoffs FROM mirror_task_phase
+         WHERE platform = ? AND pond_id = ? AND task_id = ?`,
+      )
+      .get(platform, pondId, taskId) as
+      | { run: number; status: string; ended_at: number | null; holder: string | null; handoffs: number }
+      | undefined;
+    return row
+      ? { run: row.run, status: row.status, endedAt: row.ended_at, holder: row.holder, handoffs: row.handoffs }
+      : null;
+  }
+
+  setTaskPhase(platform: string, pondId: string, taskId: string, p: TaskPhase): void {
+    this.db
+      .prepare(
+        `INSERT INTO mirror_task_phase (platform, pond_id, task_id, run, status, ended_at, holder, handoffs)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(platform, pond_id, task_id) DO UPDATE SET
+           run = excluded.run, status = excluded.status, ended_at = excluded.ended_at,
+           holder = excluded.holder, handoffs = excluded.handoffs`,
+      )
+      .run(platform, pondId, taskId, p.run, p.status, p.endedAt, p.holder, p.handoffs);
+  }
+
   // ---- the durable outbound queue --------------------------------------------------------------------------------
+
+  /** A send the platform refused for good: kept with its reason (never retried), out of the lane so the next one goes. */
+  outboxDead(row: OutboxRow, reason: string, now: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO mirror_dead_letter (platform, pond_id, post_id, op, reason, msg, queued_at, dead_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(row.platform, row.pondId, row.postId, row.op, reason.slice(0, 300), row.msg, row.queuedAt, now);
+    this.db.prepare(`DELETE FROM mirror_outbox WHERE id = ?`).run(row.id);
+    this.db.prepare(`DELETE FROM mirror_dead_letter WHERE dead_at < ?`).run(now - MIRROR_KEEP_DAYS * 86_400_000);
+  }
+
+  /** The dead letters of a lane, newest first (a status page, tests). */
+  deadLetters(platform: string, pondId: string): Array<{ postId: string; op: string; reason: string; msg: string }> {
+    const stmt = this.db.prepare(
+      `SELECT post_id, op, reason, msg FROM mirror_dead_letter WHERE platform = ? AND pond_id = ? ORDER BY id DESC`,
+    ) as unknown as { all(...a: unknown[]): Array<{ post_id: string; op: string; reason: string; msg: string }> };
+    return stmt.all(platform, pondId).map((r) => ({ postId: r.post_id, op: r.op, reason: r.reason, msg: r.msg }));
+  }
 
   /**
    * Queues a send. A send for the same post that is still waiting (not posted, not the one running) takes the newer
    * message instead: one waiting op per post, which keeps its kind. True when it merged.
    */
   outboxEnqueue(
-    o: { platform: string; pondId: string; postId: string; op: "post" | "edit"; as: MirrorKind; msg: string },
+    o: { platform: string; pondId: string; postId: string; op: OutboxOp; as: MirrorKind; msg: string },
     now: number,
     runningId: number | null,
   ): boolean {
+    if (o.op === "delete") {
+      // A deletion supersedes what still waits for the post: an unsent post or edit is never sent, then the delete goes in.
+      this.db
+        .prepare(
+          `DELETE FROM mirror_outbox WHERE platform = ? AND pond_id = ? AND post_id = ? AND posted = 0 AND id <> ?`,
+        )
+        .run(o.platform, o.pondId, o.postId, runningId ?? -1);
+      this.db
+        .prepare(
+          `INSERT INTO mirror_outbox (platform, pond_id, post_id, op, as_kind, msg, queued_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(o.platform, o.pondId, o.postId, o.op, o.as, o.msg, now);
+      return false;
+    }
     const waiting = this.db
       .prepare(
-        `SELECT id FROM mirror_outbox WHERE platform = ? AND pond_id = ? AND post_id = ? AND posted = 0 AND id <> ?
+        `SELECT id, op FROM mirror_outbox WHERE platform = ? AND pond_id = ? AND post_id = ? AND posted = 0 AND id <> ?
          ORDER BY id DESC LIMIT 1`,
       )
-      .get(o.platform, o.pondId, o.postId, runningId ?? -1) as { id: number } | undefined;
+      .get(o.platform, o.pondId, o.postId, runningId ?? -1) as { id: number; op: OutboxOp } | undefined;
     if (waiting) {
-      this.db.prepare(`UPDATE mirror_outbox SET msg = ? WHERE id = ?`).run(o.msg, waiting.id);
+      if (waiting.op === "delete" || o.op === "check") return true;
+      const op = waiting.op === "post" ? "post" : o.op;
+      this.db.prepare(`UPDATE mirror_outbox SET msg = ?, op = ? WHERE id = ?`).run(o.msg, op, waiting.id);
       return true;
     }
     this.db

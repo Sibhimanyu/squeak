@@ -88,8 +88,20 @@ bot handler (Deluge) ──PUT {doc:{box,sig,at}}, header x-squeak-cliq──►
   newer question. Then the same replier as Telegram and the Mac window runs,
   with the same busy rules: a working or blocked Conductor chat is refused,
   a terminal agent is only typed into at an empty prompt.
-- A handler forwards up to 4000 characters; a longer message is refused in
-  Cliq rather than cut short.
+- The Message handler refuses a message over 4000 characters in Cliq rather than cut it short. The Participation handler
+  forwards the first 4000 and marks the record `truncated:true` (the relay's record size limit is not documented, so it
+  is not raised).
+- Handler version 5 (not yet pasted): a `delete` op, `DELETE /chats/<chat>/messages/<encodeUrl(id)>` through the
+  connection (scope `Messages.DELETE`; the owner must reconnect the connection for it). **Untested live**: no live delete
+  probe has run, and whether the connection may delete the bot's own messages is unknown. The Participation handler also
+  forwards any operation other than added, message_sent, message_edited and message_deleted as a signed
+  `{kind:"op-seen", operation}` record (no text, no ids); the daemon logs each name once (a probe for reaction events); the channel handles it quietly (no warning, no dead letter).
+  A message the handler cut (`truncated:true`) is posted to the Room with " … (cut in Cliq)" after its text.
+  The quote-reply id is `message.replied_message.id`, sent as `replytoid`.
+- A Room post over 4000 characters goes to Cliq as consecutive posts (same sender, same thread) cut at paragraph and line
+  boundaries. The first id addresses the post, and continuation ids are recorded for edits and deletes. @mentions use the Squeak directory (the Owner by the Room's name and
+  Cliq id) plus people heard in the channel, kept in squeak.db (`cliq_people`) across restarts. A Member's post is named
+  "<Squeak name> · via Squeak" with their Squeak picture when the host supplies a public https one.
 
 What Cliq can do:
 
@@ -215,6 +227,19 @@ written by `src/cliq/wizard.test.ts` into `macos/Tests/SqueakMacCoreTests/Fixtur
 - The Button and Reply functions tick from a setup test card (a webhook post with two buttons, `setup-test` and Reply) the
   daemon sends once the Message handler is heard, at most every 90 s. The Participation handler ticks when the bot is
   added to a channel or hears one; Cliq has no earlier event for it, so it does not gate the handlers (the person may skip it forward).
+- Handler version 5: an Owner as-you `send` that starts a thread puts `thread_message_id` (it posted top level before); if Cliq
+  refuses the as-you thread post, the handler retries once as the bot in the SAME thread and answers `fallback:true`, and
+  refuses if that fails too (never top level). New `history` op: `chat` (CT\_...), `fromtime` (epoch ms), optional `totime`, optional `limit`
+  (default and cap 100) -> `GET /chats/<chat>/messages?fromtime=&limit=`, answered as `history` rows (`parseHistory`,
+  `HISTORY_OP` in `cliq-bridge.ts`, with `reply_to_id` and `truncated`), plus `discover` (unique channel name) ->
+  `GET /chats/<chat>/threads` (falling back to `GET /channels/<id>/threads`, scope `ZohoCliq.Chats.READ`), answered as
+  `history_threads` (`chat_id`, `thread_message_id`) and `history_next_token`. `edit` URL-encodes the message id (`encodeUrl`; Cliq's raw id has a space). The
+  squeakbutton and squeakreply records carry an explicit `v`, so the wizard shows every piece stale at v4 until re-pasted.
+- Handler version 5 also puts `v` and `cmdid` (the command id) in every result body, and `repair` reads the channel's
+  thread mode back (`GET /channels/<id>`, `config.reply_mode`, UNCONFIRMED live) as `threads_on`. A wait is matched by
+  command id only. Fix answers in order: "Cliq refused: <error>", "out of date (v<n>)", "missing <field>"; it logs the
+  answer's key names and `v`. An as-you post sends the Owner's `name`/`image` too: the Deluge ignores them on the as-you
+  path and uses them only for the thread fallback.
 - `create-channel` and `repair` (handler version 3) add the bot to the channel and turn threads on, and report `bot_added`
   and `threads` (shown per linked Pond; the Pond popout's Fix button sends `repair`). Both are from Cliq's REST v2 docs,
   not yet run live (verify on the first real create): `POST /api/v2/bots/<bot>/associate {channel_unique_name}`
@@ -249,11 +274,18 @@ How it works, in short:
   (`thread_message_id` on the channel post; the bot then owns the thread). Once a thread's own chat is known
   (`CT_<channel>-T-<n>`) posts go to `chats/<thread chat>/message`. The chat is learned from the first message inside the
   thread that the Participation handler reports (`chattype: "thread"`, `parentchatid` = the channel's chat, `title` =
-  the text of the message it opened on). A thread started in Cliq is matched by that title against the Pond's newest
+  the text of the message it opened on). A thread started in Cliq is told by the id of the message it was opened on (`parentmessageid` on the
+  Participation record, `parent_message_id` in history rows), looked up in `mirror_thread` and `mirror_message`; only when
+  Cliq gives no parent id is it matched by that title against the Pond's newest
   sixty mirrored posts (`mirror_thread` in the state db); no match posts the message as a main-Room line. The channel
   needs threads on: new channels ask for it, an older one needs "use only threads" turned on in its settings.
-- A Duck's chat line is sent once and never edited, because an edit drops the custom sender. A milestone card goes out as
-  the bot ("Squeak", the Duck's name on its first line) and is edited in place.
+- A Duck's or Member's chat line is sent once and never edited, because an edit drops the custom sender. When the Room
+  edits one, the new text goes as a reply in that line's thread, "Edited: <text>", from the same sender, once per edit
+  version (an Owner line, posted through the connection, is edited in place). A line the Room deletes is deleted in Cliq
+  (the `delete` op, queued in the same lane). A milestone card goes out as the bot ("Squeak", the Duck's name on its first
+  line) and is edited in place. A post Cliq refuses for good (a 4xx other than 401/403/404/408/429, or `bot_not_member`,
+  `channel_not_exists`, `extra_param_found`, or the handler's "Cliq refused the ... post") goes to the dead letters; a
+  transport failure, a 5xx, 408 and 429 are retried.
 - The Participation handler forwards each channel message as a signed `room` record to the relay. The daemon's inbox
   verifies it and passes it to the host (`POST /native/mirror/inbound`), which finds the Pond by the channel's chat id.
   Message ids are kept in one form (`1796628054042_22806560652`; `%20`, space and underscore are the same id).
@@ -262,10 +294,17 @@ How it works, in short:
   inbox sorts by the record's Cliq time; a message comes before its own edit), and each Room post keeps the Cliq time as
   its `at` (the Room's own post time field; no marker text). Taps, card replies and the Connect answer keep the
   10-minute limit. Replays: the signature is remembered 8 days, and the post id comes from the Cliq message id.
-- Outbound is durable. Posts and edits to Cliq wait in `mirror_outbox` (the state db): they survive a restart and a
-  network that stays down, go out per Pond in order, a waiting edit merges into its queued post, a retry waits 30 s,
-  doubling to 30 min, and after 7 days the send is dropped with one log line (no text). A post the platform already
-  accepted is never posted again on a retry.
+- Outbound posts and edits wait in the durable `mirror_outbox` and go out per Pond in order. A waiting edit merges into
+  its queued post or updates the same delivery after the first send. A retry waits 30 s, doubling to 30 min. After
+  seven days the send moves to the dead letters with a reason. Each delivered part keeps the text and buttons sent so
+  reconcile can compare what Cliq's history exposes. Cliq's not-found answer to an edit causes the part to be re-posted.
+- An outbound Room quote sends Cliq's documented [`reply_to` field](https://www.zoho.com/cliq/help/restapi/v2/messages/)
+  with the quoted post's mapped id. If Cliq refuses the quote in a threaded conversation, the reply goes into the
+  quoted post's thread. Not yet verified against live Cliq.
+- Task progress uses one Squeak card per Task in the channel, updated at most once every 30 seconds from the work-card
+  projection. It shows the current step, Ducklings and files as available. A blocked Need also gets its own line.
+- The refreshed version-5 Incoming Webhook handler carries buttons on bridge posts and edits, and returns a refusal
+  code when Cliq provides one. Install that handler again to pick up the changes.
 
 Setting it up from the Mac app (Settings, Extensions, Zoho Cliq, Room in Cliq). The daemon computes the steps and the
 text to copy (`src/cliq/mirror-setup.ts`, `GET /control/cliq/mirror`); the screen only draws them, each with a Copy
@@ -277,7 +316,8 @@ button. The owner does this once:
    hears a channel (a message, or being added to one).
 3. In Cliq make a connection: Integrations, Connections, Create, Default Services, Zoho Cliq, named `squeakmirror`
    (another name goes in `SQUEAK_CLIQ_MIRROR_CONNECTION`), scopes Channels.CREATE, Channels.READ, Channels.UPDATE,
-   Messages.READ, Messages.UPDATE, Webhooks.CREATE (new: posts with ids and threads; add it to an existing connection and
+   Chats.READ (`ZohoCliq.Chats.READ`, new in v5: thread discovery in `history`; reconnect the connection to add it),
+   Messages.READ, Messages.UPDATE, Messages.DELETE (new in v5: the `delete` op; reconnect the connection to add it), Webhooks.CREATE (new: posts with ids and threads; add it to an existing connection and
    reconnect it, then paste handler 1 again). Connect it with your own account. The step ticks when Check finds it working.
 4. Paste handler 1 into Bots, Squeak, Edit Handlers, Incoming Webhook Handler, and handler 2 into the Participation
    Handler (both replace everything). Press Check: the app sends a signed `ping`, the handler answers, and the step
@@ -317,7 +357,8 @@ Not probed, so unverified until the first live try:
   call's `configurations.reply_mode` is from the v3 channel docs and not run against v2. The handler's fallback (a
   refused plain post falls back to `postToChannelAsBot` and the read-back) keeps a missing scope from losing messages;
   a thread post with no scope is refused loudly instead.
-- An edit's failure is invisible: Cliq answers it with an empty body, so a refused edit reads as done.
+- An edit's empty response is treated as success. An error body with a code is reported to the mirror by the refreshed
+  handler. Button changes through the refreshed handler have yet to be verified on live Cliq.
 
 ### Linking people ("Connect Squeak") and who posts as whom
 
@@ -378,6 +419,25 @@ Who a Room post appears as in Cliq:
   cannot be edited from here); the turn check is what stops a second tap.
 - More than three lettered options do not fit as buttons (Cliq's five-button
   limit, less Reply and Full message); reply with the letter instead.
+
+## What Cliq can't mirror
+
+The [Cliq parity matrix](cliq-parity.md) lists what works in each direction, remaining gaps and Cliq's platform limits.
+
+- **Editing a Duck's or Member's line in place.** Cliq drops a message's custom sender (name and picture) when it is
+  edited. The new text goes as an "Edited: …" reply in that line's thread, from the same sender. The Owner's own lines
+  and Squeak's cards edit in place.
+- **Read, unread and attention.** Cliq gives a bot no read state and lets no app set it, in either direction. Mentions
+  and the Needs-you cards are how Cliq gets someone's attention.
+- **Ducks in Cliq's @ picker.** Cliq's mention picker lists only Cliq users. "@Puddle" typed as text still reaches the
+  Duck.
+- **A "Make task" item on a message's menu.** Cliq has no message actions for this bot (no extensions). Saying "make it a
+  task" in the channel or the thread does it.
+- **More than four options on a question.** Cliq allows five buttons on a message; one is Reply. The rest stay in the
+  Duck's line, and replying with the option's words picks it.
+- **The Stage and a post's context** (the open file, artifact or diff). Cliq has no Stage; the post's words go through.
+- **A file sent as a Duck.** Cliq's file upload refuses a custom sender. The file goes as the bot, with a Duck line
+  beside it ("Puddle shared hi.txt").
 
 ## Notification settings
 
@@ -445,3 +505,46 @@ the same `squeakreply` form (the button function opens it for `rc:q:r:` keys as 
 `kind: "card-reply"` (`mirrorHooks.onRoomReply`). The host finds the card by its message id (`MirrorStore.cardOfMessage`) and
 answers the request with the typed text. When the request ends the card is edited to "Answered / Allowed / Denied by <name>",
 buttons off ("Answered" or "Resolved" alone when nobody was stamped, named later if the Task stamps it).
+
+## Inbound durability and reconcile (ADR 0017)
+
+An inbound Cliq record is never lost and never silently dropped (`src/cliq/cliq-inbound.ts`, `cliq-reconcile.ts`).
+
+- **Process, then delete.** The daemon writes each verified relay record to `cliq_journal` (squeak.db) before it deletes it
+  from the relay. The entry leaves the journal only when the session host answers ok, or answers ignored with a reason. A
+  host error or a 404 keeps it and retries with backoff (5 s doubling to 1 h) for seven days, then it is a dead letter. A
+  restart replays what is left.
+- **No silent drops.** Each ignore or drop is one log line (kind and reason, never text or ids) and a row in
+  `cliq_dead_letter` (the newest 200). The Pond popout's status list shows "N Cliq messages not shown · why", worded by the
+  daemon (`pond-view.ts`). A bad signature, an unreadable record, a record from someone who is not the owner, and a Room
+  refusal (not linked, not a member, too old, channel not mirrored) are dead letters. Squeak's own post coming back is only
+  logged. Replays are only logged.
+- **Echo by id.** The Owner's as-user post returns its message id; that id (canonical form) is the echo, never the text.
+  While an Owner post is still going out, an Owner message that is not yet known is held (the host answers `retry`, the
+  journal asks again), so the echo that beats the answer is dropped by id and identical words are never eaten.
+- **Quote-reply.** Cliq's hover Reply arrives top-level with the replied-to id. When that id is a mirrored message the
+  message is a reply in that post's Room thread; when it is a Duck-thread entry (`dt:<item>`, resolved through the
+  persistent `cliq_duck_entry` index or the projection; legacy entries beyond both dead-letter with a reason) it goes to
+  that Duck thread; when it is a Squeak card (`task:`, `suggest:`, `ctl:`, `ask:`) it goes to that card's Task thread;
+  otherwise it is a normal post.
+- **Reconcile from history.** The host reads each bound channel's history through the bridge (`history` op) at start, when the
+  daemon hears a Deluge piece change version (`{kind: "reconcile"}`), and every 10 minutes (retrying sooner, with backoff,
+  after a failure). A per-chat reconcile cursor (`cliq_reconcile_cursor`), capped at 7 days (`RECONCILE_LOOKBACK_MS`),
+  tracks what has been covered; each pass discovers threads via `history` `discover` (`/chats/<id>/threads` or
+  `/channels/<id>/threads`), resolves linked Members from the Pond member directory (`POST /account/cliq/lookup {dc, pondId}`),
+  and imports every person message with no `mirror_message` row through the
+  same `CliqMirrorService.receive` a live message uses, so running it twice imports nothing new. The bot's messages, our own
+  posts and messages younger than a minute are left alone. `CliqReconciler.onReconcile(hook)` is where outbound reconcile
+  hangs off the same triggers. Thread replies live in the thread's own chat: each known or discovered thread chat is read
+  the same way.
+- **Owner edit or delete.** An Owner's edit or delete in Cliq of a message the Room sent as them is applied to that Room post
+  through the Room's own edit and delete; if the Room refuses, it is a dead letter with the Room's reason.
+- **A Duck's thread (ADR 0010).** The Mac's Duck-thread panel and a Cliq thread are one conversation. The mirror's second
+  feed (`mirror/duck-thread-mirror.ts`) reads the same `duckThread()` projection the panel draws (`native/duck-thread-view.ts`)
+  and sends its `person` and `duck` items (not tool runs; not what the Room already carries) as `dt:<item id>` lines through
+  the same outbox. Root: the Room message the thread hangs from when it is mirrored, else ONE line from the Duck, "Thread
+  with You" (Owner) or "Thread with <Name>" (Member), kept in `mirror_duck_thread`. Senders: the Owner as-user, a Member
+  "Name · via Squeak", the Duck as the Duck. An ask in the thread is an ask card (`dt_<duck id>` as its Task id). A reply
+  typed in that Cliq thread is awaited single-flight before mapping (`origin: thread`, gated by `message-duck`), never a
+  Room post; a refusal is a dead letter with its reason, and a transient failure keeps the journal entry to retry. Parity:
+  a Duck's thread, both ways; tool runs are not mirrored (no equivalent).

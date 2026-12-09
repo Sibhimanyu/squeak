@@ -4,11 +4,11 @@ import { randomUUID } from "node:crypto";
 
 import { HttpError, json } from "../../shared/router.js";
 import type { Attention } from "../attention.js";
-import { duckThread, quotedMessage, type ThreadPost, type ThreadQuote } from "../duck-thread.js";
+import { quotedMessage, type ThreadQuote } from "../duck-thread.js";
+import { duckSessionIn, duckThreadQuoteScope, readDuckThread } from "../duck-thread-view.js";
 import type { SessionHost } from "../host.js";
-import { pondOf } from "../pond-of.js";
 import type { Room } from "../room.js";
-import type { NativeStore, RoomPostRow } from "../store.js";
+import type { NativeStore } from "../store.js";
 import type { NativeRoutes } from "./http-adapter.js";
 
 export interface DuckThreadRouteDeps {
@@ -22,85 +22,28 @@ export interface DuckThreadRouteDeps {
   mayMessageDuck(projectId: string): true | string;
 }
 
-const quoteScope = (sessionId: string): string => `duck-thread-quote:${sessionId}`;
-/** The most of the Duck's chat a thread reads: its newest turns. */
-const THREAD_TURNS = 30;
-
 export function registerDuckThreadRoutes(routes: NativeRoutes, d: DuckThreadRouteDeps): void {
   const { store, room, host } = d;
 
   /** The Duck's chat when it belongs to this Pond; 404 for a project or chat that is not. */
   function sessionIn(projectId: string, sessionId: string) {
-    const project = store.getProject(projectId);
-    const s = store.getSession(sessionId);
-    if (!project || !s) throw new HttpError(404, "no such duck");
-    const pondId = store.duckBySession(sessionId)?.projectId ?? pondOf(store, s, { lenient: true })?.id;
-    if (pondId !== projectId) throw new HttpError(404, "no such duck");
+    const s = duckSessionIn(store, projectId, sessionId);
+    if (!s) throw new HttpError(404, "no such duck");
     return s;
   }
 
-  const asPost = (r: RoomPostRow): ThreadPost => ({
-    id: r.id,
-    at: r.at,
-    authorKind: r.authorKind === "agent" ? "duck" : r.authorKind,
-    authorName: room.senderName(r),
-    authorId: r.authorId ?? null,
-    text: r.text,
-    ...(r.deletedAt !== null ? { deleted: true } : {}),
-  });
-
   routes.route("GET", "/native/projects/:id/room/ducks/:sessionId/thread", (c) => {
-    const projectId = c.params.id!;
     const sessionId = c.params.sessionId!;
-    const s = sessionIn(projectId, sessionId);
-    const page = host.timelinePage(sessionId, { turns: THREAD_TURNS });
-    const thread = room.threadOf(s);
-    const duckId = store.duckBySession(sessionId)?.id ?? sessionId;
-
-    const posts = new Map<string, ThreadPost>();
-    const quotes = new Map<string, ThreadQuote>();
-    const want = (postId: string | undefined): void => {
-      if (!postId || posts.has(postId)) return;
-      const row = store.roomPostById(postId);
-      if (row && row.projectId === projectId) posts.set(postId, asPost(row));
-    };
-    const nonce = (v: unknown): void => {
-      if (typeof v !== "string" || quotes.has(v)) return;
-      const raw = store.idempotencyGet(quoteScope(sessionId), v);
-      if (raw) quotes.set(v, JSON.parse(raw) as ThreadQuote);
-    };
-    for (const e of page.events) {
-      if (e.type === "turn.started") {
-        want(e.fromRoom?.postId);
-        nonce(e.clientNonce);
-      } else if (e.type === "step.added" && e.kind === "steer") {
-        const detail = e.detail as { fromRoom?: { postId?: string }; clientNonce?: unknown } | undefined;
-        want(detail?.fromRoom?.postId);
-        nonce(detail?.clientNonce);
-      }
-    }
-    const addressed = store
-      .roomPostsTo(sessionId)
-      .filter((r) => r.projectId === projectId)
-      .map(asPost);
-
-    const items = duckThread({
-      events: page.events,
-      requests: store.recentRequests(sessionId),
-      posts,
-      addressed,
-      quotes,
-      ownerName: room.ownerName(),
-      duckName: thread.name,
-    });
+    const view = readDuckThread({ store, room, host }, c.params.id!, sessionId);
+    if (!view) throw new HttpError(404, "no such duck");
     return json({
       sessionId,
-      duckName: thread.name,
-      chatStatus: thread.chatStatus,
-      items,
-      latestSeq: page.lastSeq,
+      duckName: view.duckName,
+      chatStatus: view.chatStatus,
+      items: view.items,
+      latestSeq: view.latestSeq,
       // Additive: this thread's own readUpTo, unread and divider.
-      attention: d.attention.read([`thread:${duckId}`])[`thread:${duckId}`],
+      attention: d.attention.read([`thread:${view.duckId}`])[`thread:${view.duckId}`],
     });
   });
 
@@ -137,7 +80,7 @@ export function registerDuckThreadRoutes(routes: NativeRoutes, d: DuckThreadRout
         author,
         own,
       };
-      store.idempotencyPut(quoteScope(sessionId), clientNonce, JSON.stringify(quote), Date.now());
+      store.idempotencyPut(duckThreadQuoteScope(sessionId), clientNonce, JSON.stringify(quote), Date.now());
     }
     // Same path as the Mac's normal send (`POST /native/sessions/:id/messages`): a Closed Duck wakes, a working one is steered.
     if (room.presence.reopenForMessage(sessionId)) await d.restoreWoken(sessionId);
