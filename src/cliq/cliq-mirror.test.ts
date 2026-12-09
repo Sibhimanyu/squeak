@@ -771,28 +771,41 @@ describe("edits, deletes and mentions from Cliq", () => {
     });
   });
 
-  it("only messages that came from Cliq can be changed from there", () => {
+  it("a message the Room sent as someone else, or as a Duck, is not changed from Cliq; the Owner's own post follows (ADR 0017)", () => {
     const t = setup({ members });
-    const squeaks = t.store.addRoomPost({
-      projectId: t.project.id,
-      authorKind: "person",
-      authorId: "owner",
-      authorName: "Sib",
-      sessionId: null,
-      kind: "message",
-      level: "room",
-      text: "typed in the Mac",
-      toSessionId: null,
-      at: Date.now(),
+    const post = (authorKind: "person" | "agent", authorId: string, ext: string) => {
+      const row = t.store.addRoomPost({
+        projectId: t.project.id,
+        authorKind,
+        authorId,
+        authorName: "X",
+        sessionId: null,
+        kind: "message",
+        level: "room",
+        text: "typed in the Mac",
+        toSessionId: null,
+        at: Date.now(),
+      });
+      t.mstore.setMessage("cliq", t.project.id, row.id, ext);
+      return row;
+    };
+    const duck = post("agent", "s1", "3_1");
+    const member = post("person", "m-other", "3_2");
+    for (const ext of ["3_1", "3_2"]) {
+      expect(t.running!.service.receive(msg({ messageId: ext, text: "x", action: "edited" }))).toMatchObject({
+        ok: false,
+      });
+      expect(t.running!.service.receive(msg({ messageId: ext, text: "", action: "deleted" }))).toMatchObject({
+        ok: false,
+      });
+    }
+    expect(text(t, duck.id).text).toBe("typed in the Mac");
+    expect(text(t, member.id).text).toBe("typed in the Mac");
+    const own = post("person", "owner", "3_3");
+    expect(t.running!.service.receive(msg({ messageId: "3_3", text: "edited", action: "edited" }))).toMatchObject({
+      ok: true,
     });
-    t.mstore.setMessage("cliq", t.project.id, squeaks.id, "3_1");
-    expect(t.running!.service.receive(msg({ messageId: "3_1", text: "x", action: "edited" }))).toMatchObject({
-      ok: false,
-    });
-    expect(t.running!.service.receive(msg({ messageId: "3_1", text: "", action: "deleted" }))).toMatchObject({
-      ok: false,
-    });
-    expect(text(t, squeaks.id).text).toBe("typed in the Mac");
+    expect(text(t, own.id).text).toBe("edited");
   });
 
   it("edits from someone not linked, or a Viewer, change nothing", () => {

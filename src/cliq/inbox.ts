@@ -37,6 +37,8 @@ export interface CliqInboxRecord {
     action?: string;
     chatType?: string;
     parentChatId?: string;
+    /** The channel message a thread was opened on, when the Participation handler says (a handler that predates it sends none). */
+    parentMessageId?: string;
     /** A thread's title: the text of the message it was opened on (clipped). */
     title?: string;
   };
@@ -337,6 +339,9 @@ export class CliqRelayInbox {
               ...(value.action === "edited" || value.action === "deleted" ? { action: value.action } : {}),
               chatType: asString(value.chattype),
               parentChatId: asString(value.parentchatid),
+              ...(asString(value.parentmessageid)
+                ? { parentMessageId: canonicalMessageId(asString(value.parentmessageid)) ?? "" }
+                : {}),
               title: asString(value.title),
             },
           }

@@ -271,7 +271,9 @@ How it works, in short:
   (`thread_message_id` on the channel post; the bot then owns the thread). Once a thread's own chat is known
   (`CT_<channel>-T-<n>`) posts go to `chats/<thread chat>/message`. The chat is learned from the first message inside the
   thread that the Participation handler reports (`chattype: "thread"`, `parentchatid` = the channel's chat, `title` =
-  the text of the message it opened on). A thread started in Cliq is matched by that title against the Pond's newest
+  the text of the message it opened on). A thread started in Cliq is told by the id of the message it was opened on (`parentmessageid` on the
+  Participation record, `parent_message_id` in history rows), looked up in `mirror_thread` and `mirror_message`; only when
+  Cliq gives no parent id is it matched by that title against the Pond's newest
   sixty mirrored posts (`mirror_thread` in the state db); no match posts the message as a main-Room line. The channel
   needs threads on: new channels ask for it, an older one needs "use only threads" turned on in its settings.
 - A Duck's chat line is sent once and never edited, because an edit drops the custom sender. A milestone card goes out as
@@ -488,8 +490,18 @@ An inbound Cliq record is never lost and never silently dropped (`src/cliq/cliq-
   message is a reply in that post's Room thread; otherwise it is a normal post.
 - **Reconcile from history.** The host reads each bound channel's history through the bridge (`history` op) at start, when the
   daemon hears a Deluge piece change version (`{kind: "reconcile"}`), and every 10 minutes (retrying sooner, with backoff,
-  after a failure). It reads back up to 24 hours and imports every person message with no `mirror_message` row through the
+  after a failure). It reads from the newest mirrored message's time (at most 24 hours back) and imports every person message with no `mirror_message` row through the
   same `CliqMirrorService.receive` a live message uses, so running it twice imports nothing new. The bot's messages, our own
   posts and messages younger than a minute are left alone. `CliqReconciler.onReconcile(hook)` is where outbound reconcile
   hangs off the same triggers. Known limits: history carries no organisation, so only the Owner and already-known people are
-  resolved; thread replies live in the thread's own chat and are not read.
+  resolved. Thread replies live in the thread's own chat: each known thread chat (`mirror_thread`) is read the same way.
+- **Owner edit or delete.** An Owner's edit or delete in Cliq of a message the Room sent as them is applied to that Room post
+  through the Room's own edit and delete; if the Room refuses, it is a dead letter with the Room's reason.
+- **A Duck's thread (ADR 0010).** The Mac's Duck-thread panel and a Cliq thread are one conversation. The mirror's second
+  feed (`mirror/duck-thread-mirror.ts`) reads the same `duckThread()` projection the panel draws (`native/duck-thread-view.ts`)
+  and sends its `person` and `duck` items (not tool runs; not what the Room already carries) as `dt:<item id>` lines through
+  the same outbox. Root: the Room message the thread hangs from when it is mirrored, else ONE line from the Duck, "Thread
+  with You" (Owner) or "Thread with <Name>" (Member), kept in `mirror_duck_thread`. Senders: the Owner as-user, a Member
+  "Name · via Squeak", the Duck as the Duck. An ask in the thread is an ask card (`dt_<duck id>` as its Task id). A reply
+  typed in that Cliq thread is the same thread turn (`origin: thread`, gated by `message-duck`), never a Room post; a refusal
+  is a dead letter with its reason. Parity: a Duck's thread, both ways; tool runs are not mirrored (no equivalent).

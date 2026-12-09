@@ -18,6 +18,7 @@ import { backfillSummaries } from "./room-handoff-summary.js";
 import { composeNative } from "./compose.js";
 import { manageRoomMirrors, type MirrorLink } from "../cliq/index.js";
 import { asksPort } from "../mirror/ask-port.js";
+import { duckThreadPort } from "./duck-thread-port.js";
 import { suggestionPort } from "../mirror/suggestion-port.js";
 import { startLoopMonitor } from "./loop-monitor.js";
 
@@ -72,6 +73,8 @@ export async function runHost(supportDir: string): Promise<void> {
     suggestions: suggestionPort(graph.tasks, { ownerName: () => graph.room.ownerName() }),
     // The question and Allow / Deny cards decide through RoomTasks too.
     asks: asksPort(graph.tasks, { ownerName: () => graph.room.ownerName() }),
+    // A Duck's thread in Cliq is the same conversation as the Mac's panel: read through the same view, written as a thread turn.
+    duckThreads: duckThreadPort({ store, room: graph.room, host: graph.host }),
     // A linked Cliq person is a Member by their Squeak account: the Owner's Mac reads the Pond's Member documents.
     members: {
       memberFor: (projectId, accountId) => graph.flotilla?.service?.memberForAccount(projectId, accountId) ?? null,

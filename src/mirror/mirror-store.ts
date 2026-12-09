@@ -147,6 +147,19 @@ export class MirrorStore {
       );
       CREATE INDEX IF NOT EXISTS mirror_thread_chat ON mirror_thread (platform, external_thread_chat_id);
 
+      -- Which Duck (and person) a mirrored thread is the conversation of: the Duck's thread in Squeak and this outside thread
+      -- are one conversation (ADR 0010). root_post_id is a Room post the thread hangs from, or dt-root:<duck>:<person>.
+      CREATE TABLE IF NOT EXISTS mirror_duck_thread (
+        platform TEXT NOT NULL,
+        pond_id TEXT NOT NULL,
+        duck_id TEXT NOT NULL,
+        person TEXT NOT NULL,
+        root_post_id TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (platform, pond_id, duck_id, person)
+      );
+      CREATE INDEX IF NOT EXISTS mirror_duck_thread_root ON mirror_duck_thread (platform, pond_id, root_post_id);
+
       CREATE TABLE IF NOT EXISTS mirror_task_state (
         platform TEXT NOT NULL,
         pond_id TEXT NOT NULL,
@@ -335,6 +348,74 @@ export class MirrorStore {
       )
       .get(platform, pondId, threadChatId) as ThreadRow | undefined;
     return row ? toThread(row) : null;
+  }
+
+  /** The thread whose outside root message is this one (a thread opened outside is told by its parent message's id). */
+  threadByExternalRoot(platform: string, pondId: string, externalRootId: string): MirrorThreadRow | null {
+    const row = this.db
+      .prepare(
+        `SELECT root_post_id, external_root_id, external_thread_chat_id FROM mirror_thread
+         WHERE platform = ? AND pond_id = ? AND external_root_id = ? ORDER BY rowid DESC LIMIT 1`,
+      )
+      .get(platform, pondId, externalRootId) as ThreadRow | undefined;
+    return row ? toThread(row) : null;
+  }
+
+  /** Every thread of a Pond whose own chat is known: what reconcile reads the history of. */
+  threadsWithChat(platform: string, pondId: string): Array<MirrorThreadRow> {
+    const stmt = this.db.prepare(
+      `SELECT root_post_id, external_root_id, external_thread_chat_id FROM mirror_thread
+       WHERE platform = ? AND pond_id = ? AND external_thread_chat_id IS NOT NULL`,
+    ) as unknown as { all(...a: unknown[]): ThreadRow[] };
+    return stmt.all(platform, pondId).map(toThread);
+  }
+
+  /** The Duck's thread root for a person, once chosen (a Room post, or the Duck's own `dt-root:` line). Kept. */
+  setDuckThread(platform: string, pondId: string, duckId: string, person: string, rootPostId: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO mirror_duck_thread (platform, pond_id, duck_id, person, root_post_id) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(platform, pond_id, duck_id, person) DO UPDATE SET root_post_id = excluded.root_post_id`,
+      )
+      .run(platform, pondId, duckId, person, rootPostId);
+  }
+
+  duckThreadRoot(platform: string, pondId: string, duckId: string, person: string): string | null {
+    const row = this.db
+      .prepare(
+        `SELECT root_post_id FROM mirror_duck_thread WHERE platform = ? AND pond_id = ? AND duck_id = ? AND person = ?`,
+      )
+      .get(platform, pondId, duckId, person) as { root_post_id: string } | undefined;
+    return row?.root_post_id ?? null;
+  }
+
+  /** The Duck and person a thread root is the conversation of, or null: it is an ordinary Room thread. */
+  duckThreadOfRoot(platform: string, pondId: string, rootPostId: string): { duckId: string; person: string } | null {
+    const row = this.db
+      .prepare(
+        `SELECT duck_id, person FROM mirror_duck_thread WHERE platform = ? AND pond_id = ? AND root_post_id = ? LIMIT 1`,
+      )
+      .get(platform, pondId, rootPostId) as { duck_id: string; person: string } | undefined;
+    return row ? { duckId: row.duck_id, person: row.person } : null;
+  }
+
+  /** Whether a send for this post is still waiting in the queue (not yet taken by the platform). */
+  outboxPending(platform: string, pondId: string, postId: string): boolean {
+    return (
+      this.db
+        .prepare(`SELECT 1 AS n FROM mirror_outbox WHERE platform = ? AND pond_id = ? AND post_id = ? LIMIT 1`)
+        .get(platform, pondId, postId) !== undefined
+    );
+  }
+
+  /** When the newest sent message of a Pond was recorded (ms epoch), or null: where reconcile starts reading. */
+  newestMessageAt(platform: string, pondId: string): number | null {
+    const row = this.db
+      .prepare(`SELECT MAX(created_at) AS t FROM mirror_message WHERE platform = ? AND pond_id = ?`)
+      .get(platform, pondId) as { t: string | null } | undefined;
+    if (!row?.t) return null;
+    const ms = Date.parse(`${row.t.replace(" ", "T")}Z`);
+    return Number.isFinite(ms) ? ms : null;
   }
 
   /** The newest sent posts of a Pond with their outside ids, newest first: where a thread opened outside finds its root. */

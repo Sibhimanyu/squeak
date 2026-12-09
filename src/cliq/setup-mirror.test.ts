@@ -190,6 +190,9 @@ describe("cliqMirrorHandlerBlocks", () => {
     const { participation } = cliqMirrorHandlerBlocks(catalyst, mirror);
     expect(participation).toContain('record.put("chattype",chattype)');
     expect(participation).toContain('record.put("parentchatid",parent.get("id"))');
+    // A thread's message carries the message the thread was opened on, so the mirror matches by id, not by title.
+    expect(participation).toContain('record.put("parentmessageid",parent.get("message_id"))');
+    expect(participation).toContain('record.put("parentmessageid",message.get("parent_message_id"))');
     expect(participation).toContain('record.put("title",title)');
   });
 
