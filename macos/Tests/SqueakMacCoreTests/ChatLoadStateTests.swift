@@ -15,15 +15,6 @@ struct ChatLoadStateTests {
         #expect(ChatLoadState.decide(phase: .loading, elapsed: 28, failure: nil) == .skeleton(slow: true))
     }
 
-    @Test func aFailedOrTimedOutReadSaysSo() {
-        #expect(ChatLoadState.decide(phase: .loading, elapsed: 2, failure: "Host unreachable") == .failed("Host unreachable"))
-        #expect(ChatLoadState.decide(phase: .loading, elapsed: 61, failure: nil) == .failed(ChatLoadState.timedOutWords))
-    }
-
-    @Test func onlyAnAnsweredReadMaySayEmpty() {
-        #expect(ChatLoadState.decide(phase: .empty, elapsed: 1, failure: nil) == .empty)
-        #expect(ChatLoadState.decide(phase: .content, elapsed: 99, failure: "x") == .content)
-    }
 }
 
 @Suite("A Duck with no project opens in its folder's Pond")

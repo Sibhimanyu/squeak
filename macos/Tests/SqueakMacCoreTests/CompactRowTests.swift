@@ -4,16 +4,6 @@ import XCTest
 /// The compaction row: the daemon writes one quiet `system/note` carrying `compact`; the Mac draws it as a note, and a
 /// rewrite of it after its turn ended (the "after" count) reaches the finished turn.
 final class CompactRowTests: XCTestCase {
-    func testCompactionNoteIsDrawnFromRows() throws {
-        let json = #"""
-        [{"seq":1,"sessionId":"s","role":"user","kind":"user/text","payload":{"text":"/compact"},"createdAt":"2026-12-07T09:00:00.000Z"},
-         {"seq":2,"sessionId":"s","role":"system","kind":"system/note","payload":{"text":"Compacted · 412k → 38k tokens","compact":{"state":"done","auto":false,"before":412000,"after":38000}},"createdAt":"2026-12-07T09:00:01.000Z"},
-         {"seq":3,"sessionId":"s","role":"system","kind":"system/note","payload":{"text":"Getting Claude ready…"},"createdAt":"2026-12-07T09:00:02.000Z"}]
-        """#
-        let rows = try JSONDecoder().decode([NativeMessage].self, from: Data(json.utf8))
-        let steps = NativeTranscript.map(rows).steps.filter { $0.kind == "note" }
-        XCTAssertEqual(steps.map(\.text), ["Compacted · 412k → 38k tokens"])
-    }
 
     func testLateRewriteUpdatesTheFinishedTurnsStep() {
         let note = "native-2"

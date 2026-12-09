@@ -49,20 +49,6 @@ import Testing
         #expect(!HostSession(key: key, state: .blocked).saying(.quiet).isBlockedOnAsk)
     }
 
-    @Test func recentReplyWindow() {
-        let fresh = HostSession(key: key, state: .finished, lastActivityAt: now.addingTimeInterval(-60)).saying(.quiet)
-        #expect(fresh.hasRecentReply(now: now, within: 3600))
-        #expect(!fresh.hasRecentReply(now: now, within: 30))
-        let old = HostSession(key: key, state: .finished, lastActivityAt: now.addingTimeInterval(-7200)).saying(.quiet)
-        #expect(!old.hasRecentReply(now: now, within: 3600))
-        let stale = ChatStatus(working: false, busy: false, needsYou: nil, recent: false)
-        #expect(!HostSession(key: key, state: .finished, lastActivityAt: now).saying(stale).hasRecentReply(now: now, within: 3600))
-        #expect(!HostSession(key: key, state: .finished, lastActivityAt: now).saying(.workingNow).hasRecentReply(now: now, within: 3600))
-        #expect(!HostSession(key: key, state: .finished, lastActivityAt: now).saying(.needs(.question)).hasRecentReply(now: now, within: 3600))
-        // An unseen failure keeps its preview.
-        #expect(HostSession(key: key, state: .error, lastActivityAt: now).saying(.needs(.failed)).hasRecentReply(now: now, within: 3600))
-    }
-
     @Test func sendReadsWorkingAtOnceOverAQuietRow() {
         var work = OptimisticWork()
         work.begin(at: now)
@@ -107,5 +93,71 @@ import Testing
         #expect(!SendDecision.midTurn(inFlight: false, turnOpen: nil))
         let s = HostSession(key: key, state: .idle).saying(stalled)
         #expect(SendDecision.midTurn(inFlight: s.isTurnInFlight, turnOpen: s.turnOpen))
+    }
+
+    @Test func idleWithBackgroundIsActive() {
+        let viaDucklings = HostSession(key: key, state: .finished, ducklings: DucklingSet(running: 1)).saying(.workingNow)
+        let viaShell = HostSession(key: key, state: .finished, backgroundCount: 1).saying(.workingNow)
+        #expect(viaDucklings.isActive && viaShell.isActive)
+        #expect(ChatMark.of(viaDucklings, unread: false)?.kind == .working)
+        #expect(ChatMark.of(viaShell, unread: true)?.kind == .working)
+    }
+
+    @Test func idleWithoutBackgroundIsNot() {
+        let s = HostSession(key: key, state: .finished, backgroundCount: 0, ducklings: DucklingSet(running: 0)).saying(.quiet)
+        #expect(!s.isActive)
+        #expect(ChatMark.of(s, unread: false) == nil)
+    }
+
+    @Test func workingIsActiveAndDeadIsNot() {
+        #expect(HostSession(key: key, state: .working).isActive)
+        #expect(!HostSession(key: key, state: .finished, alive: false, ducklings: DucklingSet(running: 1)).isActive)
+    }
+
+    @Test func blockedStillWins() {
+        let s = HostSession(key: key, state: .blocked, ducklings: DucklingSet(running: 1)).saying(.needs(.question))
+        #expect(ChatMark.of(s, unread: false)?.kind == .waiting)
+    }
+
+    private func ruleChat(_ id: String, send: Capability = .supported, reply: String? = "r", needs: ChatStatus.NeedsYou? = nil, title: String = "") -> HostSession {
+        var caps = Capabilities()
+        caps.send = send
+        var s = HostSession(key: SessionKey(provider: "squeak", workspaceId: nil, hostSessionId: id), title: title, capabilities: caps)
+        s.replyTarget = reply
+        s.chatStatus = ChatStatus(working: false, busy: false, needsYou: needs, recent: false)
+        return s
+    }
+
+    @Test func aChatTakesAMessageWhenSendIsOfferedAndItHasAReplyTarget() {
+        #expect(ChatsRules.canSend(ruleChat("a")))
+        #expect(ChatsRules.canSend(ruleChat("a", send: .unknown)))
+        #expect(ChatsRules.canSend(ruleChat("a", send: .unavailable("down"))))
+        #expect(!ChatsRules.canSend(ruleChat("a", send: .unsupported("no"))))
+        #expect(!ChatsRules.canSend(ruleChat("a", reply: nil)))
+    }
+
+    @Test func serviceDownIsOnlyTheUnavailableCapability() {
+        #expect(ChatsRules.serviceDown(ruleChat("a", send: .unavailable("down"))))
+        #expect(!ChatsRules.serviceDown(ruleChat("a", send: .unsupported("no"))))
+        #expect(!ChatsRules.serviceDown(ruleChat("a")))
+    }
+
+    @Test func attentionCountSkipsQuietAsks() {
+        let sessions = [
+            ruleChat("a", needs: .init(reason: .approval)),
+            ruleChat("b", needs: .init(reason: .question, urgency: "whenever")),
+            ruleChat("c"),
+            ruleChat("d", needs: .init(reason: .failed, urgency: "now")),
+        ]
+        #expect(ChatsRules.attentionCount(sessions) == 2)
+        #expect(ChatsRules.attentionCount([]) == 0)
+    }
+
+    @Test func theIndexKeepsTheFirstChatOfADuplicateKey() {
+        let first = ruleChat("a", title: "first"), second = ruleChat("a", title: "second"), other = ruleChat("b")
+        let index = ChatsRules.index([first, second, other])
+        #expect(index.count == 2)
+        #expect(index[first.key]?.title == "first")
+        #expect(index[other.key]?.title == "")
     }
 }

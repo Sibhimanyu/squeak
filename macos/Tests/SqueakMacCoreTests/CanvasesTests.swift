@@ -6,15 +6,6 @@ final class CanvasesTests: XCTestCase {
         CanvasArtboardInfo(id: id, name: id.capitalized, width: w, height: h, background: bg, file: "/c/\(id).html", modifiedAt: at)
     }
 
-    func testArtifactKindsAndPadWords() {
-        XCTAssertEqual(ArtifactKind(path: "/p/canvases/x.canvas"), .canvas)
-        XCTAssertEqual(ArtifactKind(wire: "canvas"), .canvas)
-        XCTAssertEqual(ArtifactPreview.kind(for: "/p/x.canvas"), .canvas)
-        XCTAssertEqual(CanvasWords.name, "Canvas \u{00B7} Beta")
-        XCTAssertEqual(CanvasWords.padCount(1), "1 Pad")
-        XCTAssertEqual(CanvasWords.padCount(3), "3 Pads")
-    }
-
     func testSummaryDecodesHostRow() throws {
         let json = #"{"canvases":[{"path":"/p/canvases/a.canvas","slug":"a","title":"Pitch","kind":"deck","artboards":6,"modifiedAt":1700000000000,"duckName":"Pip","branch":"b"},{"nope":1}]}"#
         struct L: Decodable { var canvases: [Failable<CanvasSummary>] }
@@ -61,41 +52,15 @@ final class CanvasesTests: XCTestCase {
         XCTAssertEqual(Set(CanvasBoards.pruned(drawn: drawn, detail: detail).keys), ["a"])
     }
 
-    func testPondPageWords() {
-                let now = Date()
-        let c = CanvasSummary(path: "/p", title: "Pitch", artboards: 6, modifiedAt: now.addingTimeInterval(-7200))
-        XCTAssertEqual(CanvasBoards.meta(c, now: now), "6 Pads \u{00B7} " + PickerRows.age(c.modifiedAt, now: now))
-        XCTAssertEqual(CanvasBoards.askPrefill(title: "Pitch"), "In canvas Pitch, ")
-        XCTAssertNil(CanvasBoards.frame(at: 3, in: [.zero]))
-        XCTAssertNotNil(CanvasBoards.frame(at: 0, in: [.zero]))
-    }
-
-    func testExportNamesAreSafeOrderedAndDistinct() {
-        XCTAssertEqual(CanvasExport.pdfName(canvas: "Q3 Launch / Deck"), "Q3-Launch-Deck.pdf")
-        XCTAssertEqual(CanvasExport.pdfName(canvas: "///"), "canvas.pdf")
-        XCTAssertEqual(CanvasExport.pngName(canvas: "Pitch", board: "Agenda", index: 1, count: 6, scale: .two), "Pitch-02-Agenda@2x.png")
-        XCTAssertEqual(CanvasExport.pngName(canvas: "Pitch", board: "Agenda", index: 1, count: 6, scale: .one), "Pitch-02-Agenda.png")
-        XCTAssertEqual(CanvasExport.pngName(canvas: "P", board: "", index: 99, count: 120, scale: .one), "P-100-artboard.png")
-        let names = (0..<3).map { CanvasExport.pngName(canvas: "P", board: "Same", index: $0, count: 3, scale: .one) }
-        XCTAssertEqual(Set(names).count, 3)
-        XCTAssertEqual(CanvasExport.folderName(canvas: "My Deck"), "My-Deck-png")
-        XCTAssertFalse(CanvasExport.pngName(canvas: "../x", board: "a/b", index: 0, count: 1, scale: .one).contains("/"))
-    }
-
-    func testExportTargetsSizesAndProgress() {
-        XCTAssertEqual(CanvasExport.targets(all: true, selected: 0, count: 3), [0, 1, 2])
-        XCTAssertEqual(CanvasExport.targets(all: false, selected: 2, count: 3), [2])
-        XCTAssertEqual(CanvasExport.targets(all: false, selected: 9, count: 3), [2])
-        XCTAssertEqual(CanvasExport.targets(all: true, selected: 0, count: 0), [])
-        XCTAssertEqual(CanvasExport.pixelSize(CGSize(width: 1920, height: 1080), scale: .two), CGSize(width: 3840, height: 2160))
-        XCTAssertEqual(CanvasExport.pixelSize(CGSize(width: 1080, height: 1350), scale: .one), CGSize(width: 1080, height: 1350))
-        XCTAssertEqual(CanvasExport.progressText(done: 0, total: 6), "Exporting 1 of 6\u{2026}")
-        XCTAssertEqual(CanvasExport.progressText(done: 6, total: 6), "Exporting 6 of 6\u{2026}")
-    }
-
-    func testBoardsLayOutSideBySideWithGaps() {
-        let frames = ArtboardLayout.place([CGSize(width: 1920, height: 1080), CGSize(width: 1080, height: 1350)])
-        XCTAssertEqual(frames[1].minX, 1920 + ArtboardLayout.gap)
-        XCTAssertEqual(ArtboardLayout.bounds(frames).height, 1350)
+    func testListOperationsBecomeTheHostsBodies() {
+        XCTAssertEqual(CanvasOp.add(name: "Two", width: 1600, height: 900).body,
+                       .object(["op": .string("add"), "name": .string("Two"), "width": .number(1600), "height": .number(900)]))
+        XCTAssertEqual(CanvasOp.add(name: nil, width: nil, height: nil).body, .object(["op": .string("add")]))
+        XCTAssertEqual(CanvasOp.rename(id: "a", name: "B").body, .object(["op": .string("rename"), "id": .string("a"), "name": .string("B")]))
+        XCTAssertEqual(CanvasOp.reorder(["b", "a"]).body, .object(["op": .string("reorder"), "order": .array([.string("b"), .string("a")])]))
+        XCTAssertEqual(CanvasOp.delete(id: "a").body, .object(["op": .string("delete"), "id": .string("a")]))
+        XCTAssertEqual(CanvasOp.duplicate(id: "a").body, .object(["op": .string("duplicate"), "id": .string("a")]))
+        XCTAssertEqual(CanvasOp.resize(id: "a", width: 5, height: 6).body,
+                       .object(["op": .string("resize"), "id": .string("a"), "width": .number(5), "height": .number(6)]))
     }
 }

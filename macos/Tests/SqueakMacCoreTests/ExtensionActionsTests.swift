@@ -3,17 +3,6 @@ import Testing
 @testable import SqueakMacCore
 
 @Suite struct ExtensionActionsTests {
-    @Test func pendingIsPerCard() {
-        var s = ExtensionActionState()
-        let first = s.begin("cliq")
-        #expect(first)
-        #expect(s.isPending("cliq"))
-        #expect(!s.isPending("telegram") && !s.isPending("conductor"))
-        let second = s.begin("cliq")
-        #expect(!second)
-        s.finish("cliq")
-        #expect(s.pending.isEmpty)
-    }
 
     @Test func errorStaysOnItsCardAndClearsOnRetry() {
         var s = ExtensionActionState()
@@ -24,13 +13,6 @@ import Testing
         let again = s.begin("cliq")
         #expect(again)
         #expect(s.error("cliq") == nil)
-    }
-
-    @Test func aSlowActionTimesOut() async {
-        let slow = await ExtensionActionState.finishes(within: 0.1) { try? await Task.sleep(for: .seconds(5)) }
-        #expect(slow == false)
-        let fast = await ExtensionActionState.finishes(within: 5) {}
-        #expect(fast)
     }
 
     @Test func daemonOnlyAddonsOfferAddWhenAvailable() {

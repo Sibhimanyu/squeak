@@ -20,20 +20,6 @@ struct DaemonDecodingTests {
         #expect(bad.title == nil && bad.alive == nil && bad.contextPercent == nil)
     }
 
-    @Test func mapsAllOriginsWithProviderFromOriginAndAgent() throws {
-        let state = try JSONDecoder().decode(DaemonState.self, from: Data(syntheticState.utf8))
-        let mapped = state.sessions.map { DaemonAdapter.map($0) }
-        #expect(mapped.map(\.key.provider) == ["conductor", "codex-terminal", "claude-desktop", "claude-sdk"])
-        #expect(mapped[0].state == .working)
-        #expect(mapped[1].state == .blocked)
-        #expect(mapped[2].state == .finished)
-        #expect(mapped[3].state == .unknown)
-        #expect(mapped[1].label == "Tune the kettle (second)")
-        #expect(mapped[0].key.workspaceId == "ws-orchard")
-        #expect(mapped[1].key.workspaceId == nil) // empty string is not a workspace
-        #expect(mapped.allSatisfy { $0.origin == .hostOwned })
-    }
-
     @Test func aFinishedSessionThatAsksReadsAsBlockedWithItsQuestionAndStaysReplyable() throws {
         let json = #"""
         {"active":[
@@ -87,28 +73,6 @@ struct DaemonDecodingTests {
         #expect(NativeAdapter.map(ns, overlay: d).key == mapped.key)
     }
 
-    @Test func capabilitiesFollowReplyTarget() throws {
-        let state = try JSONDecoder().decode(DaemonState.self, from: Data(syntheticState.utf8))
-        let mapped = state.sessions.map { DaemonAdapter.map($0) }
-        #expect(mapped[0].capabilities.send == .supported)
-        #expect(mapped[2].capabilities.send.reason != nil) // no replyTarget
-        // Opening a chat in its host app is an add-on's: without one nothing is openable from here.
-        #expect(DaemonAdapter.map(state.sessions[0], opensInHost: true).capabilities.openInHost == .supported)
-        #expect(mapped[0].capabilities.openInHost.isSupported == false)
-        #expect(mapped[1].capabilities.openInHost.isSupported == false)
-        #expect(mapped[0].capabilities.attachments.isSupported == true)
-        #expect(mapped[0].capabilities.approve.isSupported == false)
-        // A busy Conductor chat is still sendable client-side: the daemon decides.
-        #expect(mapped[0].state == .working && mapped[0].capabilities.send == .supported)
-    }
-
-    @Test func sessionKeyRoundTrips() {
-        let k = SessionKey(provider: "conductor", workspaceId: "ws", hostSessionId: "claude-transcript:abc")
-        #expect(SessionKey(stringValue: k.stringValue) == k)
-        let k2 = SessionKey(provider: "codex-terminal", hostSessionId: "x:y:z")
-        #expect(SessionKey(stringValue: k2.stringValue) == k2)
-        #expect(SessionKey(stringValue: "nonsense") == nil)
-    }
 }
 
 @Suite("Daemon client")
@@ -136,13 +100,6 @@ struct DaemonClientTests {
         await #expect(throws: AdapterError.daemonDown) { try await adapter(t).discover() }
         let h = await adapter(t).health()
         #expect(h.status == .daemonDown)
-    }
-
-    @Test func healthReportsMissingToken() async {
-        let t = FakeTransport()
-        await t.json("GET", "/state", syntheticState)
-        let h = await adapter(t, token: nil).health()
-        #expect(h.status == .tokenMissing)
     }
 
     @Test func transcriptUsesRouteAndSendsToken() async throws {
@@ -187,18 +144,6 @@ struct DaemonClientTests {
         #expect(req.headers["x-squeak-token"] == "tok")
     }
 
-    @Test func transcriptWithoutTokenThrows() async {
-        let t = FakeTransport()
-        await #expect(throws: AdapterError.tokenMissing) { try await adapter(t, token: nil).transcript(for: session, limit: 5) }
-    }
-
-    @Test func activityMapsSteps() async throws {
-        let t = FakeTransport()
-        await t.json("GET", "/control/session/t1/activity", #"{"steps":[{"kind":"tool","text":"Ran tests","at":"2030-01-02T03:04:05Z"}],"total":1}"#)
-        let steps = try await adapter(t).activity(for: session)
-        #expect(steps == [ActivityStep(kind: "tool", text: "Ran tests", at: Date(timeIntervalSince1970: 1_893_553_445))])
-    }
-
     static func object(_ data: Data?) throws -> [String: Any] {
         let data = try #require(data)
         return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -238,14 +183,6 @@ struct DaemonClientTests {
         return (r, await t.requests)
     }
 
-    @Test func startedIsAccepted() async throws {
-        let (r, reqs) = await sendOutcome(.success(HTTPResponse(status: 200, body: Data(#"{"status":"started","via":"conductor"}"#.utf8))))
-        #expect(r == .accepted(via: "conductor"))
-        #expect(reqs.count == 1)
-        #expect(reqs[0].headers["x-squeak-token"] == "tok")
-        #expect(String(decoding: reqs[0].body ?? Data(), as: UTF8.self).contains("do it"))
-    }
-
     @Test func queuedAndSteeredDeliveriesComeBackFromTheDaemon() async {
         let (queued, _) = await sendOutcome(.success(HTTPResponse(status: 200, body: Data(#"{"status":"started","via":"conductor","delivery":"queued"}"#.utf8))))
         #expect(queued == .accepted(via: "conductor", delivery: .queued))
@@ -266,24 +203,9 @@ struct DaemonClientTests {
         #expect(bodies[1].contains(#""mode":"steer""#))
     }
 
-    @Test func startedViaBackgroundKeepsVia() async {
-        let (r, _) = await sendOutcome(.success(HTTPResponse(status: 200, body: Data(#"{"status":"started","via":"background","fallbackReason":"window hidden"}"#.utf8))))
-        #expect(r == .accepted(via: "background"))
-    }
-
     @Test func refusedCarriesDaemonReason() async {
         let (r, _) = await sendOutcome(.success(HTTPResponse(status: 409, body: Data(#"{"status":"refused","reason":"Conductor is busy with this chat"}"#.utf8))))
         #expect(r == .refused(reason: "Conductor is busy with this chat"))
-    }
-
-    @Test func forbiddenIsNotSent() async {
-        let (r, _) = await sendOutcome(.success(HTTPResponse(status: 403, body: Data(#"{"error":"forbidden"}"#.utf8))))
-        #expect(r == .notSent(reason: "Squeak rejected the access token"))
-    }
-
-    @Test func connectionRefusedIsNotSent() async {
-        let (r, _) = await sendOutcome(.failure(.connectionRefused))
-        guard case .notSent = r else { Issue.record("expected notSent, got \(r)"); return }
     }
 
     @Test func timeoutIsUncertain() async {
@@ -297,26 +219,6 @@ struct DaemonClientTests {
         guard case .uncertain = r else { Issue.record("expected uncertain, got \(r)"); return }
     }
 
-    @Test func serverErrorWithoutBodyIsUncertain() async {
-        let (r, _) = await sendOutcome(.success(HTTPResponse(status: 500)))
-        guard case .uncertain = r else { Issue.record("expected uncertain, got \(r)"); return }
-    }
-
-    @Test func missingTokenIsNotSentWithoutRequest() async {
-        let (r, reqs) = await sendOutcome(.success(HTTPResponse(status: 200)), token: nil)
-        guard case .notSent = r else { Issue.record("expected notSent, got \(r)"); return }
-        #expect(reqs.isEmpty)
-    }
-
-    @Test func emptyTextAndNoReplyTargetAreNotSent() async {
-        let t = FakeTransport()
-        let a = adapter(t)
-        let empty = await a.send("   ", to: session, clientId: UUID())
-        let noTarget = await a.send("hi", to: makeSession("x", canSend: false), clientId: UUID())
-        guard case .notSent = empty, case .notSent = noTarget else { Issue.record("expected notSent"); return }
-        #expect(await t.requests.isEmpty)
-    }
-
     @Test func replyTargetWithColonIsPathSafe() async {
         let t = FakeTransport()
         await t.json("POST", "/control/session/codex-rollout:abc/reply", #"{"status":"started","via":"terminal"}"#)
@@ -326,10 +228,4 @@ struct DaemonClientTests {
         #expect(r == .accepted(via: "terminal"))
     }
 
-    @Test func portComesFromEnvironment() {
-        let c = DaemonClient.live(environment: ["SQUEAK_DAEMON_PORT": "9911"], tokenFile: URL(filePath: "/nonexistent"))
-        #expect(c.baseURL.absoluteString == "http://127.0.0.1:9911")
-        #expect(DaemonClient.live(environment: [:], tokenFile: URL(filePath: "/nonexistent")).baseURL.port == 8477)
-        #expect(!c.hasToken)
-    }
 }

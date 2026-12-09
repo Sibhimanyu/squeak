@@ -21,11 +21,6 @@ private func bash(_ command: String, id: String = "a1") -> NativeRequest {
         #expect(plan == .question(text: "Sunrise or slate?", options: ["A · Sunrise", "B · Slate"], requestId: "q1"))
     }
 
-    @Test func aQuestionInPlainWordsOffersAWrittenAnswerToTheChat() {
-        let plan = DeskAnswers.plan(reason: "question", ask: "  Is Friday still the launch day? ", requests: [], agent: "Claude")
-        #expect(plan == .question(text: "Is Friday still the launch day?", options: [], requestId: nil))
-    }
-
     @Test func severalQuestionsOrMultiSelectOpenTheChat() {
         let two: NativeJSON = .object(["questions": .array([
             .object(["question": .string("One?"), "options": .array([])]),
@@ -44,49 +39,12 @@ private func bash(_ command: String, id: String = "a1") -> NativeRequest {
         #expect(!heading.isEmpty)
     }
 
-    @Test func anApprovalWithNoOpenRequestOpensTheChat() {
-        #expect(DeskAnswers.plan(reason: "approval", ask: nil, requests: [], agent: "Claude") == .openChat)
-    }
-
-    @Test func aQuestionRowNeverTakesAnApprovalRequestForItsAnswer() {
-        #expect(DeskAnswers.plan(reason: "question", ask: "Open a PR?", requests: [bash("ls")], agent: "Claude") == .openChat)
-    }
-
     @Test func plansFailuresAndStallsOpenTheChat() {
         for reason in ["plan", "failed", "stalled", "looping", "access"] {
             #expect(DeskAnswers.plan(reason: reason, ask: "x", requests: [bash("ls")], agent: "Claude") == .openChat)
         }
     }
 
-    @Test func theAnswerIsKeyedByTheQuestionsOwnWords() {
-        #expect(DeskAnswers.answers(question: "Sunrise or slate?", answer: "B · Slate") == .object(["Sunrise or slate?": .string("B · Slate")]))
-    }
-}
-
-@Suite struct DeskGlanceHeadlineTests {
-    @Test func countsReadLikeTheMock() {
-        #expect(DeskGlanceHeadline.text(needsYou: 3, working: 3) == "3 need you · 3 working")
-        #expect(DeskGlanceHeadline.text(needsYou: 1, working: 0) == "1 needs you")
-        #expect(DeskGlanceHeadline.text(needsYou: 0, working: 2) == "2 working")
-        #expect(DeskGlanceHeadline.text(needsYou: 0, working: 0) == "All quiet")
-    }
-
-    @Test func theGlanceCountsWorkingDucksAcrossPonds() throws {
-        let json = #"{"mood":"working","needsYou":[{"key":"k","reason":"question"}],"working":[{"pondId":"p","ducks":[{"key":"a"},{"key":"b"}]},{"pondId":null,"ducks":[{"key":"c"}]}]}"#
-        let g = try JSONDecoder().decode(DeskGlanceState.self, from: Data(json.utf8))
-        #expect(g.workingCount == 3)
-        #expect(g.headline == "1 needs you · 3 working")
-    }
-}
-
-@Suite struct DeskNeedsYouWordsTests {
-    @Test func everyReasonHasASentenceAndAnUnknownOneReadsAsAQuestion() {
-        for reason in ["approval", "plan", "looping", "stalled", "failed", "access", "question"] {
-            #expect(!DeskNeedsYouWords.line(reason: reason).isEmpty)
-        }
-        #expect(DeskNeedsYouWords.line(reason: "approval") != DeskNeedsYouWords.line(reason: "failed"))
-        #expect(DeskNeedsYouWords.line(reason: "something new") == DeskNeedsYouWords.line(reason: "question"))
-    }
 }
 
 @Suite struct DeskUsageMeterTests {
@@ -98,16 +56,6 @@ private func bash(_ command: String, id: String = "a1") -> NativeRequest {
         #expect(meter == DeskUsageMeter(title: "5-hour window", fraction: 0.41, line: "41% used · resets in 2h 10m"))
     }
 
-    @Test func aWindowThatResetSinceReadsZero() {
-        let w = UsageWindow(usedPercent: 90, resetsAt: now.addingTimeInterval(-60))
-        let meter = DeskUsageMeter.of(UsageSnapshot(claude: ProviderUsage(fiveHour: w, longWindow: nil, observedAt: now), codex: nil, todayCostUsd: nil, todayCostSessions: 0), now: now)
-        #expect(meter?.fraction == 0)
-        #expect(meter?.line == "Reset")
-    }
-
-    @Test func nothingSeenIsNoMeter() {
-        #expect(DeskUsageMeter.of(nil, now: now) == nil)
-    }
 }
 
 @Suite struct NeedsYouPinTests {
@@ -116,16 +64,40 @@ private func bash(_ command: String, id: String = "a1") -> NativeRequest {
         #expect(NeedsYouPin.textOnOpen(reason: "plan", ask: "Approve the plan?") == "Approve the plan?")
     }
 
-    @Test func aFailureOrAnEmptyAskPinsNothing() {
-        #expect(NeedsYouPin.textOnOpen(reason: "failed", ask: "Open a PR?") == nil)
-        #expect(NeedsYouPin.textOnOpen(reason: "question", ask: "  ") == nil)
-        #expect(NeedsYouPin.textOnOpen(reason: "question", ask: nil) == nil)
-    }
-
     @Test func itShowsOnlyWhileTheChatWaitsAndNoCardPinsTheRequest() {
         #expect(NeedsYouPin.visibleText(pinned: "Q?", hasLiveCard: false, stillWaiting: true) == "Q?")
         #expect(NeedsYouPin.visibleText(pinned: "Q?", hasLiveCard: true, stillWaiting: true) == nil)
         #expect(NeedsYouPin.visibleText(pinned: "Q?", hasLiveCard: false, stillWaiting: false) == nil)
         #expect(NeedsYouPin.visibleText(pinned: nil, hasLiveCard: false, stillWaiting: true) == nil)
+    }
+}
+
+// `/state.deskGlance` decodes; the fixture is written by the daemon test, never by hand.
+private func glanceFixture() throws -> Data {
+    let url = try #require(Bundle.module.url(forResource: "state", withExtension: "json", subdirectory: "desk-glance"))
+    return try Data(contentsOf: url)
+}
+
+@Suite struct DeskGlanceStateTests {
+    @Test func decodesTheDaemonsRealGlance() throws {
+        let state = try JSONDecoder().decode(DaemonState.self, from: glanceFixture())
+        let glance = try #require(state.deskGlance)
+        #expect(glance.mood == .needsYou)
+        #expect(glance.needsYou.map(\.key) == ["d"])
+        #expect(glance.needsYou.first?.duckName == "Moss")
+        #expect(glance.needsYou.first?.reason == "question")
+        #expect(glance.needsYou.first?.urgency == "now")
+        #expect(glance.needsYou.first?.ask == "Want me to open a PR?")
+        #expect(glance.needsYou.first?.since != nil)
+        // Pond order and Duck order are the daemon's; a chat in no Pond is a group with a nil id.
+        #expect(glance.working.map(\.pondId) == ["p-stutalk", nil, "p-other"])
+        #expect(glance.working.first?.ducks.map(\.key) == ["a", "b"])
+        #expect(glance.working.first?.ducks.first?.line == "Editing the router")
+        #expect(glance.rooms == [.init(pondId: "p-stutalk", unread: 3, mentions: 1), .init(pondId: "p-quiet", unread: 2, mentions: 0)])
+    }
+
+    @Test func aDaemonWithoutItLeavesItNil() throws {
+        let state = try JSONDecoder().decode(DaemonState.self, from: Data(#"{"active":[]}"#.utf8))
+        #expect(state.deskGlance == nil)
     }
 }

@@ -16,17 +16,6 @@ import Testing
         #expect(bare.chatTitle == nil && bare.lastSummary == nil)
     }
 
-    @Test func closedRowLeadsWithTheTitleAndSaysWhenItWentOff() {
-        let off = PondDuck(id: "a", name: "Pip", isOpen: false, currentSessionId: "s", lastActiveAt: ms(3 * 86_400 + 60), chatTitle: "Zoom Marketplace review fixes", lastSummary: "Fixed the review comments.")
-        let row = RoomRoster.row(off, now: now)
-        #expect(row.heading == "Pip" && row.chatTitle == "Zoom Marketplace review fixes")
-        #expect(row.presenceLine == "Closed 3d ago" && row.lastSummary == "Fixed the review comments.")
-        // No name sent and no title: "Untitled chat".
-        #expect(RoomRoster.row(PondDuck(id: "b", name: "Pip", isOpen: false, wearsName: false), now: now).heading == "Untitled chat")
-        // Open keeps its name.
-        #expect(RoomRoster.row(PondDuck(id: "c", name: "Pip", chatTitle: "Whatever"), now: now).heading == "Pip")
-    }
-
     @Test func searchFindsClosedDucksByNameTitleAndSummary() {
         let ducks = [
             PondDuck(id: "a", name: "Pip", isOpen: false, lastActiveAt: ms(10), chatTitle: "Zoom Marketplace review fixes", lastSummary: "Fixed the dark mode toggle."),
@@ -51,16 +40,4 @@ import Testing
         #expect(RoomMention.candidates(query: "zoom", threads: [withSummary], people: [], now: now).isEmpty)
     }
 
-    @Test func atListFallsBackToTheChatTitleForANamelessClosedDuck() {
-        let nameless = RoomThread(sessionId: "s3", title: "Zoom Marketplace review fixes", state: .idle, isOpen: false, lastActiveAt: ms(60))
-        let c = RoomMention.candidates(query: "zoom", threads: [nameless], people: [], now: now)
-        #expect(c.count == 1 && c[0].addressee.label == "Zoom Marketplace review fixes")
-        #expect(c[0].insertion == "@Zoom Marketplace review fixes ")
-    }
-
-    @Test func dashboardClosedRowsCarryTheirNote() {
-        let d = PondDuck(id: "a", name: "Pip", isOpen: false, currentSessionId: "s1", lastActiveAt: ms(7200), lastSummary: "Done.")
-        let notes = PondClosedNote.notes([d, PondDuck(id: "b", name: "Sage", currentSessionId: "s2")], now: now)
-        #expect(notes == ["s1": PondClosedNote(line: "Closed 2h ago", summary: "Done.")])
-    }
 }

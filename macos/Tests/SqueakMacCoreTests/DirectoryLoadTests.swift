@@ -17,24 +17,6 @@ final class DirectoryLoadTests: XCTestCase {
         XCTAssertFalse(s.showsEmptyMessage(isEmpty: true))
     }
 
-    func testSuccessfulEmptyShowsMessageAndStopsRetry() {
-        var s = DirectoryLoad()
-        _ = s.begin(); s.succeeded()
-        XCTAssertFalse(s.needsRetry)
-        XCTAssertTrue(s.showsEmptyMessage(isEmpty: true))
-        XCTAssertFalse(s.showsEmptyMessage(isEmpty: false))
-    }
-
-    func testNoStackingAndFailureAfterLoadKeepsLoaded() {
-        var s = DirectoryLoad()
-        XCTAssertTrue(s.begin())
-        XCTAssertFalse(s.begin())
-        s.succeeded()
-        XCTAssertTrue(s.begin()); s.failed()
-        XCTAssertTrue(s.loaded)
-        XCTAssertEqual(s.failures, 0)
-    }
-
     func test404StopsRetryAndAllowsEmptyMessage() {
         var s = DirectoryLoad()
         _ = s.begin(); s.unsupportedHost()

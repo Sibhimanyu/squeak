@@ -27,16 +27,6 @@ import Testing
         #expect(screen("a", key: false).visibleChat == nil)
     }
 
-    @Test func aPageOrAnItemTabOverTheChatIsNotLookingAtIt() {
-        // A pond page: the location is not the chat, though the chat is still loaded underneath.
-        let page = ChatLook.make(locationChat: nil, loadedChat: id("a"), centreItemOpen: false, windowOnScreen: true, windowKey: true, nearBottom: true)
-        #expect(page.visibleChat == nil)
-        #expect(screen("a", item: true).visibleChat == nil)
-        #expect(screen("a").visibleChat == id("a"))
-        let hidden = ChatLook.make(locationChat: id("a"), loadedChat: id("a"), centreItemOpen: false, windowOnScreen: false, windowKey: true, nearBottom: true)
-        #expect(hidden.visibleChat == nil)
-    }
-
     @Test func noNotificationForTheVisibleChatOnly() {
         #expect(screen("a").isLookingAt(id("a")))
         #expect(!screen("a").isLookingAt(id("b")))

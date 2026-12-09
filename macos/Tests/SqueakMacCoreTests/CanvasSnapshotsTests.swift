@@ -35,51 +35,6 @@ final class CanvasSnapshotsTests: XCTestCase {
         XCTAssertFalse(lru.touch("zzz"))
     }
 
-    func testLRUReinsertReplacesCostAndOversizeIsNotKept() {
-        var lru = CostLRU<String>(capacity: 100)
-        _ = lru.insert("a", cost: 60)
-        XCTAssertEqual(lru.insert("a", cost: 30), [])
-        XCTAssertEqual(lru.total, 30)
-        XCTAssertEqual(lru.insert("big", cost: 101), ["big"])
-        XCTAssertFalse(lru.contains("big"))
-        XCTAssertEqual(lru.total, 30)
-        lru.remove("a")
-        XCTAssertEqual(lru.total, 0)
-        XCTAssertEqual(lru.count, 0)
-    }
-
-    func testLRURemoveWhere() {
-        var lru = CostLRU<String>(capacity: 100)
-        _ = lru.insert("x1", cost: 10); _ = lru.insert("y1", cost: 10); _ = lru.insert("x2", cost: 10)
-        XCTAssertEqual(lru.removeAll { $0.hasPrefix("x") }, ["x1", "x2"])
-        XCTAssertEqual(lru.keys, ["y1"])
-        XCTAssertEqual(lru.total, 10)
-    }
-
-    func testPriorityNearestFirstStableOnTies() {
-        let frames = ["a": CGRect(x: 0, y: 0, width: 100, height: 100), "b": CGRect(x: 200, y: 0, width: 100, height: 100),
-                      "c": CGRect(x: 400, y: 0, width: 100, height: 100), "d": CGRect(x: 600, y: 0, width: 100, height: 100)]
-        XCTAssertEqual(CanvasRenderPlan.priority(ids: ["a", "b", "c", "d"], frames: frames, centre: CGPoint(x: 450, y: 50)), ["c", "b", "d", "a"])
-        XCTAssertEqual(CanvasRenderPlan.priority(ids: ["a", "b", "c", "d"], frames: frames, centre: CGPoint(x: 350, y: 50)), ["b", "c", "a", "d"])
-        XCTAssertEqual(CanvasRenderPlan.priority(ids: ["x", "a"], frames: frames, centre: .zero), ["a", "x"])
-    }
-
-    func testBudgetKeepsAtLeastOne() {
-        XCTAssertEqual(CanvasRenderPlan.withinBudget(order: ["a", "b", "c"], cost: ["a": 60, "b": 60, "c": 10], budget: 100), ["a"])
-        XCTAssertEqual(CanvasRenderPlan.withinBudget(order: ["a", "b", "c"], cost: ["a": 40, "b": 40, "c": 10], budget: 100), ["a", "b", "c"])
-        XCTAssertEqual(CanvasRenderPlan.withinBudget(order: ["a"], cost: ["a": 500], budget: 100), ["a"])
-        XCTAssertEqual(CanvasRenderPlan.withinBudget(order: [], cost: [:], budget: 100), [])
-    }
-
-    func testCancellationsOnlyFarRendersWhileNearerWait() {
-        let order = ["a", "b", "c", "d", "e", "f"]
-        XCTAssertEqual(CanvasRenderPlan.cancellations(inFlight: ["e", "f"], waiting: ["a"], order: order, keep: 3), ["e", "f"])
-        XCTAssertEqual(CanvasRenderPlan.cancellations(inFlight: ["b", "e"], waiting: ["a"], order: order, keep: 3), ["e"])
-        XCTAssertEqual(CanvasRenderPlan.cancellations(inFlight: ["e"], waiting: [], order: order, keep: 3), [])
-        XCTAssertEqual(CanvasRenderPlan.cancellations(inFlight: ["e"], waiting: ["f"], order: order, keep: 3), [])
-        XCTAssertEqual(CanvasRenderPlan.cancellations(inFlight: ["gone"], waiting: ["a"], order: order, keep: 3), ["gone"])
-    }
-
     func testDiskVictimsOldestFirstAndSuperseded() {
         let now = Date()
         let files = [

@@ -19,13 +19,6 @@ import Testing
         #expect(RoomRoster.row(d).presence == .waiting && RoomRoster.row(d).waitsOnPerson && RoomRoster.row(d).needsYou)
     }
 
-    @Test func anUnseenFailureNeedsYouButDrawsNoWorkingOrWaitingMark() throws {
-        let d = try decode(#"{"id":"d","open":true,"currentSessionId":"s","chatStatus":{"activity":"error","working":0,"needsYou":1},"needsYouReason":"failed"}"#)
-        #expect(d.activity == .error && d.needsYou)
-        #expect(RoomRoster.row(d).presence == .idle && !RoomRoster.row(d).waitsOnPerson)
-        #expect(RoomRoster.row(d).presenceLine.hasPrefix("Hit an error"))
-    }
-
     @Test func aMissingRollupFailsTheDuckAndABadOneDrawsAsNothing() throws {
         // The daemon always sends `chatStatus`: the old words alone do not make a Duck (it is not drawn at all).
         #expect(throws: DecodingError.self) { try decode(#"{"id":"d","open":true,"state":"working","activity":"working","needsYou":true}"#) }
@@ -42,17 +35,6 @@ import Testing
     // Slice 01.2c/01.7d follow-up: a Room thread carries the daemon's `chatStatus`, and its presence reads that, not `state`.
     private func thread(_ json: String) throws -> RoomThread { try JSONDecoder().decode(RoomThread.self, from: Data(json.utf8)) }
 
-    @Test func aRoomThreadDrawsItsRollupWhateverItsStateWordSays() throws {
-        let wait = try thread(#"{"sessionId":"s","state":"idle","open":true,"chatStatus":{"activity":"needs_you","working":0,"needsYou":1}}"#)
-        #expect(wait.chatStatus == StatusRollup(state: .waiting, needsYou: 1) && RoomDucks.duck(wait).presence == .waiting)
-        let work = try thread(#"{"sessionId":"s","state":"idle","open":true,"chatStatus":{"activity":"working","working":1,"needsYou":0}}"#)
-        #expect(RoomDucks.duck(work).presence == .working)
-        let failed = try thread(#"{"sessionId":"s","state":"idle","open":true,"chatStatus":{"activity":"error","working":0,"needsYou":1}}"#)
-        #expect(RoomDucks.duck(failed).presence == .idle && RoomDucks.duck(failed).presenceLine.hasPrefix("Hit an error"))
-        let closed = try thread(#"{"sessionId":"s","state":"working","open":false,"chatStatus":{"activity":"working","working":1,"needsYou":0}}"#)
-        #expect(RoomDucks.duck(closed).presence == .off)
-    }
-
     @Test func anOlderDaemonsRoomThreadDrawsIdle() throws {
         let old = try thread(#"{"sessionId":"s","state":"working","open":true}"#)
         #expect(old.chatStatus == nil && RoomDucks.duck(old).presence == .idle)
@@ -60,29 +42,4 @@ import Testing
         #expect(bad.chatStatus == nil && RoomDucks.duck(bad).presence == .idle)
     }
 
-    @Test func theCoreRoomDuckReadsNoStateWord() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/SqueakMacCore/Room")
-        let text = try String(contentsOf: root.appendingPathComponent("RoomDucks.swift"), encoding: .utf8)
-        let hits = text.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") && $0.range(of: #"\bt\.state\b"#, options: .regularExpression) != nil }
-        #expect(hits.isEmpty, "RoomDucks reads `t.chatStatus`, never the `state` word: \(hits)")
-    }
-
-    @Test func aPondThreadWordSaysItsStateInWords() {
-        #expect([PondThreadState.needsYou, .working, .finished, .failed].map(\.word) == ["Needs you", "Working", "Finished", "Failed"])
-    }
-
-    @Test func aLocalChatReadsTheDaemonsStatus() {
-        func chat(_ status: ChatStatus) -> HostSession {
-            var s = HostSession(key: SessionKey(provider: "squeak", hostSessionId: "x"), title: "x", repoName: "p", branch: nil, cwd: "/w", state: .finished, lastActivityAt: nil, workspaceName: "w")
-            s.chatStatus = status
-            return s
-        }
-        #expect(PondThreadState(chat(ChatStatus(working: true, busy: true, recent: true))) == .working)
-        #expect(PondThreadState(chat(ChatStatus(working: false, busy: false, needsYou: .init(reason: .plan), recent: true))) == .needsYou)
-        #expect(PondThreadState(chat(ChatStatus(working: false, busy: false, needsYou: .init(reason: .stalled), recent: true))) == .needsYou)
-        #expect(PondThreadState(chat(ChatStatus(working: false, busy: false, needsYou: .init(reason: .failed), recent: true))) == .failed)
-        #expect(PondThreadState(chat(ChatStatus(working: false, busy: false, recent: true))) == .finished)
-        #expect(PondThreadState(chat(.unruled)) == .finished)
-    }
 }

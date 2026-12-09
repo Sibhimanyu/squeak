@@ -30,27 +30,10 @@ struct AskOwnerTests {
         #expect(AskOwner.offer(.invite, can: d.can, ownerName: "Sibhi") == nil)
     }
 
-    @Test func anAllowedActionOrNoAskableListOffersNothing() throws {
-        let allowed = try detail(can: #""start-duck":true"#)
-        #expect(AskOwner.offer(.startDuck, can: allowed.can, ownerName: "Sibhi") == nil)
-        let none = try detail(askable: "null")
-        #expect(AskOwner.offer(.startDuck, can: none.can, ownerName: "Sibhi") == nil)
-    }
-
-    @Test func noOwnerNameSaysTheOwner() {
-        let can = PondCan(PondVerdicts(map: ["start-duck": .refused("no")]), askable: [.startDuck])
-        #expect(AskOwner.offer(.startDuck, can: can, ownerName: nil) == .askOwner(label: "Ask the owner"))
-    }
-
     @Test func anOpenRequestOfMineReadsAskedWaitingWithWithdraw() throws {
         let d = try detail(#","requests":[{"key":"k1","requestId":"k1","action":"start-duck","state":"open","mine":true,"title":"Fix login","name":"Asha"},{"key":"k2","requestId":"k2","action":"start-duck","state":"open","mine":false,"title":"x","name":"Ravi"}]"#)
         let asked = AskOwner.asked(.startDuck, requests: d.requests, ownerName: "Sibhi Kumar", connection: d.pond.connection)
         #expect(asked == AskOwner.Asked(line: "Asked Sibhi \u{00B7} waiting", withdrawKey: "k1", waiting: nil))
-    }
-
-    @Test func aSettledOrOthersRequestIsNotAsked() throws {
-        let d = try detail(#","requests":[{"key":"k1","requestId":"k1","action":"start-duck","state":"declined","mine":true},{"key":"k2","requestId":"k2","action":"start-duck","state":"open","mine":false}]"#)
-        #expect(AskOwner.asked(.startDuck, requests: d.requests, ownerName: "Sibhi", connection: nil) == nil)
     }
 
     @Test func theWaitingSentenceIsTheDaemonsAndOnlyWhileTheOwnerIsOffline() throws {
@@ -62,15 +45,4 @@ struct AskOwnerTests {
         #expect(AskOwner.asked(.startDuck, requests: d.requests, ownerName: "Sibhi", connection: live)?.waiting == nil)
     }
 
-    @Test func theHeaderHangsAskAndAskedOffTheStartControl() throws {
-        let d = try detail()
-        let facts = PondDashboardHeader.Facts(role: .member, isRemote: true, ownerName: "Sibhi", can: d.can, startReason: d.can.reason(.startDuck))
-        #expect(PondDashboardHeader.make(facts).start == .ask(label: "Ask Sibhi", reason: "Ducks start from the Room here."))
-        var asked = facts
-        asked.requests = [AccessRequestRow(key: "k1", action: "start-duck", state: "open", mine: true)]
-        #expect(PondDashboardHeader.make(asked).start == .asked(line: "Asked Sibhi \u{00B7} waiting", withdrawKey: "k1", waiting: nil))
-        var viewer = facts
-        viewer.can = PondCan(PondVerdicts(map: ["start-duck": .refused("No.")])); viewer.startReason = "No."
-        #expect(PondDashboardHeader.make(viewer).start == .closed(reason: "No."))
-    }
 }

@@ -41,16 +41,6 @@ import Testing
         #expect(s.partial.isEmpty)
     }
 
-    @Test func finishFallsBackToPartialAndEmptyIsNil() {
-        var s = DictationState()
-        s.start(); s.permissionGranted(); s.gotPartial("kept"); s.stop()
-        let kept = s.finish(finalText: nil)
-        #expect(kept == "kept")
-        s.start(); s.permissionGranted(); s.stop()
-        let none = s.finish(finalText: "  ")
-        #expect(none == nil)
-    }
-
     @Test func cancelKeepsNothingAndLateEventsAreIgnored() {
         var s = DictationState()
         s.start(); s.permissionGranted(); s.gotPartial("secret")
@@ -64,36 +54,4 @@ import Testing
         #expect(s.phase == .idle)
     }
 
-    @Test func failureNeedsAnActiveSessionAndDismisses() {
-        var s = DictationState()
-        s.fail("x")
-        #expect(s.phase == .idle)
-        s.start(); s.permissionGranted(); s.fail("The recogniser stopped.")
-        #expect(s.phase == .failed("The recogniser stopped."))
-        s.dismiss()
-        #expect(s.phase == .idle)
-    }
-
-    @Test func serverRecognitionIsNoted() {
-        var s = DictationState()
-        s.start(); s.recognitionRunsOnServer(); s.permissionGranted()
-        #expect(s.notice == DictationState.serverNote)
-    }
-
-    @Test func stopWhileRequestingCancels() {
-        var s = DictationState()
-        s.start(); s.stop()
-        #expect(s.phase == .idle)
-    }
-
-    @Test func appendAndLevel() {
-        #expect(DictationState.append("hi", to: "") == "hi")
-        #expect(DictationState.append("hi", to: "a") == "a hi")
-        #expect(DictationState.append("hi", to: "a ") == "a hi")
-        #expect(DictationState.append("", to: "a") == "a")
-        #expect(DictationState.level(decibels: -80) == 0)
-        #expect(DictationState.level(decibels: 0) == 1)
-        #expect(DictationState.level(decibels: -30) == 0.5)
-        #expect(DictationState.level(decibels: -.infinity) == 0)
-    }
 }

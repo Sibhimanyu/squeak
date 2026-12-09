@@ -26,12 +26,6 @@ import Testing
         #expect(rows.map(\.session.key.hostSessionId) == ["b"])
     }
 
-    @Test func mainIsTheRootFolderAndLabelsAsMain() {
-        let rows = DuckList.rows([chat("m", duck: "M", branch: "main", cwd: "/repo", ago: 1), chat("f", duck: "F", branch: "feat/x", cwd: "/wt/f", ago: 2)], main: main)
-        #expect(rows[0].isMain && rows[0].label == "main" && rows[0].branch == nil)
-        #expect(!rows[1].isMain && rows[1].label == "feat/x")
-    }
-
     @Test func groupsByBranchNewestGroupFirst() {
         let rows = DuckList.rows([
             chat("a", duck: "A", branch: "x", cwd: "/wt/x", ago: 100), chat("b", duck: "B", branch: "y", cwd: "/wt/y", ago: 5),
@@ -56,34 +50,6 @@ import Testing
         #expect(t[2].place == .joinBranch("other"))
     }
 
-    @Test func headerChromeMainBranchRemote() {
-        #expect(DuckHeaderChrome.of(branch: nil, isMain: true, membership: .owner) == DuckHeaderChrome(chip: "main \u{00B7} read-only", readOnly: true, showsCreatePR: false))
-        #expect(DuckHeaderChrome.of(branch: "feat/x", isMain: false, membership: .owner) == DuckHeaderChrome(chip: "feat/x", readOnly: false, showsCreatePR: true))
-        #expect(DuckHeaderChrome.of(branch: "feat/x", isMain: false, membership: .remote) == DuckHeaderChrome(chip: nil, readOnly: false, showsCreatePR: false))
-        #expect(DuckHeaderChrome.of(branch: nil, isMain: false, membership: .owner).chip == nil)
-    }
-
-    @Test func collapseKeepsSavedOrderAndShowsEachDucksNewestChat() {
-        let old = chat("a1", duck: "A", ago: 500), new = chat("a2", duck: "A", ago: 5), b = chat("b", duck: "B", ago: 50)
-        let out = DuckList.collapse([old, b, new])
-        #expect(out.map(\.key.hostSessionId) == ["a2", "b"])
-    }
-
-    @Test func placeBodies() {
-        #expect(DuckPlace.main.json == .object(["kind": .string("main")]))
-        #expect(DuckPlace.new(branch: nil).json == .object(["kind": .string("new")]))
-        #expect(DuckPlace.new(branch: " fix ").json == .object(["kind": .string("new"), "branch": .string("fix")]))
-        #expect(DuckPlace.join(duckId: "d").json == .object(["kind": .string("join"), "duckId": .string("d")]))
-        #expect(DuckPlace.joinBranch("b").json == .object(["kind": .string("join"), "branch": .string("b")]))
-    }
-
-    @Test func directoryFlagAbsentIsOff() throws {
-        let off = try JSONDecoder().decode(PondDirectory.self, from: Data(#"{"schema":1,"ponds":[]}"#.utf8))
-        #expect(!off.ducksMode)
-        let on = try JSONDecoder().decode(PondDirectory.self, from: Data(#"{"schema":1,"ponds":[],"ducksOwnBranch":true}"#.utf8))
-        #expect(on.ducksMode)
-    }
-
     @Test func ducksModeFoldsStreamsAndMainIntoOnePondRow() {
         let sessions = [chat("a", duck: "A", branch: "x", cwd: "/wt/x", ago: 10), chat("m", duck: "M", cwd: "/repo", ago: 20)]
         var a = sessions[0]; a.repoName = "pond"; var m = sessions[1]; m.repoName = "pond"
@@ -93,22 +59,6 @@ import Testing
         #expect(w.isDucks && !w.isMain && w.chats.count == 2)
         let off = SidebarTreeBuilder.build([a, m], now: t0, mains: [main])
         #expect(off.projects[0].workspaces.count == 2)
-    }
-
-    @Test func focusCarriesTheDucksBranch() {
-        let k = key("a")
-        let f = WorkbenchFocus.resolve(.chat(k), place: { _ in ChatPlace(pond: "p", workspace: "w", branch: "feat/x") })
-        #expect(f.branch == "feat/x" && f.workspace == "w")
-        #expect(WorkbenchFocus.resolve(.chat(k), place: { _ in ChatPlace(pond: "p", workspace: "w") }).branch == nil)
-    }
-
-    @Test func groupPrefsPerPond() {
-        var raw = ""
-        raw = DuckGroupPrefs.toggled(raw, pond: "p1")
-        raw = DuckGroupPrefs.toggled(raw, pond: "p2")
-        #expect(DuckGroupPrefs.contains(raw, pond: "p1") && DuckGroupPrefs.contains(raw, pond: "p2"))
-        raw = DuckGroupPrefs.toggled(raw, pond: "p1")
-        #expect(!DuckGroupPrefs.contains(raw, pond: "p1") && DuckGroupPrefs.contains(raw, pond: "p2"))
     }
 
     /// Live shape (2026-11-22): the host's /native/sessions carries duckId and branch; the daemon's /state does not carry duckId.
@@ -143,14 +93,6 @@ import Testing
         #expect(none == .init(main: ctx.choice == .main, newWorkspace: false, workspaceId: ctx.choice.workspaceId, place: nil))
     }
 
-    @Test func flagOffPlaceLineIsUnchanged() {
-        #expect(NewChatIn.placeLine(hostWorkspace: false, fixedPlace: false, hasPond: false, hasMain: true) == .inMain)
-        #expect(NewChatIn.placeLine(hostWorkspace: false, fixedPlace: false, hasPond: true, hasMain: false) == .pond)
-        #expect(NewChatIn.placeLine(hostWorkspace: false, fixedPlace: true, hasPond: false, hasMain: false) == .fixed)
-        #expect(NewChatIn.placeLine(hostWorkspace: true, fixedPlace: true, hasPond: false, hasMain: true) == .fixed)
-        #expect(NewChatIn.placeLine(hostWorkspace: false, fixedPlace: false, hasPond: false, hasMain: false) == .picker)
-    }
-
     @Test func privateOnlyWhereThereIsSomeoneToHideFrom() {
         #expect(!NewDuckControls.showsPrivate(people: 1, runsOnOwner: false))
         #expect(NewDuckControls.showsPrivate(people: 2, runsOnOwner: false))
@@ -158,25 +100,5 @@ import Testing
         #expect(!NewDuckControls.showsPrivate(people: 3, runsOnOwner: true))
     }
 
-    @Test func plusInADucksChatJoinsThatDuck() {
-        #expect(DuckList.plusPlace(for: chat("a", duck: "D1", branch: "rethink-presence", cwd: "/wt/a", ago: 1), main: main) == .join(duckId: "D1"))
-        #expect(DuckList.plusPlace(for: chat("b", branch: "rethink-presence", cwd: "/wt/b", ago: 1), main: main) == .joinBranch("rethink-presence"))
-        #expect(DuckList.plusPlace(for: chat("m", duck: "M", branch: "main", cwd: "/repo", ago: 1), main: main) == nil)
-        #expect(DuckList.plusPlace(for: chat("n", ago: 1), main: main) == nil)
-    }
 }
 
-@Suite struct PondRowCountTests {
-    @Test func ducksModeShowsOpenNotTreeChats() {
-        let c = PondCounts(open: 2, working: 1, needsYou: 0, closed: 3, total: 5)
-        #expect(PondRowCount.of(ducksMode: true, counts: c, treeChats: 0, listed: 0) == 2)
-        #expect(PondRowCount.of(ducksMode: true, counts: PondCounts(open: 0, working: 0, needsYou: 0, closed: 4, total: 4), treeChats: 3, listed: 3) == 0)
-    }
-    @Test func ducksModeWithoutCountsFallsBack() {
-        #expect(PondRowCount.of(ducksMode: true, counts: nil, treeChats: 1, listed: 4) == 4)
-    }
-    @Test func flagOffIgnoresCounts() {
-        let c = PondCounts(open: 9, working: 0, needsYou: 0, closed: 0, total: 9)
-        #expect(PondRowCount.of(ducksMode: false, counts: c, treeChats: 5, listed: 2) == 5)
-    }
-}

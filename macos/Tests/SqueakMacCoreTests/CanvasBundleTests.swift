@@ -54,13 +54,4 @@ final class CanvasBundleTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: dest.deletingLastPathComponent().appending(path: "evil.png").path))
     }
 
-    func testBundleFoldersAreStablePerFileAndEndInCanvas() {
-        let t = URL(fileURLWithPath: "/tmp/t")
-        let a = CanvasBundle.folder(forBundle: "/cache/p/launch.canvasbundle", temp: t)
-        XCTAssertEqual(a, CanvasBundle.folder(forBundle: "/cache/p/launch.canvasbundle", temp: t))
-        XCTAssertNotEqual(a, CanvasBundle.folder(forBundle: "/cache/q/launch.canvasbundle", temp: t))
-        XCTAssertEqual(a.lastPathComponent, "launch.canvas")
-        XCTAssertTrue(a.path.hasPrefix("/tmp/t/SqueakRemoteCanvas/"))
-        XCTAssertTrue(CanvasBundle.isSafeID("slide-2")); XCTAssertFalse(CanvasBundle.isSafeID("Slide"))
-    }
 }

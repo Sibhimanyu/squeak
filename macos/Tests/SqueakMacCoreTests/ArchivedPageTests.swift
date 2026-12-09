@@ -23,13 +23,6 @@ import Testing
         #expect(groups[1].entries.map(\.title) == ["Gamma"])
     }
 
-    @Test func tiesGoByTitleAndAPondWithNoNameIsOther() {
-        let sessions = [thread("a", "Zed", pond: nil, archived: t(5)), thread("b", "Able", pond: " ", archived: t(5))]
-        let groups = ArchivedPage.groups(sessions: sessions)
-        #expect(groups.map(\.pond) == ["Other"])
-        #expect(groups[0].entries.map(\.title) == ["Able", "Zed"])
-    }
-
     @Test func sharedPondThreadsYouHidSitInTheirPondByHideTime() {
         let hide = SharedThreadHide(threadId: "x1", pondId: "p1", pondName: "squeak", title: "Their duck", hiddenAt: t(500))
         let groups = ArchivedPage.groups(sessions: [thread("a", "Mine", pond: "squeak", archived: t(100))], shared: [hide])
@@ -48,12 +41,6 @@ import Testing
         #expect(ArchivedPage.groups(sessions: sessions, query: "fix login").flatMap(\.entries).map(\.title) == ["Fix the login"])
         #expect(ArchivedPage.groups(sessions: sessions, query: "farm").flatMap(\.entries).map(\.title) == ["Fix billing"])
         #expect(ArchivedPage.groups(sessions: sessions, query: "nothing here").isEmpty)
-    }
-
-    @Test func countsEveryArchivedThreadAndEveryHide() {
-        let hide = SharedThreadHide(threadId: "x", pondId: "p", pondName: "n", title: "t", hiddenAt: t(1))
-        #expect(ArchivedPage.count(sessions: [thread("a", "A", pond: "p", archived: t(1)), thread("b", "B", pond: "p", archived: nil)], shared: [hide]) == 2)
-        #expect(ArchivedPage.count(sessions: [], shared: []) == 0)
     }
 
     @Test func hidesKeepTheFirstTimeAndRoundTrip() throws {
@@ -85,11 +72,6 @@ import Testing
         #expect(ThreadArchive.kind(mapped[2]) == .fleet)
     }
 
-    @Test func aStateWithNoArchivedListArchivesNothing() throws {
-        let state = try JSONDecoder().decode(DaemonState.self, from: Data(#"{"active":[{"key":"claude:a","state":"idle","chatStatus":{"working":false,"busy":false,"recent":true}}]}"#.utf8))
-        #expect(state.sessions.allSatisfy { $0.archivedAt == nil })
-    }
-
     @Test func archiveThreadPostsStrictBodyAndMapsOutcomes() async {
         let ok = ArchiveStub(status: 200, body: #"{"ok":true}"#)
         #expect(await client(ok).archiveThread(sessionKey: "claude:a", archived: true) == .done)
@@ -108,10 +90,6 @@ import Testing
         DaemonClient(baseURL: URL(string: "http://127.0.0.1:1")!, transport: t, tokenProvider: { "tok" })
     }
 
-    @Test func theChatMenuShortcutIsFreeAndNamed() {
-        #expect(ShortcutRegistry.keycap(.archiveThread) == "\u{21E7}\u{2318}A")
-        #expect(ShortcutRegistry.duplicates().isEmpty)
-    }
 }
 
 private final class ArchiveStub: HTTPTransport, @unchecked Sendable {

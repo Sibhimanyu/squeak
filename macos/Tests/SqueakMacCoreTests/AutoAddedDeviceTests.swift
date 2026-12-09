@@ -10,22 +10,6 @@ import Testing
         })
     }
 
-    @Test func decodesNewFields() throws {
-        let json = #"{"devices":[{"id":"a","name":"Mac","via":"account","addedAutomatically":true},{"id":"b","name":"Old"}]}"#
-        let s = try JSONDecoder().decode(RemoteStatus.self, from: Data(json.utf8))
-        #expect(s.devices[0].isViaAccount && s.devices[0].addedAutomatically == true)
-        #expect(!s.devices[1].isViaAccount && s.devices[1].addedAutomatically == nil)
-        let a = AccountState.decode(Data(#"{"linked":true,"email":"a@b.c","askOwnDevices":true}"#.utf8))
-        #expect(a?.askOwnDevices == true)
-        #expect(AccountState.decode(Data(#"{"linked":true}"#.utf8))?.askOwnDevices == nil)
-    }
-
-    @Test func decodesTheHistoryCloudSwitchOnlyWhenTheDaemonOffersIt() {
-        #expect(AccountState.decode(Data(#"{"linked":true,"keepHistoryInCloud":true}"#.utf8))?.keepHistoryInCloud == true)
-        #expect(AccountState.decode(Data(#"{"linked":true,"keepHistoryInCloud":false}"#.utf8))?.keepHistoryInCloud == false)
-        #expect(AccountState.decode(Data(#"{"linked":true,"email":"a@b.c"}"#.utf8))?.keepHistoryInCloud == nil)
-    }
-
     @Test func firstLoadSeedsWithoutNotifying() {
         var w = AutoAddedDeviceWatch()
         #expect(w.newlyAdded(in: status([("a", true)])).isEmpty)

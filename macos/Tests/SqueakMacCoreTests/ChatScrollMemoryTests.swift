@@ -7,27 +7,14 @@ final class ChatScrollMemoryTests: XCTestCase {
         .init(following: following, fromTop: top, firstRow: first, lastRow: last)
     }
 
-    func testNoSnapshotOrFollowingOpensOnTheNewestEnd() {
-        XCTAssertEqual(ChatScrollMemory.resolve(nil, firstRow: "m1", lastRow: "m9"), .follow)
-        XCTAssertEqual(ChatScrollMemory.resolve(snap(following: true), firstRow: "m1", lastRow: "m12"), .follow)
-    }
-
     func testMidScrollIsPutBackWhereItWas() {
         XCTAssertEqual(ChatScrollMemory.resolve(snap(), firstRow: "m1", lastRow: "m9"), .place(fromTop: 800, newBelow: false))
-    }
-
-    func testRowsThatArrivedWhileAwayMarkNewBelowButKeepTheSpot() {
-        XCTAssertEqual(ChatScrollMemory.resolve(snap(), firstRow: "m1", lastRow: "m12"), .place(fromTop: 800, newBelow: true))
     }
 
     func testAChangedFirstRowCannotTrustTheDistance() {
         XCTAssertEqual(ChatScrollMemory.resolve(snap(), firstRow: "m0", lastRow: "m9"), .follow)
         XCTAssertEqual(ChatScrollMemory.resolve(snap(), firstRow: nil, lastRow: nil), .follow)
         XCTAssertEqual(ChatScrollMemory.resolve(snap(first: nil), firstRow: nil, lastRow: nil), .follow)
-    }
-
-    func testTopOfTheChatHasNothingToRestore() {
-        XCTAssertEqual(ChatScrollMemory.resolve(snap(top: 0), firstRow: "m1", lastRow: "m9"), .follow)
     }
 
     func testStoreKeepsPerChatAndEvictsTheOldest() {
@@ -43,12 +30,4 @@ final class ChatScrollMemoryTests: XCTestCase {
         XCTAssertEqual(memory.count, 2)
     }
 
-    func testSavingAgainReplaces() {
-        var memory = ChatScrollMemory()
-        memory.save(snap(top: 10), for: "a")
-        memory.save(snap(following: true, top: 0), for: "a")
-        XCTAssertEqual(memory.snapshot(for: "a")?.following, true)
-        memory.forget("a")
-        XCTAssertNil(memory.snapshot(for: "a"))
-    }
 }

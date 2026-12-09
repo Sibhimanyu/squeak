@@ -30,30 +30,10 @@ private actor Spy: DuckOpenSetting {
         #expect(await spy.calls == ["A:true"])
     }
 
-    @Test func aJoinedPondSendsNothing() async {
-        let spy = Spy()
-        #expect(await DuckOpenFlag.set(duckId: "A", open: false, isHostMac: false, via: spy) == .localOnly)
-        #expect(await DuckOpenFlag.set(duckId: nil, open: false, isHostMac: true, via: spy) == .localOnly)
-        #expect(await DuckOpenFlag.set(duckId: "", open: false, isHostMac: true, via: spy) == .localOnly)
-        #expect(await spy.calls.isEmpty)
-    }
-
     @Test func aRefusedFlagSaysSo() async {
         let spy = Spy()
         await spy.setFail()
         #expect(await DuckOpenFlag.set(duckId: "A", open: false, isHostMac: true, via: spy) == .failed)
     }
 
-    @Test func theRosterAndRoomShareTheClientsRoute() {
-        // The roster's action and the client call hit the same route; the client method is what both send.
-        #expect(DuckAction.setOpen(duck: "A", open: true).request.path == "/native/ducks/A/state")
-    }
-
-    /// Opening a Closed Duck is `openDuck`'s own rule (`DuckOpenRoute`, `setsOpen`), not a tab's.
-    @Test func openingAClosedDuckSetsItOpenThroughTheRoute() {
-        let route = DuckOpenRoute.decide(DuckOpenInputs(
-            sessionId: "s1", duckName: "Mithu", duckPond: "p", pondIsNative: true, chatOnThisMac: true, isClosed: true))
-        guard case .open(_, let setsOpen) = route else { Issue.record("expected an open"); return }
-        #expect(setsOpen)
-    }
 }

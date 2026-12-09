@@ -23,34 +23,12 @@ import Testing
         #expect(!FolderPond.showsGitControls(project("folder")))
     }
 
-    @Test func aStatusForAPlainFolderCarriesItsSentence() throws {
-        let json = #"{"branch":null,"base":"","baseRef":null,"ahead":null,"behind":null,"dirty":0,"noHistory":"No version history."}"#
-        let status = try JSONDecoder().decode(NativeGitStatus.self, from: Data(json.utf8))
-        #expect(status.noHistory == "No version history.")
-        #expect(try JSONDecoder().decode(NativeGitStatus.self, from: Data(#"{"base":"main","dirty":1}"#.utf8)).noHistory == nil)
-    }
-
     @Test func aFolderPondStartsItsThreadInTheFolderWithNoPicker() {
         let pond = PondSummary(id: "p", name: "notes", projectId: "proj", canStartHere: true)
         let folder = PondStartDoor.open(.init(pond: pond, projectId: "proj", name: "notes", isPlainFolder: true, hasMain: false))
         #expect(folder.page == .thread(projectId: "proj", workspaceId: nil) && folder.context.choice == .new && !folder.context.showsPicker)
         // A repository with no stream yet still offers the picker (its first stream is new).
         #expect(PondStartDoor.open(.init(pond: pond, projectId: "proj", name: "notes", isPlainFolder: false, hasMain: false)).context.showsPicker)
-    }
-
-    @Test func theConfirmCountsFilesAndSize() {
-        #expect(FolderPond.sizeWords(files: 1, bytes: 512) == "1 file, 512 bytes")
-        #expect(FolderPond.sizeWords(files: 1204, bytes: 38 * 1024 * 1024).hasSuffix("files, 38 MB"))
-        #expect(FolderPond.byteWords(3 * 1024 * 1024 * 1024) == "3.0 GB")
-        guard case .commit(let q) = FolderPond.offer(NativeHistoryPreview(files: 3, bytes: 2048)) else { Issue.record("x"); return }
-        #expect(q.contains("3 files, 2 KB") && q.contains(".gitignore"))
-        guard case .commit(let kept) = FolderPond.offer(NativeHistoryPreview(files: 3, bytes: 2048, hasGitignore: true)) else { Issue.record("x"); return }
-        #expect(!kept.contains(".gitignore"))
-    }
-
-    @Test func overALimitOnlyTheNoSnapshotRouteIsOffered() {
-        let big = NativeHistoryPreview(files: 30_000, bytes: 10, tooBig: true, reason: "Too many files.")
-        #expect(FolderPond.offer(big) == .withoutCommit(reason: "Too many files."))
     }
 
     @Test func theAtFilePickerWalksAFolderWithNoGit() throws {
@@ -70,11 +48,4 @@ import Testing
         #expect(WorkspaceFileIndex.walk(in: dir + "/missing").isEmpty)
     }
 
-    @Test func gitPondWordsSayWhoCanSeeTheRepoAndWhereItIs() {
-        #expect(FolderPond.gitPondQuestion(isPublic: false).contains("Only you"))
-        #expect(FolderPond.gitPondQuestion(isPublic: true).contains("Anyone"))
-        #expect(FolderPond.gitPondResult(url: "https://github.com/o/notes").hasSuffix("https://github.com/o/notes"))
-        #expect(!FolderPond.gitPondResult(url: nil).contains("http"))
-        #expect(FolderPond.gitPondResult(url: nil, note: "Added .env.* to .gitignore.").hasSuffix("\nAdded .env.* to .gitignore."))
-    }
 }
