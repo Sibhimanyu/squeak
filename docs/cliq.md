@@ -95,7 +95,8 @@ bot handler (Deluge) ──PUT {doc:{box,sig,at}}, header x-squeak-cliq──►
   connection (scope `Messages.DELETE`; the owner must reconnect the connection for it). **Untested live**: no live delete
   probe has run, and whether the connection may delete the bot's own messages is unknown. The Participation handler also
   forwards any operation other than added, message_sent, message_edited and message_deleted as a signed
-  `{kind:"op-seen", operation}` record (no text, no ids); the daemon logs each name once (a probe for reaction events).
+  `{kind:"op-seen", operation}` record (no text, no ids); the daemon logs each name once (a probe for reaction events); the channel handles it quietly (no warning, no dead letter).
+  A message the handler cut (`truncated:true`) is posted to the Room with " … (cut in Cliq)" after its text.
   The quote-reply id is `message.replied_message.id`, sent as `replytoid`.
 - A Room post over 4000 characters goes to Cliq as consecutive posts (same sender, same thread) cut at paragraph and line
   boundaries; the first post's id is the mirror id. @mentions use the Squeak directory (the Owner by the Room's name and
@@ -276,8 +277,13 @@ How it works, in short:
   Cliq gives no parent id is it matched by that title against the Pond's newest
   sixty mirrored posts (`mirror_thread` in the state db); no match posts the message as a main-Room line. The channel
   needs threads on: new channels ask for it, an older one needs "use only threads" turned on in its settings.
-- A Duck's chat line is sent once and never edited, because an edit drops the custom sender. A milestone card goes out as
-  the bot ("Squeak", the Duck's name on its first line) and is edited in place.
+- A Duck's or Member's chat line is sent once and never edited, because an edit drops the custom sender. When the Room
+  edits one, the new text goes as a reply in that line's thread, "Edited: <text>", from the same sender, once per edit
+  version (an Owner line, posted through the connection, is edited in place). A line the Room deletes is deleted in Cliq
+  (the `delete` op, queued in the same lane). A milestone card goes out as the bot ("Squeak", the Duck's name on its first
+  line) and is edited in place. A post Cliq refuses for good (a 4xx other than 401/403/404/408/429, or `bot_not_member`,
+  `channel_not_exists`, `extra_param_found`, or the handler's "Cliq refused the ... post") goes to the dead letters; a
+  transport failure, a 5xx, 408 and 429 are retried.
 - The Participation handler forwards each channel message as a signed `room` record to the relay. The daemon's inbox
   verifies it and passes it to the host (`POST /native/mirror/inbound`), which finds the Pond by the channel's chat id.
   Message ids are kept in one form (`1796628054042_22806560652`; `%20`, space and underscore are the same id).

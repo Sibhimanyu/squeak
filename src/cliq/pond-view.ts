@@ -253,6 +253,31 @@ export class CliqPondViews {
   }
 }
 
+/**
+ * Whether a Pond has a switched-on Cliq channel binding, read from the session host's `native.db` (where the bindings
+ * live), fresh at each ask: the Room announces a Need in the channel itself, so the daemon sends no second DM for it.
+ * False when there is no database or no such table yet (nothing is mirrored).
+ */
+export function cliqChannelMirrored(supportDir: string): (pondId: string) => boolean {
+  return (pondId) => {
+    const file = path.join(supportDir, "native.db");
+    if (!pondId || !fs.existsSync(file)) return false;
+    let db: InstanceType<typeof Database> | null = null;
+    try {
+      db = new Database(file, { readonly: true, fileMustExist: true });
+      db.pragma("busy_timeout = 1000");
+      const row = db
+        .prepare("SELECT enabled FROM mirror_binding WHERE pond_id = ? AND platform = ?")
+        .get(pondId, CLIQ_PLATFORM) as { enabled: number } | undefined;
+      return row?.enabled === 1;
+    } catch {
+      return false;
+    } finally {
+      db?.close();
+    }
+  };
+}
+
 /** SQLite's UTC `YYYY-MM-DD HH:MM:SS` as ISO; null for nothing or something unreadable. */
 function iso(value: string | null | undefined): string | null {
   if (!value) return null;
