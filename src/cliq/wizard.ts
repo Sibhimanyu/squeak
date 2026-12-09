@@ -81,8 +81,6 @@ export interface WizardPiece {
   /** True for the Participation handler: the person may carry on before it ticks. */
   optional: boolean;
   heard: boolean;
-  /** Heard, but it reports older code than this Squeak expects: paste it again. */
-  stale: boolean;
   heardAt: string | null;
 }
 
@@ -438,7 +436,6 @@ export class CliqWizard {
     const pieces: WizardPiece[] = PIECE_IDS.map((id) => {
       // A piece reports the version of the code it runs: one that is not the current one must be pasted again.
       const status = this.o.contract.status(id);
-      const stale = status.heard !== null && !status.current;
       const at = status.current ? status.heardAt : null;
       const copy = PIECES[id];
       return {
@@ -455,7 +452,6 @@ export class CliqWizard {
         heardText: copy.heardText,
         optional: copy.optional === true,
         heard: at !== null,
-        stale,
         heardAt: at,
       };
     });

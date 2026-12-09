@@ -34,10 +34,10 @@ describe("CliqBridge signing", () => {
       execute: async (c) => (sent.push(c), { ok: true }),
     };
     const bridge = new CliqBridge({ secret: SECRET, transport, now: () => 1_000, newId: () => "cmd1" });
-    await bridge.run("line", { channel: "chan", text: "hi", name: "Pip" });
+    await bridge.run("send", { channel: "chan", text: "hi", name: "Pip" });
     const [c] = sent;
     expect(c!.id).toBe("cmd1");
-    expect(JSON.parse(c!.box)).toEqual({ op: "line", id: "cmd1", at: 1000, channel: "chan", text: "hi", name: "Pip" });
+    expect(JSON.parse(c!.box)).toEqual({ op: "send", id: "cmd1", at: 1000, channel: "chan", text: "hi", name: "Pip" });
     expect(c!.sig).toBe(signCliqBox(SECRET, c!.box));
   });
 
@@ -67,21 +67,21 @@ describe("parseBridgeResult", () => {
     expect(parseBridgeResult('{"ok":true}')).not.toHaveProperty("botAdded");
   });
 
-  it("reads ok, the recent list, and a created channel", () => {
+  it("reads ok and a created channel", () => {
+    const r = parseBridgeResult(JSON.stringify({ ok: true, chat_id: "CT_1", unique_name: "squeakpond" }));
+    expect(r).toEqual({ ok: true, chatId: "CT_1", uniqueName: "squeakpond" });
+  });
+
+  it("reads a batch's results in order, an old integer version as none", () => {
     const r = parseBridgeResult(
       JSON.stringify({
         ok: true,
-        recent: [{ id: "1_2", sender: "Squeak", text: "hello" }, { sender: "no id" }],
-        chat_id: "CT_1",
-        unique_name: "squeakpond",
+        v: 5,
+        results: [{ ok: true, message_id: "1_2" }, { ok: false, error: "Cliq refused the post" }],
       }),
     );
-    expect(r).toEqual({
-      ok: true,
-      recent: [{ id: "1_2", sender: "Squeak", text: "hello" }],
-      chatId: "CT_1",
-      uniqueName: "squeakpond",
-    });
+    expect(r.results).toEqual([{ ok: true, messageId: "1_2" }, { ok: false, error: "Cliq refused the post" }]);
+    expect(r.v).toBe("legacy-5");
   });
 
   it("reads a REST post's message id and the handler's rest marker", () => {
@@ -232,12 +232,45 @@ describe("RelayResultTransport (the fallback)", () => {
     void pending.then(() => (settled = true));
     await Promise.resolve();
     expect(settled).toBe(false);
-    waiter.deliver("mine", { ok: true, cmdId: "mine", v: 5 });
-    expect(await pending).toMatchObject({ v: 5 });
-    expect(parseBridgeResult('{"ok":true,"v":5,"cmdid":"c1","threads_on":false}')).toMatchObject({
-      v: 5,
+    waiter.deliver("mine", { ok: true, cmdId: "mine", v: "abcabcabcabc" });
+    expect(await pending).toMatchObject({ v: "abcabcabcabc" });
+    expect(parseBridgeResult('{"ok":true,"v":"abcabcabcabc","cmdid":"c1","threads_on":false}')).toMatchObject({
+      v: "abcabcabcabc",
       cmdId: "c1",
       threadsOn: false,
     });
+  });
+});
+
+describe("CliqBridge.batch", () => {
+  it("sends several ops as one signed command and hands back one item per op the handler ran", async () => {
+    const sent: Array<{ box: string }> = [];
+    const transport: BridgeTransport = {
+      execute: async (c) => (
+        sent.push(c),
+        { ok: true, results: [{ ok: true, messageId: "1_1" }, { ok: true, messageId: "1_2" }] }
+      ),
+    };
+    const bridge = new CliqBridge({ secret: SECRET, transport });
+    const out = await bridge.batch([
+      { op: "send", fields: { channel: "c", text: "a" } },
+      { op: "send", fields: { channel: "c", text: "b" } },
+    ]);
+    expect(sent).toHaveLength(1);
+    const box = JSON.parse(sent[0]!.box) as { op: string; ops: string };
+    expect(box.op).toBe("batch");
+    expect(JSON.parse(box.ops)).toEqual([
+      { op: "send", channel: "c", text: "a" },
+      { op: "send", channel: "c", text: "b" },
+    ]);
+    expect(out.items.map((i) => i.messageId)).toEqual(["1_1", "1_2"]);
+  });
+
+  it("refuses an empty or oversized batch and a handler that answers no results (an old paste)", async () => {
+    const bridge = new CliqBridge({ secret: SECRET, transport: { execute: async () => ({ ok: true }) } });
+    await expect(bridge.batch([])).rejects.toThrow(/one to eight/);
+    const nine = Array.from({ length: 9 }, () => ({ op: "send" as const, fields: {} }));
+    await expect(bridge.batch(nine)).rejects.toThrow(/one to eight/);
+    await expect(bridge.batch([{ op: "send", fields: {} }])).rejects.toThrow(/without results/);
   });
 });

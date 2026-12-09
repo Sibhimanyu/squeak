@@ -1,3 +1,4 @@
+import { expectedVersions } from "./handler-contract.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -83,6 +84,7 @@ function harness(opts: { env?: boolean; running?: boolean; ponds?: string[]; now
   };
 }
 
+const CURRENT = expectedVersions().incoming;
 const done = (v: { steps: Array<{ id: string; done: boolean }> }) =>
   Object.fromEntries(v.steps.map((s) => [s.id, s.done]));
 
@@ -245,7 +247,7 @@ describe("what a create and a repair learn", () => {
         ),
     );
     await h.setup.bind(h.ids.alpha!);
-    h.reply(() => new Response(JSON.stringify({ ok: true, v: 5, bot_added: true, threads: true, threads_on: true })));
+    h.reply(() => new Response(JSON.stringify({ ok: true, v: CURRENT, bot_added: true, threads: true, threads_on: true })));
     expect(await h.setup.repair(h.ids.alpha!)).toEqual({ ok: true, message: "Fixed." });
     expect(JSON.parse(h.calls.at(-1)!.box)).toMatchObject({ op: "repair", channel: "squeakalpha", chat: "CT_7" });
     const v = await h.setup.view();
@@ -257,10 +259,10 @@ describe("what a create and a repair learn", () => {
     h.reply(() => new Response(JSON.stringify({ ok: true, chat_id: "CT_8", unique_name: "squeakalpha" })));
     await h.setup.bind(h.ids.alpha!);
     const answer = (body: Record<string, unknown>) => h.reply(() => new Response(JSON.stringify(body)));
-    answer({ ok: true, v: 5, bot_added: false, threads: true, threads_on: true });
+    answer({ ok: true, v: CURRENT, bot_added: false, threads: true, threads_on: true });
     const noBot = await h.setup.repair(h.ids.alpha!);
     expect(!noBot.ok && noBot.reason).toContain("would not add the bot");
-    answer({ ok: true, v: 5, bot_added: true, threads: true, threads_on: false });
+    answer({ ok: true, v: CURRENT, bot_added: true, threads: true, threads_on: false });
     const noThreads = await h.setup.repair(h.ids.alpha!);
     expect(!noThreads.ok && noThreads.reason).toContain("would not turn threads on");
   });
@@ -277,10 +279,10 @@ describe("what a create and a repair learn", () => {
     expect(await reason({ ok: false, error: "Cliq refused the channel" })).toBe(
       "Cliq refused: Cliq refused the channel",
     );
-    expect(await reason({ ok: true, bot_added: true, threads: true })).toContain("out of date (older than v5)");
-    expect(await reason({ ok: true, v: 4, bot_added: true, threads: true })).toContain("out of date (v4)");
-    expect(await reason({ ok: true, v: 5, threads_on: true })).toBe("Cliq's answer was missing bot_added.");
-    expect(await reason({ ok: true, v: 5, bot_added: true })).toBe("Cliq's answer was missing threads_on.");
+    expect(await reason({ ok: true, bot_added: true, threads: true })).toContain("out of date");
+    expect(await reason({ ok: true, v: 4, bot_added: true, threads: true })).toContain("out of date");
+    expect(await reason({ ok: true, v: CURRENT, threads_on: true })).toBe("Cliq's answer was missing bot_added.");
+    expect(await reason({ ok: true, v: CURRENT, bot_added: true })).toBe("Cliq's answer was missing threads_on.");
   });
 
   it("repair logs the answer's key names and handler version, never values", async () => {
@@ -288,10 +290,10 @@ describe("what a create and a repair learn", () => {
     h.reply(() => new Response(JSON.stringify({ ok: true, chat_id: "CT_8", unique_name: "squeakalpha" })));
     await h.setup.bind(h.ids.alpha!);
     const info = vi.spyOn(logger, "info");
-    h.reply(() => new Response(JSON.stringify({ ok: true, v: 5, bot_added: true, threads_on: true, secretish: "x1" })));
+    h.reply(() => new Response(JSON.stringify({ ok: true, v: CURRENT, bot_added: true, threads_on: true, secretish: "x1" })));
     await h.setup.repair(h.ids.alpha!);
     const call = info.mock.calls.find((c) => c[0] === "cliq mirror repair answer");
-    expect(call?.[1]).toEqual({ keys: ["botAdded", "ok", "threadsOn", "v"], v: 5 });
+    expect(call?.[1]).toEqual({ keys: ["botAdded", "ok", "threadsOn", "v"], v: CURRENT });
   });
 
   it("repair refuses a Pond that is not linked, without calling Cliq", async () => {
