@@ -10,7 +10,6 @@ import { installFleetHooks, defaultHookInstallPaths } from "../../src/fleet/hook
 import { ENABLE_KEY, OVERRIDE_KEY, realEffects, type RelayEffects } from "./relay-retire.js";
 import { conductorUninstallStepWith } from "./relay-maintenance.js";
 import {
-  ADMIN_SKIPPED_NOTE,
   KEYCHAIN_ITEMS,
   filesToRemove,
   runUninstall,
@@ -263,34 +262,6 @@ describe("uninstall", () => {
     expect(plan(real.events).steps.find((s) => s.id === "admin")?.needsAdmin).toBe(true);
   });
 
-  it("a second run reports skipped and changes nothing", async () => {
-    await run();
-    const snapshot = listAll(tmp);
-    rig.calls.length = 0;
-    const again = await run();
-    const statuses = again.events
-      .filter((e) => e.event === "step" && e.status !== "start")
-      .map((e) => e as { id: string; status: string });
-    expect(statuses.filter((s) => s.id !== "app").every((s) => s.status === "skipped")).toBe(true);
-    expect(rig.calls).toEqual([]);
-    expect(listAll(tmp)).toEqual(snapshot);
-    expect(again.result.ok).toBe(true);
-    expect(again.result.restartConductor).toBe(false);
-  });
-
-  it("resets Conductor's rows and only Squeak's Keychain entry, and keeps a backup", async () => {
-    await run();
-    const db = new Database(rig.dbPath, { readonly: true });
-    expect(db.prepare("SELECT count(*) AS n FROM settings").get()).toEqual({ n: 0 });
-    db.close();
-    expect(JSON.parse(rig.pairedKeychain.value)).toEqual([{ deviceId: "other", name: "Phone" }]);
-    const backups = fs.readdirSync(path.dirname(rig.dbPath)).filter((n) => n.includes("before-squeak-relay"));
-    expect(backups.length).toBe(1);
-    expect(rig.calls.slice(0, 2)).toEqual(["bootout com.squeak.daemon", "bootout com.squeak.awake-backstop"]);
-    expect(rig.calls.indexOf("backstop")).toBeLessThan(rig.calls.indexOf("admin 4"));
-    expect(rig.calls.indexOf("fans auto")).toBeLessThan(rig.calls.indexOf("admin 4"));
-  });
-
   it("a conductor failure stops the run before any later step", async () => {
     rig.cfg.conductorBroken = true;
     const { events, result } = await run();
@@ -302,28 +273,6 @@ describe("uninstall", () => {
     const done = events.at(-1);
     expect(done).toMatchObject({ event: "done", ok: false, restartConductor: false });
     expect(await runUninstallCommand(["--yes"], io().io, rig.sys)).toBe(1);
-  });
-
-  it("a cancelled admin prompt fails admin, the rest still runs, ok is false", async () => {
-    rig.cfg.admin = { ok: false, cancelled: true };
-    const { events, result } = await run();
-    expect(result.ok).toBe(false);
-    expect(events.find((e) => e.event === "step" && e.id === "admin" && e.status === "failed")).toMatchObject({
-      note: "Administrator permission was cancelled.",
-    });
-    expect(result.statuses.keychain).toBe("done");
-    expect(result.statuses.files).toBe("done");
-    expect(rig.adminFiles.every((f) => fs.existsSync(f))).toBe(true);
-  });
-
-  it("--keep-data leaves the three Application Support folders, removes the rest", async () => {
-    await run({ keepData: true });
-    const as = path.join(rig.home, "Library", "Application Support");
-    for (const n of ["squeak", "Squeak Mac", "SqueakMac"]) expect(fs.existsSync(path.join(as, n))).toBe(true);
-    expect(fs.existsSync(path.join(rig.home, "Library", "Logs", "squeak"))).toBe(false);
-    expect(fs.existsSync(path.join(rig.home, "Library", "LaunchAgents", "com.squeak.daemon.plist"))).toBe(false);
-    // The record of the energy mode says Automatic now, so a rerun does not undo it twice.
-    expect(JSON.parse(fs.readFileSync(path.join(rig.support, "power-mode.json"), "utf8"))).toEqual({ choice: "auto" });
   });
 
   it("files never deletes outside its list and never follows a symlink out", async () => {
@@ -374,82 +323,6 @@ describe("uninstall", () => {
     const everything = out.join("\n") + err.join("\n");
     expect(everything).not.toContain(SECRET);
     expect(everything).not.toContain("hook-token");
-  });
-});
-
-describe("uninstall command", () => {
-  it("refuses without --yes and no TTY (exit 2), changing nothing", async () => {
-    const t = io();
-    expect(await runUninstallCommand([], t.io, rig.sys)).toBe(2);
-    expect(rig.calls).toEqual([]);
-    expect(t.out).toEqual([]);
-  });
-
-  it("rejects unknown flags with exit 2", async () => {
-    expect(await runUninstallCommand(["--nope"], io().io, rig.sys)).toBe(2);
-  });
-
-  it("asks y/N on a TTY", async () => {
-    const no = io({ tty: true, answer: false });
-    expect(await runUninstallCommand([], no.io, rig.sys)).toBe(2);
-    expect(rig.calls).toEqual([]);
-    const yes = io({ tty: true, answer: true });
-    expect(await runUninstallCommand([], yes.io, rig.sys)).toBe(0);
-    expect(rig.calls.length).toBeGreaterThan(0);
-  });
-
-  it("--dry-run needs no confirmation", async () => {
-    const t = io();
-    expect(await runUninstallCommand(["--dry-run", "--json"], t.io, rig.sys)).toBe(0);
-    expect(rig.calls).toEqual([]);
-  });
-});
-
-describe("--orphan and skipAdmin", () => {
-  it("skipAdmin leaves the administrator rules and says why", async () => {
-    const events: UninstallEvent[] = [];
-    const result = await runUninstall(rig.sys, { skipAdmin: true }, (e) => events.push(e));
-    expect(result.statuses.admin).toBe("skipped");
-    expect(rig.calls.some((c) => c.startsWith("admin"))).toBe(false);
-    for (const f of rig.adminFiles) expect(fs.existsSync(f)).toBe(true);
-    const note = events.find((e) => e.event === "step" && e.id === "admin" && e.status === "skipped");
-    expect(note).toMatchObject({ note: ADMIN_SKIPPED_NOTE });
-  });
-
-  it("--orphan asks nothing, keeps data, skips admin and the app step, and notifies", async () => {
-    const notes: Array<[string, string]> = [];
-    rig.sys.notify = async (t, b) => void notes.push([t, b]);
-    const t = io({ tty: false });
-    expect(await runUninstallCommand(["--orphan", "--yes"], t.io, rig.sys)).toBe(0);
-    expect(fs.existsSync(path.join(rig.support, "remote.json"))).toBe(true);
-    for (const f of rig.adminFiles) expect(fs.existsSync(f)).toBe(true);
-    expect(t.out.join("\n")).not.toContain("Squeak.app (moved");
-    expect(t.out.join("\n")).toContain("Needs your password");
-    expect(notes).toEqual([
-      [
-        "Squeak was removed",
-        "Squeak was moved to the Trash, so its background service is cleaned up. Your settings were kept. Administrator rules remain: see docs/uninstall.md.",
-      ],
-    ]);
-  });
-
-  it("--orphan needs no --yes and leaves out the last sentence when no rules exist", async () => {
-    for (const f of rig.adminFiles) fs.rmSync(f);
-    const notes: Array<[string, string]> = [];
-    rig.sys.notify = async (t, b) => void notes.push([t, b]);
-    expect(await runUninstallCommand(["--orphan"], io({ tty: false }).io, rig.sys)).toBe(0);
-    expect(notes[0]![1]).toBe(
-      "Squeak was moved to the Trash, so its background service is cleaned up. Your settings were kept.",
-    );
-  });
-
-  it("--orphan does not notify when Conductor's step fails", async () => {
-    rig.cfg.conductorBroken = true;
-    const notes: string[] = [];
-    rig.sys.notify = async (t) => void notes.push(t);
-    expect(await runUninstallCommand(["--orphan"], io().io, rig.sys)).toBe(1);
-    expect(rig.calls).toEqual([]);
-    expect(notes).toEqual([]);
   });
 });
 

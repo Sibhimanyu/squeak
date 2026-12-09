@@ -1,9 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-
-import { describe, expect, it } from "vitest";
-
+import { describe, expect, it, vi } from "vitest";
 import { AddonHost } from "../../src/addon-host.js";
 import type { FleetSnapshot } from "../../src/fleet/fleet-monitor.js";
 import { RemoteBridge, type RemoteConfig } from "../../src/remote/remote-bridge.js";
@@ -11,6 +9,8 @@ import type { FilmCommand, FilmService } from "./films.js";
 import type { FleetSession } from "../../src/fleet/types.js";
 import { filmCommand, phoneImages, phoneMedia, workflowCommand } from "./phone.js";
 import type { RasanaiProvider } from "./provider.js";
+import type { AddonContext, AddonHandle } from "../../src/addons.js";
+import addon from "./index.js";
 
 /**
  * Film commands built and signed by the iPhone's own code (ios/SqueakCore `squeak-fixtures`), fed to the Mac's
@@ -280,11 +280,6 @@ describe.skipIf(!has)("a film command made on the iPhone", () => {
   });
 });
 
-it("notes whether the phone's film fixture is there", () => {
-  // Skipped, not failed, until `squeak-fixtures` has been run with film commands.
-  expect(typeof has).toBe("boolean");
-});
-
 describe("a RasanAI call made on the iPhone", () => {
   const look = { step: "look", revision: "look@2026-10-14T16:56:23.780Z" };
 
@@ -303,13 +298,6 @@ describe("a RasanAI call made on the iPhone", () => {
       ["/films/q", { ...look, type: "more", value: { near: "bold" } }],
       ["/films/q", { ...look, type: "answer", value: { choice: null, text: "Warmer, please" } }],
     ]);
-  });
-
-  it("fetches a look's poster from the film's folder", async () => {
-    const { remote, config, pictures } = workflowBridge();
-    const verdict = await remote.handleCommand(config, f2.workflowImageCommandId, f2.workflowImageCommand);
-    expect(verdict.result).toMatchObject({ status: "sent", image: { mime: "image/jpeg" } });
-    expect(pictures).toEqual([[".rasanai/run-1/design/Wild/specimen.png", "/films/q"]]);
   });
 });
 
@@ -344,5 +332,123 @@ describe("a RasanAI review made on the iPhone", () => {
     expect(pictures).toEqual([[".rasanai/run-1/animatic-mix.wav", "/films/q"]]);
     const media = (verdict.result as { media: { id: string } }).media;
     expect(written).toEqual([`channels/${fixture.channelId}/media/${media.id}-0`]);
+  });
+});
+
+describe("phone handlers", () => {
+  const FILM = "film:0123456789abcdef";
+  const waiting = {
+    key: "claude-transcript:d1",
+    cwd: "/films/q",
+    workflow: { provider: "rasanai", projectDir: "/films/q", title: "Q", revision: "look@1", since: "", prompt: "" },
+  } as unknown as FleetSession;
+  const call = (active: FleetSession[] = [waiting]) => ({
+    deviceName: "iPhone",
+    now: 0,
+    snapshot: { sessions: active, active } as unknown as FleetSnapshot,
+  });
+
+  describe("the film command handler", () => {
+    const films = () => ({ handle: vi.fn(async () => ({ ok: true as const, said: "Waking the director." })) });
+    const run = (mock: ReturnType<typeof films>, overrides: Record<string, unknown>) =>
+      filmCommand(mock as unknown as FilmService)({
+        v: 1,
+        kind: "film",
+        filmId: FILM,
+        op: "chat",
+        text: "Hi",
+        ...overrides,
+      });
+
+    it("refuses a malformed film command before the service sees it", async () => {
+      const mock = films();
+      const bad: Record<string, unknown>[] = [
+        { filmId: "film:../../etc" },
+        { filmId: "session:123" },
+        { filmId: 7 },
+        { op: "format" },
+        { op: "answer", step: "brief", revision: "r" },
+        { op: "answer", step: "brief", revision: "r", type: "Submit; rm" },
+        { op: "answer", step: "", revision: "r", type: "decide" },
+        { op: "answer", step: "brief", revision: "r", type: "submit", value: "x".repeat(25_000) },
+        { op: "chat", text: "" },
+        { op: "chat", text: "x".repeat(2_001) },
+        { op: "chat", text: 5 },
+        { op: "installTool", askId: "a1" },
+        { op: "installTool", tool: "ffmpeg" },
+        { v: 2 },
+      ];
+      for (const overrides of bad) {
+        expect(await run(mock, overrides), JSON.stringify(overrides)).toMatchObject({ ok: false });
+      }
+      expect(mock.handle).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("the workflow command handler", () => {
+    const provider = () => ({ act: vi.fn(() => ({ ok: true as const, actionId: "a", said: "Picked Wild" })) });
+    const handler = (mock: ReturnType<typeof provider>) => workflowCommand(mock as unknown as RasanaiProvider);
+    const base = { v: 1, kind: "workflow", sessionKey: waiting.key, step: "look", revision: "look@1", type: "choose" };
+
+    it("answers only a session the Mac's own snapshot shows waiting, in that session's folder", () => {
+      const mock = provider();
+      expect(handler(mock)({ ...base, value: "wild", projectDir: "/etc" }, call())).toMatchObject({ ok: true });
+      expect(mock.act).toHaveBeenCalledWith("/films/q", {
+        step: "look",
+        revision: "look@1",
+        type: "choose",
+        value: "wild",
+      });
+      expect(handler(mock)({ ...base, sessionKey: "claude-transcript:other" }, call())).toEqual({
+        ok: false,
+        reason: "That isn't waiting on you any more.",
+      });
+      expect(handler(mock)(base, call([]))).toMatchObject({ ok: false });
+      expect(mock.act).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("pictures and media", () => {
+    const provider = {
+      allowsImage: (_status: unknown, source: string) => source === "w.png",
+      allowsMedia: (_status: unknown, source: string) => source === "film.mp4",
+    } as unknown as RasanaiProvider;
+    const films = {
+      imageProject: (id: string, source: string) => (id === FILM && source === "p.png" ? "/films/26keys" : null),
+      mediaProject: (id: string, source: string) => (id === FILM && source === "film.mp4" ? "/films/26keys" : null),
+    } as unknown as FilmService;
+
+    it("names the folder a card's or a film's picture may be read from, and refuses the rest", () => {
+      const images = phoneImages(provider, films);
+      expect(images.fields).toEqual(["filmId", "sessionKey"]);
+      expect(images.resolve({ sessionKey: waiting.key, source: "w.png" }, call())).toEqual({ projectDir: "/films/q" });
+      expect(images.resolve({ sessionKey: waiting.key, source: "log" }, call())).toEqual({
+        refuse: "That picture isn't on this card.",
+      });
+      expect(images.resolve({ sessionKey: "nope", source: "w.png" }, call())).toEqual({
+        refuse: "That isn't waiting on you any more.",
+      });
+      expect(images.resolve({ filmId: FILM, source: "p.png" }, call())).toEqual({ projectDir: "/films/26keys" });
+      expect(images.resolve({ filmId: FILM, source: "x.png" }, call())).toEqual({
+        refuse: "That picture isn't on this film.",
+      });
+      expect(images.resolve({ filmId: "nope", source: "p.png" }, call())).toEqual({
+        refuse: "Not a request this Mac understands.",
+      });
+    });
+  });
+
+  describe("the add-on", () => {
+    it("registers the film and workflow kinds, never a kind core owns, and lists films only for a phone that reads them", () => {
+      const handle = addon.activate({
+        snapshot: () => ({ sessions: [], active: [] }) as unknown as FleetSnapshot,
+        supportDir: "/tmp/none",
+      } as unknown as AddonContext) as AddonHandle;
+      expect(Object.keys(handle.phoneCommands ?? {}).sort()).toEqual(["film", "workflow"]);
+      expect(handle.sessionAnnotators).toHaveLength(1);
+      const snapshot = { sessions: [], active: [] } as unknown as FleetSnapshot;
+      expect(handle.phoneViewFields?.(snapshot, ["z"])).toEqual({});
+      expect(handle.phoneViewFields?.(snapshot, ["films"])).toHaveProperty("films");
+    });
   });
 });

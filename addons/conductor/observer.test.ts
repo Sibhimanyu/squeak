@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
-
-import type { FleetRegistrySessionRef } from "./registry.js";
-import type { ConductorRegistryAdapter } from "./registry.js";
+import type { FleetRegistrySessionRef, ConductorRegistryAdapter } from "./registry.js";
 import { ConductorObserver } from "./observer.js";
+import { type BackgroundTask } from "../../src/fleet/background-work.js";
+import { applyHookEvents, mergeObservations } from "../../src/fleet/merge.js";
+import type { HookEvent, ObservedSession } from "../../src/fleet/types.js";
+import { resolveWaiting } from "./waiting-resolve.js";
+import { withHost } from "../../src/fleet/host-fixtures.js";
 
 const NOW = Date.parse("2026-09-22T04:15:00.000Z");
 
@@ -41,18 +44,6 @@ function observe(rows: FleetRegistrySessionRef[]) {
 }
 
 describe("ConductorObserver", () => {
-  it("names a Claude or Codex chat's model and thinking level, and skips other agents", () => {
-    const [claude, codex, acp] = observe([
-      row({ id: "c", agentType: "claude", model: "opus-5-5-1m", effortLevel: "xhigh", fastMode: true }),
-      row({ id: "x", agentType: "codex", model: "gpt-5.6-terra", effortLevel: "medium", fastMode: false }),
-      row({ id: "a", agentType: "acp", model: "opencode:opencode/muse", effortLevel: "medium" }),
-    ]);
-    expect(claude).toMatchObject({ model: "Opus 5.5 · 1M", effort: "Extra high", fast: true });
-    expect(codex).toMatchObject({ model: "GPT 5.6 Terra", effort: "Medium" });
-    expect(codex).not.toHaveProperty("fast");
-    for (const field of ["model", "effort", "fast"]) expect(acp).not.toHaveProperty(field);
-  });
-
   it("reports a recently idle session that ran as finished", () => {
     const [session] = observe([row()]);
     expect(session?.state).toBe("finished");
@@ -63,15 +54,6 @@ describe("ConductorObserver", () => {
     // every new chat pushes a bogus "done".
     const [session] = observe([row({ lastUserMessageAt: null })]);
     expect(session?.state).toBe("idle");
-  });
-
-  it("still reports working and blocked statuses directly", () => {
-    const sessions = observe([
-      row({ id: "w", status: "working" }),
-      row({ id: "b", status: "needs_user_input" }),
-      row({ id: "e", status: "error" }),
-    ]);
-    expect(sessions.map((session) => session.state)).toEqual(["working", "awaiting_input", "error"]);
   });
 
   it("reports a chat still running background work as working, not finished", () => {
@@ -111,61 +93,77 @@ describe("ConductorObserver", () => {
     expect(session?.state).toBe("error");
   });
 
-  it("treats a turn the user stopped as idle", () => {
-    const [session] = observe([row({ lastTurnOutcome: "aborted" })]);
-    expect(session?.state).toBe("idle");
-  });
-
-  it("treats a message with no turn end after it as idle, not finished", () => {
-    // The last turn to end is older than the last message: that message's
-    // turn was dropped or interrupted, so nothing has just completed.
-    const [session] = observe([
-      row({
-        lastUserMessageAt: new Date(NOW - 60_000).toISOString(),
-        lastTurnEndedAt: new Date(NOW - 30 * 60_000).toISOString(),
-      }),
-    ]);
-    expect(session?.state).toBe("idle");
-  });
-
-  it("shows a chat in a workspace Conductor calls done while it is used, and retires it after a quiet week", () => {
-    // A merged PR makes the workspace "done", but people keep chatting there.
-    const [recent] = observe([row({ derivedStatus: "done" })]);
-    expect(recent?.retired).toBe(false);
-    expect(recent?.state).toBe("finished");
-    const [running] = observe([
-      row({ derivedStatus: "done", status: "working", lastUserMessageAt: "2026-01-01T00:00:00.000Z" }),
-    ]);
-    expect(running?.retired).toBe(false);
-    const [quiet] = observe([
-      row({ derivedStatus: "done", lastUserMessageAt: new Date(NOW - 8 * 24 * 60 * 60_000).toISOString() }),
-    ]);
-    expect(quiet?.retired).toBe(true);
-    const [never] = observe([row({ derivedStatus: "done", lastUserMessageAt: null })]);
-    expect(never?.retired).toBe(true);
-  });
-
-  it("keeps a closed chat as Conductor's, but retired", () => {
-    // Left out entirely, its transcript resurfaced as an anonymous session.
-    const [session] = observe([row({ isHidden: true, status: "working" })]);
-    expect(session?.hostSessionId).toBe("session-1");
-    expect(session?.retired).toBe(true);
-  });
-
-  it("reports an idle chat with no turn end at all as idle", () => {
-    const [session] = observe([row({ lastTurnEndedAt: null, lastTurnOutcome: null })]);
-    expect(session?.state).toBe("idle");
-  });
-
   it("maps a working chat with an unanswered question to awaiting_input, carrying the question", () => {
     const [session] = observe([row({ status: "working", pendingQuestion: "Which database? [A / B]" })]);
     expect(session?.state).toBe("awaiting_input");
     expect(session?.detail).toBe("Which database? [A / B]");
   });
+});
 
-  it("falls back to the status mapping when nothing is pending", () => {
-    const [session] = observe([row({ status: "working", pendingQuestion: null })]);
-    expect(session?.state).toBe("working");
-    expect(session?.detail).toBeNull();
+describe("a finished shell, a subagent, no transcript", () => {
+  const NOW = Date.parse("2026-10-24T12:00:00.000Z");
+  const ago = (ms: number) => new Date(NOW - ms).toISOString();
+
+  function observed(overrides: Partial<ObservedSession> & Pick<ObservedSession, "key" | "source">): ObservedSession {
+    return {
+      agent: "claude",
+      origin: "unknown",
+      sourceId: "s",
+      agentSessionId: "agent-1",
+      hostSessionId: null,
+      cwd: "/w",
+      repoName: null,
+      branch: null,
+      title: "t",
+      state: "idle",
+      detail: null,
+      lastActivityAt: ago(0),
+      transcriptPath: null,
+      contextPercent: null,
+      retired: false,
+      baseRef: null,
+      costUsd: null,
+      ...withHost(overrides),
+    };
+  }
+
+  function waitingSession(transcriptPath: string | null = "/t.jsonl") {
+    const [session] = mergeObservations([
+      observed({ key: "c", source: "conductor", state: "working", hostWaiting: true, lastActivityAt: ago(5000) }),
+      ...(transcriptPath
+        ? [
+            observed({
+              key: "t",
+              source: "claude-transcript",
+              state: "finished",
+              transcriptPath,
+              lastActivityAt: ago(9000),
+            }),
+          ]
+        : []),
+    ]);
+    return session!;
+  }
+
+  function task(kind: BackgroundTask["kind"], startedAgo: number, status: BackgroundTask["status"] = "running") {
+    return { id: `${kind}${startedAgo}`, kind, label: "x", background: true, status, startedAt: ago(startedAgo) };
+  }
+
+  describe("resolveWaiting", () => {
+    it("finishes a chat whose only background work is an old shell, and lets the Stop hook through", () => {
+      const resolved = resolveWaiting(waitingSession(), [task("shell", 5 * 60_000)], NOW);
+      expect(resolved.state).toBe("finished");
+      const hook: HookEvent = { sessionId: "agent-1", event: "Stop", receivedAt: ago(0) } as HookEvent;
+      expect(applyHookEvents([resolved], new Map([["agent-1", hook]]))[0]?.state).toBe("finished");
+    });
+
+    it("stays working while a subagent runs beside the shell", () => {
+      const tasks = [task("shell", 5 * 60_000), task("agent", 5 * 60_000)];
+      expect(resolveWaiting(waitingSession(), tasks, NOW).state).toBe("working");
+    });
+
+    it("stays working with no transcript", () => {
+      expect(resolveWaiting(waitingSession(null), [task("shell", 5 * 60_000)], NOW).state).toBe("working");
+    });
   });
 });

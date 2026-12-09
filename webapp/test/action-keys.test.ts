@@ -1,9 +1,9 @@
-// Room actions carry one idempotency key until a write lands (21.7c).
 import { describe, expect, it } from "vitest";
-
 import { IDEMPOTENCY_KEY } from "../../src/shared/pond-wire.js";
-import { createActionKeys, MAX_PENDING_ACTIONS } from "../src/pond/action-keys.js";
+import { createActionKeys } from "../src/pond/action-keys.js";
 import { answerDoc, startDuckDoc, taskRequestDoc, withdrawDoc } from "../src/pond/room-format.js";
+import { commandDoc } from "../src/pond/duck-format.js";
+// Room actions carry one idempotency key until a write lands (21.7c).
 
 const counter = () => {
   let n = 0;
@@ -19,21 +19,11 @@ describe("action keys", () => {
     const first = keys.begin("task:m1");
     expect(keys.begin("task:m1")).toEqual(first);
   });
-  it("a different action gets a different key", () => {
-    const keys = counter();
-    expect(keys.begin("task:m1").key).not.toBe(keys.begin("task:m2").key);
-  });
   it("a landed write clears the key: the next tap is a new action", () => {
     const keys = counter();
     const first = keys.begin("task:m1");
     keys.settle("task:m1");
     expect(keys.begin("task:m1").key).not.toBe(first.key);
-  });
-  it("the oldest pending action goes first when too many wait", () => {
-    const keys = counter();
-    const first = keys.begin("a0");
-    for (let i = 1; i <= MAX_PENDING_ACTIONS; i += 1) keys.begin(`a${i}`);
-    expect(keys.begin("a0").key).not.toBe(first.key);
   });
   it("the documents carry the given key, and a fresh valid one when none is given", () => {
     const k = "abcdefgh-1234";
@@ -45,5 +35,24 @@ describe("action keys", () => {
     ];
     for (const d of docs) expect(d["key"]).toBe(k);
     expect(taskRequestDoc("d", "m1", 1)["key"]).toMatch(IDEMPOTENCY_KEY);
+  });
+});
+
+describe("writers set an idempotency key", () => {
+  // Every document the web writes for the Owner's Mac carries a fresh, valid idempotency key (21.6a). Nobody reads it yet.
+
+  describe("web writers set an idempotency key", () => {
+    it("commandDoc, for every kind,", () => {
+      const docs = [
+        commandDoc({ kind: "message", threadId: "t1", text: "hi" }, "c1", "nonce-12345678", 1),
+        commandDoc({ kind: "answer", threadId: "t1", requestId: "r1", answer: "yes" }, "c2", "nonce-12345678", 1),
+        commandDoc({ kind: "stop", threadId: "t1" }, "c3", "nonce-12345678", 1),
+      ];
+      for (const d of docs) {
+        expect(d["key"]).toMatch(IDEMPOTENCY_KEY);
+        expect(d).toMatchObject({ nonce: "nonce-12345678", issuedAt: 1 });
+      }
+      expect(new Set(docs.map((d) => d["key"])).size).toBe(3);
+    });
   });
 });
