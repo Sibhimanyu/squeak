@@ -1,7 +1,7 @@
 import { PostAnswerLost, type MirrorAdapter, type MirrorMessage } from "../mirror/mirror-types.js";
 import { BridgeError, type CliqBridge, type RecentMessage } from "./cliq-bridge.js";
 import { cliqButtonsPayload, markdownToCliq, parseCliqWebhookUrl } from "./client.js";
-import { canonicalMessageId } from "./inbox.js";
+import { canonicalMessageId, cliqWireId } from "./inbox.js";
 
 /** Cliq's own cap is higher; staying under it leaves room for the markup conversion. */
 const MAX_TEXT = 4000;
@@ -179,7 +179,7 @@ export class CliqMirrorAdapter implements MirrorAdapter {
       channel: unique,
       chat: chatId,
       text,
-      ...(thread ? { thread: thread.rootExternalId } : {}),
+      ...(thread ? { thread: cliqWireId(thread.rootExternalId) } : {}),
       ...(thread?.chatId ? { threadChat: thread.chatId } : {}),
     };
     if (!self && this.o.direct) {
@@ -266,7 +266,7 @@ export class CliqMirrorAdapter implements MirrorAdapter {
       sync_message: true,
       ...(bot ? { bot } : {}),
       ...(buttons ? { buttons } : {}),
-      ...(thread && !inThreadChat ? { thread_message_id: thread.rootExternalId } : {}),
+      ...(thread && !inThreadChat ? { thread_message_id: cliqWireId(thread.rootExternalId) } : {}),
     };
     let status: number;
     let answer: string;
@@ -348,7 +348,11 @@ export class CliqMirrorAdapter implements MirrorAdapter {
     // A post inside a thread lives in the thread's own chat.
     const chatId = msg.thread?.chatId ?? parseCliqTarget(target).chatId;
     try {
-      await this.o.bridge.run("edit", { chat: chatId, messageId: externalId, text: clip(markdownToCliq(msg.text)) });
+      await this.o.bridge.run("edit", {
+        chat: chatId,
+        messageId: cliqWireId(externalId),
+        text: clip(markdownToCliq(msg.text)),
+      });
       return true;
     } catch (error) {
       // The platform refused: the core posts the new state as a new line. A transport failure still throws (retried).

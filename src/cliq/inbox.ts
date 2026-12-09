@@ -78,6 +78,17 @@ export function canonicalMessageId(raw: string | null | undefined): string | nul
   return parts.length > 0 ? parts.join("_") : null;
 }
 
+/**
+ * The inverse of `canonicalMessageId`, for every id that leaves Squeak toward Cliq: Cliq's own id is `a b` (a space;
+ * `a%20b` only once it sits in a URL). The stored `a_b` form is Squeak's key and Cliq does not know it, so a thread
+ * parent or an edit sent in it lands top-level or not at all. JSON bodies and bridge commands carry the raw form;
+ * a URL gets `encodeURIComponent` of it where the URL is built. A chat id (`CT_...`) is not a message id: leave it alone.
+ */
+export function cliqWireId(canonical: string): string {
+  const parts = canonical.split(/\D+/).filter(Boolean);
+  return parts.length > 0 ? parts.join(" ") : canonical;
+}
+
 /** What the handlers sign: `zoho.encryption.hmacsha256(secret, box, "hex")`. */
 export function signCliqBox(secret: string, box: string): string {
   return createHmac("sha256", secret).update(box, "utf8").digest("hex");
