@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { canonicalMessageId, CliqRelayInbox, signCliqBox } from "./inbox.js";
+import { canonicalMessageId, CliqRelayInbox, cliqWireId, signCliqBox } from "./inbox.js";
 
 const SECRET = "a".repeat(64);
 const RELAY = "r".repeat(43);
@@ -24,6 +24,18 @@ function setup(docs: Array<{ id: string; doc: { box: string; sig?: string; at?: 
   });
   return { inbox, store, seen };
 }
+
+describe("cliqWireId", () => {
+  it("is the inverse of canonicalMessageId: Cliq's space form, percent-encoded only in a URL", () => {
+    for (const raw of ["1796693689711%2061526902127", "1796693689711 61526902127", "1796693689711_61526902127"]) {
+      const stored = canonicalMessageId(raw)!;
+      expect(stored).toBe("1796693689711_61526902127");
+      expect(cliqWireId(stored)).toBe("1796693689711 61526902127");
+      expect(encodeURIComponent(cliqWireId(stored))).toBe("1796693689711%2061526902127");
+      expect(canonicalMessageId(cliqWireId(stored))).toBe(stored);
+    }
+  });
+});
 
 describe("canonicalMessageId", () => {
   it("reads Cliq's three spellings of one id as the same card", () => {

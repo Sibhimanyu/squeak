@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { BridgeError, type BridgeOp, type BridgeResult } from "./cliq-bridge.js";
+import { canonicalMessageId } from "./inbox.js";
 import { CliqMirrorAdapter, cliqTarget, parseCliqTarget, pickMessageId } from "./cliq-mirror-adapter.js";
 import { PostAnswerLost, type MirrorMessage } from "../mirror/mirror-types.js";
 
@@ -76,7 +77,7 @@ describe("CliqMirrorAdapter.post", () => {
   it("starts a thread under the root's Cliq message while the thread's chat is unknown", async () => {
     const bridge = fakeBridge(() => restOk());
     await new CliqMirrorAdapter({ bridge }).post(TARGET, { ...duck, thread: { rootExternalId: "1_2", chatId: null } });
-    expect(bridge.calls[0]!.fields).toMatchObject({ thread: "1_2" });
+    expect(bridge.calls[0]!.fields).toMatchObject({ thread: "1 2" });
     expect(bridge.calls[0]!.fields).not.toHaveProperty("threadChat");
   });
 
@@ -86,7 +87,7 @@ describe("CliqMirrorAdapter.post", () => {
       ...duck,
       thread: { rootExternalId: "1_2", chatId: "CT_1-T-9" },
     });
-    expect(bridge.calls[0]!.fields).toMatchObject({ thread: "1_2", threadChat: "CT_1-T-9" });
+    expect(bridge.calls[0]!.fields).toMatchObject({ thread: "1 2", threadChat: "CT_1-T-9" });
   });
 
   it("sends the old way when the pasted handler predates the REST post (it answers a bare ok)", async () => {
@@ -163,8 +164,17 @@ describe("CliqMirrorAdapter.edit", () => {
     expect(await a.edit(TARGET, "5_1", { ...duck, text: "**Pip**\nnow merged" })).toBe(true);
     expect(bridge.calls[0]).toEqual({
       op: "edit",
-      fields: { chat: "CT_1", messageId: "5_1", text: "*Pip*\nnow merged" },
+      fields: { chat: "CT_1", messageId: "5 1", text: "*Pip*\nnow merged" },
     });
+  });
+
+  it("edits a Cliq-origin message with Cliq's id form", async () => {
+    const bridge = fakeBridge(() => ({ ok: true }));
+    await new CliqMirrorAdapter({ bridge }).edit(TARGET, canonicalMessageId("1796693689711%2061526902127")!, {
+      ...duck,
+      text: "x",
+    });
+    expect(bridge.calls[0]!.fields.messageId).toBe("1796693689711 61526902127");
   });
 
   it("edits a post inside a thread in the thread's own chat", async () => {
@@ -286,8 +296,25 @@ describe("CliqMirrorAdapter direct bot post", () => {
     await a.post(TARGET, { ...duck, thread: { rootExternalId: "5_5", chatId: null } });
     await a.post(TARGET, { ...duck, text: "two", thread: { rootExternalId: "5_5", chatId: "CT_T" } });
     expect(urls).toEqual(["/api/v2/channelsbyname/squeakpond/message", "/api/v2/chats/CT_T/message"]);
-    expect(bodies[0]!.thread_message_id).toBe("5_5");
+    expect(bodies[0]!.thread_message_id).toBe("5 5");
     expect(bodies[1]!.thread_message_id).toBeUndefined();
+  });
+
+  it("a thread reply under a Cliq-origin root sends Cliq's id form on the direct path and the bridge path", async () => {
+    const root = canonicalMessageId("1796693689711%2061526902127")!;
+    const bodies: Record<string, unknown>[] = [];
+    const f = (async (_url: URL, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return new Response('{"message_id":"1_2"}', { status: 200 });
+    }) as unknown as typeof fetch;
+    await make(f).a.post(TARGET, { ...duck, thread: { rootExternalId: root, chatId: null } });
+    expect(bodies[0]!.thread_message_id).toBe("1796693689711 61526902127");
+    const bridge = fakeBridge(() => restOk());
+    await new CliqMirrorAdapter({ bridge }).post(TARGET, {
+      ...duck,
+      thread: { rootExternalId: root, chatId: "CT_1-T-9" },
+    });
+    expect(bridge.calls[0]!.fields).toMatchObject({ thread: "1796693689711 61526902127", threadChat: "CT_1-T-9" });
   });
 
   it("falls back to the relay on a network error, a 5xx and an auth refusal (nothing on the channel to adopt)", async () => {
