@@ -35,6 +35,8 @@ struct DuckThreadPanel: View {
 
     private static let sideInset: CGFloat = 14
 
+    /// The pond's members, as the Room reads them, so the owner's tint is the Room's.
+    private var members: [FlockMember] { pondsModel.homeProject.flatMap { pondsModel.detail(key: $0) }?.members ?? [] }
     private var thread: DuckThread? { room.duckThreadData?.sessionId == target.sessionId ? room.duckThreadData : nil }
     private var duckName: String {
         thread?.duckName.nilIfEmpty ?? room.feed.threads.first { $0.sessionId == target.sessionId }?.duckName ?? ""
@@ -143,8 +145,9 @@ struct DuckThreadPanel: View {
                 avatar: {
                     switch who {
                     case .duck: DuckAvatar(session: target.sessionId)
-                    case .me: PersonAvatar(name: "You", tintId: RoomPersonLook.of(.me, members: []).tintId)
-                    case .person, .room: PersonAvatar(name: name.isEmpty ? "Room" : name)
+                    case .me, .person, .room:
+                        let look = RoomPersonLook.of(panelWho: who, name: name, members: members)
+                        PersonAvatar(name: look.name, tintId: look.tintId)
                     }
                 },
                 at: at, id: id,
