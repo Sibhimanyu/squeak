@@ -37,9 +37,11 @@ import {
   PostAnswerLost,
   type MirrorAdapter,
   type MirrorMessage,
+  type MirrorButton,
   type MirrorSender,
   type MirrorThreadRef,
 } from "./mirror-types.js";
+import { controlButtons, controlPostId, controlText, type ControlsView } from "./task-control-card.js";
 
 /**
  * Every post the mirror writes into the Room from outside has an id that starts with this. It is the echo marker: the
@@ -116,6 +118,8 @@ export interface MirrorTaskCardsPort {
   ask?(taskId: string): AskFacts | null | undefined;
   /** How an ask ended and by whom, once the Task stamped it; null before that. */
   askResolved?(taskId: string, requestId: string): AskResolution | null | undefined;
+  /** What the Task's work card offers (Ship it, Ask for changes, Retry) and the words for a card whose controls are gone (`task-control-card.ts`). */
+  controls?(taskId: string): ControlsView;
 }
 
 export interface RoomMirrorOptions {
@@ -415,6 +419,52 @@ export class RoomMirror {
       }
     }
     this.askCards(pondId, taskId, root);
+    this.controlCards(pondId, taskId, root);
+  }
+
+  /**
+   * The Task's controls (what its work card offers: Ship it, Ask for changes, Retry) are ONE Squeak card per work-card
+   * version, in the Task's thread. A new version posts its card and edits the older ones to "Replaced" with their buttons
+   * off; controls that are gone (used on the Mac or here, the Task moved on) end the newest card with who did what.
+   */
+  private controlCards(pondId: string, taskId: string, root: string): void {
+    const view = this.o.taskCards?.controls?.(taskId);
+    if (!view) return;
+    const sender: MirrorSender = { kind: "room", name: CARD_SENDER_NAME };
+    const edit = (adapter: MirrorAdapter, postId: string, text: string, buttons: MirrorButton[]): void =>
+      this.enqueue(adapter, { kind: "edit", as: "card", postId, msg: { pondId, postId, text, sender, buttons } });
+    for (const b of this.o.store.enabledBindings(pondId)) {
+      const adapter = this.byPlatform.get(b.platform);
+      if (!adapter) continue;
+      const versions = (): number[] =>
+        this.o.store
+          .taskStates(b.platform, pondId, taskId)
+          .filter((st) => /^ctl:v\d+$/.test(st))
+          .map((st) => Number(st.slice("ctl:v".length)));
+      const f = view.live;
+      if (f) {
+        if (!this.o.store.markTaskState(b.platform, pondId, taskId, `ctl:v${f.version}`)) continue;
+        const threads = adapter.capabilities.threads === true && (this.o.threadsOn?.(b.pondId, b.platform) ?? true);
+        const post = controlPostId(taskId, f.version);
+        const msg: MirrorMessage = {
+          pondId,
+          postId: post,
+          text: controlText(f),
+          sender,
+          buttons: controlButtons(f),
+          ...(threads ? { threadUnder: root } : {}),
+        };
+        this.enqueue(adapter, { kind: "post", as: "card", postId: post, msg });
+        for (const v of versions().filter((n) => n < f.version)) {
+          if (this.o.store.markTaskState(b.platform, pondId, taskId, `ctl:gone:v${v}`))
+            edit(adapter, controlPostId(taskId, v), REPLACED_TEXT, []);
+        }
+      } else {
+        const latest = Math.max(0, ...versions());
+        if (latest > 0 && this.o.store.markTaskState(b.platform, pondId, taskId, `ctl:gone:v${latest}`))
+          edit(adapter, controlPostId(taskId, latest), view.ended, []);
+      }
+    }
   }
 
   /**
