@@ -1,8 +1,8 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- reaches the service's private store and the relay's untyped CommonJS */
 // Members are accounts (docs/ponds.md): a pond member is a Squeak account, not one device. Everything runs over the REAL
 // relay code (handler.js served in-process, in-memory NoSQL and Data Streams standing in for Catalyst's services), with the
 // HttpPondRelay / CatalystStore / FlotillaService / FlotillaBridge a daemon builds, one support directory per device.
 import fs from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -17,7 +17,7 @@ import { admitMember } from "./admit-member.test-fixture.js";
 import { FakeHost, session } from "./journey-support.js";
 import { HttpPondRelay, RelayRefused } from "./relay.js";
 import { FlotillaService } from "./service.js";
-import { devicesOf, readMember } from "./types.js";
+import { devicesOf, readMember, type MemberDoc } from "./types.js";
 import { named } from "./named-account.test-fixture.js";
 
 const require = createRequire(import.meta.url);
@@ -91,13 +91,14 @@ beforeAll(async () => {
     ownerCache: new Map(),
   };
   // The function: Hosted login. Whoever the test names in x-test-user is the signed-in Catalyst user.
-  const asFunction = (req: any, res: any) => {
+  const asFunction = (req: IncomingMessage, res: ServerResponse) => {
     const who = req.headers["x-test-user"];
     const user = who ? (JSON.parse(String(who)) as TestUser) : null;
     return createRelay({ ...common, currentUser: async () => user })(req, res);
   };
   // AppSail: no Catalyst user, ever (index.js, SQUEAK_NO_CATALYST_USER=1).
-  const asAppSail = (req: any, res: any) => createRelay({ ...common, currentUser: async () => null })(req, res);
+  const asAppSail = (req: IncomingMessage, res: ServerResponse) =>
+    createRelay({ ...common, currentUser: async () => null })(req, res);
   functionUrl = await listen(createServer({ handle: asFunction, log: () => {} }));
   deviceUrl = await listen(createServer({ handle: asAppSail, log: () => {}, noCatalystUsers: true }));
 });
@@ -189,9 +190,20 @@ const AARAV: TestUser = { userId: "u-aarav", email: "aarav@example.com", name: "
 const DANA: TestUser = { userId: "u-dana", email: "dana@example.com", name: "Dana" };
 const EVE: TestUser = { userId: "u-eve", email: "eve@example.com", name: "Eve" };
 
-const pondOf = (who: Mac, id: string): any => (who.service as any).pondsFile.data.ponds[id];
-const membersOf = async (who: Mac, id: string): Promise<Map<string, any>> =>
-  (who.service as any).members((who.service as any).pond(id));
+interface PondRecord {
+  current: number;
+  keys: Record<string, string>;
+  token?: { value: string };
+}
+interface ServiceInternals {
+  pondsFile: { data: { ponds: Record<string, PondRecord> } };
+  pond(id: string): PondRecord;
+  members(pond: PondRecord): Promise<Map<string, MemberDoc>>;
+}
+const internals = (who: Mac) => who.service as unknown as ServiceInternals;
+const pondOf = (who: Mac, id: string): PondRecord => internals(who).pondsFile.data.ponds[id]!;
+const membersOf = async (who: Mac, id: string): Promise<Map<string, MemberDoc>> =>
+  internals(who).members(internals(who).pond(id));
 
 /** An account's app token, as the function mints it for a signed-in browser. */
 async function accountToken(user: TestUser): Promise<string> {
@@ -266,7 +278,7 @@ describe("members are accounts: a second device of the same account joins withou
       body: JSON.stringify({ ownerKey: "x", add: [EVE.userId], remove: [] }),
     });
     expect(asMember.status).toBe(404);
-    expect(((await (await asAccount(await accountToken(EVE), "/account/ponds")).json()) as any).ponds).toEqual([]);
+    expect(((await (await asAccount(await accountToken(EVE), "/account/ponds")).json()) as { ponds: unknown[] }).ponds).toEqual([]);
   });
 
   it("a different account cannot ask for a device, a forged account token is refused, a member cannot write the request itself", async () => {
@@ -310,7 +322,7 @@ describe("members are accounts: a second device of the same account joins withou
     expect(summary.status).toBe("active");
     // a device is never an event in a pond (#129), though the adoption itself still happened
     expect(told).toEqual([]);
-    expect(devicesOf((await membersOf(A, pondId)).get(memberId))).toHaveLength(2);
+    expect(devicesOf((await membersOf(A, pondId)).get(memberId)!)).toHaveLength(2);
     // the owner sees a person once; nothing about devices (no count, no Ripple) is in the pond
     const view = await A.service.view(pondId);
     const aarav = view.members.filter((m) => m.name === "Aarav");
@@ -344,7 +356,9 @@ describe("members are accounts: a second device of the same account joins withou
   });
 
   it("the owner's account is listed for its own Pond only (so its other devices can ask), never as a member's", async () => {
-    const mineAfter = (await (await asAccount(await accountToken(SIBHI), "/account/ponds")).json()) as any;
+    const mineAfter = (await (await asAccount(await accountToken(SIBHI), "/account/ponds")).json()) as {
+      ponds: unknown[];
+    };
     expect(mineAfter.ponds).toEqual([{ pondId, ownerKey: A.service.me.publicKey, name: "Site", ownerName: "Sibhi" }]);
   });
 
@@ -353,7 +367,7 @@ describe("members are accounts: a second device of the same account joins withou
     const laptopToken = pondOf(laptop, pondId).token?.value as string;
     await A.service.membership.removeDevice(pondId, memberId, laptop.service.me.id);
     expect(pondOf(A, pondId).current).toBe(before + 1);
-    expect(devicesOf((await membersOf(A, pondId)).get(memberId)).map((d) => d.client)).toEqual(["web"]);
+    expect(devicesOf((await membersOf(A, pondId)).get(memberId)!).map((d) => d.client)).toEqual(["web"]);
     await web.service.refresh(pondId);
     expect(pondOf(web, pondId).current).toBe(before + 1);
     expect((await web.bridge.message(pondId, thread, "still me")).ok).toBe(true);
@@ -388,7 +402,7 @@ describe("members are accounts: a second device of the same account joins withou
     await web.service.membership.removeOwnDevice(pondId, second.service.me.id);
     await A.service.refresh(pondId);
     expect(pondOf(A, pondId).current).toBe(before + 1);
-    expect(devicesOf((await membersOf(A, pondId)).get(memberId))).toHaveLength(1);
+    expect(devicesOf((await membersOf(A, pondId)).get(memberId)!)).toHaveLength(1);
     // no Pond shows it: neither the member's request nor the owner's removal is a Ripple anyone reads (#129)
     for (const svc of [A.service, web.service]) {
       expect((await svc.view(pondId)).ripples.map((r) => r.text).filter((t) => /device/i.test(t))).toEqual([]);
@@ -403,7 +417,7 @@ describe("members are accounts: a second device of the same account joins withou
     await A.service.refresh(pondId);
     await third.service.refresh(pondId);
     await A.service.membership.removeDevice(pondId, memberId, web.service.me.id);
-    const m = (await membersOf(A, pondId)).get(memberId);
+    const m = (await membersOf(A, pondId)).get(memberId)!;
     expect(m.primaryRetired).toBe(true);
     expect(devicesOf(m).map((d) => d.id)).toEqual([third.service.me.id]);
     await third.service.refresh(pondId);
@@ -419,7 +433,7 @@ describe("members are accounts: a second device of the same account joins withou
     expect(await fourth.service.syncAccountPonds()).toBe(1);
     await A.service.refresh(pondId);
     await fourth.service.refresh(pondId);
-    const devices = devicesOf((await membersOf(A, pondId)).get(memberId));
+    const devices = devicesOf((await membersOf(A, pondId)).get(memberId)!);
     expect(devices).toHaveLength(2);
     const before = pondOf(A, pondId).current as number;
     await A.service.membership.removeMember(pondId, memberId);
@@ -434,7 +448,9 @@ describe("members are accounts: a second device of the same account joins withou
     }
     await fourth.service.refresh(pondId);
     expect((await fourth.service.list()).find((p) => p.id === pondId)?.status).toBe("removed");
-    const mineAfter = (await (await asAccount(await accountToken(AARAV), "/account/ponds")).json()) as any;
+    const mineAfter = (await (await asAccount(await accountToken(AARAV), "/account/ponds")).json()) as {
+      ponds: unknown[];
+    };
     expect(mineAfter.ponds).toEqual([]);
   });
 });
@@ -451,7 +467,8 @@ describe("members are accounts: leaving a pond marks the account's entry", () =>
       });
     expect((await members([AARAV.userId], [])).status).toBe(204);
     const token = await accountToken(AARAV);
-    const list = async () => ((await (await asAccount(token, "/account/ponds")).json()) as any).ponds as any[];
+    const list = async () =>
+      ((await (await asAccount(token, "/account/ponds")).json()) as { ponds: Array<{ left?: boolean }> }).ponds;
     const leave = (t: string, pondId: string) =>
       asAccount(t, "/account/pond-leaves", { method: "POST", body: JSON.stringify({ pondId }) });
     expect(await list()).toEqual([{ pondId: pond.id, ownerKey: A.service.me.publicKey, name: "Leave" }]);
@@ -486,13 +503,13 @@ describe("members are accounts: what must not attach", () => {
       nest: "anon-mac",
       storeFor: (loc, pondToken) =>
         new CatalystStore({
-          baseUrl: (loc as any).relayUrl,
+          baseUrl: (loc as { relayUrl: string }).relayUrl,
           pondToken: pondToken!,
           fetch: doFetch,
         }),
     });
     await admitMember(A.service, anon, pond.id, "member");
-    const member = [...(await membersOf(A, pond.id)).values()].find((m) => m.role === "member");
+    const member = [...(await membersOf(A, pond.id)).values()].find((m) => m.role === "member")!;
     expect(member.accountId).toBeUndefined();
     // a request the relay could only have written for some account never matches it: it is dropped, nothing is added
     const id = anon.me.id;
@@ -512,7 +529,7 @@ describe("members are accounts: what must not attach", () => {
       }),
     );
     await A.service.refresh(pond.id);
-    expect(devicesOf((await membersOf(A, pond.id)).get(member.id))).toHaveLength(1);
+    expect(devicesOf((await membersOf(A, pond.id)).get(member.id)!)).toHaveLength(1);
     expect(rows.has(`channels/${pond.id}/devreqs|${id}`)).toBe(false);
   });
 
@@ -543,10 +560,10 @@ describe("members are accounts: what must not attach", () => {
       mk({ reqId: "someone-elses-id" }),
       mk({ client: "toaster" }),
     ]) {
-      put(bad, (bad as any).reqId);
+      put(bad, bad.reqId);
       await A.service.refresh(pond.id);
       expect(devicesOf([...(await membersOf(A, pond.id)).values()].find((m) => m.role === "member")!)).toHaveLength(1);
-      rows.delete(`channels/${pond.id}/devreqs|${(bad as any).reqId}`);
+      rows.delete(`channels/${pond.id}/devreqs|${bad.reqId}`);
     }
     // the right one still works
     put(mk({}));
@@ -780,7 +797,7 @@ describe("the Owner's own devices (their browser, another Mac) are adopted into 
     await web.service.refresh(pondId);
     expect((await web.service.list()).find((p) => p.id === pondId)?.status).toBe("active");
     expect(Object.keys(pondOf(web, pondId).keys).sort()).toEqual(["1", "2"]);
-    const owner = (await membersOf(A, pondId)).get(A.service.me.id);
+    const owner = (await membersOf(A, pondId)).get(A.service.me.id)!;
     expect(owner.role).toBe("owner");
     expect(owner.primaryRetired).toBeUndefined();
     expect(devicesOf(owner).map((d) => d.id)).toEqual([A.service.me.id, web.service.me.id]);
@@ -805,7 +822,7 @@ describe("the Owner's own devices (their browser, another Mac) are adopted into 
     const before = pondOf(A, pondId).current as number;
     await A.service.removeAccountDevice(web.service.me.id);
     await A.service.refresh(pondId);
-    const owner = (await membersOf(A, pondId)).get(A.service.me.id);
+    const owner = (await membersOf(A, pondId)).get(A.service.me.id)!;
     expect(devicesOf(owner).map((d) => d.id)).toEqual([A.service.me.id]);
     expect(pondOf(A, pondId).current).toBe(before + 1);
     await expect(A.service.removeAccountDevice(A.service.me.id)).rejects.toMatchObject({ status: 409 });

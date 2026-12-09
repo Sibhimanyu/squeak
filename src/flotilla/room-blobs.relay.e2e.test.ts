@@ -1,8 +1,8 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- reaches the relay's untyped CommonJS */
 // Pictures and files of Room posts in the cloud (issue #123) over the REAL relay code and an in-memory bucket: sealed on the
 // sending Mac, kept as blobs the posts name by id, fetched on view, refused with plain sentences, and never readable by a
 // removed Member. The Owner's Mac fetches a Member's pictures when it applies their post.
 import fs from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -109,12 +109,13 @@ beforeAll(async () => {
     blobBucket: bucket,
     blobMaxBytes: BLOB_MAX,
   };
-  const asFunction = (req: any, res: any) => {
+  const asFunction = (req: IncomingMessage, res: ServerResponse) => {
     const who = req.headers["x-test-user"];
     const user = who ? (JSON.parse(String(who)) as TestUser) : null;
     return createRelay({ ...common, currentUser: async () => user })(req, res);
   };
-  const asAppSail = (req: any, res: any) => createRelay({ ...common, currentUser: async () => null })(req, res);
+  const asAppSail = (req: IncomingMessage, res: ServerResponse) =>
+    createRelay({ ...common, currentUser: async () => null })(req, res);
   functionUrl = await listen(createServer({ handle: asFunction, log: () => {} }));
   deviceUrl = await listen(createServer({ handle: asAppSail, log: () => {}, noCatalystUsers: true }));
 });
@@ -249,11 +250,11 @@ async function admit(owner: Mac, pondId: string, who: Mac) {
 }
 
 /** What the cloud holds of one kind, read with a Mac's own key (the relay's list route). */
-async function cloudList(who: Mac, pondId: string, kind: string): Promise<Array<{ id: string; doc: any }>> {
+async function cloudList(who: Mac, pondId: string, kind: string): Promise<Array<{ id: string; doc: { box?: string } }>> {
   const r = await fetch(`${deviceUrl}/list?prefix=${encodeURIComponent(`channels/${pondId}/${kind}`)}`, {
     headers: { "x-squeak-mac-key": who.key, ...macClientHeaders() },
   });
-  return ((await r.json()) as { items: Array<{ id: string; doc: any }> }).items;
+  return ((await r.json()) as { items: Array<{ id: string; doc: { box?: string } }> }).items;
 }
 
 /** A picture as the Mac sends it: PNG bytes (the signature decides) with a marker nothing but the sender may ever see. */

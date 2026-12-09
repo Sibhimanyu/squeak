@@ -1,9 +1,9 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- reaches the service's private store and the relay's untyped CommonJS */
 // The Room in the cloud (issue #122) over the REAL relay code: a store that numbers writes (feed.js), so the order is the cloud's.
 // Members read each other's posts at once with the Owner's Mac away; the Owner's Mac applies them in seq order when it is back;
 // a key rotation rewrites nothing; a newcomer reads what came before them; the cap pages out the oldest with a note; a Duck's words
 // keep 30 days and a Private Duck is never uploaded; a Member's Duck request waits as long as the Owner's Mac is away.
 import fs from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -107,12 +107,13 @@ beforeAll(async () => {
     ownerCache: new Map(),
     roomCapBytes: CAP,
   };
-  const asFunction = (req: any, res: any) => {
+  const asFunction = (req: IncomingMessage, res: ServerResponse) => {
     const who = req.headers["x-test-user"];
     const user = who ? (JSON.parse(String(who)) as TestUser) : null;
     return createRelay({ ...common, currentUser: async () => user })(req, res);
   };
-  const asAppSail = (req: any, res: any) => createRelay({ ...common, currentUser: async () => null })(req, res);
+  const asAppSail = (req: IncomingMessage, res: ServerResponse) =>
+    createRelay({ ...common, currentUser: async () => null })(req, res);
   functionUrl = await listen(createServer({ handle: asFunction, log: () => {} }));
   deviceUrl = await listen(createServer({ handle: asAppSail, log: () => {}, noCatalystUsers: true }));
 });
@@ -247,11 +248,11 @@ async function admit(owner: Mac, pondId: string, who: Mac, email: string) {
 }
 
 /** What the cloud holds of one kind, read with a Mac's own key (the relay's list route). */
-async function cloudList(who: Mac, pondId: string, kind: string): Promise<Array<{ id: string; doc: any }>> {
+async function cloudList(who: Mac, pondId: string, kind: string): Promise<Array<{ id: string; doc: { box?: string; seq?: number } }>> {
   const r = await fetch(`${deviceUrl}/list?prefix=${encodeURIComponent(`channels/${pondId}/${kind}`)}`, {
     headers: { "x-squeak-mac-key": who.key, ...macClientHeaders() },
   });
-  return ((await r.json()) as { items: Array<{ id: string; doc: any }> }).items;
+  return ((await r.json()) as { items: Array<{ id: string; doc: { box?: string; seq?: number } }> }).items;
 }
 
 const said = <T extends { author: { name: string } }>(posts: T[]): T[] =>
@@ -330,12 +331,12 @@ describe("the Room in the cloud, over the real relay", () => {
     for (const d of await cloudList(A, pondId, "room")) if (before.has(d.id)) expect(d.doc).toEqual(before.get(d.id));
     for (const d of await cloudList(A, pondId, "rposts"))
       if (beforePosts.has(d.id)) expect(d.doc).toEqual(beforePosts.get(d.id));
-    const oldBox = [...beforePosts.values()][0].box as string;
+    const oldBox = [...beforePosts.values()][0]!.box as string;
     expect(oldBox.startsWith("1.")).toBe(true);
     // New writes use the new key; B reads both.
     await bSync.post(pondId, "four");
     const fresh = (await cloudList(A, pondId, "rposts")).find((d) => !beforePosts.has(d.id))!;
-    expect(fresh.doc.box.startsWith("2.")).toBe(true);
+    expect(fresh.doc.box!.startsWith("2.")).toBe(true);
     const texts = said((await cSync.page(pondId)).posts).map((p) => p.text);
     expect(texts).toEqual(expect.arrayContaining(["one", "two", "three", "four"]));
   });

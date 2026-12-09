@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- the relay's JSON answers are untyped */
 // Where a Pond lives (docs/ponds.md, "Where a Pond lives"): Only on this Mac, On my devices, Shared. Over the real relay code
 // (the in-process double): going onto the Owner's devices lists the Pond under the account at once and shares the project's
 // chats; going back refuses while anyone is in it and otherwise ends the cloud copy and keeps the same Pond id and key.
@@ -155,7 +154,9 @@ describe("On my devices -> Only on this Mac", () => {
     mac.host.sessions.set("z1", session("z1", { title: "first chat" }));
     mac.host.projects.set("z1", "proj-z2");
     await mac.service.shareToDevices(made.id);
-    const key = (mac.service as any).registry.get(made.id).keys["1"];
+    const key = (mac.service as unknown as { registry: Map<string, { keys: Record<string, string> }> }).registry.get(
+      made.id,
+    )!.keys["1"];
     expect((await overview()).map((p) => p.pondId)).toContain(made.id);
 
     await mac.service.unshare(made.id);
@@ -163,7 +164,10 @@ describe("On my devices -> Only on this Mac", () => {
     expect(local).toMatchObject({ id: made.id, local: true, audience: "mac", sharing: "local" });
     expect(local.ending).toBeUndefined();
     expect((await overview()).map((p) => p.pondId)).not.toContain(made.id);
-    expect((mac.service as any).registry.get(made.id).keys["1"]).toBe(key);
+    expect(
+      (mac.service as unknown as { registry: Map<string, { keys: Record<string, string> }> }).registry.get(made.id)!
+        .keys["1"],
+    ).toBe(key);
     // The recorded thread is kept, but the Mac draws its own chats again: the Pond view lists none.
     expect(Object.keys(mac.service.ownThreadsOf(made.id))).toHaveLength(1);
     expect(local.threadCount).toBe(0);
@@ -176,7 +180,10 @@ describe("On my devices -> Only on this Mac", () => {
     expect((await row(mac, made.id)).audience).toBe("devices");
     // The same single thread, written fresh (no second one for the same chat).
     expect(await titles(mac, made.id)).toEqual(["first chat"]);
-    expect((mac.service as any).registry.get(made.id).keys["1"]).toBe(key);
+    expect(
+      (mac.service as unknown as { registry: Map<string, { keys: Record<string, string> }> }).registry.get(made.id)!
+        .keys["1"],
+    ).toBe(key);
   });
 
   it("a step the relay refuses stays on the row with its sentence and the retry finishes it", async () => {

@@ -44,7 +44,21 @@ function service(dir: string, store: CloudStore | null = null) {
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "pond-registry-"));
 const pondsPath = (dir: string) => path.join(dir, "flotilla", "ponds.json");
 const snapshotPath = (dir: string) => path.join(dir, "flotilla", "snapshot.json");
-const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf8")) as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+interface StoredPondFile {
+  ponds: Record<
+    string,
+    {
+      keys?: Record<string, string>;
+      ownerKey?: string;
+      local?: boolean;
+      location?: unknown;
+      asOf?: number;
+      counts?: unknown;
+      [key: string]: unknown;
+    }
+  >;
+}
+const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf8")) as StoredPondFile;
 
 describe("ponds.json", () => {
   it("is not written until a pond exists, and a missing file reads as no ponds", async () => {
@@ -85,7 +99,7 @@ describe("ponds.json", () => {
       threads: {},
       nonces: {},
     });
-    expect(Object.keys(stored.keys)).toEqual(["1"]);
+    expect(Object.keys(stored.keys!)).toEqual(["1"]);
     expect(stored.ownerKey).toBe(s.me.publicKey);
     expect((fs.statSync(pondsPath(dir)).mode & 0o777).toString(8)).toBe("600");
     expect(fs.readdirSync(path.join(dir, "flotilla")).filter((f) => f.endsWith(".tmp"))).toEqual([]);

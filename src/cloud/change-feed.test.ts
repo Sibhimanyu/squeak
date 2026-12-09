@@ -59,11 +59,11 @@ function relayFetch(withFeed = true) {
   const fetchImpl = async (url: string, init: RequestInit = {}): Promise<Response> => {
     const u = new URL(url);
     requests.push(u.pathname.replace("/server/squeak_relay", ""));
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const req: any = new EventEmitter();
-    req.method = init.method ?? "GET";
-    req.url = u.pathname + u.search;
-    req.headers = Object.fromEntries(Object.entries((init.headers ?? {}) as Record<string, string>));
+    const req = Object.assign(new EventEmitter(), {
+      method: init.method ?? "GET",
+      url: u.pathname + u.search,
+      headers: Object.fromEntries(Object.entries((init.headers ?? {}) as Record<string, string>)),
+    });
     let status = 0;
     let text = "";
     const res = { writeHead: (s: number) => void (status = s), end: (t?: string) => void (text = t ?? "") };

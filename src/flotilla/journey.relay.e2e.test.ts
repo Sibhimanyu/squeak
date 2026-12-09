@@ -1,10 +1,10 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- reaches the service's private store and the relay's untyped CommonJS */
 // The multiplayer journey (journey.e2e.test.ts) again, but over the REAL relay code instead of a fake RTDB: the relay's own
 // handler.js is served over HTTP in-process (AppSail's server.js for device traffic, the function-style server for sign-in),
 // with in-memory NoSQL and Data Streams adapters standing in only for Catalyst's storage and stream services. Each person
 // signs in as a test user, gets a per-Mac key, and uses the same HttpPondRelay / CatalystStore / FlotillaService /
 // FlotillaBridge a daemon builds (src/flotilla/index.ts), with its own support directory and host double.
 import fs from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -93,13 +93,14 @@ beforeAll(async () => {
     ownerCache: new Map(),
   };
   // The function: Hosted login. Whoever the test names in x-test-user is the signed-in Catalyst user.
-  const asFunction = (req: any, res: any) => {
+  const asFunction = (req: IncomingMessage, res: ServerResponse) => {
     const who = req.headers["x-test-user"];
     const user = who ? (JSON.parse(String(who)) as TestUser) : null;
     return createRelay({ ...common, currentUser: async () => user })(req, res);
   };
   // AppSail: no Catalyst user, ever (index.js, SQUEAK_NO_CATALYST_USER=1).
-  const asAppSail = (req: any, res: any) => createRelay({ ...common, currentUser: async () => null })(req, res);
+  const asAppSail = (req: IncomingMessage, res: ServerResponse) =>
+    createRelay({ ...common, currentUser: async () => null })(req, res);
   functionUrl = await listen(createServer({ handle: asFunction, log: () => {} }));
   deviceUrl = await listen(createServer({ handle: asAppSail, log: () => {}, noCatalystUsers: true }));
 });
@@ -184,6 +185,15 @@ async function mac(user: TestUser, nest: string | null = `${user.name}-mac`) {
   return { dir, service, host, bridge, name: user.name, key, relay, userId: user.userId };
 }
 
+interface ServiceInternals {
+  activePond(id: string): { token?: { value: string } };
+  storeOf(pond: unknown): {
+    set(path: string, doc: unknown): Promise<void>;
+    watch(prefix: string, cb: (source?: string) => void, opts: { pollMs: number }): () => void;
+  } | null;
+}
+const internals = (who: Mac) => who.service as unknown as ServiceInternals;
+
 /** A signed command built by hand, as a hostile or buggy member would, written through that member's own store. */
 async function rawCommand(who: Mac, pondId: string, body: Record<string, unknown>) {
   const identity = JSON.parse(fs.readFileSync(path.join(who.dir, "flotilla", "identity.json"), "utf8")).identity;
@@ -194,7 +204,7 @@ async function rawCommand(who: Mac, pondId: string, body: Record<string, unknown
   const cmd = { id, issuedAt: now, expiresAt: now + 60_000, nonce: randomId(12), ...body };
   const box = `${pond.current}.${sealAt(pond.keys[String(pond.current)], docPath, cmd)}`;
   const doc = { box, sig: signText(identity.privateKey, signedText(docPath, box)), device: who.service.me.id, at: now };
-  const store = (who.service as any).storeOf((who.service as any).activePond(pondId));
+  const store = internals(who).storeOf(internals(who).activePond(pondId));
   if (!store) throw new Error("no store for the member's pond");
   await store.set(docPath, doc);
 }
@@ -285,7 +295,7 @@ describe("the multiplayer journey over the real relay", () => {
   });
 
   it("6b. the hosted notice names no path (the daemon opens no Data Streams socket; the safety poll wakes its watch)", async () => {
-    const store = (B.service as any).storeOf((B.service as any).activePond(pondId));
+    const store = internals(B).storeOf(internals(B).activePond(pondId))!;
     const woke: string[] = [];
     const stop = store.watch(`channels/${pondId}`, (source?: string) => woke.push(source ?? "stream"), { pollMs: 30 });
     await new Promise((r) => setTimeout(r, 50));
@@ -301,7 +311,7 @@ describe("the multiplayer journey over the real relay", () => {
   });
 
   it("6c. a member's token reaches only its own pond and never the relay-owned kinds", async () => {
-    const token = (B.service as any).activePond(pondId).token?.value as string;
+    const token = internals(B).activePond(pondId).token?.value as string;
     expect(token).toBeTruthy();
     const call = (route: string, method = "GET", body?: unknown) =>
       fetch(`${deviceUrl}${route}`, {
@@ -322,7 +332,7 @@ describe("the multiplayer journey over the real relay", () => {
   });
 
   it("7. the member leaves; the owner's Mac removes them and the relay turns their token away", async () => {
-    oldToken = (B.service as any).activePond(pondId).token?.value as string;
+    oldToken = internals(B).activePond(pondId).token?.value as string;
     await B.service.membership.leave(pondId);
     await A.service.refresh(pondId);
     expect((await A.service.view(pondId)).members.map((m) => m.name)).toEqual(["Sibhi"]);
