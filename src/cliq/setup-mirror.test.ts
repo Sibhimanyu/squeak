@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   CLIQ_INCOMING_VERSION,
+  CLIQ_MIRROR_SCOPES,
   cliqHandlerBlocks,
   cliqMirrorHandlerBlocks,
   cliqMirrorHandlerScripts,
@@ -37,7 +38,7 @@ describe("cliqMirrorHandlerBlocks", () => {
       }
     }
     const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
-    expect(incoming.match(/connection:"squeakmirror"/g)).toHaveLength(16);
+    expect(incoming.match(/connection:"squeakmirror"/g)).toHaveLength(17);
     // The ping asks for one channel through the connection: a cheap call that proves the connection works.
     expect(incoming).toContain('"https://cliq.zoho.in/api/v2/channels?limit=1"');
     expect(incoming).toContain('"https://cliq.zoho.in/api/v2/channels"');
@@ -245,6 +246,39 @@ describe("cliqMirrorHandlerBlocks", () => {
   it("refuses a name that could break out of a Deluge string", () => {
     expect(() => cliqMirrorHandlerBlocks(catalyst, { ...mirror, bot: 'x"; evil' })).toThrow(/bot name/);
     expect(() => cliqMirrorHandlerBlocks(catalyst, { ...mirror, connection: "a b" })).toThrow(/connection/);
+  });
+
+  it("v5: the delete op calls DELETE with the encoded message id and answers through the result record", () => {
+    const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    const del = incoming.slice(incoming.indexOf('if(op == "delete")'), incoming.indexOf('if(op == "create-channel")'));
+    expect(del).toContain('deleteid = encodeUrl(cmd.get("messageId"))');
+    expect(del).toContain(
+      'deleteurl = "https://cliq.zoho.in/api/v2/chats/" + cmd.get("chat") + "/messages/" + deleteid',
+    );
+    expect(del).toContain("url :deleteurl");
+    expect(del).toContain("type :DELETE");
+    expect(del).toContain('connection:"squeakmirror"');
+    expect(del).toContain("Cliq refused the delete");
+    // The shared result record carries the command id and the version, and runs after every op.
+    expect(incoming.lastIndexOf('record.put("cmdid",cmd.get("id"))')).toBeGreaterThan(
+      incoming.indexOf('if(op == "delete")'),
+    );
+    expect(incoming).toContain(`record.put("v",${CLIQ_INCOMING_VERSION})`);
+    expect(CLIQ_MIRROR_SCOPES).toContain("Messages.DELETE");
+    expect(cliqMirrorHandlerScripts(catalyst, mirror)).toContain("Messages.DELETE");
+    expect(CLIQ_INCOMING_VERSION).toBe(5);
+  });
+
+  it("Participation: a cut message says so, a quote-reply forwards replied_message.id, other operations are probed", () => {
+    const { participation } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    expect(participation).toContain('record.put("truncated",true)');
+    expect(participation).toContain('replied = message.get("replied_message")');
+    expect(participation).toContain('record.put("replytoid",replied.get("id"))');
+    expect(participation).toContain('record.put("kind","op-seen")');
+    expect(participation).toContain('record.put("operation",operation)');
+    // The probe record carries no text and no ids.
+    const probe = participation.slice(participation.indexOf('record.put("kind","op-seen")'));
+    expect(probe.slice(0, probe.indexOf("return Map();"))).not.toMatch(/messageid|chatid|userid|"body"/);
   });
 
   it("the file names the connection scopes and holds the secret only inside the handlers", () => {

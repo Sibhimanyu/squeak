@@ -64,6 +64,21 @@ export class PostAnswerLost extends Error {
   }
 }
 
+/**
+ * Thrown by an adapter's `post` or `edit` when the platform refused this message for good (a 4xx, an empty body, threads
+ * off): retrying can never work. The core does not retry it or hold the lane for it: it moves the send to a dead letter
+ * with `reason` and sends the next one.
+ */
+export class PermanentRefusal extends Error {
+  constructor(
+    readonly reason: string,
+    message = `The platform refused the post for good: ${reason}`,
+  ) {
+    super(message);
+    this.name = "PermanentRefusal";
+  }
+}
+
 /** One chat platform. The core knows nothing else about it. */
 export interface MirrorAdapter {
   readonly platform: string;
@@ -72,6 +87,11 @@ export interface MirrorAdapter {
   post(target: string, msg: MirrorMessage): Promise<string | null>;
   /** Edits a sent post. False when the platform refused. */
   edit(target: string, externalId: string, msg: MirrorMessage): Promise<boolean>;
+  /**
+   * Deletes a sent post on the platform (the Room deleted it). False when the platform refused. Absent: the platform
+   * cannot, and a deleted post stays there.
+   */
+  delete?: ((target: string, externalId: string, thread?: MirrorThreadRef) => Promise<boolean>) | undefined;
   /**
    * For a platform whose post returns no id: finds the id of the message just sent (Cliq reads the channel's recent
    * messages). Null when it cannot be found; the card then posts a new line on its next update instead of editing.

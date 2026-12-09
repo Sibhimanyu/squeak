@@ -9,7 +9,14 @@ import { MirrorStore } from "../mirror/mirror-store.js";
 import { NativeStore } from "../native/store.js";
 
 import { DEFAULT_POLICY } from "../shared/pond-policy.js";
-import { cliqThreadsOn, manageRoomMirrors, memberPort, type MirrorLink } from "./room-mirrors.js";
+import {
+  cliqThreadsOn,
+  manageRoomMirrors,
+  memberPort,
+  publicHttpsImage,
+  squeakNameOf,
+  type MirrorLink,
+} from "./room-mirrors.js";
 
 describe("memberPort", () => {
   const source = (found: { memberId: string; role: "member" | "viewer" } | null) => ({
@@ -42,6 +49,27 @@ describe("memberPort", () => {
     await prime("p", "u-x");
     expect(port.memberOf("p", "u-x")).toBeNull();
     expect(port.policyOf("p")).toEqual(DEFAULT_POLICY);
+  });
+});
+
+describe("Member identity", () => {
+  it("names a linked Member by the Pond's Member documents and the Owner by the Room, never by Cliq", async () => {
+    const { prime, nameOf } = memberPort({
+      memberFor: async () => ({ memberId: "m1", role: "member" as const, policy: DEFAULT_POLICY, name: "Ann Lee" }),
+    });
+    await prime("p", "acct");
+    expect(nameOf("p", "acct")).toBe("Ann Lee");
+    const base = { ownerId: "zo", ownerName: () => "Sibhi" };
+    expect(squeakNameOf({ ...base, userId: "zo", memberName: null })).toBe("Sibhi");
+    expect(squeakNameOf({ ...base, userId: "zx", memberName: nameOf("p", "acct") })).toBe("Ann Lee");
+    expect(squeakNameOf({ ...base, userId: "zy", memberName: null })).toBeNull();
+  });
+
+  it("sends a person's picture only when it is a public https address", () => {
+    expect(publicHttpsImage("https://img.example.com/a.png")).toBe("https://img.example.com/a.png");
+    expect(publicHttpsImage("http://img.example.com/a.png")).toBeUndefined();
+    expect(publicHttpsImage("file:///etc/passwd")).toBeUndefined();
+    expect(publicHttpsImage(null)).toBeUndefined();
   });
 });
 

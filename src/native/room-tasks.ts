@@ -59,6 +59,7 @@ import type { BoardOverlap } from "./pond-board.js";
 import type { DuckRow, RoomPostRow } from "./store.js";
 import type { SessionRow } from "./types.js";
 import { readRefusals, type RoomRefusal, type TaskDocumentRef } from "../shared/room-documents.js";
+import { suggestionCardOf } from "./task-suggestion-card.js";
 
 /**
  * Room Tasks: a person's message that asks for work becomes a Task Squeak routes to a Duck. Squeak never chats (its
@@ -322,6 +323,8 @@ export class RoomTasks extends EventEmitter {
     const thread = { ...this.threadFields(task), ...(milestoneCard ? { milestoneCard } : {}) };
     const splitCard = this.splitCardOf(task);
     if (splitCard) Object.assign(thread, { splitCard });
+    const suggestionCard = suggestionCardOf(task);
+    if (suggestionCard) Object.assign(thread, { suggestionCard });
     // Spec 30: a split parent has one card made of its sub-Tasks; a sub-Task has none of its own (`project` knows).
     const card = this.cards.project(task);
     // `state` on the wire is WorkState's status in the old words; the row keeps the move's own word.

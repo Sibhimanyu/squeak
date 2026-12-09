@@ -34,6 +34,10 @@ export interface AskFacts {
   /** The question, or why the Duck asks to run something. */
   text: string;
   options: string[];
+  /** The option the Duck recommends (an index into `options`), as the Mac marks it. */
+  recommended?: number;
+  /** The routing line the Mac's card shows ("picked up, last worked 3d ago"). */
+  routedBecause?: string;
   command?: string;
 }
 
@@ -71,9 +75,18 @@ const clip = (text: string, max: number): string => {
 
 /** The card's words, under the Duck's own line. */
 export function askText(a: AskFacts): string {
-  if (a.kind === "question") return `**${clip(a.text, 300)}**`;
-  return [`**Allow this?**`, clip(a.text, 300), ...(a.command ? [`\`${clip(a.command, 200)}\``] : [])].join("\n");
+  const why = a.routedBecause ? [`Routed: ${clip(a.routedBecause, 120)}`] : [];
+  if (a.kind === "question") {
+    const pick = a.recommended !== undefined ? a.options[a.recommended] : undefined;
+    return [`**${clip(a.text, 300)}**`, ...(pick ? [`Recommended: ${clip(pick, 120)}`] : []), ...why].join("\n");
+  }
+  return [`**Allow this?**`, clip(a.text, 300), ...(a.command ? [`\`${clip(a.command, 200)}\``] : []), ...why].join(
+    "\n",
+  );
 }
+
+/** The mark on the recommended option's button. */
+export const RECOMMENDED_MARK = "★ ";
 
 export function askButtons(a: AskFacts): MirrorButton[] {
   const key = (action: string) => encodeCardKey({ family: ASK_FAMILY, action, taskId: a.taskId, ref: a.requestId });
@@ -83,7 +96,10 @@ export function askButtons(a: AskFacts): MirrorButton[] {
       { label: "Deny", key: key(DENY) },
     ];
   return [
-    ...a.options.slice(0, ASK_OPTIONS_MAX).map((o, i) => ({ label: clip(o, LABEL_MAX), key: key(`${OPTION}${i}`) })),
+    ...a.options.slice(0, ASK_OPTIONS_MAX).map((o, i) => ({
+      label: i === a.recommended ? RECOMMENDED_MARK + clip(o, LABEL_MAX - RECOMMENDED_MARK.length) : clip(o, LABEL_MAX),
+      key: key(`${OPTION}${i}`),
+    })),
     { label: "Reply", key: key(ASK_REPLY) },
   ];
 }

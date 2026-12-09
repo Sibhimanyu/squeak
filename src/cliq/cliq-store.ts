@@ -24,6 +24,12 @@ export class CliqStore {
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
 
+      CREATE TABLE IF NOT EXISTS cliq_people (
+        k TEXT PRIMARY KEY,
+        people TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
       CREATE TABLE IF NOT EXISTS cliq_seen (
         sig TEXT PRIMARY KEY,
         seen_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -70,6 +76,35 @@ export class CliqStore {
       | { text: string }
       | undefined;
     return row?.text ?? null;
+  }
+
+  /** A person heard in the Cliq channel (name lower-cased is the key): kept so @mentions survive a restart. */
+  setCliqPerson(name: string, cliqUserId: string): void {
+    const people = this.listCliqPeople().filter((p) => p.name.toLowerCase() !== name.trim().toLowerCase());
+    people.push({ name: name.trim(), id: cliqUserId });
+    this.db
+      .prepare(
+        `INSERT INTO cliq_people (k, people) VALUES ('book', ?)
+         ON CONFLICT(k) DO UPDATE SET people = excluded.people, updated_at = datetime('now')`,
+      )
+      .run(JSON.stringify(people));
+  }
+
+  listCliqPeople(): Array<{ name: string; id: string }> {
+    const row = this.db.prepare(`SELECT people FROM cliq_people WHERE k = 'book'`).get() as
+      | { people: string }
+      | undefined;
+    try {
+      const parsed: unknown = row ? JSON.parse(row.people) : [];
+      return Array.isArray(parsed)
+        ? parsed.filter(
+            (p): p is { name: string; id: string } =>
+              typeof p?.name === "string" && typeof p?.id === "string" && p.name !== "" && p.id !== "",
+          )
+        : [];
+    } catch {
+      return [];
+    }
   }
 
   hasSeenCliqSignature(sig: string): boolean {

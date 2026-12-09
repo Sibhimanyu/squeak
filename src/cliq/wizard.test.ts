@@ -146,7 +146,7 @@ describe("the generated Deluge", () => {
     expect(code.message).toContain('record.put("src","message")');
     expect(code.squeakbutton).toContain('record.put("src","squeakbutton")');
     expect(code.squeakreply).toContain('record.put("src","squeakreply")');
-    expect(mirror.participation.match(/record\.put\("src","participation"\)/g)).toHaveLength(2);
+    expect(mirror.participation.match(/record\.put\("src","participation"\)/g)).toHaveLength(3);
     expect(mirror.incoming).toContain('record.put("src","incoming")');
     expect(mirror.incoming).toContain(`record.put("v",${CLIQ_INCOMING_VERSION})`);
   });
