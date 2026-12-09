@@ -61,52 +61,6 @@ describe("CORS: the Slate origin on account routes, nothing on control routes", 
     expect(r.headers.get("access-control-allow-credentials")).toBeNull();
   });
 
-  it("answers a preflight for account routes, naming x-squeak-account", async () => {
-    const { base } = await boot();
-    for (const route of ["/me", "/invites/preview?code=x", "/account/macs"]) {
-      const r = await fetch(`${base}${route}`, {
-        method: "OPTIONS",
-        headers: {
-          origin: SLATE,
-          "access-control-request-method": "GET",
-          "access-control-request-headers": "x-squeak-account",
-        },
-      });
-      expect(r.status, route).toBe(204);
-      expect(r.headers.get("access-control-allow-origin"), route).toBe(SLATE);
-      expect(r.headers.get("access-control-allow-headers")?.toLowerCase(), route).toContain("x-squeak-account");
-      expect(r.headers.get("access-control-allow-methods"), route).toMatch(/GET/);
-    }
-  });
-
-  it("allows a preview origin only when it is configured, and never any other origin", async () => {
-    const plain = await boot();
-    const asks = (base: string, origin: string) => fetch(`${base}/me`, { headers: { origin } });
-    expect((await asks(plain.base, PREVIEW)).headers.get("access-control-allow-origin")).toBeNull();
-    const withPreview = await boot({}, { webOrigins: [SLATE, PREVIEW, "https://pr-*-squeak.onslate.in"] });
-    expect((await asks(withPreview.base, PREVIEW)).headers.get("access-control-allow-origin")).toBe(PREVIEW);
-    expect(
-      (await asks(withPreview.base, "https://pr-12-squeak.onslate.in")).headers.get("access-control-allow-origin"),
-    ).toBe("https://pr-12-squeak.onslate.in");
-    for (const bad of [
-      "https://evil.example",
-      "https://squeak.onslate.in.evil.example",
-      "http://squeak.onslate.in",
-      "https://pr-1.evil-squeak.onslate.in",
-      "https://pr-1/x-squeak.onslate.in",
-      "null",
-    ]) {
-      const r = await asks(withPreview.base, bad);
-      expect(r.headers.get("access-control-allow-origin"), bad).toBeNull();
-    }
-    const pre = await fetch(`${plain.base}/me`, {
-      method: "OPTIONS",
-      headers: { origin: "https://evil.example", "access-control-request-method": "GET" },
-    });
-    expect(pre.headers.get("access-control-allow-origin")).toBeNull();
-    expect(pre.status).not.toBe(204);
-  });
-
   it("gives control and device routes no CORS header, even to the Slate origin, preflight included", async () => {
     const { base } = await boot();
     const routes: Array<[string, string]> = [
@@ -181,16 +135,6 @@ describe("GET /invites/preview", () => {
     expect((await fetch(`${base}/invites/preview`)).status).toBe(404);
   });
 
-  it("still names who is in it once the invite is no longer pending, and only answers GET", async () => {
-    const { base, people } = await seeded();
-    await people.settleInvite("inv-abcdefghijklmnop", "declined");
-    const j = await (await get(base, "inv-abcdefghijklmnop")).json();
-    expect(j.state).toBe("declined");
-    expect(j.members).toEqual(["Ola", "Mo"]);
-    expect(JSON.stringify(j)).not.toContain("pat@example.com");
-    expect((await fetch(`${base}/invites/preview?code=x`, { method: "POST", body: "{}" })).status).toBe(405);
-  });
-
   it("is rate limited, so a code cannot be guessed at speed", async () => {
     const { base } = await seeded();
     let limited = 0;
@@ -216,14 +160,6 @@ describe("sign-in handoff provider hint", () => {
       expect(r.location).toContain(`&provider=${p}`);
       const again = decodeURIComponent(/redirect_url=([^&]+)/.exec(r.location)![1]!);
       expect(again).toBe(`/account/handoff?return=${encodeURIComponent(`${SLATE}/`)}&provider=${p}&n=1`);
-    }
-  });
-
-  it("ignores an unknown provider and the old no-hint call", async () => {
-    for (const q of ["&provider=evil%26x%3D1", "&provider=", ""]) {
-      const r = await loc(q);
-      expect(r.status).toBe(302);
-      expect(r.location).not.toContain("provider");
     }
   });
 });

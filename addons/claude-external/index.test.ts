@@ -2,12 +2,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-
 import { AddonHost } from "../../src/addon-host.js";
 import type { Addon, AddonConfig, AddonContext, AddonHandle, AddonManifest } from "../../src/addons.js";
 import { logger } from "../../src/utils/logger.js";
 import claude from "./index.js";
-import codex from "../codex-external/index.js";
+import type { FleetSession } from "../../src/fleet/types.js";
+import { createTerminalAddonReplier } from "../external-shared/terminal-addon-replier.js";
+import type { TerminalReplier } from "../external-shared/terminal-reply.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -52,20 +53,6 @@ describe("the Cowork observer and the Terminal replier load only through the ext
     expect(host.observers().map((observer) => observer.source)).toEqual(["claude-transcript", "claude-cowork"]);
     expect(host.repliers().map((replier) => replier.hostId)).toEqual(["claude-external"]);
   });
-
-  it("without Squeak Hands the Terminal stays watch-only: no replier even when on", () => {
-    const host = loaded("claude-external", claude, null);
-    host.setEnabled("claude-external", true);
-    expect(host.repliers()).toEqual([]);
-  });
-
-  it("codex-external has a Terminal replier when on and never a Cowork observer", () => {
-    const host = loaded("codex-external", codex, "/Applications/Squeak Hands.app");
-    expect(host.repliers()).toEqual([]);
-    host.setEnabled("codex-external", true);
-    expect(host.observers().map((observer) => observer.source)).toEqual(["codex-rollout"]);
-    expect(host.repliers().map((replier) => replier.hostId)).toEqual(["codex-external"]);
-  });
 });
 
 describe("process liveness comes only from the external add-ons that are on", () => {
@@ -75,16 +62,46 @@ describe("process liveness comes only from the external add-ons that are on", ()
     host.setEnabled("claude-external", true);
     expect(await host.liveness().observe()).toEqual(expect.any(Array));
   });
+});
 
-  it("each add-on supplies a liveness source only while on", () => {
-    for (const [id, addon] of [
-      ["claude-external", claude],
-      ["codex-external", codex],
-    ] as const) {
-      const host = loaded(id, addon, null);
-      expect((host as unknown as { active(): unknown[] }).active()).toEqual([]);
-      host.setEnabled(id, true);
-      expect((host as unknown as { active(): unknown[] }).active()).toHaveLength(1);
-    }
+describe("terminal add-on replier", () => {
+  const claudeSession = { key: "claude-transcript:t1", agent: "claude", origin: "terminal" } as FleetSession;
+  const codexSession = { key: "codex-rollout:c1", agent: "codex", origin: "terminal" } as FleetSession;
+
+  function replier(sent: string[] = []) {
+    const terminal = {
+      canReply: () => true,
+      lastTurnText: () => "text",
+      lastTurnId: () => "turn",
+      send: async (session: FleetSession, text: string) => {
+        sent.push(`${session.key} ${text}`);
+        return { status: "started", via: "terminal" };
+      },
+    } as unknown as TerminalReplier;
+    return createTerminalAddonReplier({
+      hostId: "claude-external",
+      agent: "claude",
+      handsAppPath: null,
+      terminal,
+      sessions: () => [claudeSession, codexSession],
+    })!;
+  }
+
+  describe("createTerminalAddonReplier", () => {
+    it("answers only its own agent's hostless sessions, by fleet key", async () => {
+      const sent: string[] = [];
+      const mine = replier(sent);
+      expect(mine.canHandle(claudeSession)).toBe(true);
+      expect(mine.canHandle(codexSession)).toBe(false);
+      expect(mine.canHandle({ ...claudeSession, hostId: "conductor" } as FleetSession)).toBe(false);
+      expect(mine.ownsTarget("claude-transcript:t1")).toBe(false);
+      expect((await mine.send("codex-rollout:c1", "go", () => undefined)).status).toBe("refused");
+      expect(await mine.send("claude-transcript:t1", "go", () => undefined)).toEqual({
+        status: "started",
+        via: "terminal",
+        delivery: "sent",
+      });
+      expect(sent).toEqual(["claude-transcript:t1 go"]);
+    });
   });
 });

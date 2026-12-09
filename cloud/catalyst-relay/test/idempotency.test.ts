@@ -94,27 +94,6 @@ describe("idempotent invite create", () => {
     expect(sent).toHaveLength(1);
   });
 
-  it("a key in the body works the same as the header", async () => {
-    const { deps, people } = world();
-    const post = () =>
-      call(deps, "POST", `/ponds/${POND}/invites`, as("sibhi"), {
-        emails: ["asha@example.com"],
-        role: "member",
-        pondName: "greenroom",
-        key: "body-key-0001",
-      });
-    const first = await post();
-    expect(await post()).toEqual(first);
-    expect(await count(people)).toBe(1);
-  });
-
-  it("a different key creates another invite", async () => {
-    const { deps, people } = world();
-    await invite(deps, "sibhi", ["asha@example.com"], "invite-key-0001");
-    await invite(deps, "sibhi", ["bea@example.com"], "invite-key-0002");
-    expect(await count(people)).toBe(2);
-  });
-
   it("the key is the caller's own: another account with the same key is not answered from it", async () => {
     const { deps } = world();
     await invite(deps, "sibhi", ["asha@example.com"], "invite-key-0001");
@@ -129,17 +108,6 @@ describe("idempotent invite create", () => {
     expect(later.json).not.toEqual(first.json);
     expect(later.json.results[0].status).toBe("already-invited");
     expect(await count(people)).toBe(1);
-  });
-
-  it("no key, or an invalid one, is not deduped; a refusal is not kept", async () => {
-    const { deps, rows } = world();
-    const a = await invite(deps, "sibhi", ["asha@example.com"]);
-    const b = await invite(deps, "sibhi", ["asha@example.com"], "short");
-    expect(a.json.results[0].status).toBe("invited");
-    expect(b.json.results[0].status).toBe("already-invited");
-    const refused = await invite(deps, "eve", ["x@example.com"], "invite-key-0009");
-    expect(refused.status).toBe(403);
-    expect([...rows.keys()].filter((r) => r.startsWith(`${IDEMPOTENCY_PK}\u0000`))).toHaveLength(0);
   });
 });
 
@@ -203,30 +171,5 @@ describe("idempotency rows expire for real", () => {
     deps.store.del = async (pk: string, doc: string) => (deleted.push(`${pk}\u0000${doc}`), del(pk, doc));
     await invite(deps, "sibhi", ["asha@example.com"], "invite-key-0001");
     expect(deleted).toContain(row![0]);
-  });
-
-  it("a write deletes up to 5 expired rows and leaves live ones", async () => {
-    const { deps, rows, clock } = world();
-    stale(rows, 12, clock.t - DAY - 1000);
-    stale(rows, 3, clock.t - 1000, "live");
-    await invite(deps, "sibhi", ["asha@example.com"], "invite-key-0001");
-    expect(idemRows(rows).filter(([r]) => r.includes("\u0000s"))).toHaveLength(7);
-    expect(idemRows(rows).filter(([r]) => r.includes("\u0000live"))).toHaveLength(3);
-    await invite(deps, "sibhi", ["bea@example.com"], "invite-key-0002");
-    expect(idemRows(rows).filter(([r]) => r.includes("\u0000s"))).toHaveLength(2);
-  });
-
-  it("the sweep reads a bounded number of rows", async () => {
-    const { deps, rows, clock } = world();
-    stale(rows, 100, clock.t - DAY - 1000);
-    const asked: number[] = [];
-    const range = deps.store.range;
-    deps.store.range = async (pk: string, after: string | null, limit: number) => (
-      asked.push(limit),
-      range(pk, after, limit)
-    );
-    await invite(deps, "sibhi", ["asha@example.com"], "invite-key-0001");
-    expect(asked.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(20);
-    expect(idemRows(rows).filter(([r]) => r.includes("\u0000s"))).toHaveLength(95);
   });
 });

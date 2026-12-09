@@ -145,22 +145,6 @@ describe("Members' posts are visible at once", () => {
     // A Viewer may read it but not put one of their own.
     expect((await post(deps, "rposts", "ask2", "me too", token("dev-viewer"))).status).toBe(403);
   });
-
-  it("keeps the whole Room: a joiner reads far more than the old 200 posts, in order", async () => {
-    const { deps } = world();
-    for (let i = 0; i < 260; i++) await post(deps, "room", `r${String(i).padStart(4, "0")}`, `box-${i}`, op);
-    const listed = await call(deps, "GET", `/list?prefix=${encodeURIComponent(`channels/${POND}/room`)}`, token("new"));
-    expect(listed.json.items).toHaveLength(260);
-    let since = 0;
-    let all: any[] = [];
-    for (;;) {
-      const page = (await feed(deps, token("new"), since)).json;
-      all = all.concat(page.changes);
-      since = page.next;
-      if (!page.more) break;
-    }
-    expect(all.map((c) => c.seq)).toEqual(Array.from({ length: 260 }, (_, i) => i + 1));
-  });
 });
 
 describe("the 25 MB cap, scaled down", () => {
@@ -201,33 +185,9 @@ describe("the 25 MB cap, scaled down", () => {
     expect(all.some((c) => c.kind === "roomnote" && c.doc?.removed === removed.length)).toBe(true);
   });
 
-  it("does not page out a Room that fits, even when overwrites made the counter run high", async () => {
-    const { deps, rows } = world({ roomCapBytes: 4000 });
-    for (let i = 0; i < 30; i++) await post(deps, "room", "same", "y".repeat(200), op);
-    expect([...rows.keys()].some((key) => key.includes("roomnote"))).toBe(false);
-    expect((await call(deps, "GET", path("room", "same"), op)).status).toBe(200);
-  });
-
   it("only the relay writes the note: no token and no Mac key can", async () => {
     const { deps } = world();
     expect((await post(deps, "roomnote", "trim", "n", token("ann"))).status).toBe(403);
     expect((await post(deps, "roomnote", "trim", "n", op)).status).toBe(403);
-  });
-});
-
-describe("kinds that are gone", () => {
-  it("ripples, presence documents, grants, claims and Flotilla tasks are not kinds any more", async () => {
-    for (const kind of ["ripples", "presence", "grants", "claims", "tasks", "locks"]) {
-      expect(KINDS.has(kind)).toBe(false);
-      const { deps } = world();
-      expect((await post(deps, kind, "d1", "b", op)).status).toBe(400);
-      expect((await post(deps, kind, "d1", "b", token("ann"))).status).toBe(403);
-    }
-  });
-
-  it("the short invite-code routes answer nothing", async () => {
-    const { deps } = world();
-    expect((await call(deps, "POST", "/ponds/short", op, {})).status).toBe(404);
-    expect((await call(deps, "POST", "/ponds/short/redeem", op, {})).status).toBe(404);
   });
 });

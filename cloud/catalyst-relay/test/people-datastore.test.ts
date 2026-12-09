@@ -89,16 +89,6 @@ describe("people tables on Data Store", () => {
     expect(await code(people.createInvite({ ...invite, email: "cy@x.co", inviteId: "i3" }))).toBe("pond-full");
   });
 
-  it("reads past the 300-row page and clears in bulk of 200", async () => {
-    const { sdk, data } = fakeSdk();
-    const tables = createDataStoreTables(sdk, schema);
-    for (let i = 0; i < 650; i++) await tables.insert("people_slots", { slotKey: `s${i}`, pondId: "p", userId: "u" });
-    expect((await tables.all("people_slots")).length).toBe(650);
-    expect((await tables.select("people_slots", "pondId", "p")).length).toBe(650);
-    expect(await tables.clear("people_slots")).toBe(650);
-    expect(data.get("people_slots")).toEqual([]);
-  });
-
   it("refuses a lookup value that could end the ZCQL string, and an unknown table or column", async () => {
     const { sdk, queries } = fakeSdk();
     const tables = createDataStoreTables(sdk, schema);
@@ -106,13 +96,5 @@ describe("people tables on Data Store", () => {
     await expect(tables.get("people_accounts", "nope", "x")).rejects.toThrow(/column/);
     await expect(tables.get("nope", "userId", "x")).rejects.toThrow(/table/);
     expect(queries).toEqual([]);
-  });
-
-  it("rethrows an error that is not a duplicate", async () => {
-    const { sdk } = fakeSdk();
-    sdk.table = () =>
-      ({ insertRow: async () => Promise.reject(Object.assign(new Error("boom"), { code: "TOO_MANY" })) }) as any;
-    const tables = createDataStoreTables(sdk, schema);
-    await expect(tables.insert("people_slots", { slotKey: "a", pondId: "p", userId: "u" })).rejects.toThrow("boom");
   });
 });

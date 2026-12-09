@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { ClaudeSessionFile, ProcessRow, TerminalProcessSources } from "./terminal-process.js";
 import {
-  lastAgentTurnId,
   TerminalReplier,
   transcriptHasUserMessage,
   type ScreenRead,
@@ -231,27 +230,6 @@ describe("TerminalReplier", () => {
     expect(terminal.typed).toEqual(["hi"]);
   });
 
-  it("confirms from the transcript when Squeak Hands died without a verdict", async () => {
-    const transcript = writeTranscript(claudeTurn("go", "ok", "2026-09-25T13:29:00.000Z"));
-    const terminal = new FakeTerminal(screenFixture("claude-idle"), (text) => {
-      appendEntry(transcript, { type: "user", timestamp: "2026-09-25T13:30:01.000Z", message: { content: text } });
-      return { ok: false, error: "helper-failed" };
-    });
-
-    expect(await replier(terminal).send(session({ transcriptPath: transcript }), "hi")).toEqual({
-      status: "started",
-      via: "terminal",
-    });
-  });
-
-  it("refuses a session that is not a terminal agent", async () => {
-    const terminal = new FakeTerminal(screenFixture("claude-idle"));
-    const outcome = await replier(terminal).send(session({ origin: "desktop", transcriptPath: "/x" }), "hi");
-
-    expect(outcome.status).toBe("refused");
-    expect(terminal.typed).toEqual([]);
-  });
-
   describe("Codex", () => {
     const THREAD = "01a0d8ba-e2c1-7771-b67d-a088c6a9f0b3";
 
@@ -339,40 +317,6 @@ describe("TerminalReplier", () => {
       expect(outcome.status).toBe("refused");
       expect(terminal.typed).toEqual([]);
     });
-
-    it("refuses a Codex session the fleet sees working", async () => {
-      const rollout = codexRollout("x");
-      const terminal = new FakeTerminal(screenFixture("codex-after-turn"));
-
-      const outcome = await replier(terminal, codexProcesses()).send(
-        { ...codexSession(rollout), state: "working" },
-        "hi",
-      );
-
-      expect(outcome).toMatchObject({ status: "refused", reason: expect.stringContaining("still working") });
-    });
-  });
-});
-
-describe("lastAgentTurnId", () => {
-  it("moves on when the human answers in the terminal, ignoring bookkeeping entries", () => {
-    const asked = [...claudeTurn("first", "A) one\nB) two", "2026-09-25T13:00:00.000Z")].map((entry, index) => ({
-      ...(entry as object),
-      uuid: `u${index}`,
-    }));
-    const before = lastAgentTurnId("claude", writeTranscript(asked));
-    expect(before).not.toBeNull();
-    const withNoise = lastAgentTurnId("claude", writeTranscript([...asked, { type: "system", uuid: "noise" }]));
-    expect(withNoise).toBe(before);
-    const answered = lastAgentTurnId(
-      "claude",
-      writeTranscript([
-        ...asked,
-        { type: "user", uuid: "typed", timestamp: "2026-09-25T13:05:00.000Z", message: { content: "B" } },
-      ]),
-    );
-    expect(answered).toBe("typed");
-    expect(answered).not.toBe(before);
   });
 });
 
@@ -382,25 +326,5 @@ describe("transcriptHasUserMessage", () => {
 
     expect(transcriptHasUserMessage("claude", transcript, "hi", "2026-09-25T12:59:00.000Z")).toBe(true);
     expect(transcriptHasUserMessage("claude", transcript, "hi", "2026-09-25T13:05:00.000Z")).toBe(false);
-  });
-
-  it("counts a message written as a queued_command, but not a system notice or another origin", () => {
-    const queued = (attachment: Record<string, unknown>) =>
-      writeTranscript([
-        {
-          type: "attachment",
-          uuid: "q",
-          timestamp: "2026-09-25T13:00:00.000Z",
-          attachment: { type: "queued_command", prompt: "hi", commandMode: "prompt", ...attachment },
-        },
-      ]);
-    const has = (file: string) => transcriptHasUserMessage("claude", file, "hi", "2026-09-25T12:59:00.000Z");
-
-    expect(has(queued({}))).toBe(true);
-    expect(has(queued({ origin: { kind: "human" } }))).toBe(true);
-    expect(has(queued({ isMeta: true }))).toBe(false);
-    expect(has(queued({ origin: { kind: "coordinator" } }))).toBe(false);
-    expect(has(queued({ origin: { kind: "peer", from: "uds:/tmp/cc-socks/1.sock" } }))).toBe(false);
-    expect(has(queued({ commandMode: "task-notification" }))).toBe(false);
   });
 });

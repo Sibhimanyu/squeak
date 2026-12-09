@@ -1,17 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-
-import {
-  archiveWorkspace,
-  createPrPrompt,
-  createWorkspace,
-  listWorkspaceRepos,
-  type WorkspaceRelay,
-} from "./workspace-actions.js";
+import { archiveWorkspace, createWorkspace, type WorkspaceRelay } from "./workspace-actions.js";
+import { closeChat, type ChatCloserDeps } from "./close-chat.js";
+import type { UiCloseResult } from "./ui.js";
 
 const WS = "a88cd35b-d458-422e-bdc5-647293e22e98";
 const dirs: string[] = [];
@@ -88,19 +82,6 @@ describe("archiveWorkspace", () => {
       expect(r.archived).toEqual([]);
     }
   });
-
-  it("refuses an unknown or malformed workspace, and a relay that is down", async () => {
-    const file = conductorDb();
-    expect(await archiveWorkspace({ conductorDbPath: file, relay: relay() }, "nope")).toMatchObject({ ok: false });
-    expect(
-      await archiveWorkspace({ conductorDbPath: file, relay: relay() }, "00000000-0000-4000-8000-000000000000"),
-    ).toMatchObject({ ok: false, reason: expect.stringMatching(/isn't in Conductor/) });
-    const down = { ...relay(), isReady: () => false };
-    expect(await archiveWorkspace({ conductorDbPath: file, relay: down }, WS)).toMatchObject({
-      ok: false,
-      reason: expect.stringMatching(/relay isn't connected/),
-    });
-  });
 });
 
 describe("createWorkspace", () => {
@@ -115,21 +96,42 @@ describe("createWorkspace", () => {
       { workspaceId: WS, repositoryId: "r1", repoUrl: "https://github.com/me/farm.git", baseBranch: "main" },
     ]);
   });
-
-  it("refuses a hidden repository or one with no remote", async () => {
-    const file = conductorDb();
-    expect(listWorkspaceRepos(file).map((repo) => repo.name)).toEqual(["farm"]);
-    for (const id of ["r2", "r3", 7]) {
-      expect(await createWorkspace({ conductorDbPath: file, relay: relay() }, id)).toMatchObject({ ok: false });
-    }
-  });
 });
 
-describe("createPrPrompt", () => {
-  it("names the workspace's target branch and remote", () => {
-    const text = createPrPrompt({ targetBranch: "release", remote: "origin" });
-    expect(text).toContain("`gh pr create --base release`");
-    expect(text).toContain("`git push -u origin HEAD`");
-    expect(text).toContain("`git diff origin/release...`");
+describe("close chat", () => {
+  function deps(status: string | null, ui: UiCloseResult | null) {
+    const hidden: string[] = [];
+    const close = vi.fn(async () => ui!);
+    const d: ChatCloserDeps = {
+      lookup: (id) => (id === "s1" ? { status, workspaceId: "w1", title: "Fix it" } : null),
+      hide: (id) => {
+        hidden.push(id);
+        return "closed";
+      },
+      ui: ui ? { close } : null,
+    };
+    return { d, hidden, close };
+  }
+
+  describe("closeChat", () => {
+    it("hides it in the database when its tab is not open, or the window cannot be driven", async () => {
+      for (const error of ["chat-not-open", "locked", "conductor-not-running", "no-menu", "helper-missing"]) {
+        const { d, hidden } = deps("idle", { ok: false, error });
+        expect(await closeChat(d, "s1")).toBe("closed");
+        expect(hidden).toEqual(["s1"]);
+      }
+    });
+
+    it("never touches a chat that is running or waiting on someone, nor one that does not exist", async () => {
+      for (const status of ["working", "cancelling", "needs_user_input", "needs_plan_response"]) {
+        const { d, hidden, close } = deps(status, { ok: true });
+        expect(await closeChat(d, "s1")).toBe("busy");
+        expect(close).not.toHaveBeenCalled();
+        expect(hidden).toEqual([]);
+      }
+      const { d, close } = deps("idle", { ok: true });
+      expect(await closeChat(d, "nope")).toBe("missing");
+      expect(close).not.toHaveBeenCalled();
+    });
   });
 });

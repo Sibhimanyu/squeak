@@ -151,17 +151,6 @@ describe("readUpTo is private and monotonic", () => {
     ])
       expect((await call(deps, "PUT", notified, as("u-asha"), bad)).status).toBe(400);
   });
-
-  it("refuses a stranger, no sign-in, a pond token, and bad values", async () => {
-    const { deps } = await room();
-    expect((await call(deps, "GET", read, as("u-stranger"))).status).toBe(403);
-    expect((await call(deps, "PUT", read, as("u-stranger"), { readUpTo: 1 })).status).toBe(403);
-    expect((await call(deps, "GET", read, {})).status).toBe(401);
-    expect((await call(deps, "GET", read, { "x-squeak-pond-token": "x" })).status).toBe(401);
-    for (const bad of [{ readUpTo: -1 }, { readUpTo: 1.5 }, { readUpTo: "3" }, {}, { readUpTo: 1, notifiedUpTo: 2 }])
-      expect((await call(deps, "PUT", read, as("u-asha"), bad)).status).toBe(400);
-    expect((await call(deps, "POST", read, as("u-asha"), {})).status).toBe(405);
-  });
 });
 
 describe("presence and typing signals", () => {

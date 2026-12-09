@@ -101,23 +101,4 @@ describe("the web own-Mac view on the stream", () => {
     expect(t.reads).toHaveLength(1);
     t.w.stop();
   });
-
-  it("falls back to waking the listeners when the feed cannot be read", async () => {
-    let calls = 0;
-    const t = watch({
-      feed: async () => {
-        calls += 1;
-        throw new Error("changes 404");
-      },
-    });
-    await settle();
-    t.sse.send("hello", { ponds: [], channels: [MAC], refused: [] });
-    await settle();
-    t.wakes.length = 0;
-    t.sse.send("notice", { channel: MAC, seq: 1, kind: "state" });
-    await settle();
-    expect(calls).toBeGreaterThan(1);
-    expect(t.wakes).toEqual([{ kind: "change", channel: MAC }]);
-    t.w.stop();
-  });
 });

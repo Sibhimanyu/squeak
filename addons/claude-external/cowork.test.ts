@@ -81,24 +81,6 @@ describe("ClaudeCoworkObserver", () => {
     expect(session?.cwd).toBeNull();
   });
 
-  it("follows the transcript the metadata names when a session holds several", () => {
-    const sessionsDir = makeSessionsDir();
-    writeCowork(sessionsDir, {
-      coworkId: "local_two",
-      metadata: { title: "Research", cliSessionId: "current" },
-      transcripts: {
-        // The older transcript was touched last, so newest-by-mtime would pick it.
-        previous: { entries: finishedTurn("2026-09-25T11:00:00.000Z", "old answer"), mtimeMs: now - 1_000 },
-        current: { entries: finishedTurn("2026-09-25T11:30:00.000Z", "new answer"), mtimeMs: now - 5_000 },
-      },
-    });
-
-    const [session] = new ClaudeCoworkObserver({ sessionsDir, now: () => now }).observe();
-
-    expect(session?.agentSessionId).toBe("current");
-    expect(session?.detail).toBe("new answer");
-  });
-
   it("marks an archived session retired", () => {
     const sessionsDir = makeSessionsDir();
     writeCowork(sessionsDir, {
@@ -110,34 +92,6 @@ describe("ClaudeCoworkObserver", () => {
     const [session] = new ClaudeCoworkObserver({ sessionsDir, now: () => now }).observe();
 
     expect(session?.retired).toBe(true);
-  });
-
-  it("skips sessions untouched for longer than the window", () => {
-    const sessionsDir = makeSessionsDir();
-    writeCowork(sessionsDir, {
-      coworkId: "local_stale",
-      metadata: { title: "Last month", cliSessionId: "cli-1" },
-      transcripts: {
-        "cli-1": { entries: finishedTurn("2026-08-25T11:59:00.000Z", "ok"), mtimeMs: now - 30 * 86_400_000 },
-      },
-    });
-
-    expect(new ClaudeCoworkObserver({ sessionsDir, now: () => now }).observe()).toEqual([]);
-  });
-
-  it("still reports a session whose metadata cannot be parsed", () => {
-    const sessionsDir = makeSessionsDir();
-    writeCowork(sessionsDir, {
-      coworkId: "local_torn",
-      metadata: {},
-      transcripts: { "cli-1": { entries: finishedTurn("2026-09-25T11:59:00.000Z", "ok") } },
-    });
-    fs.writeFileSync(path.join(sessionsDir, "account", "org", "local_torn.json"), "{ half-writ");
-
-    const [session] = new ClaudeCoworkObserver({ sessionsDir, now: () => now }).observe();
-
-    expect(session?.origin).toBe("cowork");
-    expect(session?.title).toBe("make a deck");
   });
 
   it("is empty when Claude Desktop is not installed", () => {

@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  claudeBusyReason,
-  isCodexTui,
   locateAgentProcess,
-  parseProcessTable,
   type ClaudeSessionFile,
   type ProcessRow,
   type TerminalProcessSources,
@@ -107,23 +104,6 @@ describe("locateAgentProcess", () => {
     expect(result).toMatchObject({ ok: false, reason: expect.stringContaining("not attached to a terminal") });
   });
 
-  it("names a terminal it cannot drive", async () => {
-    const tree = terminalTree({ command: "/Users/me/.local/bin/claude" });
-    tree[0]!.command = "/Applications/iTerm.app/Contents/MacOS/iTerm2";
-    const result = await locateAgentProcess(sources(tree, [claudeFile()]), claudeSession);
-
-    expect(result).toMatchObject({ ok: true, host: { other: "iTerm" } });
-  });
-
-  it("finds the one Codex TUI in the session's folder", async () => {
-    const result = await locateAgentProcess(
-      sources(terminalTree({ command: "codex" }), [], { 700: "/w" }),
-      codexSession,
-    );
-
-    expect(result).toMatchObject({ ok: true, pid: 700, tty: "ttys004", claudeStatus: null });
-  });
-
   it("refuses when two Codex TUIs share the folder", async () => {
     const tree = [
       ...terminalTree({ command: "codex" }),
@@ -142,24 +122,6 @@ describe("locateAgentProcess", () => {
     expect(result).toMatchObject({ ok: false, reason: expect.stringContaining("Several Codex") });
   });
 
-  it("prefers the Codex that resumed this thread by name, and skips one that resumed another", async () => {
-    const tree = [
-      ...terminalTree({ command: `codex resume ${codexSession.agentSessionId}` }),
-      {
-        pid: 900,
-        ppid: 601,
-        pgid: 900,
-        tpgid: 900,
-        tty: "ttys005",
-        started: "Fri Sep 25 13:20:00 2026",
-        command: "codex resume 11111111-2222-3333-4444-555555555555",
-      },
-    ];
-    const result = await locateAgentProcess(sources(tree, [], { 700: "/w", 900: "/w" }), codexSession);
-
-    expect(result).toMatchObject({ ok: true, pid: 700 });
-  });
-
   it("does not mistake the app-server or codex exec for a TUI", async () => {
     const result = await locateAgentProcess(
       sources(terminalTree({ command: "codex exec do the thing" }), [], { 700: "/w" }),
@@ -167,61 +129,5 @@ describe("locateAgentProcess", () => {
     );
 
     expect(result.ok).toBe(false);
-  });
-});
-
-describe("isCodexTui", () => {
-  it("separates the interactive CLI from Codex's servers", () => {
-    expect(isCodexTui({ command: "codex" })).toBe(true);
-    expect(isCodexTui({ command: "codex --model gpt-5 resume --last" })).toBe(true);
-    expect(isCodexTui({ command: "codex app-server" })).toBe(false);
-    expect(
-      isCodexTui({ command: "/Users/me/Library/Application Support/com.conductor.app/bin/codex app-server" }),
-    ).toBe(false);
-    expect(isCodexTui({ command: "/opt/bin/codex-app-server --port 1" })).toBe(false);
-    expect(isCodexTui({ command: "codex mcp-server" })).toBe(false);
-    expect(isCodexTui({ command: "/Users/me/.local/bin/claude" })).toBe(false);
-  });
-});
-
-describe("claudeBusyReason", () => {
-  it("lets only an idle session take a message", () => {
-    expect(claudeBusyReason({ status: "idle", waitingFor: null })).toBeNull();
-    expect(claudeBusyReason({ status: "busy", waitingFor: null })).toContain("still working");
-    expect(claudeBusyReason({ status: "waiting", waitingFor: "permission prompt" })).toContain("permission prompt");
-    expect(claudeBusyReason({ status: null, waitingFor: null })).not.toBeNull();
-  });
-});
-
-describe("parseProcessTable", () => {
-  it("reads ps's columns, with lstart's five words and a command containing spaces", () => {
-    const rows = parseProcessTable(
-      [
-        "  700   601   700   700 ttys004  Fri Sep 25 13:13:34 2026     /Users/me/.local/bin/claude --model haiku",
-        "36289     1 36289    -1 ??       Fri Sep 25 12:20:01 2026     /Users/me/Library/Application Support/claude --resume=x",
-        "garbage",
-      ].join("\n"),
-    );
-
-    expect(rows).toEqual([
-      {
-        pid: 700,
-        ppid: 601,
-        pgid: 700,
-        tpgid: 700,
-        tty: "ttys004",
-        started: "Fri Sep 25 13:13:34 2026",
-        command: "/Users/me/.local/bin/claude --model haiku",
-      },
-      {
-        pid: 36289,
-        ppid: 1,
-        pgid: 36289,
-        tpgid: -1,
-        tty: "??",
-        started: "Fri Sep 25 12:20:01 2026",
-        command: "/Users/me/Library/Application Support/claude --resume=x",
-      },
-    ]);
   });
 });

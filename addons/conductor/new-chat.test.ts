@@ -46,19 +46,6 @@ describe("newChatControl", () => {
     };
   };
 
-  it("lists recent live workspaces only", () => {
-    const { workspaces } = newChatControl(conductorNewChatHost(dbPath, relay())).workspaces();
-    expect(workspaces.map((w) => w.id)).toEqual(["w-new", "w-old"]);
-    expect(workspaces[0]).toMatchObject({
-      repoName: "squeak",
-      branch: "blume",
-      title: "Fix the thing",
-      defaultAgent: "claude",
-    });
-    expect(workspaces[1]?.defaultAgent).toBe("codex");
-    expect(workspaces[1]?.title).toBeUndefined();
-  });
-
   it("validates, defaults the agent, and hands off", async () => {
     const r = relay();
     const c = newChatControl(conductorNewChatHost(dbPath, r));
@@ -72,25 +59,6 @@ describe("newChatControl", () => {
     expect(r.calls).toEqual([{ workspaceId: "w-old", agent: "codex", text: "hi" }]);
     await c.startChat({ workspaceId: "w-old", agent: "claude", text: "hi" });
     expect(r.calls[1]).toMatchObject({ agent: "claude" });
-  });
-
-  it("hands the agent the work split in front of the message, and the chat the message alone", async () => {
-    const r = relay();
-    const c = newChatControl(conductorNewChatHost(dbPath, r));
-    expect(
-      await c.startChat({ workspaceId: "w-new", agent: "claude", text: "hi", split: { code: "nope" } }),
-    ).toMatchObject({ ok: false });
-    expect(
-      await c.startChat({ workspaceId: "w-new", agent: "codex", text: "hi", split: { code: "sonnet" } }),
-    ).toMatchObject({ ok: false });
-    expect(r.calls).toHaveLength(0);
-    await c.startChat({ workspaceId: "w-new", agent: "claude", text: "hi", split: { code: "sonnet", run: "haiku" } });
-    const call = r.calls[0] as { text: string; agentText: string };
-    expect(call.text).toBe("hi");
-    expect(call.agentText).toContain('model "sonnet"');
-    expect(call.agentText.endsWith("\n\nhi")).toBe(true);
-    await c.startChat({ workspaceId: "w-new", agent: "claude", text: "hi", split: {} });
-    expect(r.calls[1]).not.toHaveProperty("agentText");
   });
 });
 

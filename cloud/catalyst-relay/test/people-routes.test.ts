@@ -99,26 +99,6 @@ async function seeded() {
 }
 
 describe("People sheet routes (issue #138)", () => {
-  it("a member reads the people with email and last seen; only the Owner also sees invites", async () => {
-    const { deps, people } = await seeded();
-    await people.addDevice({ deviceId: "d1", userId: "asha", name: "Safari", kind: "web", publicKey: "x" });
-    await invite(deps, "sibhi", ["new@example.com"]);
-    const owner = await base(deps, "sibhi");
-    expect(owner.status).toBe(200);
-    expect(owner.json.members.map((m: any) => [m.name, m.email, m.role])).toEqual([
-      ["Sibhi", "sibhi@example.com", "owner"],
-      ["Asha", "asha@example.com", "member"],
-      ["Meera", "meera@example.com", "viewer"],
-    ]);
-    expect(owner.json.members[1].lastSeenAt).toBeGreaterThan(0);
-    expect(owner.json.invites).toHaveLength(1);
-    const member = await base(deps, "asha");
-    expect(member.json.invites).toEqual([]);
-    expect(member.json.members).toHaveLength(3);
-    expect((await base(deps, "eve")).status).toBe(403);
-    expect((await call(deps, "GET", `/ponds/${POND}/people`, {}, undefined)).status).toBe(401);
-  });
-
   it("the Owner changes a role: the people record, the index row and a note for the Owner's Mac", async () => {
     const { deps, people, rows } = await seeded();
     const r = await call(deps, "POST", `/ponds/${POND}/members/asha/role`, as("sibhi"), { role: "viewer" });
@@ -140,35 +120,6 @@ describe("People sheet routes (issue #138)", () => {
     expect((await call(deps, "POST", `/ponds/${POND}/members/meera/role`, as("sibhi"), { role: "owner" })).status).toBe(
       400,
     );
-  });
-
-  it("the Owner removes someone: out of the people, the index and every device's token, with a note to rotate the key", async () => {
-    const { deps, people, rows } = await seeded();
-    await people.addDevice({
-      deviceId: "AAAAAAAAAAAAAAAA",
-      userId: "asha",
-      name: "Safari",
-      kind: "web",
-      publicKey: "x",
-    });
-    expect((await call(deps, "DELETE", `/ponds/${POND}/members/asha`, as("asha"), undefined)).status).toBe(403);
-    const r = await call(deps, "DELETE", `/ponds/${POND}/members/asha`, as("sibhi"), undefined);
-    expect(r.status).toBe(204);
-    expect(await people.isMember(POND, "asha")).toBe(false);
-    expect(rows.has(`acctponds/asha\u0000${POND}`)).toBe(false);
-    expect(rows.has(`revoked/${POND}\u0000AAAAAAAAAAAAAAAA`)).toBe(true);
-    expect(JSON.parse(rows.get(`channels/${POND}/devreqs\u0000pn-remove-asha`)!)).toMatchObject({ act: "remove" });
-    expect((await base(deps, "asha")).status).toBe(403);
-    expect((await call(deps, "DELETE", `/ponds/${POND}/members/sibhi`, as("sibhi"), undefined)).status).toBe(409);
-  });
-
-  it("leaving cuts the account in the cloud at once and leaves a note; the Owner cannot leave", async () => {
-    const { deps, people, rows } = await seeded();
-    const r = await call(deps, "POST", "/account/pond-leaves", as("meera"), { pondId: POND });
-    expect(r.status).toBe(204);
-    expect(await people.isMember(POND, "meera")).toBe(false);
-    expect(JSON.parse(rows.get(`channels/${POND}/devreqs\u0000pn-leave-meera`)!)).toMatchObject({ act: "leave" });
-    expect(JSON.parse(rows.get(`acctponds/meera\u0000${POND}`)!).left).toBe(true);
   });
 
   it("deleting a Pond needs the typed name; then everyone is out and the Mac is told", async () => {

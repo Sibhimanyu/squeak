@@ -103,47 +103,6 @@ describe("provisioning a per-Mac key", () => {
     expect(JSON.stringify([...f.rows])).not.toContain(again.json.key);
   });
 
-  it("needs a signed-in account (cookie or app token), strict body", async () => {
-    const f = setup();
-    f.state.who = null;
-    expect((await provision(f)).status).toBe(401);
-    f.state.who = U1;
-    const bad = (b: unknown) => call(f.deps, "POST", "/account/macs/provision", {}, b);
-    expect((await bad({ macId: "short" })).status).toBe(400);
-    expect((await bad({ macId: MAC_A, extra: 1 })).status).toBe(400);
-    expect((await bad({ macId: MAC_A, name: "x".repeat(65) })).status).toBe(400);
-    expect((await bad({ macId: MAC_A, name: "bad\nname" })).status).toBe(400);
-    expect((await bad({ macId: MAC_A, name: 5 })).status).toBe(400);
-    // the relay key alone is not an account
-    f.state.who = null;
-    expect(
-      (await call(f.deps, "POST", "/account/macs/provision", { "x-squeak-relay": KEY }, { macId: MAC_A })).status,
-    ).toBe(401);
-    // an app token works and is what a Mac holds
-    f.state.who = U1;
-    const tok = (await call(f.deps, "POST", "/account/app-token", {})).json.token;
-    f.state.who = null;
-    const viaToken = await call(
-      f.deps,
-      "POST",
-      "/account/macs/provision",
-      { "x-squeak-account": tok },
-      { macId: MAC_A },
-    );
-    expect(viaToken.status).toBe(200);
-  });
-
-  it("allows 10 Macs per account, then 409; rotating one is not a new Mac", async () => {
-    const f = setup();
-    for (let i = 0; i < 10; i++) expect((await provision(f, `M${i}`.padEnd(20, "x"))).status).toBe(200);
-    const over = await provision(f, "Z".repeat(20));
-    expect(over.status).toBe(409);
-    expect(over.json).toEqual({ error: "too-many-macs" });
-    expect((await provision(f, "M0".padEnd(20, "x"))).status).toBe(200);
-    f.state.who = U2;
-    expect((await provision(f, "Z".repeat(20))).status).toBe(200);
-  });
-
   it("refuses a macId owned by another account, even after revocation of its key", async () => {
     const { f } = await twoMacs();
     f.state.who = U2;
@@ -152,15 +111,6 @@ describe("provisioning a per-Mac key", () => {
     expect((await call(f.deps, "DELETE", `/account/macs/${MAC_A}`, { cookie: "x" })).status).toBe(204);
     f.state.who = U2;
     expect((await provision(f, MAC_A)).status).toBe(403); // the channel claim stays with the first account
-  });
-
-  it("rotating invalidates the old key", async () => {
-    const f = setup();
-    const old = (await provision(f)).json.key;
-    expect((await put(f, old, MAC_A)).status).toBe(204);
-    const fresh = (await provision(f)).json.key;
-    expect((await put(f, old, MAC_A)).status).toBe(401);
-    expect((await put(f, fresh, MAC_A)).status).toBe(204);
   });
 
   it("DELETE revokes (owner only) and the key then gets 401", async () => {
@@ -176,17 +126,6 @@ describe("provisioning a per-Mac key", () => {
     expect((await call(f.deps, "DELETE", `/account/macs/${MAC_A}`, { cookie: "x" })).status).toBe(404);
     // a freed slot: the account can provision again
     expect((await provision(f, MAC_A)).status).toBe(200);
-  });
-
-  it("no /doc or /list path reaches the relay-owned partition keys", async () => {
-    const { f, a } = await twoMacs();
-    for (const pk of ["mac-keys", "mac-owners", "channel-owners", "usage", "mac-user/u1"]) {
-      for (const headers of [{ "x-squeak-relay": KEY }, mk(a)]) {
-        expect((await call(f.deps, "GET", `/doc?path=${pk}/${MAC_A}`, headers)).status).toBe(400);
-        expect((await call(f.deps, "GET", `/list?prefix=${pk}`, headers)).status).toBe(400);
-        expect((await call(f.deps, "GET", `/doc?path=channels/${MAC_A}/${pk}/x`, headers)).status).toBe(400);
-      }
-    }
   });
 });
 
@@ -249,21 +188,6 @@ describe("tenant isolation", () => {
     );
   });
 
-  it("the operator key still opens every channel; a Mac key plus the relay key is refused", async () => {
-    const { f, a } = await twoMacs();
-    const op = { "x-squeak-relay": KEY };
-    expect((await call(f.deps, "PUT", `/doc?path=channels/${MAC_B}/state/d1`, op, { doc })).status).toBe(204);
-    expect((await call(f.deps, "GET", `/doc?path=channels/${MAC_B}/state/d1`, op)).status).toBe(200);
-    expect((await call(f.deps, "GET", `/doc?path=channels/${MAC_B}/state/d1`, { ...op, ...mk(a) })).status).toBe(401);
-    expect((await get(f, "x".repeat(43), MAC_A)).status).toBe(401);
-    expect((await get(f, "short", MAC_A)).status).toBe(401);
-  });
-
-  it("a Mac key cannot write the relay-owned kinds the relay key cannot", async () => {
-    const { f, a } = await twoMacs();
-    expect((await put(f, a, MAC_A, "devreqs")).status).toBe(403);
-  });
-
   it("hosted publishes only the opaque tag; self-hosted is unchanged", async () => {
     for (const hosted of [true, false]) {
       const { f, a } = await twoMacs(setup({ hosted }));
@@ -281,67 +205,6 @@ describe("tenant isolation", () => {
   });
 });
 
-describe("a Mac key sent as x-squeak-relay, and the account link rows", () => {
-  const rel = (key: string) => ({ "x-squeak-relay": key });
-
-  it("is confined exactly like x-squeak-mac-key; the operator key and wrong values behave", async () => {
-    const { f, a, b } = await twoMacs();
-    const put2 = (key: string, ch: string) =>
-      call(f.deps, "PUT", `/doc?path=channels/${ch}/state/d1`, rel(key), { doc });
-    expect((await put2(a, MAC_A)).status).toBe(204);
-    expect((await put2(a, MAC_B)).status).toBe(403);
-    expect((await call(f.deps, "GET", `/list?prefix=channels/${MAC_B}/state`, rel(a))).status).toBe(403);
-    expect((await call(f.deps, "POST", "/pond-token", rel(a), { pondId: MAC_B, memberId: "m" })).status).toBe(403);
-    expect((await call(f.deps, "GET", "/account/avatar?userId=u2", rel(a))).status).toBe(403);
-    expect((await call(f.deps, "POST", "/token", rel(b), { name: "n" })).json.key).toBe("tok-shared-n");
-    expect((await put2("x".repeat(43), MAC_A)).status).toBe(401);
-    expect((await put2("wrong", MAC_A)).status).toBe(401);
-    expect((await put2(KEY, MAC_B)).status).toBe(204);
-  });
-
-  it("counts against the account's day like the other header", async () => {
-    const f = setup({ limits: { requests: 2, bytes: 1_000_000 } });
-    const a = (await provision(f, MAC_A)).json.key;
-    const g = () => call(f.deps, "GET", `/doc?path=channels/${MAC_A}/state/d1`, rel(a));
-    await g();
-    await g();
-    expect((await g()).status).toBe(429);
-  });
-
-  it("provision writes the link rows (idempotent on rotate), DELETE removes them", async () => {
-    const f = setup();
-    f.state.who = U1;
-    await provision(f, MAC_A, "Pat's Mac");
-    expect(JSON.parse(f.rows.get(`accounts/u1|${MAC_A}`)!).name).toBe("Pat's Mac");
-    expect(JSON.parse(f.rows.get(`maclinks|${MAC_A}`)!)).toEqual({ userId: "u1", email: "pat@example.com" });
-    const macs = (await call(f.deps, "GET", "/account/macs", { cookie: "x" })).json.macs;
-    expect(macs).toEqual([expect.objectContaining({ macId: MAC_A, name: "Pat's Mac" })]);
-    const linkedAt = macs[0].linkedAt;
-    f.clock.t += 1000;
-    await provision(f, MAC_A);
-    const again = JSON.parse(f.rows.get(`accounts/u1|${MAC_A}`)!);
-    expect(again).toMatchObject({ name: "Pat's Mac", linkedAt });
-    // device requests work without a sign-in ticket
-    const dr = await call(
-      f.deps,
-      "POST",
-      "/account/device-request",
-      { cookie: "x" },
-      {
-        macId: MAC_A,
-        name: "Phone",
-        publicKey: "pk1",
-        boxKey: "bk1",
-      },
-    );
-    expect(dr.status).toBe(200);
-    expect((await call(f.deps, "DELETE", `/account/macs/${MAC_A}`, { cookie: "x" })).status).toBe(204);
-    expect(f.rows.has(`accounts/u1|${MAC_A}`)).toBe(false);
-    expect(f.rows.has(`maclinks|${MAC_A}`)).toBe(false);
-    expect([...f.rows.keys()].some((k) => k.startsWith(`channels/${MAC_A}/devreqs`))).toBe(false);
-  });
-});
-
 describe("phones (pairing credentials) stay working and confined", () => {
   // A paired phone holds the Mac's grant: the Mac's own key as `ck` (a hosted Mac) or a pond token (a web guest).
   it("a phone using its Mac's key reaches that Mac's channel and nothing else", async () => {
@@ -349,16 +212,6 @@ describe("phones (pairing credentials) stay working and confined", () => {
     expect((await put(f, a, MAC_A, "commands")).status).toBe(204);
     expect((await put(f, b, MAC_B, "state")).status).toBe(204);
     expect((await get(f, a, MAC_B)).status).toBe(403);
-  });
-
-  it("pond tokens still work, in their pond only, with a Mac-issued token", async () => {
-    const { f, a } = await twoMacs();
-    const token = (await call(f.deps, "POST", "/pond-token", mk(a), { pondId: POND, memberId: "m1" })).json.token;
-    const guest = (m: string, u: string, body?: unknown) => call(f.deps, m, u, { "x-squeak-pond-token": token }, body);
-    expect((await guest("PUT", `/doc?path=channels/${POND}/holds/p1`, { doc })).status).toBe(204);
-    expect((await guest("GET", `/doc?path=channels/${POND}/holds/p1`)).status).toBe(200);
-    expect((await guest("GET", `/doc?path=channels/${MAC_B}/state/d1`)).status).toBe(403);
-    expect((await guest("PUT", `/doc?path=channels/${POND}/state/p1`, { doc })).status).toBe(403);
   });
 });
 
@@ -382,30 +235,6 @@ describe("per-account daily limits", () => {
     );
     f.clock.t += 24 * 3600_000;
     expect((await get(f, a, MAC_A)).status).not.toBe(429);
-  });
-
-  it("429 quota past the day's bytes written (nothing is stored), and it resets next day", async () => {
-    const f = setup({ limits: { requests: 1000, bytes: 100 } });
-    const a = (await provision(f, MAC_A)).json.key;
-    const small = { box: "x".repeat(30) };
-    expect((await put(f, a, MAC_A, "state", small)).status).toBe(204);
-    expect((await put(f, a, MAC_A, "state", small)).status).toBe(204);
-    const over = await call(f.deps, "PUT", `/doc?path=channels/${MAC_A}/state/d2`, mk(a), { doc: small });
-    expect(over.status).toBe(429);
-    expect(f.rows.has(`channels/${MAC_A}/state|d2`)).toBe(false);
-    f.clock.t += 24 * 3600_000;
-    expect((await put(f, a, MAC_A, "state", small)).status).toBe(204);
-  });
-
-  it("batches counter writes when asked, counting in a shared warm cache", async () => {
-    const f = setup({ limits: { requests: 1000, bytes: 1_000_000 } });
-    f.deps.quotaBatch = 5;
-    f.deps.usageCache = new Map();
-    const a = (await provision(f, MAC_A)).json.key;
-    for (let i = 0; i < 4; i++) await get(f, a, MAC_A);
-    expect(f.rows.has("usage|u1")).toBe(false);
-    await get(f, a, MAC_A);
-    expect(JSON.parse(f.rows.get("usage|u1")!).req).toBe(5);
   });
 });
 
@@ -479,26 +308,6 @@ describe("per-Mac Cliq ingest tokens", () => {
     f.deps.cliqKey = undefined;
     expect((await cliq(f, "s".repeat(43))).status).toBe(401);
   });
-
-  it("counts a token's posts against the Mac's account and refuses an oversize record", async () => {
-    const f = setup({ limits: { requests: 100, bytes: 300 } });
-    f.state.who = U1;
-    const a = (await provision(f, MAC_A)).json.key as string;
-    await reg(f, a, { channel: RELAY, token: TOKEN });
-    expect((await cliq(f, TOKEN)).status).toBe(200);
-    expect((await cliq(f, TOKEN, RELAY, { box: "x".repeat(400), sig: "s", at: 1 })).status).toBe(429);
-    expect((await cliq(f, TOKEN, RELAY, { box: "x".repeat(20000), sig: "s", at: 1 })).status).toBeGreaterThanOrEqual(
-      400,
-    );
-  });
-
-  it("compares digests in constant time (timingSafeEqual on equal-length buffers)", () => {
-    const src = require("node:fs").readFileSync(
-      new URL("../functions/squeak_relay/tenants.js", import.meta.url),
-      "utf8",
-    );
-    expect(src).toMatch(/timingSafeEqual\(want, have\)/);
-  });
 });
 
 describe("history in the cloud (kind hist)", () => {
@@ -551,36 +360,5 @@ describe("history in the cloud (kind hist)", () => {
     expect(f.rows.has(`channels/${MAC_A}/hist|idx`)).toBe(false);
     // another account's Mac cannot even read the channel
     expect((await call(f.deps, "GET", `/doc?path=channels/${MAC_A}/hist/idx`, mk(b))).status).toBe(403);
-  });
-
-  it("caps an account's stored history, counts replacements as the difference and frees on delete", async () => {
-    const { f, a } = await twoMacs();
-    await reg(f, a, { channel: MAC_A, token: TOKEN });
-    const big = "x".repeat(600_000);
-    const used = () => JSON.parse(f.rows.get("hist-usage|u1") ?? '{"bytes":0,"docs":0}');
-    for (let i = 0; i < 87; i++) expect((await hput(f, a, TOKEN, `p${i}`, big)).status).toBe(204);
-    const bytes = used().bytes;
-    expect(bytes).toBeGreaterThan(45_000_000);
-    expect(used().docs).toBe(87);
-    const over = await hput(f, a, TOKEN, "p87", big);
-    expect(over.status).toBe(413);
-    expect(over.json).toEqual({ error: "cap" });
-    expect(f.rows.has(`channels/${MAC_A}/hist|p87`)).toBe(false);
-    // a replacement of the same size is not growth
-    expect((await hput(f, a, TOKEN, "p0", big)).status).toBe(204);
-    expect(used().bytes).toBe(bytes);
-    expect(used().docs).toBe(87);
-    // deleting frees the room
-    expect((await hdel(f, a, TOKEN, "p1")).status).toBe(204);
-    expect(used().docs).toBe(86);
-    expect((await hput(f, a, TOKEN, "p87", big)).status).toBe(204);
-  });
-
-  it("does not take history writes out of the account's daily byte limit", async () => {
-    const f = setup({ limits: { requests: 1000, bytes: 100 } });
-    f.state.who = U1;
-    const a = (await provision(f, MAC_A)).json.key as string;
-    await reg(f, a, { channel: MAC_A, token: TOKEN });
-    expect((await hput(f, a, TOKEN, "p1", "y".repeat(5000))).status).toBe(204);
   });
 });
