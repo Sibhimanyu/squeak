@@ -411,8 +411,7 @@ Who a Room post appears as in Cliq:
 
 ## What Cliq can't mirror
 
-The Room is the source of truth and Cliq mirrors everything it does (ADR 0017), except where Cliq itself has no way to
-say it. Each of these is a Cliq limit, not a choice; the parity matrix lists the rest as working.
+The [Cliq parity matrix](cliq-parity.md) lists what works in each direction, remaining gaps and Cliq's platform limits.
 
 - **Editing a Duck's or Member's line in place.** Cliq drops a message's custom sender (name and picture) when it is
   edited. The new text goes as an "Edited: …" reply in that line's thread, from the same sender. The Owner's own lines
