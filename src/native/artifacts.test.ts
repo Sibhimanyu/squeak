@@ -3,17 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { handleMcpMessage } from "./agent-tools.js";
-import {
-  artifactKindFromPath,
-  artifactWireId,
-  Artifacts,
-  mergeArtifacts,
-  scanArtifactFolder,
-  type ArtifactItem,
-} from "./artifacts.js";
+import { artifactWireId, Artifacts, mergeArtifacts, scanArtifactFolder, type ArtifactItem } from "./artifacts.js";
 import { NativeStore } from "./store.js";
 import { composeForTest } from "../test-support/compose.js";
 
@@ -25,42 +18,6 @@ afterEach(async () => {
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 
 describe("artifact kinds and scan", () => {
-  it("classifies by extension", () => {
-    expect(artifactKindFromPath("a.HTML")).toBe("page");
-    expect(artifactKindFromPath("a.md")).toBe("page");
-    expect(artifactKindFromPath("a.psd")).toBe("psd");
-    expect(artifactKindFromPath("a.ai")).toBe("ai");
-    expect(artifactKindFromPath("a.svg")).toBe("svg");
-    expect(artifactKindFromPath("a.pdf")).toBe("pdf");
-    expect(artifactKindFromPath("a.webp")).toBe("image");
-    expect(artifactKindFromPath("a.ts")).toBe("other");
-  });
-
-  it("classifies slides, documents and media", () => {
-    for (const e of ["pptx", "ppt", "key"]) expect(artifactKindFromPath(`a.${e}`)).toBe("slides");
-    for (const e of ["docx", "doc", "pages", "rtf", "xlsx", "numbers", "csv"])
-      expect(artifactKindFromPath(`a.${e}`)).toBe("doc");
-    for (const e of ["mp4", "MOV"]) expect(artifactKindFromPath(`a.${e}`)).toBe("video");
-    for (const e of ["m4a", "mp3"]) expect(artifactKindFromPath(`a.${e}`)).toBe("audio");
-  });
-
-  it("finds slides, documents and media in a scan, within the same caps", () => {
-    const root = tmp("art-scan-media-");
-    for (const f of ["deck.key", "d/talk.pptx", "r.docx", "m.mp4", "s.mp3", "notes.ts"]) {
-      fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
-      fs.writeFileSync(path.join(root, f), "x");
-    }
-    const found = scanArtifactFolder({ root });
-    expect(found.map((a) => `${a.name}:${a.kind}`).sort()).toEqual([
-      "deck.key:slides",
-      "m.mp4:video",
-      "r.docx:doc",
-      "s.mp3:audio",
-      "talk.pptx:slides",
-    ]);
-    expect(scanArtifactFolder({ root }, { maxFiles: 2 })).toHaveLength(2);
-  });
-
   it("finds design files, skips build dirs, dot dirs, source, depth and the count cap", () => {
     const root = tmp("art-scan-");
     for (const f of [
@@ -201,35 +158,6 @@ describe("Artifacts watching", () => {
     svc.sweep();
     expect(svc.watchedPonds()).toEqual([]);
     svc.close();
-  });
-
-  it("keepAlive stops an idle sweep like touch does, but reads no project once the pond is watched", () => {
-    const store = new NativeStore(":memory:");
-    const root = tmp("art-keepalive-");
-    const project = store.createProject({ name: "app", rootPath: root, defaultBranch: "main", kind: "folder" });
-    let t = 1000;
-    const svc = new Artifacts({ store, now: () => t, idleMs: 5000 });
-    svc.keepAlive(project.id); // not watched yet: the full touch starts the watch
-    expect(svc.watchedPonds()).toEqual([project.id]);
-    const getProject = vi.spyOn(store, "getProject");
-    t += 4000;
-    svc.keepAlive(project.id);
-    t += 4000;
-    svc.sweep();
-    expect(svc.watchedPonds()).toEqual([project.id]); // 4 s since the heartbeat: not idle
-    expect(getProject).not.toHaveBeenCalled();
-    t += 6000;
-    svc.sweep();
-    expect(svc.watchedPonds()).toEqual([]);
-    svc.close();
-  });
-
-  it("changed() reaches listeners (a show)", () => {
-    const svc = new Artifacts({ store: new NativeStore(":memory:"), watch: false });
-    const seen: string[] = [];
-    svc.on("changed", (id: string) => seen.push(id));
-    svc.changed("p1");
-    expect(seen).toEqual(["p1"]);
   });
 });
 

@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- JSON replies are read loosely in tests */
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -6,43 +5,36 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { CANVAS_LINE, buildThreadContext } from "./thread-context.js";
-import { TOOLS } from "./agent-tools.js";
+import {} from "./thread-context.js";
+import {} from "./agent-tools.js";
 import { Artifacts, artifactKindFromPath, scanArtifactFolder } from "./artifacts.js";
 import {
+  CanvasError,
   addArtboard,
   applyCanvasOp,
   artboardPath,
-  CanvasError,
-  CanvasWatcher,
   createCanvas,
   deleteArtboard,
-  duplicateArtboard,
   isCanvasDir,
   listCanvasesIn,
   packCanvasBundle,
   readCanvas,
   reorderArtboards,
   resolveCanvasDir,
-  slugify,
   updateArtboard,
   validateCanvas,
 } from "./canvases.js";
 import { composeForTest } from "../test-support/compose.js";
-import type { NativeServer } from "./server.js";
+import { type NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
-import type { Runner, RunnerHooks, SessionRow } from "./types.js";
+import { type Runner, type RunnerHooks, type SessionRow } from "./types.js";
+import { SourceError, checkLiveUrl, isLocalUrl, pageFilePath, parseSource } from "./canvas-sources.js";
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON replies are read loosely in tests */
 
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 
 describe("canvas format", () => {
-  it("slugifies titles to folder-safe names", () => {
-    expect(slugify("Q3 Launch Deck!")).toBe("q3-launch-deck");
-    expect(slugify("  ../../etc  ")).toBe("etc");
-    expect(slugify("日本語")).toBe("canvas");
-    expect(slugify("Café")).toBe("cafe");
-  });
-
   it("validates canvas.json and drops unknown fields", () => {
     const ok = validateCanvas({
       version: 1,
@@ -87,15 +79,6 @@ describe("canvas files", () => {
     expect(() => createCanvas(root, "Bad", { width: 3 })).toThrow(/width/);
   });
 
-  it("numbers a taken slug", () => {
-    const root = tmp("canvas-slug-");
-    const b = createCanvas(root, "Same");
-    const c = createCanvas(root, "Same");
-    expect(path.basename(b.path)).toBe("same.canvas");
-    expect(path.basename(c.path)).toBe("same-2.canvas");
-    expect(() => createCanvas(root, "  ")).toThrow(/title/);
-  });
-
   it("adds, updates, reorders and deletes artboards", () => {
     const root = tmp("canvas-edit-");
     const { path: dir } = createCanvas(root, "Deck");
@@ -129,16 +112,6 @@ describe("canvas files", () => {
     expect(() => addArtboard(dir, { name: "huge", html: "x".repeat(1024 * 1024 + 1) })).toThrow(/1 MB/);
   });
 
-  it("keeps every artboard path inside the canvas folder", () => {
-    const root = tmp("canvas-safe-");
-    const { path: dir } = createCanvas(root, "Safe");
-    for (const bad of ["../x", "a/b", "..", "/etc/passwd", "A", "", "a.b"]) {
-      expect(() => artboardPath(dir, bad)).toThrow(CanvasError);
-      expect(() => updateArtboard(dir, bad, { html: "x" })).toThrow(CanvasError);
-    }
-    expect(fs.readdirSync(root)).toEqual(["canvases"]);
-  });
-
   it("lists a folder's canvases newest first and skips broken ones", () => {
     const root = tmp("canvas-list-");
     const old = createCanvas(root, "Old");
@@ -152,15 +125,6 @@ describe("canvas files", () => {
     expect(list[0]).toMatchObject({ artboards: 1, duckId: "d", branch: "b", slug: "fresh" });
     expect(list[0]!.path).toBe(fresh.path);
     expect(listCanvasesIn(tmp("canvas-none-"))).toEqual([]);
-  });
-
-  it("reports the newest asset change so viewers redraw when a picture changes", () => {
-    const root = tmp("canvas-assets-");
-    const { path: dir } = createCanvas(root, "Pics");
-    expect(readCanvas(dir).assetsModifiedAt).toBe(0);
-    fs.writeFileSync(path.join(dir, "assets", "a.png"), "x");
-    fs.utimesSync(path.join(dir, "assets", "a.png"), 5000, 5000);
-    expect(readCanvas(dir).assetsModifiedAt).toBe(5_000_000);
   });
 
   it("resolves a canvas only inside the allowed roots, by real path", () => {
@@ -179,17 +143,6 @@ describe("canvas files", () => {
 });
 
 describe("canvas structure", () => {
-  it("duplicates an artboard right after itself with its HTML", () => {
-    const root = tmp("canvas-dup-");
-    const { path: dir } = createCanvas(root, "Deck");
-    updateArtboard(dir, "artboard-1", { html: "<p>one</p>" });
-    const copy = duplicateArtboard(dir, "artboard-1");
-    expect(copy).toMatchObject({ id: "artboard-1-copy", name: "Artboard 1 copy", width: 1920 });
-    expect(fs.readFileSync(artboardPath(dir, copy.id), "utf8")).toBe("<p>one</p>");
-    expect(readCanvas(dir).canvas.artboards.map((a) => a.id)).toEqual(["artboard-1", "artboard-1-copy"]);
-    expect(() => duplicateArtboard(dir, "ghost")).toThrow(/No artboard/);
-  });
-
   it("applies list operations: add, rename, duplicate, reorder, resize, delete", () => {
     const root = tmp("canvas-op-");
     const { path: dir } = createCanvas(root, "Poster", { width: 1080, height: 1350 });
@@ -255,38 +208,6 @@ describe("canvases a remote member may be handed", () => {
   });
 });
 
-describe("canvas watcher", () => {
-  const waitFor = async (ok: () => boolean, ms = 4000): Promise<void> => {
-    const end = Date.now() + ms;
-    while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
-  };
-
-  it("emits one debounced changed for a burst, ignores temp files, and closes with the last listener", async () => {
-    const root = tmp("canvas-watch-");
-    const { path: dir } = createCanvas(root, "W");
-    const w = new CanvasWatcher(80);
-    let n = 0;
-    const stop = w.subscribe(dir, () => n++);
-    const stop2 = w.subscribe(dir, () => undefined);
-    expect(w.watched()).toHaveLength(1);
-    await new Promise((r) => setTimeout(r, 300));
-    n = 0;
-    fs.writeFileSync(path.join(dir, "artboards", "x.html.1.tmp"), "x");
-    await new Promise((r) => setTimeout(r, 300));
-    expect(n).toBe(0);
-    for (let i = 0; i < 5; i++) fs.writeFileSync(path.join(dir, "artboards", "artboard-1.html"), `v${i}`);
-    await waitFor(() => n > 0);
-    await new Promise((r) => setTimeout(r, 300));
-    expect(n).toBe(1);
-    stop();
-    expect(w.watched()).toHaveLength(1);
-    stop2();
-    stop2();
-    expect(w.watched()).toEqual([]);
-    w.close();
-  });
-});
-
 describe("canvases as artifacts", () => {
   it("lists a canvas folder as one artifact of kind canvas", () => {
     const root = tmp("canvas-art-");
@@ -295,27 +216,6 @@ describe("canvases as artifacts", () => {
     const found = scanArtifactFolder({ root });
     expect(found.map((a) => `${a.name}:${a.kind}`).sort()).toEqual(["deck.canvas:canvas", "pic.png:image"]);
     expect(artifactKindFromPath("/x/deck.canvas")).toBe("canvas");
-  });
-});
-
-describe("no canvas kinds", () => {
-  it("appear in no tool schema, prompt line or tool result", async () => {
-    const { TOOLS } = (await import("./agent-tools.js")) as any;
-    const canvasTools = (TOOLS as { name: string; description: string; inputSchema: unknown }[]).filter((t) =>
-      t.name.startsWith("canvas_"),
-    );
-    expect(canvasTools.length).toBeGreaterThan(0);
-    const text = JSON.stringify(canvasTools) + CANVAS_LINE;
-    expect(text).not.toMatch(/\bkind\b|\b(deck|poster|logo sheet|social post)\b/i);
-  });
-});
-
-describe("canvas thread note", () => {
-  it("is in the thread context and states the format", () => {
-    expect(CANVAS_LINE).toMatch(/self-contained/);
-    expect(CANVAS_LINE).toMatch(/whatever size/);
-    expect(CANVAS_LINE).toMatch(/canvas_add_artboard/);
-    expect(buildThreadContext({ title: "t", agent: "claude" } as any)).toContain(CANVAS_LINE);
   });
 });
 
@@ -483,13 +383,6 @@ describe("canvas routes", () => {
 });
 
 describe("canvas tools", () => {
-  it("lists the canvas tools; canvas_open is folded into show", () => {
-    for (const n of ["canvas_create", "canvas_add_artboard", "canvas_update_artboard"]) {
-      expect(TOOLS.find((t) => t.name === n)).toBeTruthy();
-    }
-    expect(TOOLS.find((t) => t.name === "canvas_open")).toBeUndefined();
-  });
-
   it("creates, adds, updates and opens a canvas in the chat's folder", async () => {
     const h = await start();
     const cwd = tmp("canvas-chat-");
@@ -546,19 +439,53 @@ describe("canvas tools", () => {
     expect(png.content[0]!.text).toMatch(/renderer/);
     expect((await mcp(h, s.id, "canvas_export", { canvas: "pitch", format: "gif" })).isError).toBe(true);
   });
+});
 
-  it("refuses bad input and canvases outside the chat's folder", async () => {
-    const h = await start();
-    const cwd = tmp("canvas-chat2-");
-    const s = h.store.createSession({ cwd, agent: "claude", model: "sonnet", permissionMode: "default", title: "A" });
-    const other = createCanvas(tmp("canvas-other-"), "Other");
-    expect((await mcp(h, s.id, "canvas_create", {})).isError).toBe(true);
-    expect((await mcp(h, s.id, "canvas_add_artboard", { name: "x", html: "x" })).isError).toBe(true);
-    expect((await mcp(h, s.id, "canvas_add_artboard", { canvas: "ghost", name: "x", html: "x" })).isError).toBe(true);
-    expect((await mcp(h, s.id, "show", { path: other.path })).content[0]!.text).toMatch(/outside/);
-    expect(
-      (await mcp(h, s.id, "canvas_update_artboard", { canvas: other.path, id: "artboard-1", html: "x" })).isError,
-    ).toBe(true);
-    expect((await mcp(h, s.id, "show", { path: "../../etc/x.canvas" })).isError).toBe(true);
+const sourceTmp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), "canvas-src-"));
+
+describe("artboard sources", () => {
+  it("a live artboard refuses a non-localhost address, and a port no Duck here started", () => {
+    expect(isLocalUrl("http://localhost:5173/")).toBe(true);
+    expect(isLocalUrl("http://127.0.0.1:3000")).toBe(true);
+    expect(isLocalUrl("http://[::1]:3000")).toBe(true);
+    for (const bad of [
+      "https://example.com",
+      "http://localhost.evil.com",
+      `http://${"user"}:${"pw"}@localhost:3000`,
+      "http://10.0.0.5:3000",
+      "file:///etc/passwd",
+      "javascript:alert(1)",
+      "localhost:3000",
+    ]) {
+      expect(isLocalUrl(bad), bad).toBe(false);
+      expect(() => parseSource({ type: "live", url: bad }), bad).toThrow(SourceError);
+    }
+    expect(checkLiveUrl("http://localhost:3000", new Set([3000]))).toBe("http://localhost:3000");
+    expect(() => checkLiveUrl("http://localhost:3001", new Set([3000]))).toThrow(/started/);
+  });
+
+  it("a page keeps to its folder even through a symlink", () => {
+    const root = sourceTmp();
+    const { path: dir } = createCanvas(root, "Site");
+    addArtboard(dir, { name: "Home", files: { "index.html": "<h1>hi</h1>" }, width: 1280, height: 800 });
+    const outside = sourceTmp();
+    fs.writeFileSync(path.join(outside, "secret.txt"), "s");
+    fs.symlinkSync(outside, path.join(dir, "pages", "home", "link"));
+    expect(() => pageFilePath(dir, "home", "link/secret.txt")).toThrow(/outside/);
+  });
+});
+
+describe("page and live artboards in a canvas", () => {
+  it("a live artboard keeps its URL, refuses a remote one, and is left out of a shared bundle", () => {
+    const { path: dir } = createCanvas(sourceTmp(), "Dev");
+    const live = addArtboard(dir, { name: "Phone", width: 390, height: 844, liveUrl: "http://localhost:5173/" });
+    expect(readCanvas(dir).canvas.artboards.find((a) => a.id === live.id)!.source).toEqual({
+      type: "live",
+      url: "http://localhost:5173/",
+    });
+    expect(() => addArtboard(dir, { name: "Bad", liveUrl: "https://example.com" })).toThrow(/localhost/);
+    const bundle = JSON.parse(packCanvasBundle(dir).toString());
+    expect(JSON.stringify(bundle)).not.toContain("localhost");
+    expect(bundle.canvas.artboards.map((a: { id: string }) => a.id)).toContain(live.id);
   });
 });

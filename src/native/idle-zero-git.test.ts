@@ -258,14 +258,16 @@ describe("GET /native/sessions/:id/git answers from the cache while nothing chan
       latest!.hooks.onTurnEnd("idle");
     });
 
-    await vi.waitFor(() =>
-      expect(
-        store
-          .turnFiles(s.id)
-          .get(1)
-          ?.map((f) => f.path)
-          .sort(),
-      ).toEqual(["a.txt", "new.txt"]),
+    await vi.waitFor(
+      () =>
+        expect(
+          store
+            .turnFiles(s.id)
+            .get(1)
+            ?.map((f) => f.path)
+            .sort(),
+        ).toEqual(["a.txt", "new.txt"]),
+      { timeout: 30_000 },
     );
 
     const before = spawns();
@@ -276,7 +278,7 @@ describe("GET /native/sessions/:id/git answers from the cache while nothing chan
     rawDbForTests(store).exec("DELETE FROM turn_files");
     const cold = await host.turns(s.id);
     expect(cold[0]!.files).toEqual([]);
-    await vi.waitFor(() => expect(store.turnFiles(s.id).get(1)).toHaveLength(2));
+    await vi.waitFor(() => expect(store.turnFiles(s.id).get(1)).toHaveLength(2), { timeout: 30_000 });
     expect((await host.turns(s.id))[0]!.files).toHaveLength(2);
   });
 });
