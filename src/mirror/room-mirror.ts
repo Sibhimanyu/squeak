@@ -169,7 +169,7 @@ export type MirrorInboundResult =
   | { ok: true; postId: string; duplicate: boolean }
   | { ok: false; reason: "not-bound" | "not-linked" | "not-member" | "refused" | "rejected"; message: string };
 
-export type Op = { kind: "post" | "edit"; as: MirrorKind; postId: string; msg: MirrorMessage };
+export type Op = { kind: "post" | "edit" | "delete"; as: MirrorKind; postId: string; msg: MirrorMessage };
 
 /** What a second feed needs of the mirror (see `RoomMirror.sink`). */
 export interface MirrorSink {
@@ -289,7 +289,68 @@ export class RoomMirror {
     return { kind: "room", name: isPondLine(row) ? "Squeak" : name };
   }
 
+  /** The Room deleted a post this mirror sent: it is deleted on the platform too (a platform that cannot, leaves it). */
+  private deleted(row: RoomPostRow): void {
+    if (row.id.startsWith(MIRROR_ID_PREFIX)) return;
+    for (const b of this.o.store.enabledBindings(row.projectId)) {
+      const adapter = this.byPlatform.get(b.platform);
+      if (!adapter?.delete || !this.o.store.externalIdOf(b.platform, b.pondId, row.id)) continue;
+      const thread = this.threadRefOf(b.platform, b.pondId, row);
+      const msg: MirrorMessage = {
+        pondId: row.projectId,
+        postId: row.id,
+        text: "",
+        sender: { kind: "room", name: CARD_SENDER_NAME },
+        ...(thread ? { thread } : {}),
+      };
+      this.enqueue(adapter, {
+        kind: "delete",
+        as: this.o.store.kindOf(b.platform, b.pondId, row.id) ?? "line",
+        postId: row.id,
+        msg,
+      });
+    }
+  }
+
+  /**
+   * A Duck's or Member's line was edited. The platform cannot change it in place without dropping its sender, so the new
+   * text goes as a reply in that line's thread, "Edited: <text>", from the same sender, once per edit version.
+   */
+  private editedNotice(
+    adapter: MirrorAdapter,
+    pondId: string,
+    row: RoomPostRow,
+    who: MirrorSender,
+    body: string,
+  ): void {
+    const platform = adapter.platform;
+    const root = this.o.store.externalIdOf(platform, pondId, row.id);
+    if (!root || row.editedAt == null) return;
+    if (!this.o.store.markTaskState(platform, pondId, `line-edit:${row.id}`, String(row.editedAt))) return;
+    const own = this.threadRefOf(platform, pondId, row);
+    const threads = adapter.capabilities.threads === true && (this.o.threadsOn?.(pondId, platform) ?? true);
+    const thread =
+      own ??
+      (threads
+        ? { rootExternalId: root, chatId: this.o.store.threadByRoot(platform, pondId, row.id)?.threadChatId ?? null }
+        : null);
+    const line = `Edited: ${body}`;
+    const postId = `${row.id}#edited:${row.editedAt}`;
+    const msg: MirrorMessage = {
+      pondId,
+      postId,
+      text: adapter.capabilities.customSender ? line : `**${who.name}:** ${line}`,
+      sender: who,
+      ...(thread ? { thread } : {}),
+    };
+    this.enqueue(adapter, { kind: "post", as: "line", postId, msg });
+  }
+
   private outbound(row: RoomPostRow, updated: boolean): void {
+    if (updated && row.deletedAt !== null) {
+      this.deleted(row);
+      return;
+    }
     const bindings = this.o.store.enabledBindings(row.projectId);
     if (bindings.length === 0 || !this.mirrorable(row)) return;
     // The kind is decided once, at the first send: a Duck line that gains a card later (a summary) stays a line.
@@ -307,6 +368,10 @@ export class RoomMirror {
       // A line is sent once: an edit would drop its custom sender. Its update is ignored, and so is a replayed post. The
       // Owner's own line is the exception: it goes out as them (their identity survives an edit), so a Mac edit is an edit.
       const ownerEdit = sent === "line" && updated && who.self === true && adapter.capabilities.edit;
+      if (sent === "line" && updated && !ownerEdit && who.kind !== "room" && row.editedAt != null) {
+        this.editedNotice(adapter, b.pondId, row, who, body);
+        continue;
+      }
       if ((sent === "line" && !ownerEdit) || (sent && !updated)) continue;
       const as: MirrorKind = sent ?? (isUpdatableCard(post) ? "card" : "line");
       const card = as === "card";
@@ -793,6 +858,9 @@ export class RoomMirror {
           this.rememberPost(adapter, op, state.id);
         } else if (op.kind === "post") {
           await this.postAndRemember(adapter, target, op, row.id, state);
+        } else if (op.kind === "delete") {
+          const external = this.o.store.externalIdOf(adapter.platform, pondId, op.postId);
+          if (external) await adapter.delete?.(target, external, op.msg.thread);
         } else {
           const external = this.o.store.externalIdOf(adapter.platform, pondId, op.postId);
           if (!external) await this.postAndRemember(adapter, target, op, row.id, state);

@@ -31,13 +31,16 @@ export interface MirrorBinding {
 /** How long a queued send to the outside platform is retried before it is given up (the Mac may be offline that long). */
 export const OUTBOX_WINDOW_MS = 7 * 24 * 60 * 60_000;
 
+/** What a queued send does: a new post, an edit of a sent one, or the deletion of one. */
+export type OutboxOp = "post" | "edit" | "delete";
+
 /** One send waiting for the outside platform: a new post or an edit, kept across a restart. */
 export interface OutboxRow {
   id: number;
   platform: string;
   pondId: string;
   postId: string;
-  op: "post" | "edit";
+  op: OutboxOp;
   as: MirrorKind;
   /** The `MirrorMessage` as JSON. Room text and a sender name; never a key or a URL with one. */
   msg: string;
@@ -54,7 +57,7 @@ interface OutboxDbRow {
   platform: string;
   pond_id: string;
   post_id: string;
-  op: "post" | "edit";
+  op: OutboxOp;
   as_kind: MirrorKind;
   msg: string;
   queued_at: number;
@@ -511,10 +514,24 @@ export class MirrorStore {
    * message instead: one waiting op per post, which keeps its kind. True when it merged.
    */
   outboxEnqueue(
-    o: { platform: string; pondId: string; postId: string; op: "post" | "edit"; as: MirrorKind; msg: string },
+    o: { platform: string; pondId: string; postId: string; op: OutboxOp; as: MirrorKind; msg: string },
     now: number,
     runningId: number | null,
   ): boolean {
+    if (o.op === "delete") {
+      // A deletion supersedes what still waits for the post: an unsent post or edit is never sent, then the delete goes in.
+      this.db
+        .prepare(
+          `DELETE FROM mirror_outbox WHERE platform = ? AND pond_id = ? AND post_id = ? AND posted = 0 AND id <> ?`,
+        )
+        .run(o.platform, o.pondId, o.postId, runningId ?? -1);
+      this.db
+        .prepare(
+          `INSERT INTO mirror_outbox (platform, pond_id, post_id, op, as_kind, msg, queued_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(o.platform, o.pondId, o.postId, o.op, o.as, o.msg, now);
+      return false;
+    }
     const waiting = this.db
       .prepare(
         `SELECT id FROM mirror_outbox WHERE platform = ? AND pond_id = ? AND post_id = ? AND posted = 0 AND id <> ?
