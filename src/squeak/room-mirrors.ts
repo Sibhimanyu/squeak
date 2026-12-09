@@ -18,6 +18,7 @@ import { duckImageUrl } from "../shared/duck-colour.js";
 import { DEFAULT_POLICY, type PondPolicy } from "../shared/pond-policy.js";
 import type { Role } from "../shared/pond-wire.js";
 import { MirrorStore } from "../mirror/mirror-store.js";
+import { reconcileOutbound } from "../mirror/outbound-reconcile.js";
 import type { AsksPort } from "../mirror/ask-card.js";
 import type { DuckThreadPort } from "../mirror/duck-thread-mirror.js";
 import type { SuggestionsPort } from "../mirror/suggestion-card.js";
@@ -199,6 +200,7 @@ export function startRoomMirrors(d: {
       storage: { load: () => cliqStore.listCliqPeople(), save: (name, id) => cliqStore.setCliqPerson(name, id) },
       seed: () => [{ name: d.room.ownerName(), id: ownerCliqId }],
     });
+    const mirrorStore = new MirrorStore(d.store.sharedDb());
     const running = startCliqMirror({
       ...(members ? { members: members.port } : {}),
       env: {
@@ -213,8 +215,8 @@ export function startRoomMirrors(d: {
       ...(d.suggestions ? { suggestions: d.suggestions } : {}),
       ...(d.asks ? { asks: d.asks } : {}),
       ...(d.duckThreads ? { duckThreads: d.duckThreads } : {}),
-      store: new MirrorStore(d.store.sharedDb()),
-      ...(d.supportDir ? { threadsOn: cliqThreadsOn(new MirrorStore(d.store.sharedDb()), d.supportDir) } : {}),
+      store: mirrorStore,
+      ...(d.supportDir ? { threadsOn: cliqThreadsOn(mirrorStore, d.supportDir) } : {}),
       room: d.room,
       ...(d.personAvatar
         ? {
@@ -228,6 +230,26 @@ export function startRoomMirrors(d: {
       ...(d.taskCards ? { taskCards: d.taskCards } : {}),
     });
     if (running) {
+      running.reconciler.onReconcile(() => {
+        reconcileOutbound({
+          platform: CLIQ_PLATFORM,
+          store: mirrorStore,
+          postsInPond: (pondId) => d.store.roomPosts(pondId, { since: 0, limit: 1_000_000 }),
+          tasksInPond: (pondId) =>
+            d.store.roomTaskRows(pondId).map((r) => {
+              try {
+                const t = JSON.parse(r.data) as { updatedAt?: number; createdAt?: number };
+                const at = t.updatedAt ?? t.createdAt;
+                return typeof at === "number" ? { id: r.id, at } : r.id;
+              } catch {
+                return r.id;
+              }
+            }),
+          duckSessionsInPond: (pondId) =>
+            d.store.listDucks(pondId).flatMap((duck) => (duck.currentSessionId ? [duck.currentSessionId] : [])),
+          ...(d.duckThreads ? { duckThreads: d.duckThreads } : {}),
+        });
+      });
       d.link.inbound = async (body) => {
         // A linked person (the daemon found their account on the relay): read their Membership before they are heard.
         const accountId = typeof body.accountId === "string" ? body.accountId : "";

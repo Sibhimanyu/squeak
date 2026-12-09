@@ -211,20 +211,30 @@ function attachmentLine(post: RoomPost): string {
   return a.map((f) => `[${f.kind === "image" ? "image" : "file"}]${f.name ? ` ${f.name}` : ""}`).join("\n");
 }
 
+const mirrorsByStore = new WeakMap<MirrorStore, RoomMirror>();
+
+/** The live RoomMirror using `store`, if any. */
+export function mirrorForStore(store: MirrorStore): RoomMirror | undefined {
+  return mirrorsByStore.get(store);
+}
+
 export class RoomMirror {
   private readonly lanes = new Map<string, Lane>();
   /** The text last sent per binding and post, so a reaction's no-change update does not edit. */
   private readonly sentText = new Map<string, string>();
   private readonly byPlatform: Map<string, MirrorAdapter>;
   private readonly slots: Pick<Quota, "take">;
+  private enqueueCounter: { n: number } | null = null;
 
   constructor(private readonly o: RoomMirrorOptions) {
     this.byPlatform = new Map(o.adapters.map((a) => [a.platform, a]));
     this.slots = o.memberSlots ?? new Quota(ROOM_MEMBER_POSTS_PER_HOUR, 3_600_000);
+    mirrorsByStore.set(o.store, this);
   }
 
   /** Starts following the Room. Returns the unsubscribe. */
   start(): () => void {
+    mirrorsByStore.set(this.o.store, this);
     const onPost = (row: RoomPostRow): void => this.safely(() => this.outbound(row, false));
     const onUpdated = (row: RoomPostRow): void => this.safely(() => this.outbound(row, true));
     this.o.room.on("post", onPost);
@@ -239,6 +249,7 @@ export class RoomMirror {
       this.o.room.off("post-updated", onUpdated);
       unwatch?.();
       for (const lane of this.lanes.values()) lane.cancelTimer?.();
+      if (mirrorsByStore.get(this.o.store) === this) mirrorsByStore.delete(this.o.store);
     };
   }
 
@@ -289,8 +300,13 @@ export class RoomMirror {
     return { kind: "room", name: isPondLine(row) ? "Squeak" : name };
   }
 
-  private outbound(row: RoomPostRow, updated: boolean): void {
-    const bindings = this.o.store.enabledBindings(row.projectId);
+  private bindingsFor(pondId: string, onlyPlatform?: string) {
+    const all = this.o.store.enabledBindings(pondId);
+    return onlyPlatform ? all.filter((b) => b.platform === onlyPlatform) : all;
+  }
+
+  private outbound(row: RoomPostRow, updated: boolean, onlyPlatform?: string): void {
+    const bindings = this.bindingsFor(row.projectId, onlyPlatform);
     if (bindings.length === 0 || !this.mirrorable(row)) return;
     // The kind is decided once, at the first send: a Duck line that gains a card later (a summary) stays a line.
     const stored = (platform: string) => this.o.store.kindOf(platform, row.projectId, row.id);
@@ -308,6 +324,7 @@ export class RoomMirror {
       // Owner's own line is the exception: it goes out as them (their identity survives an edit), so a Mac edit is an edit.
       const ownerEdit = sent === "line" && updated && who.self === true && adapter.capabilities.edit;
       if ((sent === "line" && !ownerEdit) || (sent && !updated)) continue;
+      if (!updated && this.o.store.outboxPending(b.platform, b.pondId, row.id)) continue;
       const as: MirrorKind = sent ?? (isUpdatableCard(post) ? "card" : "line");
       const card = as === "card";
       let sender = who;
@@ -319,8 +336,16 @@ export class RoomMirror {
       } else if (!adapter.capabilities.customSender && who.kind !== "room") {
         text = `**${who.name}:** ${body}`;
       }
+      const root = this.o.room.taskThreadOf?.(row)?.cardId ?? row.threadOf;
       const thread = this.threadRefOf(b.platform, b.pondId, row);
-      const msg: MirrorMessage = { pondId: row.projectId, postId: row.id, text, sender, ...(thread ? { thread } : {}) };
+      const threadUnder = !thread && root && this.o.store.outboxPending(b.platform, b.pondId, root) ? root : undefined;
+      const msg: MirrorMessage = {
+        pondId: row.projectId,
+        postId: row.id,
+        text,
+        sender,
+        ...(thread ? { thread } : threadUnder ? { threadUnder } : {}),
+      };
       const known = this.o.store.externalIdOf(b.platform, b.pondId, row.id);
       // No mapping yet (even for an update): this is the first send.
       if (!sent) {
@@ -355,15 +380,18 @@ export class RoomMirror {
    * in a thread under it (threads on) or plain channel lines (threads off); the result is the Duck's words, in the thread
    * with a one-line "Done: <title>" in the channel, or one line in the channel when threads are off.
    */
-  private taskCard(pondId: string, taskId: string): void {
-    const bindings = this.o.store.enabledBindings(pondId);
+  private taskCard(pondId: string, taskId: string, onlyPlatform?: string): void {
+    const bindings = this.bindingsFor(pondId, onlyPlatform);
     if (bindings.length === 0) return;
-    this.suggestionCard(pondId, taskId);
+    this.suggestionCard(pondId, taskId, onlyPlatform);
+    const root = `${TASK_CARD_ID_PREFIX}${taskId}`;
     const card = this.o.taskCards?.card(taskId);
-    if (!card) return;
+    if (!card) {
+      this.askCards(pondId, taskId, root, onlyPlatform);
+      return;
+    }
     const seed = card.duck.colourSeed ?? card.duck.duckId;
     const sender = this.duckSender(card.duck.name, seed);
-    const root = `${TASK_CARD_ID_PREFIX}${taskId}`;
     for (const b of bindings) {
       const adapter = this.byPlatform.get(b.platform);
       if (!adapter) continue;
@@ -414,7 +442,7 @@ export class RoomMirror {
           break;
       }
     }
-    this.askCards(pondId, taskId, root);
+    this.askCards(pondId, taskId, root, onlyPlatform);
   }
 
   /**
@@ -461,10 +489,10 @@ export class RoomMirror {
    * the card is edited to who decided ("Allowed by Asha") and its buttons come off. A request nobody stamped (answered in
    * the chat, withdrawn) ends as a plain "Answered" and is named later if the Task stamps it.
    */
-  private askCards(pondId: string, taskId: string, root: string): void {
+  private askCards(pondId: string, taskId: string, root: string, onlyPlatform?: string): void {
     const ask = this.o.taskCards?.ask?.(taskId);
     const sender: MirrorSender = { kind: "room", name: CARD_SENDER_NAME };
-    for (const b of this.o.store.enabledBindings(pondId)) {
+    for (const b of this.bindingsFor(pondId, onlyPlatform)) {
       const adapter = this.byPlatform.get(b.platform);
       if (!adapter) continue;
       const threads = adapter.capabilities.threads === true && (this.o.threadsOn?.(b.pondId, b.platform) ?? true);
@@ -520,15 +548,15 @@ export class RoomMirror {
    * button id either way). The same version whose words changed (its "Goes to" was picked after it was posted) is an edit.
    * The state read is the daemon's (`taskCards.suggestion`), never a Room post.
    */
-  private suggestionCard(pondId: string, taskId: string): void {
+  private suggestionCard(pondId: string, taskId: string, onlyPlatform?: string): void {
     const s = this.o.taskCards?.suggestion?.(taskId);
     if (!s) {
-      this.suggestionLeft(pondId, taskId);
+      this.suggestionLeft(pondId, taskId, onlyPlatform);
       return;
     }
     const text = suggestionText(s);
     const sender: MirrorSender = { kind: "room", name: CARD_SENDER_NAME };
-    for (const b of this.o.store.enabledBindings(pondId)) {
+    for (const b of this.bindingsFor(pondId, onlyPlatform)) {
       const adapter = this.byPlatform.get(b.platform);
       if (!adapter) continue;
       const post = suggestionPostId(taskId, s.version);
@@ -560,11 +588,11 @@ export class RoomMirror {
    * The Suggestion is gone (taken up on the Mac, dropped, covered by another Task): its newest card must not stay live. It is
    * edited, once, to the outcome with the buttons off; a tap on it would be refused anyway (its version is no longer live).
    */
-  private suggestionLeft(pondId: string, taskId: string): void {
+  private suggestionLeft(pondId: string, taskId: string, onlyPlatform?: string): void {
     const outcome = this.o.taskCards?.suggestionOutcome?.(taskId);
     if (!outcome) return;
     const sender: MirrorSender = { kind: "room", name: CARD_SENDER_NAME };
-    for (const b of this.o.store.enabledBindings(pondId)) {
+    for (const b of this.bindingsFor(pondId, onlyPlatform)) {
       const adapter = this.byPlatform.get(b.platform);
       if (!adapter) continue;
       const states = this.o.store.taskStates(b.platform, pondId, taskId);
@@ -652,6 +680,54 @@ export class RoomMirror {
     };
   }
 
+  /** Whether the live mirror's feed rule shows this Room post. */
+  shouldMirror(row: RoomPostRow): boolean {
+    return this.mirrorable(row);
+  }
+
+  /** Whether this Room post is a reply in a Room or Task thread. */
+  isThreadReply(row: RoomPostRow): boolean {
+    return Boolean(this.o.room.taskThreadOf?.(row)?.cardId ?? row.threadOf);
+  }
+
+  /** Enqueues a missed Room post through the live mirror's own outbox path; returns what kind was queued, or null. */
+  reconcilePost(platform: string, row: RoomPostRow): "post" | "thread" | null {
+    if (!this.mirrorable(row)) return null;
+    if (this.o.store.kindOf(platform, row.projectId, row.id) !== null) return null;
+    if (this.o.store.outboxPending(platform, row.projectId, row.id)) return null;
+    const counter = { n: 0 };
+    const prev = this.enqueueCounter;
+    this.enqueueCounter = counter;
+    try {
+      this.outbound(row, false, platform);
+    } finally {
+      this.enqueueCounter = prev;
+    }
+    if (counter.n === 0) return null;
+    return this.isThreadReply(row) ? "thread" : "post";
+  }
+
+  /** Whether an un-mirrored Task or Suggestion exists and belongs in the reconcile window (`since`). */
+  taskInWindow(taskId: string, since: number, fallbackAt?: number): boolean {
+    const card = this.o.taskCards?.card(taskId);
+    if (card) return card.startedAt >= since;
+    if (this.o.taskCards?.suggestion?.(taskId)) return fallbackAt === undefined || fallbackAt >= since;
+    return false;
+  }
+
+  /** Reconciles a Task's cards (Task lines, Suggested card, ask cards) through the live path; returns items enqueued. */
+  reconcileTask(platform: string, pondId: string, taskId: string): number {
+    const counter = { n: 0 };
+    const prev = this.enqueueCounter;
+    this.enqueueCounter = counter;
+    try {
+      this.taskCard(pondId, taskId, platform);
+    } finally {
+      this.enqueueCounter = prev;
+    }
+    return counter.n;
+  }
+
   private laneOf(platform: string, pondId: string): Lane {
     const key = laneKey(platform, pondId);
     let lane = this.lanes.get(key);
@@ -668,6 +744,7 @@ export class RoomMirror {
    */
   private enqueue(adapter: MirrorAdapter, op: Op): void {
     const pondId = op.msg.pondId;
+    if (this.enqueueCounter) this.enqueueCounter.n += 1;
     const lane = this.laneOf(adapter.platform, pondId);
     this.o.store.outboxEnqueue(
       { platform: adapter.platform, pondId, postId: op.postId, op: op.kind, as: op.as, msg: JSON.stringify(op.msg) },

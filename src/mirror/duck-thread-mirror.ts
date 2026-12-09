@@ -108,38 +108,63 @@ export interface DuckThreadInbound {
 const squashKey = (name: string): string => `m:${name.trim().toLowerCase()}`;
 const OWNER = "owner";
 
+const duckMirrorsByStore = new WeakMap<MirrorStore, DuckThreadMirror>();
+
+/** The live DuckThreadMirror using `store`, if any. */
+export function duckThreadMirrorForStore(store: MirrorStore): DuckThreadMirror | undefined {
+  return duckMirrorsByStore.get(store);
+}
+
 export class DuckThreadMirror {
   /** Posts queued this run, so a second sync before the first reaches the platform does not queue them again. */
   private readonly queued = new Set<string>();
+  private syncCount: { entries: number; cards: number } | null = null;
 
-  constructor(private readonly o: DuckThreadMirrorOptions) {}
+  constructor(private readonly o: DuckThreadMirrorOptions) {
+    duckMirrorsByStore.set(o.store, this);
+  }
 
   start(): () => void {
-    return this.o.port.watch((sessionId) => {
+    duckMirrorsByStore.set(this.o.store, this);
+    const unwatch = this.o.port.watch((sessionId) => {
       try {
         this.sync(sessionId);
       } catch (error) {
         logger.warn("duck thread mirror failed", { error: String(error) });
       }
     });
+    return () => {
+      unwatch();
+      if (duckMirrorsByStore.get(this.o.store) === this) duckMirrorsByStore.delete(this.o.store);
+    };
   }
 
   /** Puts what the Duck's thread has and the platform does not into the platform's thread, in order. */
-  sync(sessionId: string): void {
+  sync(sessionId: string, opts?: { platform?: string; minSince?: number }): { entries: number; cards: number } {
+    const count = { entries: 0, cards: 0 };
     const pondId = this.o.port.pondOf(sessionId);
-    if (!pondId) return;
-    const bindings = this.o.sink.bindings(pondId);
-    if (bindings.length === 0) return;
+    if (!pondId) return count;
+    const bindings = this.o.sink.bindings(pondId).filter((b) => !opts?.platform || b.platform === opts.platform);
+    if (bindings.length === 0) return count;
     const snap = this.o.port.read(sessionId);
-    if (!snap) return;
-    for (const b of bindings) {
-      const adapter = this.o.sink.adapter(b.platform);
-      if (!adapter || adapter.capabilities.threads !== true || !this.o.sink.threadsOn(b.pondId, b.platform)) continue;
-      // What was said before the Pond was linked was never meant for the platform.
-      const at = this.o.store.boundAt(b.platform).get(b.pondId);
-      const since = at ? Date.parse(`${at.replace(" ", "T")}Z`) : 0;
-      this.syncBinding(b.platform, b.pondId, snap, Number.isFinite(since) ? since : 0);
+    if (!snap) return count;
+    const prev = this.syncCount;
+    this.syncCount = count;
+    try {
+      for (const b of bindings) {
+        const adapter = this.o.sink.adapter(b.platform);
+        if (!adapter || adapter.capabilities.threads !== true || !this.o.sink.threadsOn(b.pondId, b.platform)) continue;
+        // What was said before the Pond was linked was never meant for the platform.
+        const at = this.o.store.boundAt(b.platform).get(b.pondId);
+        const bound = at ? Date.parse(`${at.replace(" ", "T")}Z`) : 0;
+        const since = Number.isFinite(bound) ? bound : 0;
+        const minSince = opts?.minSince !== undefined ? Math.max(since, opts.minSince) : since;
+        this.syncBinding(b.platform, b.pondId, snap, minSince);
+      }
+    } finally {
+      this.syncCount = prev;
     }
+    return count;
   }
 
   private syncBinding(platform: string, pondId: string, snap: DuckThreadSnapshot, since: number): void {
@@ -191,6 +216,7 @@ export class DuckThreadMirror {
         threadUnder: root,
       };
       this.remember(key);
+      if (this.syncCount) this.syncCount.entries += 1;
       this.o.sink.enqueue(adapter, { kind: "post", as: "line", postId, msg });
     }
   }
@@ -224,6 +250,7 @@ export class DuckThreadMirror {
       sender,
     };
     this.remember(`${platform}\u0000${pondId}\u0000${rootId}`);
+    if (this.syncCount) this.syncCount.entries += 1;
     this.o.sink.enqueue(adapter, { kind: "post", as: "line", postId: rootId, msg });
     return rootId;
   }
@@ -263,12 +290,14 @@ export class DuckThreadMirror {
         buttons: askButtons(facts),
         threadUnder: this.rootFor(platform, pondId, snap, who),
       };
+      if (this.syncCount) this.syncCount.cards += 1;
       this.o.sink.enqueue(adapter, { kind: "post", as: "card", postId: post, msg });
       return;
     }
     if (!store.taskStates(platform, pondId, pseudo).includes(state)) return;
     if (!store.markTaskState(platform, pondId, pseudo, `askend:${ask.requestId}`)) return;
     const text = ask.answer ? (ask.kind === "question" ? `Answered: ${ask.answer}` : ask.answer) : "Answered";
+    if (this.syncCount) this.syncCount.cards += 1;
     this.o.sink.enqueue(adapter, {
       kind: "edit",
       as: "card",

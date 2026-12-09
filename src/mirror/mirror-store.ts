@@ -453,6 +453,16 @@ export class MirrorStore {
     return stmt.all(platform, pondId, taskId).map((r) => r.state);
   }
 
+  /** Every Task id the mirror has recorded a phase or state for on a binding. */
+  mirroredTaskIds(platform: string, pondId: string): string[] {
+    const stmt = this.db.prepare(
+      `SELECT task_id FROM mirror_task_phase WHERE platform = ? AND pond_id = ?
+       UNION
+       SELECT task_id FROM mirror_task_state WHERE platform = ? AND pond_id = ?`,
+    ) as unknown as { all(...a: unknown[]): Array<{ task_id: string }> };
+    return stmt.all(platform, pondId, platform, pondId).map((r) => r.task_id);
+  }
+
   /**
    * Where a Task is in its life on a binding: which round of work it is on (`run`, 1 for the first), the status last
    * announced, when that round ended, who holds it and how many hand-offs were announced. Each new round (a re-run, a
