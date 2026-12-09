@@ -4,7 +4,10 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { commandListHash, REMEMBERED_PER_POND, RememberedSetups } from "./remembered-setups.js";
+import { RememberedSetups } from "./remembered-setups.js";
+import { resolveSettings } from "./project-settings.js";
+import { NativeStore } from "./store.js";
+import { readStreamSetup } from "./stream-setup.js";
 import { check } from "./room-voice.js";
 import { skippedSetupLine, streamSetupApprover } from "./stream-setup-approval.js";
 import type { SessionRow, WorkspaceRow } from "./types.js";
@@ -72,30 +75,59 @@ describe("stream setup approval, remembered per Pond", () => {
     expect(r.asked).toHaveLength(2);
   });
 
-  it("a damaged remember file remembers nothing and asks", async () => {
-    const r = rig("default", ["allow"]);
-    fs.writeFileSync(path.join(r.support, "remembered-setups.json"), "{not json");
-    const list = ["a"];
-    expect(await r.approve(ws, list, { repoCommands: list })).toBe("allowed");
-    expect(r.asked).toHaveLength(1);
-    expect(r.remembered.has("pond-a", list)).toBe(true);
-  });
-
   it("the Mac's own script keeps following the Duck's mode: bypass runs it unasked", async () => {
     const r = rig("bypassPermissions", []);
     expect(await r.approve(ws, ["make"], { repoCommands: [] })).toBe("allowed");
     expect(r.asked).toHaveLength(0);
   });
+});
 
-  it("keeps at most 20 hashes per Pond, oldest dropped, and the file holds only hashes", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "remembered-"));
-    const rs = new RememberedSetups(dir);
-    for (let i = 0; i < REMEMBERED_PER_POND + 5; i++) rs.add("p", [`cmd ${i}`]);
-    const text = fs.readFileSync(path.join(dir, "remembered-setups.json"), "utf8");
-    const file = JSON.parse(text) as Record<string, string[]>;
-    expect(file.p).toHaveLength(REMEMBERED_PER_POND);
-    expect(file.p).toContain(commandListHash(["cmd 24"]));
-    expect(rs.has("p", ["cmd 0"])).toBe(false);
-    expect(text).not.toContain("cmd 24");
+const EMPTY = { branchPrefix: null, copy: [], setup: [] };
+
+function pond(file?: unknown, raw?: string) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "stream-setup-")));
+  if (file !== undefined || raw !== undefined) {
+    fs.mkdirSync(path.join(root, ".squeak"));
+    fs.writeFileSync(path.join(root, ".squeak", "streams.json"), raw ?? JSON.stringify(file));
+  }
+  const store = new NativeStore(":memory:");
+  const project = store.createProject({ name: "demo", rootPath: root, defaultBranch: "main" });
+  return { root, store, project };
+}
+const settingsOf = (p: ReturnType<typeof pond>) => resolveSettings(p.store, p.project, () => "Test User");
+const saveOwn = (p: ReturnType<typeof pond>, own: Record<string, unknown>) =>
+  p.store.saveProjectSettings({ ...p.store.getProjectSettings(p.project.id), ...own });
+
+describe("stream setup file (.squeak/streams.json)", () => {
+  it("a Mac's own setup script wins over the file's commands", () => {
+    const p = pond({ setup: ["npm ci"] });
+    saveOwn(p, { setupScript: "make" });
+    const r = settingsOf(p);
+    expect(r.effective.setupScript).toBe("make");
+    expect(r.sources.setupScript).toBe("project");
+  });
+
+  it("treats the file as untrusted: bad shapes, escapes and oversize are dropped", () => {
+    expect(readStreamSetup(pond(undefined, "{nope").root)).toEqual(EMPTY);
+    expect(readStreamSetup(pond(undefined, "[1]").root)).toEqual(EMPTY);
+    const got = readStreamSetup(
+      pond({
+        branchPrefix: "../evil",
+        copy: ["ok", "/etc/passwd", "../x", "a/../../y", "", 5, "a\0b", "z".repeat(500)],
+        setup: ["fine", 7, "  ", "x".repeat(5000)],
+      }).root,
+    );
+    expect(got).toEqual({ branchPrefix: null, copy: ["ok"], setup: ["fine"] });
+    expect(readStreamSetup(pond({ copy: Array.from({ length: 500 }, (_, i) => `f${i}`) }).root).copy).toHaveLength(100);
+    expect(readStreamSetup(pond(undefined, " ".repeat(100_000)).root)).toEqual(EMPTY);
+  });
+
+  it("ignores a symlinked file", () => {
+    const p = pond();
+    const outside = path.join(p.root, "outside.json");
+    fs.writeFileSync(outside, JSON.stringify({ setup: ["rm -rf /"] }));
+    fs.mkdirSync(path.join(p.root, ".squeak"));
+    fs.symlinkSync(outside, path.join(p.root, ".squeak", "streams.json"));
+    expect(readStreamSetup(p.root)).toEqual(EMPTY);
   });
 });

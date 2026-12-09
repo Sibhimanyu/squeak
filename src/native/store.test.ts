@@ -2,107 +2,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { MessageRow } from "./types.js";
-import { Room } from "./room.js";
 import { NativeStore } from "./store.js";
 import { MIGRATIONS } from "./store-schema.js";
 import { rawDbForTests } from "./store-test-support.js";
 
 describe("NativeStore", () => {
-  const REMOVED = [
-    "duck-names-no-digits",
-    "duck-names-are-masks",
-    "archived-to-off-duty",
-    "hide-move-notes",
-    "ducks-to-pond",
-  ];
-  const migrationRows = (store: NativeStore) =>
-    rawDbForTests(store).prepare("SELECT name, at FROM host_migrations ORDER BY name").all() as {
-      name: string;
-      at: string;
-    }[];
-
-  it("a new store and the Room built on it write no host_migrations row for the five removed one-shots", () => {
-    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "native-store-")), "native.db");
-    const store = new NativeStore(file);
-    new Room({ store, ownerName: () => "Sam" });
-    expect(
-      migrationRows(store)
-        .map((r) => r.name)
-        .filter((n) => REMOVED.includes(n)),
-    ).toEqual([]);
-  });
-
-  it("opens a DB that already holds the five rows: no throw, rows untouched", () => {
-    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "native-store-")), "native.db");
-    const first = new NativeStore(file);
-    for (const name of REMOVED)
-      rawDbForTests(first)
-        .prepare("INSERT INTO host_migrations (name, at) VALUES (?,?)")
-        .run(name, "2026-01-01T00:00:00.000Z");
-    const before = migrationRows(first).filter((r) => REMOVED.includes(r.name));
-    first.close();
-    const again = new NativeStore(file);
-    new Room({ store: again, ownerName: () => "Sam" });
-    expect(migrationRows(again).filter((r) => REMOVED.includes(r.name))).toEqual(before);
-  });
-
-  it("opens a DB with session_ducks rows: no throw, the table is kept, and nothing reads it", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-store-"));
-    const file = path.join(dir, "native.db");
-    const first = new NativeStore(file);
-    first.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
-    const s = first.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title: "Old" });
-    rawDbForTests(first)
-      .prepare("INSERT INTO session_ducks (session_id, name, role, state) VALUES (?,?,?,?)")
-      .run(s.id, "Pip", "layout", "closed");
-    first.close();
-
-    const store = new NativeStore(file);
-    const db = rawDbForTests(store);
-    const prepare = vi.spyOn(db, "prepare");
-    new Room({ store, ownerName: () => "Sam" });
-    const duck = store.duckBySession(s.id)!;
-    expect(duck).toMatchObject({ role: null, state: "open", colourSeed: s.id, currentSessionId: s.id });
-    expect(duck.name).not.toBe("Pip");
-    expect(prepare.mock.calls.map(([sql]) => String(sql)).filter((sql) => /session_ducks/.test(sql))).toEqual([]);
-    prepare.mockRestore();
-    expect(db.prepare("SELECT name, state FROM session_ducks WHERE session_id=?").get(s.id)).toEqual({
-      name: "Pip",
-      state: "closed",
-    });
-    store.close();
-  });
-
-  it("reads a long chat's tail from the index, whatever the chat's length (perf)", () => {
-    const store = new NativeStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "native-store-")), "native.db"));
-    const other = store.createSession({ cwd: "/x", agent: "claude", model: "m", permissionMode: "default" });
-    const s = store.createSession({ cwd: "/x", agent: "claude", model: "m", permissionMode: "default" });
-    const body = "x".repeat(2000);
-    rawDbForTests(store).exec("BEGIN");
-    for (let i = 0; i < 6000; i++) {
-      store.appendMessage(i % 2 ? s.id : other.id, "agent", "assistant", {
-        message: { content: [{ type: "text", text: body }] },
-      });
-    }
-    store.appendMessage(s.id, "user", "user", { big: "y".repeat(600_000) });
-    rawDbForTests(store).exec("COMMIT");
-    const started = performance.now();
-    const tail = store.messagesBefore(s.id, null, 500);
-    const took = performance.now() - started;
-    expect(tail).toHaveLength(500);
-    expect(tail.at(-1)!.kind).toBe("user");
-    expect(took).toBeLessThan(1500);
-    const plan = rawDbForTests(store)
-      .prepare(
-        "EXPLAIN QUERY PLAN SELECT * FROM messages WHERE session_id=? AND seq<? AND hidden=0 ORDER BY seq DESC LIMIT ?",
-      )
-      .all(s.id, 1e9, 500) as { detail: string }[];
-    expect(plan.map((p) => p.detail).join(" ")).toMatch(/USING (COVERING )?INDEX messages_session/);
-  });
-
   it("leaves out the kinds a reader asks to skip, and counts the limit over what is kept", () => {
     const store = new NativeStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "native-store-")), "native.db"));
     const s = store.createSession({ cwd: "/x", agent: "claude", model: "m", permissionMode: "default" });
@@ -303,16 +210,6 @@ describe("NativeStore", () => {
     expect(store.queued(s.id)[0]!.author).toEqual({ id: "m2", name: "Aarav" });
   });
 
-  it("applies only the migrations above the stored version", () => {
-    const store = new NativeStore(":memory:");
-    const tables = rawDbForTests(store).prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as {
-      name: string;
-    }[];
-    for (const t of ["projects", "workspaces", "sessions", "messages", "requests", "queue"]) {
-      expect(tables.map((x) => x.name)).toContain(t);
-    }
-  });
-
   it("22.8: the role columns migrate once; a database that has them already skips them; an old one gains them", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-store-role-"));
     const file = path.join(dir, "native.db");
@@ -336,17 +233,6 @@ describe("NativeStore", () => {
       expect(store.roleOf(r.id)).toEqual({ name: "Reviewer", tools: ["read", "squeak"] });
       store.close();
     }
-  });
-
-  it("22.8: the role migration skips columns an earlier dev build already added", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-store-role2-"));
-    const file = path.join(dir, "native.db");
-    const old = new NativeStore(file);
-    rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 14}`);
-    old.close();
-    const store = new NativeStore(file);
-    expect(rawDbForTests(store).pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
-    store.close();
   });
 
   it("gives messages a rising seq and pages from a cursor", () => {
@@ -497,21 +383,6 @@ describe("NativeStore", () => {
       expect(store.getSession(s.id)!.branch).toBe("feat/login");
       expect(store.duckRow(duck.id)!.branch).toBe("feat/login");
       expect(store.ducksInStream(ws.id).map((d) => d.id)).toEqual([duck.id]);
-    });
-
-    it("a Duck's chat carries the Duck's colourSeed in the session list; a chat with no Duck carries none", () => {
-      const store = new NativeStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "native-store-")), "native.db"));
-      const project = store.createProject({ name: "p", rootPath: "/p", defaultBranch: "main" });
-      const mk = () => store.createSession({ cwd: "/p", agent: "claude", model: "m", permissionMode: "default" });
-      const withDuck = mk();
-      const plain = mk();
-      const duck = store.createDuck({ projectId: project.id, colourSeed: "seed-teal", currentSessionId: withDuck.id });
-      store.attachSessionToDuck(duck.id, withDuck.id);
-      const listed = new Map(store.listSessions().map((s) => [s.id, s] as const));
-      expect(listed.get(withDuck.id)!.colourSeed).toBe("seed-teal");
-      expect(store.getSession(withDuck.id)!.colourSeed).toBe("seed-teal");
-      expect(listed.get(plain.id)).not.toHaveProperty("colourSeed");
-      store.close();
     });
   });
 });

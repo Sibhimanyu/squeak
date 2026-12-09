@@ -65,136 +65,177 @@ describe("chatStatus fixtures for the Mac decoder", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it("status-awaiting-plan", async () => {
-    const { host, hooks } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    void hooks[0]!.onRequest("plan", {});
-    hooks[0]!.onStatus("awaiting_plan");
-    await tick(0);
-    const row = rowOf(host, s.id);
-    expect(row.chatStatus?.needsYou?.reason).toBe("plan");
-    check("awaiting-plan", row);
-  });
-
-  it("status-awaiting-approval", async () => {
-    const { host, hooks } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    void hooks[0]!.onRequest("tool", { name: "Bash" });
-    hooks[0]!.onStatus("awaiting_approval");
-    await tick(0);
-    const row = rowOf(host, s.id);
-    expect(row.chatStatus?.needsYou?.reason).toBe("approval");
-    check("awaiting-approval", row);
-  });
-
-  it("status-awaiting-answer", async () => {
-    const { host, hooks } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    void hooks[0]!.onRequest("question", {});
-    hooks[0]!.onStatus("awaiting_answer");
-    await tick(0);
-    const row = rowOf(host, s.id);
-    expect(row.chatStatus?.needsYou?.reason).toBe("question");
-    check("awaiting-answer", row);
-  });
-
-  it("status-working", async () => {
-    const { host } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    await tick(0);
-    const row = rowOf(host, s.id);
-    expect(row.chatStatus).toEqual({ working: true, busy: true, turnOpen: true, recent: true });
-    check("working", row);
-  });
-
-  it("status-failed-seen", async () => {
-    const { host, hooks, store } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    hooks[0]!.onTurnEnd("error", "error_max_turns");
-    for (let i = 0; i < 50 && store.getSession(s.id)?.status !== "error"; i++) await tick(5);
-    host.dismissError(s.id);
-    const row = rowOf(host, s.id);
-    expect(row.chatStatus?.needsYou).toBeUndefined();
-    check("failed-seen", row);
-  });
-
-  it("status-duckling-only-working", async () => {
-    const { host, hooks } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    const h = hooks[0]!;
-    h.onMessage("agent", "assistant", {
-      type: "assistant",
-      message: {
-        id: "m1",
-        content: [
-          { type: "tool_use", id: "toolu_1", name: "Agent", input: { description: "Editor page", prompt: "do it" } },
-        ],
+  const scenarios: Array<[string, () => Promise<void>]> = [
+    [
+      "awaiting-plan",
+      async () => {
+        const { host, hooks } = setup();
+        const s = await host.create({ ...spec, text: "go" });
+        void hooks[0]!.onRequest("plan", {});
+        hooks[0]!.onStatus("awaiting_plan");
+        await tick(0);
+        const row = rowOf(host, s.id);
+        expect(row.chatStatus?.needsYou?.reason).toBe("plan");
+        check("awaiting-plan", row);
       },
-    });
-    h.onMessage("agent", "user", {
-      type: "user",
-      message: { content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "Async agent launched" }] },
-      tool_use_result: { status: "async_launched", isAsync: true },
-    });
-    h.onBackground!(1);
-    h.onTurnEnd("idle");
-    await tick(20);
-    const row = rowOf(host, s.id);
-    // The Duck's turn is finished: Ready, not working, with one Duckling running.
-    expect(row.chatStatus).toEqual({ working: false, busy: true, turnOpen: false, ducklingsRunning: 1, recent: true });
-    check("duckling-only-working", row);
-    // Three silent minutes later the Duckling is the one that stalled; the Duck is not.
-    vi.setSystemTime(T0 + 200_000);
-    const silent = rowOf(host, s.id);
-    expect(silent.chatStatus?.needsYou).toBeUndefined();
-    expect(silent.chatStatus?.working).toBe(false);
-    expect(silent.chatStatus?.stalledDuckling?.taskId).toBe("toolu_1");
-    check("duckling-stalled", silent);
-  });
+    ],
+    [
+      "awaiting-approval",
+      async () => {
+        const { host, hooks } = setup();
+        const s = await host.create({ ...spec, text: "go" });
+        void hooks[0]!.onRequest("tool", { name: "Bash" });
+        hooks[0]!.onStatus("awaiting_approval");
+        await tick(0);
+        const row = rowOf(host, s.id);
+        expect(row.chatStatus?.needsYou?.reason).toBe("approval");
+        check("awaiting-approval", row);
+      },
+    ],
+    [
+      "awaiting-answer",
+      async () => {
+        const { host, hooks } = setup();
+        const s = await host.create({ ...spec, text: "go" });
+        void hooks[0]!.onRequest("question", {});
+        hooks[0]!.onStatus("awaiting_answer");
+        await tick(0);
+        const row = rowOf(host, s.id);
+        expect(row.chatStatus?.needsYou?.reason).toBe("question");
+        check("awaiting-answer", row);
+      },
+    ],
+    [
+      "working",
+      async () => {
+        const { host } = setup();
+        const s = await host.create({ ...spec, text: "go" });
+        await tick(0);
+        const row = rowOf(host, s.id);
+        expect(row.chatStatus).toEqual({ working: true, busy: true, turnOpen: true, recent: true });
+        check("working", row);
+      },
+    ],
+    [
+      "failed-seen",
+      async () => {
+        const { host, hooks, store } = setup();
+        const s = await host.create({ ...spec, text: "go" });
+        hooks[0]!.onTurnEnd("error", "error_max_turns");
+        for (let i = 0; i < 50 && store.getSession(s.id)?.status !== "error"; i++) await tick(5);
+        host.dismissError(s.id);
+        const row = rowOf(host, s.id);
+        expect(row.chatStatus?.needsYou).toBeUndefined();
+        check("failed-seen", row);
+      },
+    ],
+    [
+      "duckling-only-working",
+      async () => {
+        const { host, hooks } = setup();
+        const s = await host.create({ ...spec, text: "go" });
+        const h = hooks[0]!;
+        h.onMessage("agent", "assistant", {
+          type: "assistant",
+          message: {
+            id: "m1",
+            content: [
+              {
+                type: "tool_use",
+                id: "toolu_1",
+                name: "Agent",
+                input: { description: "Editor page", prompt: "do it" },
+              },
+            ],
+          },
+        });
+        h.onMessage("agent", "user", {
+          type: "user",
+          message: { content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "Async agent launched" }] },
+          tool_use_result: { status: "async_launched", isAsync: true },
+        });
+        h.onBackground!(1);
+        h.onTurnEnd("idle");
+        await tick(20);
+        const row = rowOf(host, s.id);
+        // The Duck's turn is finished: Ready, not working, with one Duckling running.
+        expect(row.chatStatus).toEqual({
+          working: false,
+          busy: true,
+          turnOpen: false,
+          ducklingsRunning: 1,
+          recent: true,
+        });
+        check("duckling-only-working", row);
+        // Three silent minutes later the Duckling is the one that stalled; the Duck is not.
+        vi.setSystemTime(T0 + 200_000);
+        const silent = rowOf(host, s.id);
+        expect(silent.chatStatus?.needsYou).toBeUndefined();
+        expect(silent.chatStatus?.working).toBe(false);
+        expect(silent.chatStatus?.stalledDuckling?.taskId).toBe("toolu_1");
+        check("duckling-stalled", silent);
+      },
+    ],
+    [
+      "failed-unseen",
+      async () => {
+        const { host, hooks, store } = setup();
+        const s = await host.create({ ...spec, text: "go" });
+        hooks[0]!.onTurnEnd("error", "error_max_turns");
+        for (let i = 0; i < 50 && store.getSession(s.id)?.status !== "error"; i++) await tick(5);
+        const row = rowOf(host, s.id);
+        expect(row.chatStatus?.needsYou?.reason).toBe("failed");
+        check("failed-unseen", row);
+      },
+    ],
+    [
+      "stalled",
+      async () => {
+        // A real working row: the runner's last event of any kind was 4 minutes ago (stalled after 3, `stalledOf`).
+        const { host } = setup(() => ({ busy: true, lastAt: T0 - 4 * 60_000 }));
+        const s = await host.create({ ...spec, text: "go" });
+        await tick(0);
+        const row = rowOf(host, s.id);
+        expect(row.chatStatus?.needsYou?.reason).toBe("stalled");
+        check("stalled", row);
+      },
+    ],
+    [
+      "looping",
+      async () => {
+        // The host feeds no looping input to a native row yet (the fleet's `/state` row does), so the wire is the one rule's
+        // answer for a working chat repeating a failing step, on a real working row.
+        const { host } = setup();
+        const s = await host.create({ ...spec, text: "go" });
+        const base = rowOf(host, s.id);
+        const c = classify(
+          { status: "working", updatedAt: base.updatedAt, looping: { label: "Run npm test", count: 4 } },
+          { nowMs: T0 },
+        );
+        const row = { ...base, chatStatus: chatStatusWire(c) };
+        expect(row.chatStatus.needsYou?.reason).toBe("looping");
+        check("looping", row);
+      },
+    ],
+    [
+      "idle-old",
+      async () => {
+        const { host, hooks, store } = setup();
+        const s = await host.create({ ...spec, text: "go" });
+        hooks[0]!.onTurnEnd("idle");
+        for (let i = 0; i < 50 && store.getSession(s.id)?.status !== "idle"; i++) await tick(5);
+        vi.setSystemTime(T0 + 30 * 60 * 60 * 1000);
+        const row = rowOf(host, s.id);
+        expect(row.chatStatus).toEqual({ working: false, busy: false, turnOpen: false, recent: false });
+        check("idle-old", row);
+      },
+    ],
+  ];
 
-  it("status-failed-unseen", async () => {
-    const { host, hooks, store } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    hooks[0]!.onTurnEnd("error", "error_max_turns");
-    for (let i = 0; i < 50 && store.getSession(s.id)?.status !== "error"; i++) await tick(5);
-    const row = rowOf(host, s.id);
-    expect(row.chatStatus?.needsYou?.reason).toBe("failed");
-    check("failed-unseen", row);
-  });
-
-  it("status-stalled", async () => {
-    // A real working row: the runner's last event of any kind was 4 minutes ago (stalled after 3, `stalledOf`).
-    const { host } = setup(() => ({ busy: true, lastAt: T0 - 4 * 60_000 }));
-    const s = await host.create({ ...spec, text: "go" });
-    await tick(0);
-    const row = rowOf(host, s.id);
-    expect(row.chatStatus?.needsYou?.reason).toBe("stalled");
-    check("stalled", row);
-  });
-
-  it("status-looping", async () => {
-    // The host feeds no looping input to a native row yet (the fleet's `/state` row does), so the wire is the one rule's
-    // answer for a working chat repeating a failing step, on a real working row.
-    const { host } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    const base = rowOf(host, s.id);
-    const c = classify(
-      { status: "working", updatedAt: base.updatedAt, looping: { label: "Run npm test", count: 4 } },
-      { nowMs: T0 },
-    );
-    const row = { ...base, chatStatus: chatStatusWire(c) };
-    expect(row.chatStatus.needsYou?.reason).toBe("looping");
-    check("looping", row);
-  });
-
-  it("status-idle-old", async () => {
-    const { host, hooks, store } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    hooks[0]!.onTurnEnd("idle");
-    for (let i = 0; i < 50 && store.getSession(s.id)?.status !== "idle"; i++) await tick(5);
-    vi.setSystemTime(T0 + 30 * 60 * 60 * 1000);
-    const row = rowOf(host, s.id);
-    expect(row.chatStatus).toEqual({ working: false, busy: false, turnOpen: false, recent: false });
-    check("idle-old", row);
+  it("every scenario matches its Swift fixture", async () => {
+    for (const [, run] of scenarios) {
+      vi.setSystemTime(T0);
+      await run();
+    }
   });
 });

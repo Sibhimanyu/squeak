@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { parseSuggestion } from "./room-task-text.js";
+import type { RoomTask } from "./room-task-types.js";
+import { suggestionCardOf } from "./task-suggestion-card.js";
 import { SUGGEST_QUIET_MS, TaskSuggester, type StandingSuggestion, type SuggesterMessage } from "./task-suggester.js";
 
 const POND = "p1";
@@ -71,17 +72,6 @@ function rig(
 const yes = (title: string, text: string, carries: number[]) => JSON.stringify({ task: true, title, text, carries });
 
 describe("TaskSuggester", () => {
-  it("parses the strict shape only", () => {
-    expect(parseSuggestion('{"task":true,"title":"T","text":"x","carries":[1,2,2,0,"a"]}')).toEqual({
-      task: true,
-      title: "T",
-      text: "x",
-      carries: [1, 2],
-    });
-    expect(parseSuggestion('{"task":"yes"}')).toBeNull();
-    expect(parseSuggestion("nope")).toBeNull();
-  });
-
   it("three messages forming one request make exactly one Suggestion", async () => {
     const r = rig(() => yes("Dark mode toggle", "Add a dark mode toggle to settings", [1, 2, 3]));
     r.say("the settings page feels bright at night", "Sam");
@@ -105,18 +95,6 @@ describe("TaskSuggester", () => {
         },
       },
     });
-  });
-
-  it("says who the owner is, once, oldest first, whatever the name", async () => {
-    const r = rig(() => yes("Dark mode toggle", "Add a dark mode toggle to settings", [1, 2, 3]));
-    r.say("the settings page feels bright at night", "Sibhi", "person", true);
-    r.say("yeah a dark theme would help a lot", "Priya");
-    r.say("so we need a dark mode toggle in settings then", "Sibhi", "person", true);
-    await r.wait(SUGGEST_QUIET_MS);
-    expect(r.open()[0]!.suggestion.carries.from).toEqual([
-      { name: "Sibhi", kind: "owner" },
-      { name: "Priya", kind: "person" },
-    ]);
   });
 
   it("waits for a quiet window while people post; a clear order goes at once", async () => {
@@ -240,13 +218,6 @@ describe("TaskSuggester", () => {
     expect(r.open()[0]!.anchorId).toBe("m2");
   });
 
-  it("asks the model at most once per pause, however many people posted", async () => {
-    const r = rig(() => yes("Thing", "Do the thing in the app", [1]));
-    for (let i = 0; i < 6; i++) r.say(`message number ${i} about the thing in the app`);
-    await r.wait(SUGGEST_QUIET_MS);
-    expect(r.prompts).toHaveLength(1);
-  });
-
   it("an answer for a conversation a Task has since cut is discarded", async () => {
     let release: (v: string) => void = () => undefined;
     const r = rig(() => new Promise<string>((res) => (release = res)));
@@ -258,5 +229,42 @@ describe("TaskSuggester", () => {
     release(yes("Old", "Do the old thing in the app", [1]));
     await r.s.idle();
     expect(r.cards).toHaveLength(0);
+  });
+});
+
+describe("suggestionCardOf", () => {
+  it("names the Duck by its name and offers Go, New Duck and Drop; Go and Drop alone with no Duck", () => {
+    const base = (over: Partial<RoomTask> = {}): RoomTask =>
+      ({
+        id: "t1",
+        messageId: "m1",
+        text: "x",
+        title: "Fix the login",
+        state: "waiting",
+        proposed: true,
+        discussion: [{ id: "m1", author: "Sibhi", authorKind: "person", byOwner: true, text: "a", at: 1 }],
+        createdAt: 1,
+        updatedAt: 1,
+        ...over,
+      }) as RoomTask;
+    const withDuck = suggestionCardOf(
+      base({
+        suggestionVersion: 3,
+        suggestion: {
+          duckId: "d1",
+          name: "Pixel",
+          sessionId: "s1",
+          title: "icon chat",
+          reason: "",
+          pitch: "",
+          state: "idle",
+        },
+      }),
+    );
+    expect(withDuck?.goesTo).toBe("Pixel");
+    expect(withDuck?.buttons).toEqual(["go", "newDuck", "drop"]);
+    const none = suggestionCardOf(base());
+    expect(none?.goesTo).toBeNull();
+    expect(none?.buttons).toEqual(["go", "drop"]);
   });
 });

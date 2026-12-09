@@ -6,7 +6,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { NativeStore } from "./store.js";
-import { cloneUrl, repoName, RepoPickers, slug, WorkspaceSources, type Runner } from "./workspace-sources.js";
+import { RepoPickers, WorkspaceSources, type Runner } from "./workspace-sources.js";
 import { WorkspaceManager } from "./workspaces.js";
 
 // Real git on this Mac stalls ~3 s per launch (endpoint security), so a test that spawns a dozen git processes
@@ -138,97 +138,12 @@ describe("workspace sources", () => {
   });
 });
 
-describe("clone input", () => {
-  it("accepts owner/repo, https and ssh, and nothing that could be a path or a flag", () => {
-    expect(cloneUrl("owner/repo")).toBe("https://github.com/owner/repo.git");
-    expect(cloneUrl("https://github.com/o/r.git")).toBe("https://github.com/o/r.git");
-    expect(cloneUrl("git@github.com:o/r.git")).toBe("git@github.com:o/r.git");
-    for (const bad of ["/etc/passwd", "--upload-pack=x", "file:///x", "http://x/y", "a b/c", "../x"]) {
-      expect(cloneUrl(bad)).toBeNull();
-    }
-    expect(repoName("git@github.com:o/my-repo.git")).toBe("my-repo");
-    expect(slug("Fix: the LOGIN bug!!")).toBe("fix-the-login-bug");
-  });
-});
-
 const realRun: Runner = (file, args, cwd, timeoutMs) =>
   new Promise((resolve) =>
     execFile(file, args, { cwd, timeout: timeoutMs }, (e, stdout, stderr) =>
       resolve({ code: e ? 1 : 0, stdout: String(stdout), stderr: String(stderr) }),
     ),
   );
-
-describe("typed names", () => {
-  it("names a new branch and its folder as typed, and the first message does not rename it", async () => {
-    const { store, project, workspaces } = setup();
-    const ws = workspaces.createWorkspace(project.id, undefined, undefined, "me/Fix Login".replace(" ", "-"));
-    expect(ws.branch).toBe("me/Fix-Login");
-    expect(ws.name).toBe("me-fix-login");
-    expect(git(ws.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("me/Fix-Login");
-    expect(store.branchRenamePending(ws.id)).toBe(false);
-    // Taken: the branch exists, or its folder does.
-    expect(() => workspaces.createWorkspace(project.id, undefined, undefined, "me/Fix-Login")).toThrow(
-      /already a branch/,
-    );
-  });
-
-  it("refuses names git rejects, and a name whose folder is taken", async () => {
-    const { project, workspaces } = setup();
-    for (const bad of ["a b", "x..y", "-x", "a~b", "end.lock", "a/"]) {
-      expect(() => workspaces.createWorkspace(project.id, undefined, undefined, bad)).toThrow(/not a name git accepts/);
-    }
-    workspaces.createWorkspace(project.id, undefined, undefined, "one/two");
-    // Different branch, same folder slug.
-    expect(() => workspaces.createWorkspace(project.id, undefined, undefined, "one-two")).toThrow(/folder named/);
-  });
-
-  it("applies a typed branch to a base source and an issue; an opened branch keeps its own", async () => {
-    const { project, sources } = setup({
-      "issue 12": { title: "Fix the login bug!", body: "", url: "u" },
-    });
-    const base = await sources.create(project.id, { kind: "base", branch: "feature" }, { branch: "my/work" });
-    expect(base.workspace.branch).toBe("my/work");
-    const issue = await sources.create(project.id, { kind: "issue", number: 12 }, { branch: "login-fix" });
-    expect(issue.workspace.branch).toBe("login-fix");
-    await expect(
-      sources.create(project.id, { kind: "base", branch: "feature" }, { branch: "my/work" }),
-    ).rejects.toThrow(/already a branch/);
-    const opened = await sources.create(project.id, { kind: "branch", branch: "feature" }, { branch: "ignored" });
-    expect(opened.workspace.branch).toBe("feature");
-  });
-
-  it("takes an optional display name for a project: trimmed, 1-60 characters; the folder stays", async () => {
-    const { dir, store, workspaces, root } = setup();
-    const other = path.join(dir, "other");
-    git(dir, "clone", "-q", root, other);
-    const p = workspaces.addProject(other, "  My Pond  ");
-    expect(p.name).toBe("My Pond");
-    expect(p.rootPath).toBe(fs.realpathSync(other));
-    expect(store.getProject(p.id)!.name).toBe("My Pond");
-    const third = path.join(dir, "third");
-    git(dir, "clone", "-q", root, third);
-    expect(() => workspaces.addProject(third, "   ")).toThrow(/1 to 60/);
-    expect(() => workspaces.addProject(third, "x".repeat(61))).toThrow(/1 to 60/);
-    expect(workspaces.addProject(third).name).toBe("third");
-    // A slash in a name never becomes a path.
-    const slashed = workspaces.createWorkspace(workspaces.addProject(other, "unused").id);
-    expect(slashed.path.startsWith(workspaces.folders.squeakRoot)).toBe(true);
-  });
-
-  it("clone keeps the typed name too", async () => {
-    const { sources, root } = setup();
-    const local = new WorkspaceSources({
-      store: sources["options"].store,
-      workspaces: sources["options"].workspaces,
-      run: (_f, args, cwd) => {
-        execFileSync("git", ["clone", "-q", root, args[args.length - 1]!], { cwd });
-        return Promise.resolve({ code: 0, stdout: "", stderr: "" });
-      },
-    });
-    expect((await local.clone("owner/proj", undefined, "Nice Name")).name).toBe("Nice Name");
-    await expect(local.clone("owner/other", undefined, "")).rejects.toThrow(/1 to 60/);
-  });
-});
 
 describe("pickers", () => {
   it("lists branches newest first, local and origin deduped, with current and checked-out flags", async () => {

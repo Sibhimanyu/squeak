@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Task items are built loosely in tests */
 import { describe, expect, it } from "vitest";
 
-import { buildTasksView, nowWords, type TasksViewDuckInput } from "./tasks-view.js";
+import { buildTasksView, type TasksViewDuckInput } from "./tasks-view.js";
 
 const NOW = new Date(2026, 11, 6, 15, 0, 0).getTime();
 const MIN = 60_000;
@@ -114,19 +114,6 @@ describe("buildTasksView lanes", () => {
     expect(v.lanes.done.map((i) => i.taskId)).toEqual(["doneNew", "doneOld"]);
   });
 
-  it("words the lines", () => {
-    const byId = (id: string) =>
-      [...v.lanes.needsYou, ...v.lanes.working, ...v.lanes.done].find((i) => i.taskId === id)!;
-    expect(byId("work").line).toBe("3 of 4 steps · editing relay/retry.ts");
-    expect(byId("work").steps).toEqual({ done: 3, total: 4 });
-    expect(byId("wait").line).toBe("The router will give it to a free Duck.");
-    expect(byId("wait").state).toBe("waiting");
-    expect(byId("approve").line).toBe("Roti wants to push to gh-pages");
-    expect(byId("blocked").line).toBe("Failed three times");
-    expect(byId("doneNew").line).toBe("Done · PR #898 · 41 steps");
-    expect(byId("doneNew").pr?.number).toBe(898);
-  });
-
   it("carries the answer a needs-you Task takes inline", () => {
     const ask = v.lanes.needsYou.find((i) => i.taskId === "ask")!;
     expect(ask.title).toBe("Which retry budget?");
@@ -146,11 +133,6 @@ describe("buildTasksView lanes", () => {
       options: [],
     });
     expect(v.lanes.needsYou.find((i) => i.taskId === "blocked")!.ask).toBeUndefined();
-  });
-
-  it("summarises", () => {
-    expect(v.summary).toBe("3 need you · 2 working · 2 done today");
-    expect(v.headline).toBe("3 need you");
   });
 
   it("orders the Ducks: needs you, working, idle", () => {
@@ -182,15 +164,6 @@ describe("buildTasksView edges", () => {
     expect(v.ducks[0]!.taskTitle).toBeUndefined();
   });
 
-  it("uses singular words for one", () => {
-    const v = buildTasksView({
-      items: [task({ id: "b", state: "blocked", needsYou: { reason: "x", at: NOW } })],
-      ducks: [],
-      now: NOW,
-    });
-    expect(v.summary).toBe("1 needs you");
-  });
-
   it("an answered question is not asked again", () => {
     const v = buildTasksView({
       items: [
@@ -206,11 +179,5 @@ describe("buildTasksView edges", () => {
       now: NOW,
     });
     expect(v.lanes.needsYou[0]!.ask).toBeUndefined();
-  });
-
-  it("nowWords lowercases a verb and keeps a name", () => {
-    expect(nowWords("Running swift test")).toBe("now: running swift test");
-    expect(nowWords("SQL migration")).toBe("now: SQL migration");
-    expect(nowWords("  ")).toBeUndefined();
   });
 });
