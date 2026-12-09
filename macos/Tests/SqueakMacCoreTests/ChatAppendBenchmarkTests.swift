@@ -3,15 +3,17 @@ import SQLite3
 import Testing
 @testable import SqueakMacCore
 
-/// Times the pure work one appended timeline event costs the open chat (reduce, present, build the feed, derive the rows)
-/// on the biggest real chat in the host's database, read-only. The content stays local: events are read at test time and
-/// the test is skipped when the database is not there (CI). Run with `SQUEAK_BENCH=1` to print the numbers.
+/// On demand only: times the pure work one appended timeline event costs the open chat (reduce, present, build the feed,
+/// derive the rows) on the biggest chat in a COPY of a host database, read-only. Tests never read the live machine
+/// (docs/agents/testing.md), so this does nothing unless `SQUEAK_BENCH_DB` names a database file, e.g.
+/// `cp ~/Library/Application\ Support/squeak/native.db /tmp/bench.db && SQUEAK_BENCH_DB=/tmp/bench.db SQUEAK_BENCH=1 \
+/// swift test --filter ChatAppendBenchmarkTests`. `SQUEAK_BENCH=1` prints the numbers.
 struct ChatAppendBenchmarkTests {
-    static let dbPath = NSString(string: "~/Library/Application Support/squeak/native.db").expandingTildeInPath
+    static var dbPath: String? { ProcessInfo.processInfo.environment["SQUEAK_BENCH_DB"] }
 
     /// The newest `turns` turns' events of the chat with the most timeline events, oldest first.
     static func events(turns: Int) -> [TimelineEvent]? {
-        guard FileManager.default.fileExists(atPath: dbPath) else { return nil }
+        guard let dbPath, FileManager.default.fileExists(atPath: dbPath) else { return nil }
         var db: OpaquePointer?
         guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return nil }
         defer { sqlite3_close(db) }

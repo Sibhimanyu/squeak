@@ -53,4 +53,6 @@ owner: it is almost certainly a missing injection point.
 
 Tests use `TestSandbox.makeTempDirectory()` and `TestSandbox.makeDefaults()` (a `UserDefaults` suite with a unique
 name). `TestSafetyScanTests` fails when any test file uses `UserDefaults.standard`, `NSHomeDirectory()`,
-`homeDirectoryForCurrentUser` or `URL.homeDirectory`. There is no runtime guard for Swift: the scan is the guard.
+`homeDirectoryForCurrentUser`, `URL.homeDirectory`, `expandingTildeInPath`, `NSUserName()`, `$HOME` or
+`applicationSupportDirectory` (2026-12-09: a chat benchmark read the live `native.db` through `~` expansion; it now
+runs only on a copy named by `SQUEAK_BENCH_DB`). There is no runtime guard for Swift: the scan is the guard.
