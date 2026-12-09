@@ -13,6 +13,7 @@ import { isSplit, newTask, offerable, refusal } from "./work-state/moves.js";
 import { createWorkShell, type WorkShell } from "./work-state/shell.js";
 import { productionSink } from "./work-state/sink.js";
 import { wireStateOf } from "./work-state/views.js";
+import { taskActionsOf } from "./task-actions.js";
 import { TaskWrites } from "./room-task-writes.js";
 import { briefingOf, discussionFor, promptOf } from "./room-task-briefing.js";
 import {
@@ -309,7 +310,15 @@ export class RoomTasks extends EventEmitter {
   /** A Task's work card as the Room draws it (`WorkCards.project`), or undefined: no such Task, or it has no card. */
   cardOf(taskId: string): WorkCard | undefined {
     const task = this.book.get(taskId)?.task;
-    return task ? this.cards.project(task) : undefined;
+    if (!task) return undefined;
+    const card = this.cards.project(task);
+    return card ? { ...card, actions: taskActionsOf(task, this.wireState(task), card.moment) } : undefined;
+  }
+
+  /** `RoomTask.state` as the wire carries it (WorkState's word when it holds the Task). */
+  private wireState(task: RoomTask): RoomTask["state"] {
+    const view = this.shell.work.task(task.id);
+    return view ? wireStateOf(view.status) : task.state;
   }
 
   /** The feed item of a Task: the Task, its owner Duck by its current name, where to open it, and on done its summary. */
@@ -326,12 +335,14 @@ export class RoomTasks extends EventEmitter {
     const suggestionCard = suggestionCardOf(task);
     if (suggestionCard) Object.assign(thread, { suggestionCard });
     // Spec 30: a split parent has one card made of its sub-Tasks; a sub-Task has none of its own (`project` knows).
-    const card = this.cards.project(task);
+    const projected = this.cards.project(task);
     // `state` on the wire is WorkState's status in the old words; the row keeps the move's own word.
-    const view = this.shell.work.task(task.id);
-    const state = view ? wireStateOf(view.status) : task.state;
+    const state = this.wireState(task);
+    // The one list of buttons (ADR 0016): the Task item and its card carry the same `actions`.
+    const actions = taskActionsOf(task, state, projected?.moment);
+    const card = projected ? { ...projected, actions } : undefined;
     const work = this.o.work?.()?.task(task.id);
-    if (!to) return { ...task, state, ...thread, ...(card ? { card } : {}), ...(work ? { work } : {}) };
+    if (!to) return { ...task, state, ...thread, actions, ...(card ? { card } : {}), ...(work ? { work } : {}) };
     const documents = this.documentsOf(task);
     const files = flag("taskFolder") ? (this.folders?.list(task.id) ?? []) : [];
     const name = (
@@ -342,6 +353,7 @@ export class RoomTasks extends EventEmitter {
       ...task,
       state,
       ...thread,
+      actions,
       ...(card ? { card } : {}),
       ...(work ? { work } : {}),
       ...(documents.length > 0 ? { documents } : {}),

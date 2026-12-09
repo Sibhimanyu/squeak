@@ -53,8 +53,36 @@
         "code": "swift test"
       },
       "version": 1,
-      "settled": false
-    }
+      "settled": false,
+      "actions": [
+        {
+          "id": "pause",
+          "label": "Pause",
+          "order": 60,
+          "who": "anyone"
+        },
+        {
+          "id": "drop",
+          "label": "Drop",
+          "order": 100,
+          "who": "anyone"
+        }
+      ]
+    },
+    "actions": [
+      {
+        "id": "pause",
+        "label": "Pause",
+        "order": 60,
+        "who": "anyone"
+      },
+      {
+        "id": "drop",
+        "label": "Drop",
+        "order": 100,
+        "who": "anyone"
+      }
+    ]
   },
   {
     "id": "waiting",
@@ -112,8 +140,36 @@
       "startedAt": 1700000001000,
       "decisions": [],
       "version": 1,
-      "settled": false
-    }
+      "settled": false,
+      "actions": [
+        {
+          "id": "resume",
+          "label": "Resume",
+          "order": 50,
+          "who": "anyone"
+        },
+        {
+          "id": "drop",
+          "label": "Drop",
+          "order": 100,
+          "who": "anyone"
+        }
+      ]
+    },
+    "actions": [
+      {
+        "id": "resume",
+        "label": "Resume",
+        "order": 50,
+        "who": "anyone"
+      },
+      {
+        "id": "drop",
+        "label": "Drop",
+        "order": 100,
+        "who": "anyone"
+      }
+    ]
   },
   {
     "id": "asking-question",
@@ -187,8 +243,36 @@
         ]
       },
       "version": 1,
-      "settled": false
-    }
+      "settled": false,
+      "actions": [
+        {
+          "id": "pause",
+          "label": "Pause",
+          "order": 60,
+          "who": "anyone"
+        },
+        {
+          "id": "drop",
+          "label": "Drop",
+          "order": 100,
+          "who": "anyone"
+        }
+      ]
+    },
+    "actions": [
+      {
+        "id": "pause",
+        "label": "Pause",
+        "order": 60,
+        "who": "anyone"
+      },
+      {
+        "id": "drop",
+        "label": "Drop",
+        "order": 100,
+        "who": "anyone"
+      }
+    ]
   },
   {
     "id": "asking-approval",
@@ -255,8 +339,36 @@
         "why": "Run a command"
       },
       "version": 1,
-      "settled": false
-    }
+      "settled": false,
+      "actions": [
+        {
+          "id": "pause",
+          "label": "Pause",
+          "order": 60,
+          "who": "anyone"
+        },
+        {
+          "id": "drop",
+          "label": "Drop",
+          "order": 100,
+          "who": "anyone"
+        }
+      ]
+    },
+    "actions": [
+      {
+        "id": "pause",
+        "label": "Pause",
+        "order": 60,
+        "who": "anyone"
+      },
+      {
+        "id": "drop",
+        "label": "Drop",
+        "order": 100,
+        "who": "anyone"
+      }
+    ]
   },
   {
     "id": "result-open-pr",
@@ -360,8 +472,36 @@
         ]
       },
       "version": 1,
-      "settled": true
-    }
+      "settled": true,
+      "actions": [
+        {
+          "id": "ship",
+          "label": "Ship it",
+          "order": 70,
+          "who": "owner"
+        },
+        {
+          "id": "changes",
+          "label": "Ask for changes",
+          "order": 80,
+          "who": "anyone"
+        }
+      ]
+    },
+    "actions": [
+      {
+        "id": "ship",
+        "label": "Ship it",
+        "order": 70,
+        "who": "owner"
+      },
+      {
+        "id": "changes",
+        "label": "Ask for changes",
+        "order": 80,
+        "who": "anyone"
+      }
+    ]
   },
   {
     "id": "result-merged",
@@ -471,8 +611,10 @@
         ]
       },
       "version": 1,
-      "settled": true
-    }
+      "settled": true,
+      "actions": []
+    },
+    "actions": []
   },
   {
     "id": "failure",
@@ -537,8 +679,48 @@
         "count": 3
       },
       "version": 1,
-      "settled": false
-    }
+      "settled": false,
+      "actions": [
+        {
+          "id": "pause",
+          "label": "Pause",
+          "order": 60,
+          "who": "anyone"
+        },
+        {
+          "id": "retry",
+          "label": "Retry",
+          "order": 90,
+          "who": "anyone"
+        },
+        {
+          "id": "drop",
+          "label": "Drop",
+          "order": 100,
+          "who": "anyone"
+        }
+      ]
+    },
+    "actions": [
+      {
+        "id": "pause",
+        "label": "Pause",
+        "order": 60,
+        "who": "anyone"
+      },
+      {
+        "id": "retry",
+        "label": "Retry",
+        "order": 90,
+        "who": "anyone"
+      },
+      {
+        "id": "drop",
+        "label": "Drop",
+        "order": 100,
+        "who": "anyone"
+      }
+    ]
   },
   {
     "id": "split",
@@ -642,7 +824,35 @@
           "stepCount": 3
         }
       ],
-      "settled": false
-    }
+      "settled": false,
+      "actions": [
+        {
+          "id": "pause",
+          "label": "Pause",
+          "order": 60,
+          "who": "anyone"
+        },
+        {
+          "id": "drop",
+          "label": "Drop",
+          "order": 100,
+          "who": "anyone"
+        }
+      ]
+    },
+    "actions": [
+      {
+        "id": "pause",
+        "label": "Pause",
+        "order": 60,
+        "who": "anyone"
+      },
+      {
+        "id": "drop",
+        "label": "Drop",
+        "order": 100,
+        "who": "anyone"
+      }
+    ]
   }
 ]

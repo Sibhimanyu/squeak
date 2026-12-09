@@ -15,6 +15,7 @@ import type { WorkCard, WorkDecision } from "./room-work-card.js";
 import type { TaskView, WorkReader } from "./work-state/index.js";
 import type { DecidePorts } from "./room-task-decide.js";
 import type { SuggestionCardView } from "./task-suggestion-card.js";
+import type { TaskAction } from "./task-actions.js";
 import type { TurnOrigin } from "../shared/timeline-event.js";
 import type { RoomRefusal, TaskDocumentRef, TaskMilestoneCard, TaskState } from "../shared/room-documents.js";
 
@@ -83,6 +84,8 @@ export interface RoomTaskItem extends RoomTask {
   card?: WorkCard;
   /** WorkState L4c: the Task as WorkState reads it (status, now, Ducklings, Need, outcome, routing). Additive; absent when WorkState does not hold it. */
   work?: TaskView;
+  /** The Task's buttons, decided by `taskActionsOf`; the Mac and Cliq draw exactly these, in `order`. Additive; an older daemon omits it. */
+  actions?: TaskAction[];
 }
 
 /** What a Task card draws of its Milestones: computed by the daemon, drawn as is by the Mac and the web. */
