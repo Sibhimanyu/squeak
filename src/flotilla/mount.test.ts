@@ -397,27 +397,6 @@ describe("flotilla routes", () => {
   });
 });
 
-// The start answer per Pond kind (spec 22, docs/specs/22-start-a-duck.md): one fixture, read by the daemon and the Mac
-// tests. These are the Owner's cases, asked of today's real route: the ponds list's `canStartHere` (what the Mac's
-// "Start a duck" reads). Member and Viewer cases are in shared-diff-start.test.ts.
-interface StartCase {
-  name: string;
-  pond: {
-    kind: "git" | "folder";
-    remote: boolean;
-    shared: boolean;
-    role: "owner" | "member" | "viewer";
-    heldHere: boolean;
-    startDucks?: "room" | "members";
-  };
-  answer: {
-    may: boolean;
-    runsOn: "here" | "owner" | null;
-    where: string | null;
-    refusal: null | { reason: string; sentence: string };
-  };
-}
-
 describe("starting a Duck in a shared Pond", () => {
   it("publishes the thread to the cloud store, and answers 201 with a warning when that step fails after the Duck runs", async () => {
     const h = await boot(true, null, ({ host, store }) => ({

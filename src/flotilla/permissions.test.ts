@@ -3,7 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import from "./permissions.js";
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { sealAt, signedText, signText } from "./crypto.js";
@@ -64,21 +63,7 @@ describe("pond role", () => {
   });
 });
 
-const everything = (b: boolean) => Object.fromEntries(THREAD_ACTIONS.map((a) => [a, b])) as Record<string, boolean>;
-const onlyWatching = { ...everything(false), "view-thread": true, "request-diff": true };
-const talks = { ...onlyWatching, "message-duck": true, "answer-question": true, "request-diff": true };
-
 describe("thread authority: role x action x starter x private", () => {
-  const rows: Array<[string, Actor, Record<string, boolean>]> = [
-    // Approving edits, shell and destructive actions, pushing and Stop are the Owner's on every Duck in the Pond.
-    ["owner (not the starter)", owner, { ...everything(true), "set-private": false }],
-    ["member (not the starter)", other, talks],
-    ["viewer", viewer, onlyWatching],
-    // A Member who started a Duck (their own Mac, or asked for on the Owner's) still never approves or stops.
-    ["member who is the starter", member, { ...talks, "set-private": true }],
-  ];
-  for (const [who, a, expected] of rows) {
-  }
   it("the Owner approves edits and stops on every Duck, including one a Member started; a Member and a Viewer never", () => {
     const acts = ["approve-edit", "approve-shell", "approve-destructive", "push-git", "stop"] as const;
     for (const action of acts) {

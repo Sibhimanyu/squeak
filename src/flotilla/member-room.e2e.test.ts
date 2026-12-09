@@ -12,9 +12,10 @@ import { RtdbRest } from "../remote/rtdb-rest.js";
 import { Room } from "../native/room.js";
 import type { DecidePorts } from "../native/room-task-decide.js";
 import { RoomTasks } from "../native/room-tasks.js";
+import { RoomView } from "../native/room-view.js";
 import { NativeStore } from "../native/store.js";
 import type { SessionRow } from "../native/types.js";
-import { readRoomTaskDoc } from "../shared/room-documents.js";
+import { cardDocOf, readRoomTaskDoc, type WorkCardDoc } from "../shared/room-documents.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
 import type { FlotillaBridge } from "./bridge.js";
@@ -99,6 +100,9 @@ function memberSync(who: Mac) {
   });
 }
 
+const said = <T extends { author: { name: string } }>(posts: T[]): T[] =>
+  posts.filter((p) => p.author.name !== "Squeak");
+
 describe("Member Room parity", () => {
   let A: Mac;
   let B: Mac;
@@ -117,6 +121,27 @@ describe("Member Room parity", () => {
       toolName: "AskUserQuestion",
       input: { questions: [{ question, options: [{ label: "3000" }, { label: "4000" }] }] },
     });
+  const seed = (id: string, chat: string, extra: Record<string, unknown> = {}) => {
+    const now = Date.now();
+    host.store.saveRoomTask({
+      id,
+      projectId: host.project.id,
+      messageId: `p-${id}`,
+      updatedAt: now,
+      data: JSON.stringify({
+        id,
+        messageId: `p-${id}`,
+        text: `Job ${id}`,
+        title: `Job ${id}`,
+        state: "working",
+        discussion: [],
+        createdAt: now - 60_000,
+        updatedAt: now,
+        handedTo: { sessionId: chat, title: "Pip", newThread: false },
+        ...extra,
+      }),
+    });
+  };
   const chatFor = (title: string) =>
     host.store.createSession({
       cwd: host.folder,
@@ -125,6 +150,9 @@ describe("Member Room parity", () => {
       permissionMode: "default",
       title,
     }).id;
+  const memberCards = async () => new Map((await bSync.page(pondId)).tasks.map((t) => [t.id, t.card]));
+  const ownerCards = () =>
+    new Map(host.tasks.list(host.project.id, { from: 0, to: Infinity }).map((t) => [t.id, t.card as WorkCardDoc]));
 
   beforeAll(async () => {
     A = mac("Sibhi");
@@ -136,7 +164,40 @@ describe("Member Room parity", () => {
     bSync = memberSync(B);
     bSync.start();
     chat1 = chatFor("Pip");
-    chat2 = chatFor("Pip");
+  });
+
+  it("(a) a Member's page shows the Owner's cards, settled ones with their outcome text, and the same messages", async () => {
+    const q = ask(chat1, "Which port?");
+    seed("t-open", chat1);
+    seed("t-done", chatFor("Cleo"), {
+      state: "done",
+      result: "Notarised the build. Then shipped it.",
+      summary: "Notarised the build. Then shipped it.",
+    });
+    host.room.personPost(host.project.id, "Shall we start?");
+    host.room.personPost(host.project.id, "Yes, the footer first.");
+    await apply();
+    await host.sync.publish(pondId);
+
+    const owner = ownerCards();
+    const member = await memberCards();
+    expect(owner.get("t-open")!.status).toBe("asking");
+    expect(owner.get("t-done")!.settled).toBe(true);
+    expect(owner.get("t-done")!.outcomeText).toBe("Notarised the build.");
+    for (const id of ["t-open", "t-done"]) {
+      expect(member.get(id)).toEqual(cardDocOf(owner.get(id)));
+      expect(member.get(id)!.duck.sessionId).toBe("");
+    }
+    expect(member.get("t-done")).toMatchObject({ settled: true, outcomeText: "Notarised the build." });
+    expect(member.get("t-open")!.moment).toMatchObject({ kind: "question", requestId: q.id });
+
+    const ownerPosts = new RoomView({ store: host.store, room: host.room, tasks: host.tasks })
+      .read(host.project.id)
+      .rows.filter((r) => r.authorKind === "person")
+      .map((r) => r.id);
+    expect(ownerPosts).toHaveLength(2);
+    const memberPosts = said((await bSync.page(pondId)).posts).map((p) => p.id);
+    expect(memberPosts).toEqual(ownerPosts);
   });
 
   it("(b) a Member's decision lands: pending at first, then applied with the stamp on the card", async () => {

@@ -145,7 +145,4 @@ describe("one start answer", () => {
     );
     expect(started).toEqual([id]);
   });
-
-  for (const flagOn of [false, true]) {
-  }
 });

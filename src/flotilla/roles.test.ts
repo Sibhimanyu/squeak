@@ -91,6 +91,26 @@ describe("Ducks that exist before a Pond's first invite start Private", () => {
   });
 });
 
+/** A request held before `members-approval` was retired (13.1b): nothing new holds one, but a saved one is still decided. */
+function seedHeld(
+  A: Mac,
+  B: Mac,
+  pondId: string,
+  r: { requestId: string; text: string; title?: string; agent: "claude" | "codex" },
+) {
+  const svc = A.service as unknown as {
+    startQueue: { startRequest(from: { id: string; name: string }, r: Record<string, unknown>): unknown };
+    pond(id: string): { requests?: unknown[] };
+    save(): void;
+  };
+  const pond = svc.pond(pondId);
+  pond.requests = [
+    ...(pond.requests ?? []),
+    svc.startQueue.startRequest({ id: B.service.me.id, name: "Aarav2" }, { ...r, model: "m" }),
+  ];
+  svc.save();
+}
+
 describe("Viewer, Member and the Owner", () => {
   let A: Mac;
   let B: Mac;
@@ -136,6 +156,26 @@ describe("Viewer, Member and the Owner", () => {
     expect(await A.bridge.runCommands(pondId)).toEqual([
       expect.objectContaining({ ok: false, reason: "that thread is private" }),
     ]);
+  });
+
+  it("a saved waiting Duck shows who asked and the first message, and a Member or Viewer cannot decide it", async () => {
+    seedHeld(A, B, pondId, { requestId: "held1", text: "Fix the login bug", title: "Login bug", agent: "claude" });
+    expect(startedChats).toEqual([]);
+    expect((await A.service.view(pondId)).starts).toEqual([
+      expect.objectContaining({
+        requestId: "held1",
+        name: "Aarav2",
+        title: "Login bug",
+        text: "Fix the login bug",
+        mine: false,
+      }),
+    ]);
+    for (const who of [B, V]) {
+      await expect(who.service.takeStart(pondId, "held1")).rejects.toThrow(/Only an owner/);
+      await expect(who.bridge.approveStart(pondId, "held1")).rejects.toThrow(/Only an owner/);
+      await expect(who.bridge.declineStart(pondId, "held1")).rejects.toThrow(/Only an owner/);
+    }
+    expect((await A.service.view(pondId)).starts).toHaveLength(1);
   });
 
   it("Approve starts the Duck through the normal path with the first message", async () => {

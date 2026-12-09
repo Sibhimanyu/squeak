@@ -1,19 +1,13 @@
 import fs from "node:fs";
-import from "node:os";
-import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { FakeRtdb } from "../remote/fake-rtdb.js";
-import { RtdbRest } from "../remote/rtdb-rest.js";
-import { openAt } from "./crypto.js";
-import { readNeedsYouOrder } from "./types.js";
 
 let rtdb: FakeRtdb;
-let url: string;
 const dirs: string[] = [];
 beforeAll(async () => {
   rtdb = new FakeRtdb();
-  url = await rtdb.start();
+  await rtdb.start();
 });
 afterAll(async () => {
   await rtdb.stop();

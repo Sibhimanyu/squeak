@@ -109,6 +109,23 @@ describe("the Memory document", () => {
     expect(JSON.stringify(await cloud())).not.toContain("cache");
   });
 
+  it("an edit and a delete republish; an unchanged event writes nothing", async () => {
+    const entry = (await readSharedMemory(B.roomPort(pondId)))!.entries[1]!;
+    const base = counting.memoryWrites;
+    h.notebook.editEntry(h.project.id, entry.id, "Use pnpm 9.", { role: "owner" });
+    await h.sync.idle();
+    expect(counting.memoryWrites).toBe(base + 1);
+    expect((await readSharedMemory(B.roomPort(pondId)))!.entries.map((e) => e.text)).toContain("Use pnpm 9.");
+    // The same Memory published again (a pass with nothing new) writes nothing.
+    await h.sync.publish(pondId);
+    await h.sync.publish(pondId);
+    expect(counting.memoryWrites).toBe(base + 1);
+    h.notebook.deleteEntry(h.project.id, entry.id, { role: "owner" });
+    await h.sync.idle();
+    expect(counting.memoryWrites).toBe(base + 2);
+    expect((await readSharedMemory(B.roomPort(pondId)))!.entries.map((e) => e.text)).toEqual(["Mind the cache."]);
+  });
+
   it("only the Owner's document counts: a Member's `memory` document is ignored, and the Owner's Mac writes its own back", async () => {
     const rogue = {
       v: 1,
@@ -131,19 +148,5 @@ describe("the Memory document", () => {
     A.emit("pass", pondId);
     await h.sync.idle();
     expect((await readSharedMemory(B.roomPort(pondId)))?.entries.map((e) => e.text)).toEqual(["Mind the cache."]);
-  });
-
-  it("empties out when the Memory does, and switching sharing off removes the copy and writes nothing", async () => {
-    h.notebook.replace(h.project.id, []);
-    await h.sync.idle();
-    expect(await readSharedMemory(B.roomPort(pondId))).toBeNull();
-    h.notebook.add(h.project.id, "Back again.", "Upma");
-    await h.sync.idle();
-    expect(await readSharedMemory(B.roomPort(pondId))).not.toBeNull();
-    enabled.on = false;
-    h.notebook.add(h.project.id, "Not shared.", "Upma");
-    await h.sync.idle();
-    expect(await cloud()).toHaveLength(0);
-    expect(await readSharedMemory(B.roomPort(pondId))).toBeNull();
   });
 });

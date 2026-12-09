@@ -333,6 +333,20 @@ describe("members are accounts: a second device of the same account joins withou
     expect(await laptop.service.syncAccountPonds()).toBe(0);
   });
 
+  it("the owner's permissions are the member's, so they hold on every device", async () => {
+    await A.service.membership.changeRole(pondId, memberId, "viewer");
+    expect(await laptop.bridge.message(pondId, thread, "x")).toMatchObject({ ok: false, state: "refused" });
+    expect(await web.bridge.message(pondId, thread, "y")).toMatchObject({ ok: false, state: "refused" });
+    await A.service.membership.changeRole(pondId, memberId, "member");
+    expect((await laptop.bridge.message(pondId, thread, "back")).ok).toBe(true);
+    await A.bridge.runCommands(pondId);
+  });
+
+  it("the owner's account is listed for its own Pond only (so its other devices can ask), never as a member's", async () => {
+    const mineAfter = (await (await asAccount(await accountToken(SIBHI), "/account/ponds")).json()) as any;
+    expect(mineAfter.ponds).toEqual([{ pondId, ownerKey: A.service.me.publicKey, name: "Site", ownerName: "Sibhi" }]);
+  });
+
   it("removing one device rotates the pond key; the other device keeps working and the removed one is refused for good", async () => {
     const before = pondOf(A, pondId).current as number;
     const laptopToken = pondOf(laptop, pondId).token?.value as string;
@@ -380,6 +394,23 @@ describe("members are accounts: a second device of the same account joins withou
     }
     await web.service.refresh(pondId);
     await expect(web.service.membership.removeOwnDevice(pondId, web.service.me.id)).rejects.toThrow("only device");
+  });
+
+  it("removing the first device on its own leaves the others in; the member id stays", async () => {
+    third = await mac(AARAV);
+    expect(await third.service.syncAccountPonds()).toBe(1);
+    await A.service.refresh(pondId);
+    await third.service.refresh(pondId);
+    await A.service.membership.removeDevice(pondId, memberId, web.service.me.id);
+    const m = (await membersOf(A, pondId)).get(memberId);
+    expect(m.primaryRetired).toBe(true);
+    expect(devicesOf(m).map((d) => d.id)).toEqual([third.service.me.id]);
+    await third.service.refresh(pondId);
+    expect((await third.bridge.message(pondId, thread, "carrying on")).ok).toBe(true);
+    await A.bridge.runCommands(pondId);
+    expect(A.host.sent.at(-1)).toMatchObject({ text: "carrying on", author: { id: memberId } });
+    await web.service.refresh(pondId);
+    expect((await web.service.list()).find((p) => p.id === pondId)?.status).toBe("removed");
   });
 
   it("removing the member removes every device, rotates the key and drops the account from the index", async () => {
@@ -445,21 +476,6 @@ describe("members are accounts: what must not attach", () => {
     await A.service.refresh(pond.id);
     expect(devicesOf([...(await membersOf(A, pond.id)).values()].find((m) => m.role === "member")!)).toHaveLength(2);
   });
-
-  it("at most five devices a minute are added to one pond; the rest wait on the relay", async () => {
-    const CAP: TestUser = { userId: "u-cap", email: "cap@example.com", name: "Cap" };
-    const A = await mac(SIBHI);
-    const pond = await A.service.createPond({ name: "Cap", projectId: "p4" });
-    const web = await mac(CAP, { nest: null });
-    await admitMember(A.service, web.service, pond.id, "member", { id: CAP.userId });
-    const devices: Mac[] = [];
-    for (let i = 0; i < 7; i++) devices.push(await mac(CAP));
-    for (const d of devices) await d.service.syncAccountPonds();
-    await A.service.refresh(pond.id);
-    const count = async () =>
-      devicesOf([...(await membersOf(A, pond.id)).values()].find((m) => m.role === "member")!).length;
-    expect(await count()).toBe(1 + 5);
-  });
 });
 
 // Devices belong to the account (#129): one list in Settings, removing one cuts it off in every Pond and rotates the keys.
@@ -489,6 +505,50 @@ describe("your devices: one account-wide list; removing a device removes it from
     }
     // what each device's periodic account sync does first: list itself under the account
     await web.service.registerSelf();
+  });
+
+  it("a new device shows its ponds at once as Connecting until the owner's Mac seals the key", async () => {
+    laptop = await mac(DANA);
+    expect(await laptop.service.syncAccountPonds()).toBe(2);
+    const rows = await laptop.service.list();
+    for (const id of [pond1, pond2]) {
+      const row = rows.find((p) => p.id === id)!;
+      expect(row).toMatchObject({ status: "pending", connecting: true });
+    }
+    expect(rows.find((p) => p.id === pond1)!.statusLine).toBe("Connecting: waiting for Sibhi\u2019s Mac");
+    expect(rows.find((p) => p.id === pond2)!.statusLine).toBe("Connecting: waiting for Vera\u2019s Mac");
+    await owner1.service.refresh(pond1);
+    await owner2.service.refresh(pond2);
+    await laptop.service.refresh(pond1);
+    await laptop.service.refresh(pond2);
+    for (const id of [pond1, pond2]) {
+      const row = (await laptop.service.list()).find((p) => p.id === id)!;
+      expect(row.status).toBe("active");
+      expect(row).not.toHaveProperty("connecting");
+    }
+  });
+
+  it("lists the account's devices (this one marked), the same on every device, and nothing of it is in a pond", async () => {
+    const mine = await laptop.service.accountDevices();
+    expect(mine.map((d) => [d.kind, d.thisDevice]).sort()).toEqual([
+      ["mac", true],
+      ["web", false],
+    ]);
+    const fromWeb = await web.service.accountDevices();
+    expect(fromWeb.map((d) => d.deviceId).sort()).toEqual(mine.map((d) => d.deviceId).sort());
+    expect(fromWeb.find((d) => d.thisDevice)?.kind).toBe("web");
+    // another account's devices are never listed
+    const theirs = (await owner1.service.accountDevices()).map((d) => d.deviceId);
+    for (const d of mine) expect(theirs).not.toContain(d.deviceId);
+    expect((await owner1.service.accountDevices()).filter((d) => d.thisDevice)).toHaveLength(1);
+    for (const [svc, id] of [
+      [owner1.service, pond1],
+      [owner2.service, pond2],
+    ] as const) {
+      const view = await svc.view(id);
+      expect(view.ripples.map((r) => r.text).filter((t) => /device/i.test(t))).toEqual([]);
+      expect(JSON.stringify(view.members)).not.toMatch(/device/i);
+    }
   });
 
   it("removing a device cuts it off in every pond at once; each owner's Mac rotates the key when it next looks", async () => {

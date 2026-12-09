@@ -314,6 +314,48 @@ describe("a member starts a thread on the owner's Mac", () => {
     expect(ripples.some((r) => /started Outline/.test(r.text) && r.onBehalf?.name === "Aarav")).toBe(true);
   });
 
+  it("the first message is attributed to the member", async () => {
+    A.host.emit("event", {
+      type: "message",
+      sessionId: "n1",
+      seq: 1,
+      role: "user",
+      kind: "user/text",
+      payload: { text: "Draft the outline" },
+      createdAt: new Date().toISOString(),
+    } satisfies HostEvent);
+    await A.bridge.flush();
+    const threadId = A.service.ownThreads()[0]!.threadId;
+    const events = (await B.service.readEvents(pondId, threadId, 0)).events;
+    expect(events.find((e) => e.type === "user")).toMatchObject({ byName: "Aarav", text: "Draft the outline" });
+  });
+
+  it("a viewer cannot start one, on the wire or by hand", async () => {
+    await expect(V.service.requestStart(pondId, { text: "hi", agent: "claude", model: "m" })).rejects.toThrow(
+      "Viewers can’t start Ducks.",
+    );
+    await rawCommand(V, pondId, { kind: "start", threadId: "", text: "hi", agent: "claude", model: "m" });
+    expect(await A.bridge.runCommands(pondId)).toEqual([
+      expect.objectContaining({ ok: false, reason: "Viewers can’t start Ducks." }),
+    ]);
+    expect(started).toHaveLength(1);
+  });
+
+  it("only the owner's Mac answers a start; a member's Mac leaves it alone", async () => {
+    await B.service.requestStart(pondId, { text: "more", agent: "codex", model: "gpt-x" });
+    expect(await B.bridge.runCommands(pondId)).toEqual([]);
+    await A.bridge.runCommands(pondId);
+    expect(started[1]!.spec).toMatchObject({ agent: "codex", permissionMode: "default" });
+  });
+
+  it("a bad agent or model is refused, and the owner cannot ask their own Mac", async () => {
+    await rawCommand(B, pondId, { kind: "start", threadId: "", text: "x", agent: "rm", model: "m" });
+    expect(await A.bridge.runCommands(pondId)).toEqual([expect.objectContaining({ ok: false })]);
+    await expect(A.service.requestStart(pondId, { text: "x", agent: "claude", model: "m" })).rejects.toThrow(
+      /your own Mac/,
+    );
+  });
+
   it("a member may start at most ten an hour, then it opens again", async () => {
     const before = started.length;
     const accepted: boolean[] = [];
