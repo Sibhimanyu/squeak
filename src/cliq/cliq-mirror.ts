@@ -10,7 +10,13 @@ import {
   type RoomMirrorOptions,
 } from "../mirror/room-mirror.js";
 import { taskStartText } from "../mirror/task-card-text.js";
-import { DT_POST_PREFIX, DT_ASK_PREFIX, DuckThreadMirror, mergeAsks, type DuckThreadPort } from "../mirror/duck-thread-mirror.js";
+import {
+  DT_POST_PREFIX,
+  DT_ASK_PREFIX,
+  DuckThreadMirror,
+  mergeAsks,
+  type DuckThreadPort,
+} from "../mirror/duck-thread-mirror.js";
 import type { MirrorAdapter } from "../mirror/mirror-types.js";
 import type { MirrorStore } from "../mirror/mirror-store.js";
 import {
@@ -335,7 +341,8 @@ export class CliqMirrorService {
         text: this.textOf(m, pondId),
       });
       if (turn) {
-        if (turn.ok && m.name && (m.userId === this.o.ownerId || m.accountId)) this.o.people?.remember(m.name, m.userId);
+        if (turn.ok && m.name && (m.userId === this.o.ownerId || m.accountId))
+          this.o.people?.remember(m.name, m.userId);
         return turn;
       }
     }
@@ -366,11 +373,7 @@ function askTaskOfPost(postId: string): string | null {
 
 function taskOfPost(postId: string): string | null {
   if (postId.startsWith(TASK_CARD_ID_PREFIX)) return postId.slice(TASK_CARD_ID_PREFIX.length).split("#", 1)[0] || null;
-  return (
-    parseControlPostId(postId)?.taskId ??
-    /^suggest:(.+):v\d+$/.exec(postId)?.[1] ??
-    askTaskOfPost(postId)
-  );
+  return parseControlPostId(postId)?.taskId ?? /^suggest:(.+):v\d+$/.exec(postId)?.[1] ?? askTaskOfPost(postId);
 }
 
 export interface CliqMirrorEnv {
@@ -467,7 +470,6 @@ export interface StartCliqMirrorDeps {
   preparePeople?(pondId: string): Promise<void>;
   cliqStore?: CliqStore;
   personNameOf?: CliqMirrorServiceOptions["personNameOf"];
-
 }
 
 export interface RunningCliqMirror {
@@ -755,7 +757,17 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
   logger.info("cliq room mirror on", { bound: d.store.listBindings(CLIQ_PLATFORM).length });
   const cardOf = (messageId: string): { pondId: string; postId: string } | null =>
     d.store.cardOfMessage(CLIQ_PLATFORM, messageId);
-  return { service, ...(d.controls ? { controls: d.controls } : {}), taps, cardOf, waiter: parts.waiter, reconciler, mirror, duckThreads, stop };
+  return {
+    service,
+    ...(d.controls ? { controls: d.controls } : {}),
+    taps,
+    cardOf,
+    waiter: parts.waiter,
+    reconciler,
+    mirror,
+    duckThreads,
+    stop,
+  };
 }
 
 /**

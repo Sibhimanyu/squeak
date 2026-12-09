@@ -102,10 +102,14 @@ function rig(askBeforeStarting = false) {
       policyOf: () => DEFAULT_POLICY,
     },
     tasks,
-    controls: controlsPort(tasks, {
-      has: (scope, key) => store.idempotencyGet(scope, key) !== undefined,
-      put: (scope, key) => store.idempotencyPut(scope, key, "done", Date.now()),
-    }, { ducksIn: (pondId) => store.listDucks(pondId).map((d) => ({ id: d.id, name: d.name ?? d.id })) }),
+    controls: controlsPort(
+      tasks,
+      {
+        has: (scope, key) => store.idempotencyGet(scope, key) !== undefined,
+        put: (scope, key) => store.idempotencyPut(scope, key, "done", Date.now()),
+      },
+      { ducksIn: (pondId) => store.listDucks(pondId).map((d) => ({ id: d.id, name: d.name ?? d.id })) },
+    ),
     suggestions: suggestionPort(tasks, { ownerName: () => "Sam" }),
     taskPostId: (id) => tasks.get(id)?.task.messageId ?? null,
     taskCards: { watch: tasks.workShell.reader.watch, card: (id) => tasks.cardOf(id) },
@@ -229,50 +233,84 @@ it("a Duck-thread question appears in Cliq and a choice on that card answers the
   );
 });
 
-
 it("an Owner re-routes and approves a pending Member Task from its Cliq card", async () => {
   const t = rig(true);
   t.duck("Reed");
   const pip = t.duck("Pip");
   const heard = await t.running.service.receive({
-    chatId: CHAT, messageId: "2001_2", userId: "9002", accountId: "acct-asha", orgId: "org1",
-    name: "Asha", text: "fix the timer drift",
+    chatId: CHAT,
+    messageId: "2001_2",
+    userId: "9002",
+    accountId: "acct-asha",
+    orgId: "org1",
+    name: "Asha",
+    text: "fix the timer drift",
   });
   expect(heard.ok).toBe(true);
   if (!heard.ok) return;
-  const task = t.tasks.fromMessage(t.pond, heard.postId, undefined, { memberId: "m-asha", name: "Asha", canStart: false });
+  const task = t.tasks.fromMessage(t.pond, heard.postId, undefined, {
+    memberId: "m-asha",
+    name: "Asha",
+    canStart: false,
+  });
   await t.tasks.idle();
   await t.running.mirror.idle();
   expect(t.tasks.get(task.id)?.task.approval?.name).toBe("Asha");
-  const approvals = () => t.posts.map((post, index) => ({ post, messageId: `${1001 + index}_1` }))
-    .filter(({ post }) => post.buttons?.some((b) => b.label === "Approve"));
+  const approvals = () =>
+    t.posts
+      .map((post, index) => ({ post, messageId: `${1001 + index}_1` }))
+      .filter(({ post }) => post.buttons?.some((b) => b.label === "Approve"));
   expect(approvals().length).toBeGreaterThanOrEqual(1);
   const beforeReroute = approvals().length;
   const first = approvals().at(-1)!;
   expect(first.post.thread).toBeUndefined();
   expect(first.post.buttons?.some((b) => b.label === "Re-route")).toBe(true);
 
-  const cardReply = (recordId: string, text: string) => handleMirrorTap(t.running, {
-    kind: "card-reply", recordId, text, messageId: first.messageId, userId: OWNER, sentAt: Date.now(),
-  });
+  const cardReply = (recordId: string, text: string) =>
+    handleMirrorTap(t.running, {
+      kind: "card-reply",
+      recordId,
+      text,
+      messageId: first.messageId,
+      userId: OWNER,
+      sentAt: Date.now(),
+    });
   expect(await cardReply("unknown-duck", "Loon")).toMatchObject({ status: "refused" });
   await t.running.mirror.idle();
-  expect(t.posts.some((post) => post.text.includes("Pip") && post.text.includes("Reed") && post.thread?.rootExternalId === first.messageId)).toBe(true);
+  expect(
+    t.posts.some(
+      (post) =>
+        post.text.includes("Pip") && post.text.includes("Reed") && post.thread?.rootExternalId === first.messageId,
+    ),
+  ).toBe(true);
   expect(await cardReply("reroute-task", "pIp")).toMatchObject({ status: "acted" });
   expect(t.tasks.get(task.id)?.task.routing).toMatchObject({ kind: "duck", duckId: t.store.duckBySession(pip.id)?.id });
   await vi.waitFor(() => expect(approvals()).toHaveLength(beforeReroute + 1));
   await t.running.mirror.idle();
   const newest = approvals().at(-1)!;
   const approve = newest.post.buttons!.find(({ label }) => label === "Approve")!;
-  expect(await handleMirrorTap(t.running, {
-    kind: "tap", recordId: "member-approve", key: approve.key, messageId: newest.messageId,
-    userId: "9002", accountId: "acct-asha", sentAt: Date.now(),
-  })).toMatchObject({ status: "refused" });
+  expect(
+    await handleMirrorTap(t.running, {
+      kind: "tap",
+      recordId: "member-approve",
+      key: approve.key,
+      messageId: newest.messageId,
+      userId: "9002",
+      accountId: "acct-asha",
+      sentAt: Date.now(),
+    }),
+  ).toMatchObject({ status: "refused" });
   expect(t.tasks.get(task.id)?.task.approval?.name).toBe("Asha");
-  expect(await handleMirrorTap(t.running, {
-    kind: "tap", recordId: "owner-approve", key: approve.key, messageId: newest.messageId,
-    userId: OWNER, sentAt: Date.now(),
-  })).toMatchObject({ status: "acted" });
+  expect(
+    await handleMirrorTap(t.running, {
+      kind: "tap",
+      recordId: "owner-approve",
+      key: approve.key,
+      messageId: newest.messageId,
+      userId: OWNER,
+      sentAt: Date.now(),
+    }),
+  ).toMatchObject({ status: "acted" });
   expect(t.tasks.get(task.id)?.task.approval).toBeUndefined();
 });
 

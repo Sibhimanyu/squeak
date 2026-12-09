@@ -5,12 +5,7 @@ import { refusalWords } from "../flotilla/room-sync.js";
 import type { TaskActor } from "../native/room-task-decide.js";
 import { TaskError, type RoomTask, type RoomTaskItem } from "../native/room-task-types.js";
 import type { WorkCard } from "../native/room-work-card.js";
-import {
-  controlEndedText,
-  controlFactsOf,
-  type ControlAction,
-  type ControlsPort,
-} from "./task-control-card.js";
+import { controlEndedText, controlFactsOf, type ControlAction, type ControlsPort } from "./task-control-card.js";
 
 /** The slice of RoomTasks the port uses (the real one fits). */
 export interface ControlTasks {
@@ -82,7 +77,9 @@ export function controlsPort(
           );
           return {
             ok: false,
-            reply: choices.length ? `Choose a Duck in this Pond: ${choices.join(", ")}.` : "There are no Ducks in this Pond.",
+            reply: choices.length
+              ? `Choose a Duck in this Pond: ${choices.join(", ")}.`
+              : "There are no Ducks in this Pond.",
           };
         }
         body.duckId = chosen.id;

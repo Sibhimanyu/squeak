@@ -356,8 +356,11 @@ it("returns only current Pond members linked through the owner's grant, with no 
   await w.deps.people.upsertAccount(BOB);
   await w.deps.people.createPond({ pondId, ownerUserId: ANN!.userId, name: "Test Pond" });
   const { nonce } = await linkAs(w, mac, BOB);
-  expect((await call(w, "POST", "/account/cliq/confirm", mac, { nonce, cliqUserId: "9001", answer: "yes" })).status).toBe(200);
-  const read = (headers: Record<string, string>) => call(w, "POST", "/account/cliq/lookup", headers, { dc: "in", pondId });
+  expect(
+    (await call(w, "POST", "/account/cliq/confirm", mac, { nonce, cliqUserId: "9001", answer: "yes" })).status,
+  ).toBe(200);
+  const read = (headers: Record<string, string>) =>
+    call(w, "POST", "/account/cliq/lookup", headers, { dc: "in", pondId });
   expect((await read(mac)).json).toEqual({ links: [] });
   await w.deps.people.addMember({ pondId, userId: BOB!.userId, role: "member" });
   expect((await read(mac)).json).toEqual({ links: [{ accountId: "u-bob", name: "Bob", cliqUserId: "9001" }] });

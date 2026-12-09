@@ -213,8 +213,13 @@ function createCliqLinks({ store, tenants, people, now = Date.now }) {
 
   // Start at the owned Pond's current memberships and follow the same grants as the live lookup.
   async function directory(mac, body) {
-    if (!onlyKeys(body, ["dc", "pondId"]) || !DC.test(body.dc) || typeof body.pondId !== "string" ||
-        !CHANNEL.test(body.pondId)) return { status: 400, body: { error: "pond" } };
+    if (
+      !onlyKeys(body, ["dc", "pondId"]) ||
+      !DC.test(body.dc) ||
+      typeof body.pondId !== "string" ||
+      !CHANNEL.test(body.pondId)
+    )
+      return { status: 400, body: { error: "pond" } };
     const pond = await people?.getPond(body.pondId);
     if (!pond || pond.ownerUserId !== mac.userId) return { status: 403, body: { error: "pond" } };
     const links = [];

@@ -135,9 +135,9 @@ export class CliqReconciler {
         const { chatId, unique } = parseCliqTarget(binding.target);
         await this.o.preparePeople?.(pondId);
         await this.readChat(pondId, chatId, through, report);
-        const known = this.o.store.threadsWithChat(CLIQ_PLATFORM, pondId).flatMap((t) =>
-          t.threadChatId ? [{ chatId: t.threadChatId, parentMessageId: t.externalRootId }] : [],
-        );
+        const known = this.o.store
+          .threadsWithChat(CLIQ_PLATFORM, pondId)
+          .flatMap((t) => (t.threadChatId ? [{ chatId: t.threadChatId, parentMessageId: t.externalRootId }] : []));
         const discovery = `threads:${chatId}`;
         let listed: HistoryThread[] | null = null;
         try {
@@ -181,7 +181,11 @@ export class CliqReconciler {
     let nexttoken = "";
     for (let page = 0; page < MAX_READS; page++) {
       const result = await this.o.bridge.run(HISTORY_OP, {
-        chat, discover: unique, fromtime: String(from - 1), totime: String(through + 1), limit: String(PAGE),
+        chat,
+        discover: unique,
+        fromtime: String(from - 1),
+        totime: String(through + 1),
+        limit: String(PAGE),
         ...(nexttoken ? { nexttoken } : {}),
       });
       if (!result.historyThreads) return null; // An older paste still supports ordinary history.
@@ -207,7 +211,10 @@ export class CliqReconciler {
     for (let reads = 0; ranges.length && reads < MAX_READS; reads++) {
       const { first, last } = ranges.pop()!;
       const result = await this.o.bridge.run(HISTORY_OP, {
-        chat: chatId, fromtime: String(first - 1), totime: String(last + 1), limit: String(PAGE),
+        chat: chatId,
+        fromtime: String(first - 1),
+        totime: String(last + 1),
+        limit: String(PAGE),
       });
       if (!result.history) throw new Error("The Cliq handler returned no history.");
       if (result.history.length >= PAGE) {

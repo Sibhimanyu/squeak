@@ -189,7 +189,6 @@ describe("cliqThreadsOn", () => {
   });
 });
 
-
 it("seeds linked Member mentions and recovers their missed posts and an undiscovered thread from old history", async () => {
   const store = new NativeStore(":memory:");
   const pond = store.createProject({ name: "App", rootPath: os.tmpdir(), defaultBranch: "main", kind: "folder" });
@@ -200,7 +199,9 @@ it("seeds linked Member mentions and recovers their missed posts and an undiscov
   const twoDaysAgo = Date.now() - 2 * 86_400_000;
   // A newer live message cannot move history past the missed channel post.
   const running = startRoomMirrors({
-    store, room, link,
+    store,
+    room,
+    link,
     settings: {
       cliqWebhookUrl: "https://cliq.zoho.in/api/v2/bots/squeakbot/message?zapikey=KEY123",
       cliqTwoWay: { relaySecret: "s".repeat(64), ownerId: "9001" },
@@ -208,9 +209,8 @@ it("seeds linked Member mentions and recovers their missed posts and an undiscov
     sharedPondOfProject: () => "sharedPond",
     linkedMembers: async () => [{ accountId: "acct-ren", cliqUserId: "9002", name: "Ren Li" }],
     members: {
-      memberFor: async (_pond, account) => account === "acct-ren"
-        ? { memberId: "ren", role: "member", policy: DEFAULT_POLICY, name: "Ren Li" }
-        : null,
+      memberFor: async (_pond, account) =>
+        account === "acct-ren" ? { memberId: "ren", role: "member", policy: DEFAULT_POLICY, name: "Ren Li" } : null,
     },
     transport: {
       async execute(command) {
@@ -219,19 +219,36 @@ it("seeds linked Member mentions and recovers their missed posts and an undiscov
         if (discover) return { ok: true, historyThreads: [{ chatId: "CT_1-T-7", parentMessageId: "1900 1" }] };
         const thread = chat === "CT_1-T-7";
         const at = twoDaysAgo + (thread ? 1_000 : 0);
-        return { ok: true, history: time(at) ? [{
-          id: thread ? "1900 2" : "1900 1", time: String(at), senderType: "user",
-          senderId: thread ? "9002" : "9001", senderName: thread ? "Zoho Nick" : "Owner",
-          text: thread ? "I saw this" : "{@9002} please review", chatType: thread ? "thread" : "channel",
-          parentMessageId: thread ? "1900 1" : "",
-        }] : [] };
+        return {
+          ok: true,
+          history: time(at)
+            ? [
+                {
+                  id: thread ? "1900 2" : "1900 1",
+                  time: String(at),
+                  senderType: "user",
+                  senderId: thread ? "9002" : "9001",
+                  senderName: thread ? "Zoho Nick" : "Owner",
+                  text: thread ? "I saw this" : "{@9002} please review",
+                  chatType: thread ? "thread" : "channel",
+                  parentMessageId: thread ? "1900 1" : "",
+                },
+              ]
+            : [],
+        };
       },
     },
   })!;
   try {
     await link.inbound!({
-      kind: "room", chatId: "CT_1", messageId: "2000_9", userId: "9001", orgId: "o1",
-      name: "Owner", text: "newer live post", sentAt: Date.now(),
+      kind: "room",
+      chatId: "CT_1",
+      messageId: "2000_9",
+      userId: "9001",
+      orgId: "o1",
+      name: "Owner",
+      text: "newer live post",
+      sentAt: Date.now(),
     });
     expect(await running.reconciler.trigger("manual")).toMatchObject({ imported: 2, failed: 0 });
     const root = store.roomPostById("mx:cliq:1900_1");

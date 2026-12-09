@@ -178,7 +178,10 @@ describe("Cliq inbound, owner only", () => {
     expect(await service.receive(msg({ chatId: "CT_other" }))).toMatchObject({ ok: false, reason: "ignored" });
     expect(await service.receive(msg({ userId: "" }))).toMatchObject({ ok: false, reason: "ignored" });
     expect(await service.receive(msg({ text: "  " }))).toMatchObject({ ok: false, reason: "ignored" });
-    expect(await service.receive(msg({ sentAt: Date.now() + 5 * 60_000 }))).toMatchObject({ ok: false, reason: "ignored" });
+    expect(await service.receive(msg({ sentAt: Date.now() + 5 * 60_000 }))).toMatchObject({
+      ok: false,
+      reason: "ignored",
+    });
     expect(t.posted).toHaveLength(0);
   });
 
@@ -211,7 +214,9 @@ describe("Cliq inbound, owner only", () => {
     const t = setup();
     const at = Date.now() - 3 * 60 * 60_000;
     await t.running!.service.receive(msg({ sentAt: at }));
-    expect(await t.running!.service.receive(msg({ sentAt: at + 1_000, action: "edited", text: "changed" }))).toMatchObject({
+    expect(
+      await t.running!.service.receive(msg({ sentAt: at + 1_000, action: "edited", text: "changed" })),
+    ).toMatchObject({
       ok: true,
     });
     expect(t.store.roomPostById("mx:cliq:1796628054042_22806560652")!.text).toBe("changed");
@@ -224,7 +229,10 @@ describe("Cliq inbound, owner only", () => {
   it("ignores a message Squeak posted itself, when Cliq reports it back", async () => {
     const t = setup();
     t.mstore.setMessage("cliq", t.project.id, "room-post-1", "1796_1", "line");
-    expect(await t.running!.service.receive(msg({ messageId: "1796_1" }))).toMatchObject({ ok: false, reason: "ignored" });
+    expect(await t.running!.service.receive(msg({ messageId: "1796_1" }))).toMatchObject({
+      ok: false,
+      reason: "ignored",
+    });
     expect(t.posted).toHaveLength(0);
   });
 
@@ -540,14 +548,18 @@ describe("Cliq threads, both ways", () => {
     const t = setup({ adapter: r.a });
     t.room.emit("post", person(t, { text: "something else entirely" }));
     await vi.waitFor(() => expect(r.sent).toHaveLength(1));
-    const out = await t.running!.service.receive(threadMsg({ thread: { parentChatId: "CT_1", title: "kick off the plan" } }));
+    const out = await t.running!.service.receive(
+      threadMsg({ thread: { parentChatId: "CT_1", title: "kick off the plan" } }),
+    );
     expect(out).toMatchObject({ ok: true });
     expect(t.posted.at(-1)).not.toHaveProperty("threadOf");
   });
 
   it("routes a thread message by its parent channel and ignores one under a channel that is not mirrored", async () => {
     const t = setup();
-    expect(await t.running!.service.receive(threadMsg({ thread: { parentChatId: "CT_other", title: "x" } }))).toMatchObject({
+    expect(
+      await t.running!.service.receive(threadMsg({ thread: { parentChatId: "CT_other", title: "x" } })),
+    ).toMatchObject({
       ok: false,
       reason: "ignored",
     });
@@ -556,7 +568,10 @@ describe("Cliq threads, both ways", () => {
 
   it("only the owner is heard in a thread, as in the channel", async () => {
     const t = setup();
-    expect(await t.running!.service.receive(threadMsg({ userId: "777" }))).toMatchObject({ ok: false, reason: "not-linked" });
+    expect(await t.running!.service.receive(threadMsg({ userId: "777" }))).toMatchObject({
+      ok: false,
+      reason: "not-linked",
+    });
   });
 
   it("the host's inbound handler carries a thread's fields through to the service", async () => {
@@ -613,14 +628,24 @@ describe("Cliq inbound, linked Members", () => {
       accountOf: async () => "u-sam",
       nudge: async () => {},
     });
-    await journal.drain({
-      list: async () => [{
-        id: "outside", kind: "room", arg: "", msgid: null, body: "hello Room",
-        userId: "9002", sentAt: Date.now(),
-        room: { chatId: "CT_1", channelId: "P1", name: "Sam", orgId: "org1", messageId: "1900_1", replyToId: null },
-      }],
-      delete: async () => {},
-    }, onRoom);
+    await journal.drain(
+      {
+        list: async () => [
+          {
+            id: "outside",
+            kind: "room",
+            arg: "",
+            msgid: null,
+            body: "hello Room",
+            userId: "9002",
+            sentAt: Date.now(),
+            room: { chatId: "CT_1", channelId: "P1", name: "Sam", orgId: "org1", messageId: "1900_1", replyToId: null },
+          },
+        ],
+        delete: async () => {},
+      },
+      onRoom,
+    );
     expect(journal.deadLetters().reasons).toEqual([{ reason: "Only members of this Pond can post here.", count: 1 }]);
     expect(outsider.posted).toHaveLength(0);
   });
@@ -767,9 +792,11 @@ describe("edits, deletes and mentions from Cliq", () => {
     const t = setup({ members });
     await t.running!.service.receive(sam({ messageId: "1_1", text: "first" }));
     const id = "mx:cliq:1_1";
-    expect(await t.running!.service.receive(sam({ messageId: "1_1", text: "better", action: "edited" }))).toMatchObject({
-      ok: true,
-    });
+    expect(await t.running!.service.receive(sam({ messageId: "1_1", text: "better", action: "edited" }))).toMatchObject(
+      {
+        ok: true,
+      },
+    );
     expect(text(t, id).text).toBe("better");
     // Another linked Member editing Sam's message in Cliq (Cliq lets only the author, but never trust it): refused.
     const other = await t.running!.service.receive(
@@ -829,9 +856,11 @@ describe("edits, deletes and mentions from Cliq", () => {
     expect(text(t, duck.id).text).toBe("typed in the Mac");
     expect(text(t, member.id).text).toBe("typed in the Mac");
     const own = post("person", "owner", "3_3");
-    expect(await t.running!.service.receive(msg({ messageId: "3_3", text: "edited", action: "edited" }))).toMatchObject({
-      ok: true,
-    });
+    expect(await t.running!.service.receive(msg({ messageId: "3_3", text: "edited", action: "edited" }))).toMatchObject(
+      {
+        ok: true,
+      },
+    );
     expect(text(t, own.id).text).toBe("edited");
   });
 
@@ -927,7 +956,10 @@ describe("the Owner's echo is dropped by id, never by words", () => {
     echoes.own("2000_1");
     expect(await svc.receive(msg({ text: "ship it", messageId: "2000_2" }))).toMatchObject({ ok: true });
     expect(received).toHaveLength(1);
-    expect(await svc.receive(msg({ text: "ship it", messageId: "2000_1" }))).toMatchObject({ ok: false, reason: "ignored" });
+    expect(await svc.receive(msg({ text: "ship it", messageId: "2000_1" }))).toMatchObject({
+      ok: false,
+      reason: "ignored",
+    });
     expect(received).toHaveLength(1);
   });
 
@@ -935,11 +967,17 @@ describe("the Owner's echo is dropped by id, never by words", () => {
     const { svc, echoes, received } = service();
     echoes.begin();
     // The echo beats the answer: not decided, not lost.
-    expect(await svc.receive(msg({ text: "ship it", messageId: "2000_1" }))).toMatchObject({ ok: false, reason: "retry" });
+    expect(await svc.receive(msg({ text: "ship it", messageId: "2000_1" }))).toMatchObject({
+      ok: false,
+      reason: "retry",
+    });
     expect(received).toHaveLength(0);
     echoes.own("2000_1");
     echoes.end();
-    expect(await svc.receive(msg({ text: "ship it", messageId: "2000_1" }))).toMatchObject({ ok: false, reason: "ignored" });
+    expect(await svc.receive(msg({ text: "ship it", messageId: "2000_1" }))).toMatchObject({
+      ok: false,
+      reason: "ignored",
+    });
     // A real message of the Owner's, held the same way, is imported on the retry.
     echoes.begin();
     expect(await svc.receive(msg({ text: "ship it", messageId: "2000_9" }))).toMatchObject({ reason: "retry" });

@@ -173,18 +173,20 @@ describe("a reply in Cliq under a Task's On-it line", () => {
 
   it("a quote of a Task update, Suggested card or ask lands in that Task's thread", async () => {
     const r = await rig();
-    const cards = [
-      `task:${r.task.id}#working`,
-      `suggest:${r.task.id}:v1`,
-      `ask:${r.task.id}:question-1`,
-    ];
+    const cards = [`task:${r.task.id}#working`, `suggest:${r.task.id}:v1`, `ask:${r.task.id}:question-1`];
     for (const [i, postId] of cards.entries()) {
       const cardId = `3000_${i + 1}`;
       const words = `follow up on card ${i + 1}`;
       r.mstore.setMessage("cliq", r.project.id, postId, cardId, "card");
-      expect(await r.inbound({
-        chatId: "CT_1", thread: undefined, replyToId: cardId, messageId: `4000_${i + 1}`, text: words,
-      })).toMatchObject({ ok: true });
+      expect(
+        await r.inbound({
+          chatId: "CT_1",
+          thread: undefined,
+          replyToId: cardId,
+          messageId: `4000_${i + 1}`,
+          text: words,
+        }),
+      ).toMatchObject({ ok: true });
       await vi.waitFor(() => expect(r.sentTo().at(-1)).toBe(inThreadLine("Sib", words)));
       await r.idle();
     }

@@ -77,7 +77,9 @@ export function currentCliqSettings(envPath: string = resolveSqueakEnvPath()): C
   return {
     cliqWebhookUrl: webhook,
     cliqTwoWay:
-      ready && secret && ownerId ? { relayId, relaySecret: secret, ownerId, ...(ownerEmail ? { ownerEmail } : {}) } : null,
+      ready && secret && ownerId
+        ? { relayId, relaySecret: secret, ownerId, ...(ownerEmail ? { ownerEmail } : {}) }
+        : null,
   };
 }
 
@@ -216,14 +218,15 @@ export function startRoomMirrors(d: {
     const ownerCliqId = config.cliqTwoWay.ownerId;
     const mirrorStore = new MirrorStore(d.store.sharedDb());
     const dc = dcOfCliqHost(new URL(config.cliqWebhookUrl).hostname);
-    const links = dc && d.supportDir && config.cliqTwoWay.relayId
-      ? new CliqLinks({
-          cloud: () => activeLocation(readCloudConfig(d.supportDir!), null),
-          dc,
-          channel: config.cliqTwoWay.relayId,
-          accountUrl: () => null,
-        })
-      : null;
+    const links =
+      dc && d.supportDir && config.cliqTwoWay.relayId
+        ? new CliqLinks({
+            cloud: () => activeLocation(readCloudConfig(d.supportDir!), null),
+            dc,
+            channel: config.cliqTwoWay.relayId,
+            accountUrl: () => null,
+          })
+        : null;
     const directoryOf = d.linkedMembers ?? (links ? (pondId: string) => links.pondDirectory(pondId) : null);
     const directories = new Map<string, LinkedPondMember[]>();
     const preparePeople = async (projectId: string): Promise<void> => {
@@ -236,9 +239,12 @@ export function startRoomMirrors(d: {
     const preparePerson = async (projectId: string, m: CliqRoomMessage): Promise<CliqRoomMessage> => {
       if (!directories.has(projectId)) await preparePeople(projectId).catch(() => undefined);
       if (m.userId === ownerCliqId) return { ...m, name: d.room.ownerName() };
-      const candidates = m.orgId ? [] : (directories.get(projectId) ?? []).filter((person) => person.cliqUserId === m.userId);
+      const candidates = m.orgId
+        ? []
+        : (directories.get(projectId) ?? []).filter((person) => person.cliqUserId === m.userId);
       const historicalAccount = candidates[0]?.accountId;
-      const accountId = m.accountId ?? (candidates.every((p) => p.accountId === historicalAccount) ? historicalAccount : undefined);
+      const accountId =
+        m.accountId ?? (candidates.every((p) => p.accountId === historicalAccount) ? historicalAccount : undefined);
       if (!members || !accountId) return m;
       await members.prime(projectId, accountId);
       const name = members.nameOf(projectId, accountId);
