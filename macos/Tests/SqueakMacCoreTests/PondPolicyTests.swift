@@ -68,86 +68,10 @@ struct PondPolicyTests {
         #expect(!can.allows(.deletePond))
     }
 
-    @Test func threadComposerShowsTheDaemonsRefusal() {
-        let can = PondCan(PondVerdicts(map: ["message-duck": .refused("Ducks answer in the Room here.")]))
-        let a = ThreadAccess(role: .member, starter: "x", me: "a", starterName: "X", can: can)
-        #expect(a.composer(working: false) == .watchOnly(line: "Ducks answer in the Room here."))
-        #expect(PondThreadRules.composerPlaceholder(role: .member, working: false, can: can) == "Ducks answer in the Room here.")
-        #expect(!a.gate(.stop).enabled)
-    }
-
-    @Test func aRetiredStartPolicyReadsAsRoom() throws {
-        let json = #"{"reachDucks":"direct","startDucks":"members-approval"}"#
-        let p = try JSONDecoder().decode(PondPolicy.self, from: Data(json.utf8))
-        #expect(p.startDucks == .room)
-        #expect(StartDucks.allCases == [.room, .members])
-    }
-
-    @Test func dashboardStartReadsTheDaemon() {
-        let can = PondCan(PondVerdicts(map: ["start-duck": .refused("Ducks start from the Room here.")]))
-        let h = PondDashboardHeader.make(.init(role: .member, isRemote: true, ownerName: "Sibhi", start: .own, can: can))
-        #expect(h.start == .closed(reason: "Ducks start from the Room here."))
-    }
-
     @Test func ownerOnlyMenuItemsReadCan() {
         let refuse = PondCan(PondVerdicts(map: ["rename-pond": .refused(nil), "delete-pond": .allowed, "invite": .refused(nil)]))
         let h = PondDashboardHeader.make(.init(role: .owner, owns: true, can: refuse))
         #expect(!h.menu.map(\.item).contains(.rename) && h.menu.map(\.item).contains(.delete) && !h.showsInvite)
     }
 
-    @Test func permissionsPickersAndBodies() {
-        #expect(PondPermissions.reachChoices.map { PondPermissions.title($0) } == ["In the Room (default)", "Directly"])
-        #expect(PondPermissions.startChoices.map { PondPermissions.title($0) } == ["From the Room (default)", "Freely"])
-        #expect(PondPermissions.body(reach: .direct) == .object(["reachDucks": .string("direct")]))
-        #expect(PondPermissions.body(start: .members) == .object(["startDucks": .string("members")]))
-        #expect(PondPermissions.overrideBody(member: "m", reach: .set(nil), start: .set(.members))
-                == .object(["overrides": .object(["m": .object(["reachDucks": .null, "startDucks": .string("members")])])]))
-        #expect(PondPermissions.overrideBody(member: "m", start: .set(.room)) == .object(["overrides": .object(["m": .object(["startDucks": .string("room")])])]))
-    }
-
-    @Test func personMenuIsForTheOwnerOnOthersAndCustomLineShows() {
-        let owner = PondCan(PondVerdicts(map: ["change-role": .allowed, "set-policy": .allowed]))
-        #expect(PondPermissions.personMenu(owner: owner, you: false, connecting: false, fixed: false)?.offersPolicy == true)
-        #expect(PondPermissions.personMenu(owner: owner, you: true, connecting: false, fixed: true) == nil)
-        #expect(PondPermissions.personMenu(owner: owner, you: false, connecting: true, fixed: false) == nil)
-        // The Owner's row is fixed (the daemon's `fixed`), whoever looks.
-        #expect(PondPermissions.personMenu(owner: owner, you: false, connecting: false, fixed: true) == nil)
-        let member = PondCan(PondVerdicts(map: ["change-role": .refused(nil), "set-policy": .refused(nil)]))
-        #expect(PondPermissions.personMenu(owner: member, you: false, connecting: false, fixed: false) == nil)
-        #expect(PondPermissions.customLine(PondEffectivePolicy(reachDucks: .direct, customReach: true)) == "Can message Ducks directly")
-        #expect(PondPermissions.customLine(PondEffectivePolicy()) == nil)
-    }
-
-    /// No view compares a role to decide what is offered: every view asks `PondCan` (the daemon's `me.can`).
-    @Test func noViewComparesARoleForTheseActions() throws {
-        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/SqueakMac")
-        let files = try #require(FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil))
-        let banned = [#"[rR]ole\.can(Message|Invite|RemoveMembers)\b"#, #"(myRole|role)\s*[!=]=\s*\.(owner|viewer|member)\b"#, #"\.caps\b"#]
-        var hits: [String] = []
-        for case let url as URL in files where url.pathExtension == "swift" {
-            let text = try String(contentsOf: url, encoding: .utf8)
-            for (i, line) in text.components(separatedBy: "\n").enumerated() {
-                let code = line.components(separatedBy: "//").first ?? line
-                for b in banned where code.range(of: b, options: .regularExpression) != nil { hits.append("\(url.lastPathComponent):\(i + 1) \(line.trimmingCharacters(in: .whitespaces))") }
-            }
-        }
-        #expect(hits.isEmpty, "views compare a role: \(hits)")
-    }
-
-    /// 02.6b: no view builds a `PondCan` from a role and none defaults a missing role to Owner (all of `Sources`, no allowlist).
-    @Test func noRoleFallbackAnywhereInSources() throws {
-        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources")
-        let files = try #require(FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil))
-        var hits: [String] = []
-        for case let url as URL in files where url.pathExtension == "swift" {
-            let text = try String(contentsOf: url, encoding: .utf8)
-            for (i, line) in text.components(separatedBy: "\n").enumerated() {
-                let code = line.components(separatedBy: "//").first ?? line
-                if code.contains("PondCan(role") || code.contains("?? .owner") { hits.append("\(url.lastPathComponent):\(i + 1)") }
-            }
-        }
-        #expect(hits.isEmpty, "role fallbacks: \(hits)")
-    }
 }

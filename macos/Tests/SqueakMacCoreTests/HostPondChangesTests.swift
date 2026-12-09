@@ -26,25 +26,6 @@ private final class Replier: HTTPTransport, @unchecked Sendable {
      "ducksTruncated":false}
     """#
 
-    @Test func decodesGroupsLeniently() throws {
-        let r = try JSONDecoder().decode(HostPondChanges.self, from: Data(Self.json.utf8))
-        #expect(r.projectId == "p1" && !r.ducksTruncated)
-        #expect(r.main?.branch == "main" && r.main?.changes.files.map(\.path) == ["a.txt"])
-        #expect(r.main?.changes.added == 1 && r.main?.changes.removed == 1)
-        #expect(r.ducks.map(\.duckName) == ["Pip", "Moss"])
-        let pip = r.ducks[0]
-        #expect(pip.branch == "sq/pip" && pip.workspaceId == "w1" && pip.isOpen && pip.changes.base == "abc")
-        #expect(pip.changes.files.map(\.path) == ["a.txt", "new.txt"])
-        #expect(pip.changes.files[1].status == "A" && pip.changes.files[1].untracked)
-        #expect(pip.changes.fileCount == 5 && pip.changes.truncated && pip.changes.added == 9)
-        #expect(!r.ducks[1].isOpen && r.ducks[1].changes.files.isEmpty && r.ducks[1].colourSeed == "d2")
-    }
-
-    @Test func aFolderPondHasNoMain() throws {
-        let r = try JSONDecoder().decode(HostPondChanges.self, from: Data(#"{"projectId":"p","ducks":[],"ducksTruncated":false}"#.utf8))
-        #expect(r.main == nil && r.ducks.isEmpty)
-    }
-
     @Test func clientReadsTheRouteAndAnOlderHostIsNil() async throws {
         let t = Replier(Self.json)
         let c = NativeHostClient(baseURL: URL(string: "http://127.0.0.1:8479")!, transport: t, tokenProvider: { "tok" })

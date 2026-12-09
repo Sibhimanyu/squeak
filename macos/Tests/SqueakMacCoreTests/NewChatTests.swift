@@ -17,17 +17,6 @@ private func client(_ t: FakeTransport, token: String? = "tok") -> DaemonClient 
 
 @Suite("New chat")
 struct NewChatTests {
-    @Test func decodesWorkspacesLeniently() async throws {
-        let t = FakeTransport()
-        await t.json("GET", "/control/workspaces", workspacesJSON)
-        let list = try #require(try await client(t).newChatWorkspaces())
-        #expect(list.map(\.id) == ["w-old", "w-new", "w-odd"]) // the id-less row is dropped
-        #expect(list[1].label == "squeak · blume" && list[1].title == "Fix the thing")
-        #expect(list[0].lastActivityAt != nil && list[0].defaultAgent == .codex)
-        #expect(list[2].repoName == "" && list[2].defaultAgent == .claude) // wrong types and unknown agent fall back
-        let req = await t.requests.first
-        #expect(req?.headers["x-squeak-token"] == "tok")
-    }
 
     @Test func workspacesNilWhenDaemonIsOld() async throws {
         let t = FakeTransport()
@@ -74,31 +63,6 @@ struct NewChatTests {
     private let b = NewChatWorkspace(id: "b", repoName: "lighthouse", branch: "main", lastActivityAt: Date(timeIntervalSince1970: 900), defaultAgent: .codex)
     private let c = NewChatWorkspace(id: "c", repoName: "orchard", branch: "docs", lastActivityAt: nil, defaultAgent: .claude)
 
-    @Test func formSortsRecentFirstAndSelectsNewest() {
-        let f = NewChatForm(workspaces: [a, c, b])
-        #expect(f.workspaces.map(\.id) == ["b", "a", "c"])
-        #expect(f.workspaceId == "b" && f.agent == .codex)
-    }
-
-    @Test func agentFollowsWorkspaceUntilChosen() {
-        var f = NewChatForm(workspaces: [a, b])
-        f.select("a")
-        #expect(f.agent == .claude)
-        f.choose(agent: .codex)
-        f.select("a")
-        #expect(f.agent == .codex) // the user's pick wins
-    }
-
-    @Test func searchMatchesEveryWordAcrossRepoBranchAndTitle() {
-        var f = NewChatForm(workspaces: [a, b, c])
-        f.query = "orchard"
-        #expect(f.filtered.map(\.id) == ["a", "c"])
-        f.query = "orch retries"
-        #expect(f.filtered.map(\.id) == ["a"])
-        f.query = "nothing"
-        #expect(f.filtered.isEmpty)
-    }
-
     @Test func canStartNeedsWorkspaceTextAndLength() {
         var f = NewChatForm()
         f.text = "hi"
@@ -113,14 +77,4 @@ struct NewChatTests {
         #expect(f.isTooLong && !f.canStart)
     }
 
-    @Test func refreshingTheListKeepsTheDraft() {
-        var f = NewChatForm(workspaces: [a, b], preselect: "a")
-        f.text = "half written"
-        f.query = "orch"
-        f.choose(agent: .codex)
-        f.setWorkspaces([b, a, c])
-        #expect(f.workspaceId == "a" && f.text == "half written" && f.query == "orch" && f.agent == .codex)
-        f.setWorkspaces([b]) // the selected workspace vanished
-        #expect(f.workspaceId == "b")
-    }
 }

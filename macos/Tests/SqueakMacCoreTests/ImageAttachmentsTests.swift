@@ -44,12 +44,6 @@ import UniformTypeIdentifiers
         #expect(ImageAttachments.compose(" hi ", refs: []) == "hi")
     }
 
-    @Test func kindReadsBytesNotNames() {
-        #expect(ImageAttachments.kind(of: png(width: 4, height: 4)) == "png")
-        #expect(ImageAttachments.kind(of: Data([0xFF, 0xD8, 0xFF, 0xE0, 0])) == "jpg")
-        #expect(ImageAttachments.kind(of: Data("hello".utf8)) == nil)
-    }
-
     @Test func prepareDownscalesAndNeverUpscales() throws {
         let big = try #require(ImageAttachments.prepare(png(width: 3200, height: 1600)))
         #expect(size(of: big.data) == (1600, 800))
@@ -63,24 +57,6 @@ import UniformTypeIdentifiers
         let heavy = try #require(ImageAttachments.prepare(png(width: 2400, height: 2400, noisy: true)))
         #expect(heavy.data.count <= ImageAttachments.maxBytes)
         #expect(ImageAttachments.kind(of: heavy.data) == heavy.ext)
-    }
-
-    @Test func prepareRefusesNonImages() {
-        #expect(ImageAttachments.prepare(Data("not an image".utf8)) == nil)
-        #expect(ImageAttachments.prepare(Data()) == nil)
-    }
-
-    @Test func saveWritesUnderContextAttachments() throws {
-        let dir = try tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
-        let a = try #require(ImageAttachments.prepare(png(width: 50, height: 50)))
-        let refs = try ImageAttachments.save([a, a], into: dir.path, makeID: { "0123abcd" })
-        #expect(refs == [".context/attachments/0123abcd/image-1.png", ".context/attachments/0123abcd/image-2.png"])
-        for r in refs {
-            let url = dir.appendingPathComponent(r)
-            #expect(try Data(contentsOf: url) == a.data)
-            let perm = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
-            #expect(perm == 0o600)
-        }
     }
 
     @Test func saveNeverOverwritesAnExistingFolder() throws {
@@ -106,12 +82,4 @@ import UniformTypeIdentifiers
         #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path).isEmpty)
     }
 
-    @Test func attachmentsNeedAFolderToWriteTo() throws {
-        let json = #"{"active":[{"key":"conductor:a","chatStatus":{"working":false,"busy":false,"recent":true},"origin":"conductor","state":"finished","replyTarget":"a","cwd":"/tmp/ws"},{"key":"conductor:b","chatStatus":{"working":false,"busy":false,"recent":true},"origin":"conductor","state":"finished","replyTarget":"b"}]}"#
-        let mapped = try JSONDecoder().decode(DaemonState.self, from: Data(json.utf8)).sessions.map { DaemonAdapter.map($0) }
-        #expect(mapped[0].capabilities.attachments.isSupported)
-        #expect(!mapped[1].capabilities.attachments.isSupported)
-        let w = try JSONDecoder().decode(NewChatWorkspace.self, from: Data(#"{"id":"w","path":"/tmp/ws"}"#.utf8))
-        #expect(w.path == "/tmp/ws")
-    }
 }

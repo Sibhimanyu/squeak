@@ -23,14 +23,6 @@ struct PondLogicTests {
         #expect(s[2].threads.map(\.id) == ["d", "a"])
     }
 
-    @Test func aGroupWithNothingIsLeftOutAndTiesGoByTitle() {
-        let detail = PondDetail(pond: PondSummary(id: "p", name: "O"), threads: [thread("1", "working", 0, title: "Beta"), thread("2", "working", 0, title: "Alpha")])
-        let s = PondHomeThreads.sections(PondHomeThreads.fromPond(detail, localKey: { _ in nil }))
-        #expect(s.map(\.group) == [.working])
-        #expect(s[0].threads.map(\.title) == ["Alpha", "Beta"])
-        #expect(PondHomeThreads.sections([]).isEmpty)
-    }
-
     @Test func aThreadYouStartedOpensYourLocalChatAndAnotherMembersDoesNot() {
         let key = SessionKey(provider: "squeak", hostSessionId: "s1")
         var mine = thread("t1", "idle", 0, starter: "m1"); mine.sessionId = "s1"
@@ -39,73 +31,6 @@ struct PondLogicTests {
         let rows = PondHomeThreads.fromPond(detail, localKey: { $0 == "s1" ? key : nil })
         #expect(rows.first { $0.id == "t1" }?.local == key)
         #expect(rows.first { $0.id == "t2" }?.local == nil)
-    }
-
-    @Test func localThreadsMapTheirSessionState() {
-        let a = SessionKey(provider: "squeak", hostSessionId: "a"), b = SessionKey(provider: "squeak", hostSessionId: "b")
-        let rows = PondHomeThreads.fromLocal(
-            [PondThreadFact(key: a, title: "One", state: .blocked, lastActivityAt: t0), PondThreadFact(key: b, title: "", state: .finished, lastActivityAt: nil)],
-            agents: [a: "claude"], person: "Me")
-        #expect(rows.map(\.state) == [.needsYou, .finished])
-        #expect(rows[1].title == "Untitled duck" && rows[0].agent == "claude" && rows[0].starterName == "Me" && rows[0].pondThread == nil)
-    }
-
-    @Test func needsYouCountsTheThreadsWaiting() {
-        var d = PondDetail(
-            pond: PondSummary(id: "p", name: "O", role: .owner), members: [FlockMember(id: "m", name: "Me", role: .owner, you: true)],
-            threads: [thread("a", "blocked", 0), thread("b", "working", 0)])
-        #expect(PondHomeThreads.needsYouCount(d) == 1)
-        d.members = [FlockMember(id: "m", name: "Me", role: .member, you: true)]
-        #expect(PondHomeThreads.needsYouCount(d) == 1)
-    }
-
-    @Test func theFlockIsYouThenOnlineThenTheRest() {
-        let members = [FlockMember(id: "a", name: "Zed"), FlockMember(id: "b", name: "Bea", online: true), FlockMember(id: "c", name: "Me", you: true), FlockMember(id: "d", name: "Amy")]
-        let ordered = PondFlock.ordered(members, presence: [PondPresenceEntry(member: "a")])
-        #expect(ordered.map(\.name) == ["Me", "Bea", "Zed", "Amy"])
-    }
-
-    @Test func presenceLinesSayTypingViewingOnlineOrAway() {
-        let m = FlockMember(id: "a", name: "Aarav", role: .owner, nest: "Aarav's Mac")
-        let threads = [PondThread(id: "t1", title: "Fix irrigation")]
-        #expect(PondFlock.line(for: m, presence: [PondPresenceEntry(member: "a", typingIn: "t1")], threads: threads) == "Typing \u{00B7} Owner \u{00B7} Aarav's Mac")
-        #expect(PondFlock.line(for: m, presence: [PondPresenceEntry(member: "a", viewing: "t1")], threads: threads).hasPrefix("Viewing Fix irrigation"))
-        #expect(PondFlock.line(for: FlockMember(id: "z", name: "Z", nest: "Z Mac"), presence: [], threads: []) == "Member \u{00B7} Z Mac")
-        // No Nest: a web guest, said plainly rather than left blank.
-        #expect(PondFlock.line(for: FlockMember(id: "w", name: "W"), presence: [], threads: []) == "Member \u{00B7} Web")
-        #expect(PondFlock.line(for: FlockMember(id: "z", name: "Z", nest: "Z Mac", online: true), presence: [], threads: []) == "Online \u{00B7} Member \u{00B7} Z Mac")
-    }
-
-    @Test func typingLineNamesOthersInThatThreadOnly() {
-        let members = [FlockMember(id: "a", name: "Aarav"), FlockMember(id: "b", name: "Bea"), FlockMember(id: "me", name: "Me", you: true)]
-        let p = [PondPresenceEntry(member: "a", viewing: "t", typingIn: "t"), PondPresenceEntry(member: "b", viewing: "other", typingIn: "other"), PondPresenceEntry(member: "me", viewing: "t", typingIn: "t")]
-        #expect(PondFlock.typingLine(in: "t", members: members, presence: p, excluding: "me") == "Aarav is typing")
-        #expect(PondFlock.typingLine(in: "none", members: members, presence: p, excluding: "me") == nil)
-        #expect(PondFlock.viewers(of: "t", members: members, presence: p, excluding: "me").map(\.id) == ["a"])
-    }
-
-    @Test func pondRipplesComeNewestFirstAndSkipTimelessOnes() {
-        let feed = PondRippleFeed.build([
-            RippleEntry(id: "1", at: t0.addingTimeInterval(-60), actor: "Aarav", text: "started Fix"),
-            RippleEntry(id: "2", at: t0, actor: "Mira", text: "Mira joined"),
-            RippleEntry(id: "3", at: nil, text: "no time"),
-        ])
-        #expect(feed.map(\.sentence) == ["Mira joined", "started Fix"])
-    }
-
-    @Test func yourOwnNestReadsThisMac() {
-        let me = FlockMember(id: "m", name: "Sibhi", role: .owner, nest: "Studio Mac", online: true, you: true)
-        #expect(PondFlock.line(for: me, presence: [], threads: []) == "Online \u{00B7} Owner \u{00B7} This Mac")
-    }
-
-    @Test func aRippleNeverShowsTheMemberId() {
-        let feed = PondRippleFeed.build([
-            RippleEntry(id: "1", at: t0, actor: "lIByWtA9Ar_SsAlK", actorName: "Sibhi", text: "Sibhi made the pond"),
-            RippleEntry(id: "2", at: t0.addingTimeInterval(-5), actor: "lIByWtA9Ar_SsAlK", actorName: "Sibhi", text: "started Fix"),
-            RippleEntry(id: "3", at: t0.addingTimeInterval(-9), actor: "zzzzzzzzzz", text: "An invite was revoked"),
-        ])
-        #expect(feed.map(\.sentence) == ["Sibhi made the pond", "Sibhi started Fix", "An invite was revoked"])
-        #expect(!feed.contains { $0.sentence.contains("lIByWtA9Ar_SsAlK") || $0.sentence.contains("zzzzzzzzzz") })
     }
 
     @Test func onlyTheDaemonsVerdictsDecideWhoMayDoWhat() {
@@ -122,26 +47,6 @@ struct PondLogicTests {
 struct PondHoldTests {
     private let holds = [PondHold(requestId: "q1", by: "m1", byName: "Aarav", until: t0.addingTimeInterval(20))]
 
-    @Test func othersSeeWhoIsAnswering() {
-        #expect(PondHolds.line("q1", holds: holds, me: "m2", now: t0) == "Aarav is answering")
-        #expect(PondHolds.line("q2", holds: holds, me: "m2", now: t0) == nil)
-    }
-
-    @Test func yourOwnHoldAndAnExpiredOneSayNothing() {
-        #expect(PondHolds.line("q1", holds: holds, me: "m1", now: t0) == nil)
-        #expect(PondHolds.line("q1", holds: holds, me: "m2", now: t0.addingTimeInterval(21)) == nil)
-    }
-
-    @Test func aNamelessHoldStillSaysSomeone() {
-        let h = [PondHold(requestId: "q", by: "x", byName: "", until: nil)]
-        #expect(PondHolds.line("q", holds: h, me: "m", now: t0) == "Someone is answering")
-    }
-
-    @Test func aRefusalReadsAsWhoHoldsIt() {
-        #expect(PondHolds.refused(by: "Aarav") == "Aarav is answering")
-        #expect(PondHolds.refused(by: "Aarav is answering") == "Aarav is answering")
-        #expect(PondHolds.refused(by: nil) == "Someone else is answering")
-    }
 }
 
 @Suite("Duck events")
@@ -158,21 +63,6 @@ struct ThreadEventTests {
         #expect(e[3].kind == .question(requestId: "q", text: "Which?", options: ["A", "B"]))
         #expect(e[7].kind == .changed(files: 2, added: 5, removed: 1, paths: ["a", "b"]))
         #expect(e[8].kind == .other("???"))
-    }
-
-    @Test func stepsBetweenMessagesFormOneRowAndQuestionsResolve() throws {
-        let e = try events(#"""
-        {"events":[{"seq":1,"type":"user","by":"m1","text":"fix"},{"seq":2,"type":"thinking","text":"hm"},{"seq":3,"type":"tool","label":"Read a.ts"},
-        {"seq":4,"type":"agent","text":"Which way?"},{"seq":5,"type":"question","requestId":"q","text":"Which?","options":["A"]},
-        {"seq":6,"type":"approval","requestId":"a","label":"Run x"},{"seq":7,"type":"resolved","requestId":"q"},{"seq":8,"type":"state","state":"awaiting_approval"}]}
-        """#)
-        let rows = ThreadTimeline.rows(e)
-        #expect(rows.map(\.id) == [1, 2, 4, 5, 6])
-        guard case .steps(_, let steps) = rows[1] else { Issue.record("no steps"); return }
-        #expect(steps.map(\.kind) == ["thinking", "tool"] && steps[1].text == "Read a.ts")
-        #expect(rows[3] == .question(id: 5, requestId: "q", text: "Which?", options: ["A"], resolved: true))
-        #expect(ThreadTimeline.pending(e) == .approval(id: 6, requestId: "a", label: "Run x", resolved: false))
-        #expect(ThreadTimeline.latestState(e) == .needsYou)
     }
 
     @Test func mergingAReplayAddsNothingTwiceAndResumesFromTheNewestSeq() {

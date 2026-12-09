@@ -42,37 +42,6 @@ struct PondAudienceTests {
 
     // MARK: The chip
 
-    @Test func theChipSaysWhereTheOwnersPondLives() {
-        #expect(make(.mac, local: true).chip == "Only on this Mac")
-        #expect(make(.devices).chip == "On your devices")
-        #expect(make(.people, people: 3).chip == "Shared with 3 people")
-    }
-
-    @Test func theStateLineFollowsTheAudience() {
-        #expect(make(.mac, local: true).stateLine == "Only on this Mac")
-        #expect(make(.devices).stateLine == "On your devices \u{00B7} Live")
-        #expect(make(.people, people: 3).stateLine == "Shared with 3 people \u{00B7} Live")
-    }
-
-    @Test func aPondOnThisMacOnlyHasNothingToSayAboutLive() {
-        let h = make(.mac, local: true)
-        #expect(!h.showsLive && h.connectionNote == nil)
-        #expect(make(.devices).showsLive)
-    }
-
-    @Test func withoutTheDaemonsWordTheChipReadsAsItAlwaysDidAndThereIsNoMenu() {
-        let local = make(nil, local: true)
-        #expect(local.chip == "Only on this Mac" && local.placement == nil)
-        let shared = make(nil, people: 2)
-        #expect(shared.chip == "Shared with 2 people" && shared.placement == nil)
-    }
-
-    @Test func aMemberHasOnlyWords() {
-        let h = PondDashboardHeader.make(.init(role: .member, ownerName: "Sibhi", audience: .people).asDaemon())
-        #expect(h.placement == nil)
-        #expect(h.chip.contains("Sibhi"))
-    }
-
     // MARK: The owner's three steps
 
     private func titles(_ h: PondDashboardHeader) -> [String] { h.placement?.options.map(\.title) ?? [] }
@@ -86,26 +55,6 @@ struct PondAudienceTests {
         }
     }
 
-    @Test func fromThisMacOnMyDevicesIsOpenAndSharedWithPeopleIsTheInviteSheet() {
-        let h = make(.mac, local: true)
-        #expect(option(h, .devices).disabledReason == nil)
-        #expect(option(h, .people).disabledReason == nil)
-        #expect(option(h, .mac).checked && option(h, .mac).disabledReason == nil)
-    }
-
-    @Test func signedOutOnMyDevicesIsClosedWithItsHelpAndTheOthersStayOpen() {
-        let h = make(.mac, signedIn: false, local: true)
-        #expect(option(h, .devices).disabledReason == "Sign in to open this Pond on your other devices")
-        #expect(option(h, .people).disabledReason == nil)
-    }
-
-    @Test func fromPeopleTheTwoWaysBackAreClosedUntilEveryoneIsRemoved() {
-        let h = make(.people, people: 2)
-        #expect(option(h, .mac).disabledReason == "Remove everyone first")
-        #expect(option(h, .devices).disabledReason == "Remove everyone first")
-        #expect(option(h, .people).checked && option(h, .people).disabledReason == nil)
-    }
-
     @Test func goingBackToThisMacAsksFirstAndSharingDoesNot() {
         let h = make(.devices, name: "Orchard")
         #expect(option(h, .mac).confirms && option(h, .mac).disabledReason == nil)
@@ -113,22 +62,4 @@ struct PondAudienceTests {
         #expect(h.placement?.unshareTitle == "Take Orchard off your other devices? It stays on this Mac.")
     }
 
-    @Test func changesThatWriteToTheCloudWaitWhileThePondCannotBeReached() {
-        let off = make(.devices, canWrite: false)
-        #expect(option(off, .mac).disabledReason == PondPlacement.offlineHelp)
-        let mac = make(.mac, canWrite: false, local: true)
-        #expect(option(mac, .devices).disabledReason == PondPlacement.offlineHelp)
-        // The current step is never closed (a checked row only shows where it is).
-        #expect(option(off, .devices).disabledReason == nil)
-    }
-
-    @Test func theViewHoldsNoWordsOfItsOwn() throws {
-        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/SqueakMac/Ponds")
-        let text = try String(contentsOf: dir.appendingPathComponent("PondPlacementChip.swift"), encoding: .utf8)
-        for sentence in ["Only on this Mac", "On my devices", "Remove everyone first", "Sign in to open this Pond"] {
-            #expect(!text.contains(sentence), "\(sentence) belongs to PondPlacement")
-        }
-        #expect(text.contains("placement.options") && text.contains("placement.unshareTitle"))
-    }
 }

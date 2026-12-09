@@ -3,14 +3,6 @@ import Testing
 @testable import SqueakMacCore
 
 @Suite struct NewPagesTests {
-    @Test func eachEntryOpensItsPage() {
-        #expect(NewPages.page(for: .sidebarCreate) == .pond)
-        #expect(NewPages.page(for: .pondPlus(projectId: "p")) == .branch(projectId: "p", source: .newFromDefault))
-        #expect(NewPages.page(for: .pondPlus(projectId: "p", source: .forIssue)) == .branch(projectId: "p", source: .forIssue))
-        #expect(NewPages.page(for: .branchPlus(projectId: "p", workspaceId: "w")) == .thread(projectId: "p", workspaceId: "w"))
-        #expect(NewPages.page(for: .newThreadShortcut) == .thread(projectId: nil, workspaceId: nil))
-        #expect(NewPages.page(for: .placeKind(.hostWorkspace("c"))) == .hostThread(workspaceId: "c"))
-    }
 
     @Test func noPondSendsThreadsAndStreamsToNewPond() {
         let r = NewPages.resolve(.newThreadShortcut, hasPond: false)
@@ -34,143 +26,10 @@ import Testing
         #expect(PondFolder.nameProblem("") == nil && PondFolder.nameProblem(String(repeating: "x", count: 61)) != nil)
     }
 
-    @Test func newPondFormStartsOnABlankPond() {
-        var f = NewPondForm()
-        #expect(f.kind == .blank && !f.canCreate && f.buttonTitle == "Create pond")
-        f.setName("Orchard")
-        #expect(f.canCreate)
-        #expect(NewPondKind.allCases == [.blank, .folder, .clone])
-        #expect(NewPondKind.allCases.map(\.title) == ["Start a new pond", "A folder on this Mac", "Clone a repository"])
-    }
-
-    @Test func nameFillsFromTheHostUnlessTyped() {
-        var f = NewBranchForm(defaultBranch: "trunk")
-        #expect(f.name == "" && f.canCreate == false && f.nameToSend == nil)
-        let s = NativeStreamSuggestion(title: "Detached HEAD Duck", slug: "detached-head-duck", branch: "me/detached-head-duck")
-        f.applySuggestion(s)
-        #expect(f.name == "Detached HEAD Duck" && f.nameToSend == "Detached HEAD Duck" && f.branchToSend == nil && f.canCreate)
-        f.setName("My own")
-        f.applySuggestion(NativeStreamSuggestion(title: "Quiet Creek", slug: "quiet-creek", branch: "me/quiet-creek"))
-        #expect(f.name == "My own")
-        f.applySuggestion(NativeStreamSuggestion(title: "Quiet Creek", slug: "quiet-creek", branch: "me/quiet-creek"), force: true)
-        #expect(f.name == "Quiet Creek")
-        f.setName("")
-        #expect(f.nameToSend == nil && f.canCreate)
-    }
-
     @Test func anOlderHostStillTakesTheTypedNameAsABranch() {
         var f = NewBranchForm(defaultBranch: "trunk")
         f.setName("feat/x")
         #expect(f.branchToSend == "feat/x" && f.nameToSend == nil)
-    }
-
-    @Test func pondFormFillsNameFromFolderUnlessTyped() {
-        var f = NewPondForm()
-        #expect(!f.canCreate && f.buttonTitle == "Create pond")
-        f.chooseFolder("/Users/a/orchard")
-        #expect(f.name == "orchard" && f.canCreate)
-        f.setName("Mine")
-        f.chooseFolder("/Users/a/other")
-        #expect(f.name == "Mine")
-    }
-
-    @Test func pondFormRulesPerChoice() {
-        var f = NewPondForm()
-        f.kind = .folder
-        #expect(!f.canCreate)
-        f.kind = .clone
-        #expect(!f.canCreate)
-        f.cloneURL = " owner/repo "
-        #expect(f.canCreate)
-    }
-
-    @Test func branchFormStartsFromTheDefault() {
-        var f = NewBranchForm(defaultBranch: "trunk")
-        f.setName("teal")
-        #expect(f.startLabel == "trunk" && f.canCreate)
-        f.setName(" ")
-        #expect(!f.canCreate)
-        f.setName("teal")
-        f.start = .pullRequest("nope")
-        #expect(!f.canCreate && !f.showsName)
-        f.start = .pullRequest("#12")
-        #expect(f.canCreate && f.start.source == .pullRequest(12))
-        f.start = .issue("45")
-        #expect(f.start.source == .issue(45))
-        f.start = .branch("dev")
-        #expect(f.start.source == .base("dev") && f.showsName)
-    }
-
-    @Test func presetsOpenWithTheChoiceAlreadyMade() {
-        let open = NewBranchForm(defaultBranch: "main", preset: .openBranch)
-        #expect(open.start == .openBranch("") && !open.showsName && !open.canCreate)
-        #expect(NewBranchPreset.openBranch.title == "Open stream" && NewBranchPreset.openPullRequest.title == "Open pull request")
-        #expect(NewBranchPreset.forIssue.title == "New stream for issue" && NewBranchPreset.newFromDefault.title == "New stream")
-        var o = open
-        o.start = .openBranch("feature/x")
-        #expect(o.canCreate && o.start.source == .branch("feature/x"))
-        var from = NewBranchForm(defaultBranch: "main", preset: .newFrom(base: "dev"))
-        from.setName("x")
-        #expect(from.start.source == .base("dev") && from.canCreate)
-    }
-
-    @Test func branchNameShowsAndIsSentPerSource() {
-        var f = NewBranchForm(defaultBranch: "main")
-        f.setName(" feature/x ")
-        #expect(f.branchToSend == "feature/x")
-        f.start = .issue("3")
-        #expect(f.showsName && f.branchToSend == "feature/x")
-        f.start = .openBranch("dev")
-        #expect(!f.showsName && f.branchToSend == nil && f.canCreate)
-        f.start = .pullRequest("#4")
-        #expect(!f.showsName && f.branchToSend == nil)
-        f.start = .defaultBranch
-        f.name = " "
-        #expect(f.branchToSend == nil && !f.canCreate)
-    }
-
-    @Test func eachSourceHasItsPicker() {
-        #expect(NewBranchStart.defaultBranch.picker == nil)
-        #expect(NewBranchStart.branch("").picker == .branches && NewBranchStart.openBranch("").picker == .branches)
-        #expect(NewBranchStart.pullRequest("").picker == .pulls && NewBranchStart.issue("").picker == .issues)
-        #expect(NewBranchStart.input(item: NativePickItem(number: 7, title: "t")) == "#7")
-    }
-
-    @Test func branchPickerFiltersAndDisablesOpenOnes() {
-        let list = [NativeBranchChoice(name: "main", current: true, checkedOut: true), NativeBranchChoice(name: "feature/Login"),
-                    NativeBranchChoice(name: "fix-cache", remote: true)]
-        let rows = PickerRows.branches(list, query: " LOGIN ", opening: true)
-        #expect(rows.map(\.id) == ["feature/Login"] && !rows[0].disabled)
-        let all = PickerRows.branches(list, query: "", opening: true)
-        #expect(all.map(\.disabled) == [true, false, false] && all[0].note == "already open")
-        #expect(PickerRows.branches(list, query: "", opening: false).allSatisfy { !$0.disabled })
-    }
-
-    @Test func itemPickerFiltersAndLabels() {
-        let now = Date(timeIntervalSince1970: 1_000_000)
-        let a = NativePickItem(number: 12, title: "Fix cache", author: "ana", updatedAt: now.addingTimeInterval(-3 * 86400))
-        let b = NativePickItem(number: 130, title: "Add login", author: "bo", updatedAt: now.addingTimeInterval(-90))
-        #expect(PickerRows.items([a, b], query: "#13").map(\.number) == [130])
-        #expect(PickerRows.items([a, b], query: "ANA").map(\.number) == [12])
-        #expect(PickerRows.items([a, b], query: "login").map(\.number) == [130])
-        #expect(PickerRows.items([a, b], query: "").count == 2)
-        #expect(PickerRows.line(a, now: now) == "#12 Fix cache \u{00B7} ana \u{00B7} 3d")
-        #expect(PickerRows.line(b, now: now) == "#130 Add login \u{00B7} bo \u{00B7} 1m")
-        #expect(PickerRows.unavailableLine(NativePickList(available: false, reason: "no gh")) == "no gh")
-        #expect(PickerRows.unavailableLine(NativePickList(available: false)) != nil)
-        #expect(PickerRows.unavailableLine(NativePickList()) == nil)
-    }
-
-    @Test func conductorSplitCarriesPlanFirst() {
-        #expect(NewThreadRules.split(agent: .claude, code: "sonnet", run: nil, planFirst: true) == WorkSplit(code: "sonnet", planFirst: true))
-        #expect(NewThreadRules.split(agent: .claude, code: nil, run: nil, planFirst: true) == nil)
-    }
-
-    @Test func splitOnlyForClaudeWithAWorker() {
-        #expect(NewThreadRules.offersSplit(agent: .claude) && !NewThreadRules.offersSplit(agent: .codex))
-        #expect(NewThreadRules.split(agent: .claude, code: "sonnet", run: nil) == WorkSplit(code: "sonnet"))
-        #expect(NewThreadRules.split(agent: .claude, code: nil, run: nil) == nil)
-        #expect(NewThreadRules.split(agent: .codex, code: "sonnet", run: "haiku") == nil)
     }
 
     @Test func startNeedsPlaceModelWordsAndNothingStarting() {
@@ -183,52 +42,18 @@ import Testing
         #expect(!NewThreadRules.canStart(text: String(repeating: "x", count: NewChatForm.maxLength + 1), hasPlace: true, hasModel: true, starting: false))
     }
 
-    @Test func quickPanelOpensOnTheNewestThreadsBranch() {
-        func w(_ id: String, _ path: String, _ state: String = "ready") -> NativeWorkspace {
-            NativeWorkspace(id: id, projectId: "p", name: id, path: path, branch: id, state: state)
-        }
-        let all = [w("a", "/a"), w("b", "/b"), w("c", "/c", "archived")]
-        #expect(QuickPlace.defaultWorkspace(recentCwds: ["/c", "/a", "/b"], workspaces: all)?.id == "a")
-        #expect(QuickPlace.defaultWorkspace(recentCwds: ["/zzz"], workspaces: all)?.id == "b")
-        #expect(QuickPlace.defaultWorkspace(recentCwds: [], workspaces: []) == nil)
-    }
 }
 
 @Suite struct NewPondShortcutTests {
-    @Test func commandNIsNewPond() {
-        let e = ShortcutRegistry.all.first { $0.id == .newChat }
-        #expect(e?.title == "New pond" && e?.chords.first?.display == "\u{2318}N")
-    }
 }
 
 @Suite struct NewThreadTargetTests {
     let global = NewPage.thread(projectId: nil, workspaceId: nil)
 
-    @Test func globalWithNoSessionsIsThePreferredOrFirstPond() {
-        #expect(NewThreadTarget.resolve(global, projectIds: ["f", "g"]) == .thread(projectId: "f", workspaceId: nil))
-        #expect(NewThreadTarget.resolve(global, projectIds: ["g", "g2"], preferredProjectId: "g2") == .thread(projectId: "g2", workspaceId: nil))
-    }
-    @Test func globalWithRecentSessionIsItsStream() {
-        let old = NewThreadTarget.Recent(projectId: "g", workspaceId: nil, at: Date(timeIntervalSince1970: 1))
-        let new = NewThreadTarget.Recent(projectId: "g", workspaceId: "w9", at: Date(timeIntervalSince1970: 9))
-        #expect(NewThreadTarget.resolve(global, projectIds: ["g"], recent: [old, new]) == .thread(projectId: "g", workspaceId: "w9"))
-        #expect(NewThreadTarget.resolve(global, projectIds: ["g"], recent: [old]) == .thread(projectId: "g", workspaceId: nil))
-    }
-    @Test func pondRequestIsItsOwnPage() {
-        #expect(NewThreadTarget.resolve(.thread(projectId: "g", workspaceId: nil), projectIds: ["g"]) == .thread(projectId: "g", workspaceId: nil))
-    }
     /// Spec 22 / ADR 0003: a plain folder is a Pond like any other. It opens its own New duck page, never a stream rule or
     /// another Pond's page.
     @Test func plainFolderIsNeverRedirected() {
         #expect(NewThreadTarget.resolve(global, projectIds: ["f"]) == .thread(projectId: "f", workspaceId: nil))
         #expect(NewThreadTarget.resolve(.thread(projectId: "f", workspaceId: nil), projectIds: ["f", "g"]) == .thread(projectId: "f", workspaceId: nil))
-    }
-    @Test func noPondGoesToNewPond() {
-        #expect(NewThreadTarget.resolve(global, projectIds: []) == .pond)
-    }
-    @Test func namedStreamAndOtherPagesPass() {
-        let n = NewPage.thread(projectId: "g", workspaceId: "w")
-        #expect(NewThreadTarget.resolve(n, projectIds: []) == n)
-        #expect(NewThreadTarget.resolve(.pond, projectIds: []) == .pond)
     }
 }

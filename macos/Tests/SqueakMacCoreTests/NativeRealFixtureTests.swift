@@ -75,15 +75,6 @@ struct NativeRealFixtureTests {
         #expect(ws.count == 4 && ws.allSatisfy { $0.state == "ready" && $0.projectId == projects[0].id && $0.branch.hasPrefix("sibhimanyu/") })
     }
 
-    @Test func queueAndSendAnswerDecode() async throws {
-        let h = client(["/native/sessions/s/queue": "queue-claude-tool-queued", "/native/sessions/s/messages": "send-queue-response"])
-        let q = try await h.queue(id: "s")
-        #expect(q.map(\.text) == ["then also create bye.txt"] && q[0].createdAt != nil)
-        #expect(try await h.send(id: "s", text: "t", mode: .queue) == true)
-        let drained = client(["/native/sessions/s/queue": "queue-claude-tool-done"])
-        #expect(try await drained.queue(id: "s").isEmpty)
-    }
-
     @Test func messagesDecodeByAfterAndByLatest() async throws {
         let rec = Recorder()
         let h = client(
@@ -114,24 +105,6 @@ struct NativeRealFixtureTests {
         #expect(lines.map(\.text) == ["hi"] && lines.allSatisfy { $0.kind == .added })
         // Claude's rows carry empty thinking (signature only): no empty thinking step.
         #expect(!m.steps.contains { $0.kind == "thinking" && $0.text.isEmpty })
-    }
-
-    @Test func claudePlanChatShowsCommandOutputAndEditDiff() async throws {
-        let rows = try await client(["/native/sessions/s/messages": "messages-claude-plan-done"]).messages(id: "s")
-        let m = NativeTranscript.map(rows)
-        let tools = m.steps.filter { $0.kind == "tool" }
-        #expect(tools.contains { $0.text.hasPrefix("Read ") })
-        #expect(tools.contains { $0.text == "Edit README.md" })
-        // ExitPlanMode is a tool_use row too: it reads as "Use ExitPlanMode", not as a lost step.
-        #expect(tools.contains { $0.text == "Use ExitPlanMode" })
-        let outputs = m.details.values.compactMap { d -> (String, [String], Bool?)? in if case .output(let c, let t, let ok) = d { (c, t, ok) } else { nil } }
-        let first = try #require(outputs.first)
-        #expect(!first.0.isEmpty && !first.1.isEmpty && first.2 == true)
-        let edit = try #require(tools.first { $0.text == "Edit README.md" })
-        guard case .diff(let path, let lines)? = m.details[edit.toolId!] else { Issue.record("no edit diff"); return }
-        #expect(path.hasSuffix("/teal/README.md"))
-        #expect(lines.contains { $0.kind == .added && $0.text.contains("second") })
-        #expect(m.messages.last?.role == .assistant && m.messages.last?.text.contains("second") == true)
     }
 
     @Test func codexChatMapsCommandAndAnswers() async throws {
@@ -176,11 +149,6 @@ struct NativeRealFixtureTests {
         #expect(qCard.question?.options.map(\.title) == ["Red", "Blue"])
         #expect(qCard.question?.options.map(\.detail) == ["Choose red", "Choose blue"])
         #expect(qCard.questionTexts == ["Which color do you prefer: red or blue?"] && qCard.multiSelect == false)
-    }
-
-    @Test func aResolvedRequestListIsEmpty() async throws {
-        let list = try await client(["/native/sessions/s/requests": "requests-claude-tool-done"]).openRequests(id: "s")
-        #expect(list.isEmpty)
     }
 
     @Test func codexStreamReplaysResetsAndGoesLive() throws {

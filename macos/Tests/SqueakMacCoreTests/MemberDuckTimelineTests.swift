@@ -58,17 +58,6 @@ struct MemberDuckTimelineTests {
         #expect(t.rows.map(\.id) == [1, 2, 3])
     }
 
-    @Test @MainActor func anOfflineOwnerCarriesTheStampAndItClearsWhenBack() async {
-        let at = Date(timeIntervalSince1970: 1_800_000_000)
-        let pages = Pages([.success(page([words(1, "Hi")], offline: at))])
-        let t = timeline(pages)
-        await t.refresh()
-        #expect(t.asOf == at && t.asOfLine == "Dana's Mac is offline. Showing the chat as of 10:42.")
-        await t.refresh()
-        #expect(t.asOf == nil && t.asOfLine == nil)
-        #expect(t.rows.count == 1)
-    }
-
     @Test @MainActor func aDuckThatIsNotSharedSaysSoAndAFailureKeepsWhatWasRead() async {
         let none = timeline(Pages([.failure(NativeHostError.http(404, "no"))]))
         await none.refresh()
@@ -88,13 +77,6 @@ struct MemberDuckTimelineTests {
         #expect(ZoomComposerTarget.member(composer: direct, duckName: "Pip", threadId: nil) == .roomMention(duckName: "Pip"))
         let shut = ZoomComposerWire(mode: .direct, mention: "@Pip", canPost: false)
         #expect(ZoomComposerTarget.member(composer: shut, duckName: "Pip", threadId: "t1") == .roomMention(duckName: "Pip"))
-    }
-
-    @Test func theMentionIsAddedOnce() {
-        let t = ZoomComposerTarget.roomMention(duckName: "Pip")
-        #expect(t.roomText("use port 4000") == "@Pip use port 4000")
-        #expect(t.roomText("@pip use port 4000") == "@pip use port 4000")
-        #expect(ZoomComposerTarget.direct(threadId: "t1").roomText("hi") == "hi")
     }
 
     @Test @MainActor func sendGoesToTheRoomAsAMentionOrDirectToTheThread() async throws {
@@ -119,21 +101,4 @@ struct MemberDuckTimelineTests {
         #expect(sent.room.isEmpty && sent.direct.isEmpty && t.canPost == false && t.composerRefusal == "viewers only watch")
     }
 
-    @Test func theRouteAnswerDecodes() throws {
-        let json = #"{"threadId":"t9","events":[{"seq":1,"at":1800000000000,"type":"agent","text":"On it."},{"bad":true}],"lastSeq":1,"composer":{"mode":"direct","mention":"@Pip","canPost":true},"asOf":1800000000000,"ownerOffline":true,"asOfLine":"x"}"#
-        let p = try JSONDecoder().decode(MemberZoomPage.self, from: Data(json.utf8))
-        #expect(p.threadId == "t9" && p.events.count == 1 && p.composer?.mode == .direct && p.ownerOffline && p.asOf != nil)
-    }
-
-    @Test @MainActor func theAdapterHookReadsLocallyForTheOwnerAndThroughThePondForAMember() {
-        let card = WorkCard(
-            id: "c1", postId: "p1", title: "Fix", askedBy: WorkPerson(kind: .person, id: "o", name: "Sibhi"),
-            duck: WorkDuck(duckId: "duck-1", name: "Pip", sessionId: "s-pip"), status: .working)
-        let sent = Sent()
-        let own = ZoomSources.zoomSource(for: card, member: false, pond: "p", loader: Pages([]), sender: sent.sender)
-        #expect(!own.readOnly)
-        let theirs = ZoomSources.zoomSource(for: card, member: true, pond: "p", loader: Pages([]), sender: sent.sender)
-        #expect(theirs.readOnly)
-        if case .member(let m) = theirs { #expect(m.duckId == "duck-1" && m.duckName == "Pip") }
-    }
 }

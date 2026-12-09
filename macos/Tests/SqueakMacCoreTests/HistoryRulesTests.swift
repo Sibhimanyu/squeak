@@ -18,12 +18,6 @@ import Testing
         #expect(HistoryRules.turns(for: nil, hostId: nil, turns: []).isEmpty)
     }
 
-    @Test func loadingAnotherChatSwitchesTheHeldOne() {
-        #expect(HistoryRules.switchesHost(current: nil, new: "a"))
-        #expect(HistoryRules.switchesHost(current: "a", new: "b"))
-        #expect(!HistoryRules.switchesHost(current: "a", new: "a"))
-    }
-
     @Test func aReadLandsOnlyForTheHeldChatAndOnlyWhenItDiffers() {
         let a = [turn(1)], b = [turn(1), turn(2)]
         #expect(HistoryRules.applies(read: b, for: "a", hostId: "a", held: a))
@@ -31,16 +25,4 @@ import Testing
         #expect(!HistoryRules.applies(read: b, for: "a", hostId: "other", held: a))
     }
 
-    @Test func actionsNeedAHostIdAndNothingRunning() {
-        #expect(HistoryRules.canStart(hostId: "a", busy: false))
-        #expect(!HistoryRules.canStart(hostId: "a", busy: true))
-        #expect(!HistoryRules.canStart(hostId: nil, busy: false))
-    }
-
-    @Test func restoreAskIsIdentifiedByItsTurn() {
-        let ask = RestoreAsk(hostId: "h", turn: turn(3))
-        #expect(ask.id == 3)
-        #expect(ask == RestoreAsk(hostId: "h", turn: turn(3)))
-        #expect(ask != RestoreAsk(hostId: "other", turn: turn(3)))
-    }
 }

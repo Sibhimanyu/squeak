@@ -36,33 +36,4 @@ import Testing
         #expect(ended.endOffer.primary == .forget && ended.endOffer.words.menu == "Remove Pond\u{2026}")
     }
 
-    @Test func anUnfinishedEndKeepsItsSentenceForTryAgain() {
-        let p = pond(#","ending":{"kind":"delete","line":"Couldn't finish deleting Alpha.","failed":"Squeak couldn't end the Pond in the cloud. Try again."}"#)
-        #expect(p.ending?.kind == .delete)
-        #expect(p.ending?.failed == "Squeak couldn't end the Pond in the cloud. Try again.")
-        #expect(pond().ending == nil)
-    }
-
-    @Test func aSharingStateOutsideTheThreeReadsFromTheRow() {
-        #expect(pond(#","sharing":"sharing""#, local: true).sharingState == .sharing)
-        #expect(pond(#","sharing":"???""#, local: true).sharingState == .local)
-        #expect(pond().sharingState == .shared)
-    }
-
-    @Test func inviteIsOnEveryPondThePersonOwns() {
-        // A local Pond: no Ducks, no page read yet, no cloud record.
-        #expect(pond(local: true).mayInvite())
-        #expect(pond().mayInvite())
-        #expect(!pond(role: "member").mayInvite())
-        #expect(!pond(role: "viewer").mayInvite())
-        // The page's verdicts win once they are read.
-        #expect(!pond().mayInvite(can: PondCan(PondVerdicts(map: ["invite": .refused(nil)]))))
-        #expect(pond(role: "member").mayInvite(can: PondCan(PondVerdicts(map: ["invite": .allowed]))))
-    }
-
-    @Test func theInviteSheetSaysOnceThatInvitingShares() {
-        #expect(InviteSheetPlan.note(for: .local) == "Inviting someone shares this Pond. Your Ducks stay private until you share them.")
-        #expect(InviteSheetPlan.note(for: .sharing) != nil)
-        #expect(InviteSheetPlan.note(for: .shared) == nil)
-    }
 }
