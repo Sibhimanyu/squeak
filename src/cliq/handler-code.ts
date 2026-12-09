@@ -698,6 +698,10 @@ ${refuse("Cliq refused the history read", "\t\t")}
 					hrow.put("truncated",true);
 				}
 				hrow.put("text",htext);
+				if(hitem.get("content").get("buttons") != null)
+				{
+					hrow.put("has_buttons",true);
+				}
 			}
 			hrow.put("chat_type",hitem.get("chat_type"));
 			hrow.put("parent_message_id",hitem.get("parent_message_id"));

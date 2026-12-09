@@ -49,6 +49,8 @@ export interface CliqHostDeps {
   mirrorSetup?: Pick<MirrorSetupEvents, "heard" | "joined" | "deliverResult">;
   /** What each pasted handler last reported; every record is heard by it. */
   contract?: Pick<HandlerContract, "observe"> | null;
+  /** The live probe's ear: its own button tap is consumed, not acted on. */
+  probe?: { observe(record: CliqInboxRecord): boolean } | null;
   /** The setup wizard's ear (cliq/wizard.ts): sees every signed record first, and hears the first ones before an owner exists. */
   wizard?: Pick<CliqWizard, "observe">;
   /** Linking Cliq people to Squeak accounts (relay `cliq-links.js`). Absent: only the owner is heard from Cliq. */
@@ -332,6 +334,7 @@ export function createCliqChannel(deps: CliqHostDeps): CliqChannel | null {
       : null;
     return new CliqChannel({
       contract: deps.contract ?? null,
+      probe: deps.probe ?? null,
       setup,
       webhook,
       monitor: deps.monitor(),

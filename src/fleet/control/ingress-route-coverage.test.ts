@@ -94,6 +94,8 @@ const TABLE_ROUTES = [
   "POST /control/cliq/handlers/retry token",
   "GET /control/cliq/mirror token",
   "POST /control/cliq/mirror/check token",
+  "POST /control/cliq/probe token",
+  "GET /control/cliq/probe/view token",
   "POST /control/cliq/mirror/bind token",
   "POST /control/cliq/mirror/unbind token",
   "GET /control/cliq/wizard token",

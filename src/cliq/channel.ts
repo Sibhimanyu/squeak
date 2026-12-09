@@ -99,6 +99,8 @@ export interface CliqChannelDependencies {
    * and the Room mirror agree on which piece is current. Absent: nothing is tracked (a test).
    */
   contract?: Pick<HandlerContract, "observe"> | null;
+  /** The live probe's ear (`squeak cliq probe`): its own tap is consumed here, never acted on. */
+  probe?: { observe(record: CliqInboxRecord): boolean } | null;
   /** The user's notification settings for Cliq. Absent: every push goes, as before. */
   notify?: NotifyFilter | null;
   webhook: Pick<CliqWebhook, "post">;
@@ -227,7 +229,7 @@ export class CliqChannel {
     // journal only when it was handled (or ignored with a reason). A failure keeps it for the next pass.
     await this.journal.drain(inbox, async (record) => {
       this.deps.contract?.observe(record);
-      if (this.deps.setup?.onSeen(record) || !inbound) return;
+      if (this.deps.probe?.observe(record) || this.deps.setup?.onSeen(record) || !inbound) return;
       return this.handle(record, inbound);
     });
   }

@@ -15,6 +15,7 @@ import { CliqHandlers } from "./handlers.js";
 import { CLIQ_HANDLER_CONTRACT_FILE, HandlerContract } from "./handler-contract.js";
 import { LinkedAccounts } from "./linked-accounts.js";
 import { CliqMirrorSetup } from "./mirror-setup.js";
+import { CliqProbe } from "./probe.js";
 import { CliqPondViews, cliqChannelMirrored, type CliqPondView } from "./pond-view.js";
 import { CliqInboundJournal } from "./cliq-inbound.js";
 import { CliqWizard, type WizardView } from "./wizard.js";
@@ -70,6 +71,8 @@ export interface CliqControlRoutes {
   cliqRegenerate(): unknown;
   cliqMirror(): unknown;
   cliqMirrorCheck(): unknown;
+  cliqProbe(): unknown;
+  cliqProbeView(): unknown;
   cliqMirrorBind(request: unknown): unknown;
   cliqMirrorUnbind(request: unknown): unknown;
   cliqLinks(): unknown;
@@ -181,6 +184,12 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
         () => false,
       ),
   });
+  const probe = new CliqProbe({
+    supportDir: config.supportDir,
+    bridge: () => mirrorSetup.probeBridge(),
+    contract,
+    ownerEmail: () => config.cliqTwoWay?.ownerEmail ?? null,
+  });
   const linked = new LinkedAccounts(cliqLinks);
   const wizard = new CliqWizard({
     contract,
@@ -224,6 +233,7 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
       roomMoments: deps.roomMoments(),
       cliqHandlers: handlers,
       contract,
+      probe,
       mirrorInbound: (body) => deps.nativeHost.mirrorInbound(body),
       mirrorSetup,
       wizard,
@@ -255,6 +265,8 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
       cliqRegenerate: () => handlers.regenerate(),
       cliqMirror: () => mirrorSetup.view(),
       cliqMirrorCheck: () => mirrorSetup.check(),
+      cliqProbe: () => probe.start(),
+      cliqProbeView: () => probe.view(),
       cliqMirrorBind: (request) => mirrorSetup.bind(pondIdOf(request)),
       cliqMirrorUnbind: (request) => mirrorSetup.unbind(pondIdOf(request)),
       cliqLinks: () => linked.view(),

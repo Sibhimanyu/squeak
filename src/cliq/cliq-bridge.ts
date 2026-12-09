@@ -37,6 +37,8 @@ export interface HistoryMessage {
   parentMessageId: string;
   replyToId?: string;
   truncated?: boolean;
+  /** Cliq reported buttons on the message (the probe reads this: a card whose buttons never arrived shows `false`). */
+  hasButtons?: boolean;
 }
 
 /**
@@ -66,6 +68,7 @@ export function parseHistory(raw: unknown): HistoryMessage[] {
       parentMessageId: asString(r.parent_message_id),
       ...(asString(r.reply_to_id) ? { replyToId: asString(r.reply_to_id) } : {}),
       ...(r.truncated === true ? { truncated: true } : {}),
+      ...(r.has_buttons === true ? { hasButtons: true } : {}),
     }))
     .filter((m) => m.id !== "");
 }

@@ -360,6 +360,8 @@ const CONTROL_ROUTES: Array<[string, string]> = [
   ["POST", "/control/cliq/handlers/retry"],
   ["GET", "/control/cliq/mirror"],
   ["POST", "/control/cliq/mirror/check"],
+  ["POST", "/control/cliq/probe"],
+  ["GET", "/control/cliq/probe/view"],
   ["POST", "/control/cliq/mirror/bind"],
   ["POST", "/control/cliq/mirror/unbind"],
   ["GET", "/control/flags"],

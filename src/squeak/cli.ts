@@ -29,7 +29,7 @@ FLEET_CODEX_QUOTA_WARN_PERCENT=85
 `;
 
 async function printUsage(): Promise<void> {
-  console.log(`Usage: squeak [start|host|setup|init|config-path|install-hooks|uninstall-hooks|hooks-status|uninstall|cliq-relay|cliq-mirror|voice-test|voice-tts-setup|voice-relay|voice-gateway|help]
+  console.log(`Usage: squeak [start|host|setup|init|config-path|install-hooks|uninstall-hooks|hooks-status|uninstall|cliq-relay|cliq-mirror|cliq|voice-test|voice-tts-setup|voice-relay|voice-gateway|help]
 
 Commands:
   start            Start squeaking (default)
@@ -43,6 +43,7 @@ Commands:
   uninstall        Remove Squeak from this Mac: [--dry-run] [--keep-data] [--yes] [--json] [--orphan] (docs/uninstall.md)
   cliq-relay       Set up two-way Zoho Cliq; writes the handlers to paste (--rotate: new secret)
   cliq-mirror      Mirror a Pond's Room into a Cliq channel (handlers | bind <pondId> | status)
+  cliq probe       Live check of the pasted Cliq handlers: a batch, a button, a tap (needs Squeak running)
   voice-relay      Make the key Squeak and the Home Assistant voice gateway share; prints the add-on options
   voice-gateway    Run the voice gateway (the Home Assistant add-on runs this)
   voice-tts-setup  Install the realistic voice for phone calls on this Mac (Kokoro, about 350 MB once; --engine qwen3|ming|chatterbox for an expressive one, about 4 GB)
@@ -304,6 +305,21 @@ export async function main(argv: string[]): Promise<void> {
       for (const line of runCliqRelay(envPath, values, argv.slice(1), cloud)) {
         console.log(line);
       }
+      return;
+    }
+    case "cliq": {
+      if (argv[1] !== "probe") {
+        console.log("Usage: squeak cliq probe   (checks the pasted Cliq handlers, a batch, a button and a tap, live)");
+        return;
+      }
+      const { runCliqProbe } = await import("../cliq/cliq-mirror-cli.js");
+      const paths = await hookPaths();
+      const passed = await runCliqProbe({
+        port: hookPort(),
+        tokenPath: paths.tokenPath,
+        print: (line) => console.log(line),
+      });
+      if (!passed) process.exitCode = 1;
       return;
     }
     case "cliq-mirror": {

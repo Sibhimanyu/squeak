@@ -394,13 +394,13 @@ export class CliqMirrorSetup implements MirrorSetupEvents {
     return { bridge: new CliqBridge({ secret, transport, now: this.o.now ?? Date.now }), transport };
   }
 
-  /** What the old setup recorded, so an install made before the wizard still counts its pieces as heard. */
-  legacyEvidence(): { participationAt?: string; checkOk: boolean } {
-    const state = this.readState();
-    return {
-      ...(state.participationAt ? { participationAt: state.participationAt } : {}),
-      checkOk: state.lastCheck?.ok === true,
-    };
+  /** The signed bridge for the saved settings, for the live probe; null while Cliq is not set up. */
+  probeBridge(): CliqBridge | null {
+    try {
+      return this.bridge()?.bridge ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /**

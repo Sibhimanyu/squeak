@@ -18,6 +18,57 @@ export interface CliqMirrorCliDeps {
   fetch?: typeof fetch;
 }
 
+export interface CliqProbeCliDeps {
+  /** The running daemon's loopback port and the file holding its control token. */
+  port: number;
+  tokenPath: string;
+  print: (line: string) => void;
+  fetch?: typeof fetch;
+  pollMs?: number;
+  /** Gives up this long after the last new line; the probe itself waits up to 60 s for the tap. */
+  maxIdleMs?: number;
+}
+
+/**
+ * `squeak cliq probe`: asks the RUNNING daemon (its token-gated control route; this process never touches Cliq or starts
+ * anything) to run the live check, and prints the report as it grows. Returns true when the probe passed.
+ */
+export async function runCliqProbe(deps: CliqProbeCliDeps): Promise<boolean> {
+  const f = deps.fetch ?? fetch;
+  let token = "";
+  try {
+    token = fs.readFileSync(deps.tokenPath, "utf8").trim();
+  } catch {
+    deps.print("Squeak is not running here (no control token). Start it first.");
+    return false;
+  }
+  const call = async (method: "GET" | "POST", route: string): Promise<{ lines: string[]; done: boolean; pass: boolean | null }> => {
+    const response = await f(`http://127.0.0.1:${deps.port}${route}`, { method, headers: { "x-squeak-token": token } });
+    if (!response.ok) throw new Error(`The daemon answered ${response.status}`);
+    return (await response.json()) as { lines: string[]; done: boolean; pass: boolean | null };
+  };
+  try {
+    let view = await call("POST", "/control/cliq/probe");
+    let shown = 0;
+    let idleSince = Date.now();
+    for (;;) {
+      for (const line of view.lines.slice(shown)) deps.print(line);
+      if (view.lines.length > shown) idleSince = Date.now();
+      shown = view.lines.length;
+      if (view.done) return view.pass === true;
+      if (Date.now() - idleSince > (deps.maxIdleMs ?? 120_000)) {
+        deps.print("The probe went quiet; check Cliq.");
+        return false;
+      }
+      await new Promise((r) => setTimeout(r, deps.pollMs ?? 1000));
+      view = await call("GET", "/control/cliq/probe/view");
+    }
+  } catch (error) {
+    deps.print(`Could not reach Squeak: ${error instanceof Error ? error.message : "error"}.`);
+    return false;
+  }
+}
+
 const USAGE = [
   "Usage: squeak cliq-mirror <command>",
   "  handlers [--relay]   Write the two handlers to paste into the bot (Incoming Webhook, Participation)",

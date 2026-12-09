@@ -27,6 +27,9 @@ export interface ChannelsDeps {
    */
   cliqMirror?(): unknown;
   cliqMirrorCheck?(): unknown;
+  /** `squeak cliq probe`: `POST /control/cliq/probe` starts the live check, `GET /control/cliq/probe/view` reads its report so far (cliq/probe.ts). */
+  cliqProbe?(): unknown;
+  cliqProbeView?(): unknown;
   cliqMirrorBind?(request: unknown): unknown;
   cliqMirrorUnbind?(request: unknown): unknown;
   /**
@@ -111,6 +114,8 @@ export function registerChannelsRoutes(routes: ControlRoutes<ChannelsDeps>): voi
   const mirror = {
     "/control/cliq/mirror": ["GET", "cliqMirror", false],
     "/control/cliq/mirror/check": ["POST", "cliqMirrorCheck", false],
+    "/control/cliq/probe": ["POST", "cliqProbe", false],
+    "/control/cliq/probe/view": ["GET", "cliqProbeView", false],
     "/control/cliq/mirror/bind": ["POST", "cliqMirrorBind", true],
     "/control/cliq/mirror/unbind": ["POST", "cliqMirrorUnbind", true],
     "/control/cliq/links": ["GET", "cliqLinks", false],
