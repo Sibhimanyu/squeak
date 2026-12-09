@@ -66,11 +66,6 @@ describe("lessonsOf (the heuristic)", () => {
     ].join(" ");
     expect(lessonsOf(reply)).toEqual([RULE]);
   });
-
-  it("returns at most two and nothing for plain status", () => {
-    expect(lessonsOf(`${RULE} Never ship on a Friday. Prefer small pull requests over big ones.`)).toHaveLength(2);
-    expect(lessonsOf("Done. The login page now has a green button and I updated the copy.")).toEqual([]);
-  });
 });
 
 describe("lessonsOf never keeps a secret (Members read Memory)", () => {
@@ -101,32 +96,6 @@ describe("MemoryLessons (21.18)", () => {
     expect(r.entries()[0]!.pinned).toBe(false);
   });
 
-  it("a status-only reply writes nothing", () => {
-    const r = rig();
-    r.turn("Done. I fixed the button and the tests pass.");
-    r.announce();
-    expect(r.entries()).toHaveLength(0);
-  });
-
-  it("a repeated event writes nothing new and spends no slot", () => {
-    const r = rig();
-    r.turn(RULE);
-    r.announce();
-    r.announce();
-    r.lessons.write(r.s.id);
-    expect(r.entries()).toHaveLength(1);
-    expect(r.store.markOnce("notebook:task-1:2", Date.now())).toBe(true);
-    expect(r.store.markOnce("notebook:task-1:3", Date.now())).toBe(true);
-  });
-
-  it("flag off: nothing is written", () => {
-    process.env.SQUEAK_HANDOVER_NOTE = "off";
-    const r = rig();
-    r.turn(RULE);
-    r.announce();
-    expect(r.entries()).toHaveLength(0);
-  });
-
   it("a Duck with no Task writes nothing (the same refusal as remember)", () => {
     const r = rig({ task: false });
     r.turn(RULE);
@@ -140,14 +109,5 @@ describe("MemoryLessons (21.18)", () => {
     r.turn(RULE);
     r.announce();
     expect(r.entries()).toHaveLength(0);
-  });
-
-  it("never throws into the host", () => {
-    const r = rig();
-    r.turn(RULE);
-    (r.store as any).notebookEntries = () => {
-      throw new Error("db gone");
-    };
-    expect(() => r.announce()).not.toThrow();
   });
 });

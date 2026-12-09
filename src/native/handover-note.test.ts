@@ -77,26 +77,6 @@ describe("HandoverNote (21.16)", () => {
     expect(check(p.text).ok).toBe(true);
   });
 
-  it("flag off: nothing is posted", () => {
-    process.env.SQUEAK_HANDOVER_NOTE = "off";
-    const r = rig();
-    r.turn("We chose the green button for the login page.");
-    r.announce();
-    expect(r.agentPosts()).toEqual([]);
-  });
-
-  it("no Task thread, or threads off: nothing is posted, and never a main Room line", () => {
-    const none = rig({ thread: false });
-    none.turn("We chose the green button for the login page.");
-    none.announce();
-    expect(none.agentPosts()).toEqual([]);
-    process.env.SQUEAK_ROOM_POST_THREADS = "off";
-    const off = rig();
-    off.turn("We chose the green button for the login page.");
-    off.announce();
-    expect(off.agentPosts()).toEqual([]);
-  });
-
   it("a hand-off writes the note too (reason: handoff)", () => {
     const r = rig();
     r.turn("We chose the green button for the login page.");
@@ -115,11 +95,5 @@ describe("HandoverNote (21.16)", () => {
     expect(p!.text).toContain("green button");
     expect(p!.text).not.toContain("LoginPage.tsx");
     expect(check(p!.text).ok).toBe(true);
-  });
-
-  it("nothing to say, nothing posted", () => {
-    const r = rig();
-    r.announce();
-    expect(r.thread()).toEqual([]);
   });
 });

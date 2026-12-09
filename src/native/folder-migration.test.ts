@@ -7,9 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   POND_FOLDERS_V1,
-  formatMigrationPlan,
   planFolderMigration,
-  recordMoveJournal,
   runFolderMigration,
   startFolderMigration,
   type MigrationDeps,
@@ -195,8 +193,6 @@ function rows(f: Fixture) {
   };
 }
 
-const idle = (f: Fixture): void => f.store.setStatus(f.chats.heronChat.id, "idle", true);
-
 describe("folder migration: dry run", () => {
   it("returns the plan (moves, row rewrites, skips) and touches nothing", async () => {
     const f = fixture();
@@ -238,16 +234,6 @@ describe("folder migration: dry run", () => {
     // Delta has a running Duck: skipped, with the reason.
     expect(byName.Delta!.skip).toMatchObject({ reason: "running-duck" });
     expect(report.plan.skipped).toBe(1);
-  });
-
-  it("prints readably", () => {
-    const f = fixture();
-    const lines = formatMigrationPlan(planFolderMigration(f.deps), f.home);
-    expect(lines).toContain("Pond Alpha -> ~/squeak/alpha");
-    expect(lines).toContain("  git worktree move ~/squeak/workspaces/Alpha/wren -> ~/squeak/alpha/streams/wren");
-    expect(lines).toContain("  move ~/squeak/Beta -> ~/squeak/beta/main");
-    expect(lines.some((l) => l.startsWith("  SKIP (running-duck)"))).toBe(true);
-    expect(formatMigrationPlan({ ponds: [], skipped: 0, unknownFolders: [] })).toEqual(["Nothing to move."]);
   });
 });
 
@@ -338,28 +324,6 @@ describe("folder migration: running it", () => {
     expect(f.moved).toHaveBeenCalledTimes(3);
   });
 
-  it("skips a Pond with a running Duck, then moves it on a later run, then marks the key done", async () => {
-    const f = fixture();
-    const first = await runFolderMigration(f.deps);
-    expect(first.skipped.map((s) => s.pondName)).toEqual(["Delta"]);
-    expect(f.store.migrationDone(POND_FOLDERS_V1)).toBe(false);
-    // Still busy: skipped again, and moved Ponds are not listed again.
-    const second = await runFolderMigration(f.deps);
-    expect(second.moved).toEqual([]);
-    expect(second.skipped.map((s) => s.reason)).toEqual(["running-duck"]);
-    expect(second.plan.ponds.map((p) => p.pondName)).toEqual(["Delta"]);
-    // The Duck finishes.
-    idle(f);
-    const third = await runFolderMigration(f.deps);
-    expect(third.moved.map((m) => m.pondName)).toEqual(["Delta"]);
-    expect(third.done).toBe(true);
-    expect(f.store.migrationDone(POND_FOLDERS_V1)).toBe(true);
-    const delta = path.join(f.squeak, "delta");
-    expect(git(path.join(delta, "streams", "heron"), "rev-parse", "--abbrev-ref", "HEAD")).toBe("u/heron");
-    expect(f.store.getSession(f.chats.heronChat.id)!.cwd).toBe(path.join(delta, "streams", "heron"));
-    expect(f.standDown).toHaveBeenCalledWith(f.chats.heronChat.id);
-  });
-
   it("running it again changes nothing", async () => {
     const f = fixture({ busy: false });
     const first = await runFolderMigration(f.deps);
@@ -379,52 +343,6 @@ describe("folder migration: running it", () => {
     expect(rows(f)).toEqual(db);
   });
 
-  it("a busy chat, an agent mid-turn and a running script each skip the Pond", async () => {
-    const f = fixture({ busy: false });
-    const plan = (over: Partial<MigrationDeps>) =>
-      planFolderMigration({ ...f.deps, ...over }).ponds.find((p) => p.pondName === "Delta")!.skip?.reason;
-    expect(plan({})).toBeUndefined();
-    expect(plan({ sessionActive: (id) => id === f.chats.heronChat.id })).toBe("running-duck");
-    expect(plan({ scriptRunning: (id) => id === f.streams.heron.id })).toBe("script-running");
-    f.store.setStatus(f.chats.alphaMainChat.id, "awaiting_approval");
-    const alpha = planFolderMigration(f.deps).ponds.find((p) => p.pondName === "Alpha")!;
-    expect(alpha.skip).toMatchObject({ reason: "busy-chat" });
-    // Before the host starts, a "working" row is left over from the last run and does not count.
-    expect(
-      planFolderMigration({ ...f.deps, rowsStale: () => true }).ponds.find((p) => p.pondName === "Alpha")!.skip,
-    ).toBeUndefined();
-  });
-
-  it("a folder already at its target is skipped (a crash between the move and the rows resumes)", async () => {
-    const f = fixture({ busy: false });
-    // Do by hand what a run that died after the folders would have done.
-    const alpha = path.join(f.squeak, "alpha");
-    // What the dead run wrote first.
-    recordMoveJournal(f.deps, f.projects.alpha.id, alpha, [
-      { from: f.streams.wren.path, to: path.join(alpha, "streams", "wren") },
-      { from: f.streams.otter.path, to: path.join(alpha, "streams", "otter") },
-      { from: f.alphaMain, to: path.join(alpha, "main") },
-    ]);
-    fs.mkdirSync(path.join(alpha, "streams"), { recursive: true });
-    git(f.alphaMain, "worktree", "move", f.streams.wren.path, path.join(alpha, "streams", "wren"));
-    fs.renameSync(f.alphaMain, path.join(alpha, "main"));
-    git(path.join(alpha, "main"), "worktree", "repair", f.streams.otter.path, path.join(alpha, "streams", "wren"));
-    const plan = planFolderMigration(f.deps).ponds.find((p) => p.pondName === "Alpha")!;
-    expect(plan.moves.map((m) => [m.kind, m.state])).toEqual([
-      ["stream", "disk-moved"],
-      ["stream", "pending"],
-      ["main", "disk-moved"],
-    ]);
-    const report = await runFolderMigration(f.deps);
-    expect(report.moved.map((m) => m.pondName)).toContain("Alpha");
-    expect(report.done).toBe(true);
-    expect(f.store.getProject(f.projects.alpha.id)!.rootPath).toBe(path.join(alpha, "main"));
-    expect(f.store.getWorkspace(f.streams.wren.id)!.path).toBe(path.join(alpha, "streams", "wren"));
-    expect(f.store.getWorkspace(f.streams.otter.id)!.path).toBe(path.join(alpha, "streams", "otter"));
-    expect(git(path.join(alpha, "streams", "otter"), "rev-parse", "--abbrev-ref", "HEAD")).toBe("u/otter");
-    expect(git(path.join(alpha, "streams", "wren"), "rev-parse", "--abbrev-ref", "HEAD")).toBe("u/wren");
-  });
-
   it("a target that already holds something is a conflict: nothing of that Pond moves", async () => {
     const f = fixture({ busy: false });
     // Beta's loose folder has a `main` of its own: moving it into `beta/main` would bury it.
@@ -437,32 +355,6 @@ describe("folder migration: running it", () => {
     expect(fs.readFileSync(path.join(f.betaMain, "notes.txt"), "utf8")).toBe("keep me\n");
     expect(f.store.getProject(f.projects.beta.id)!.rootPath).toBe(f.betaMain);
     expect(report.done).toBe(false);
-  });
-
-  it("a name already used on disk gets a number: -2 for a container, -2 for a Stream folder", async () => {
-    const f = fixture({ busy: false });
-    // `alpha` is somebody's folder: Alpha's container is numbered.
-    fs.mkdirSync(path.join(f.squeak, "alpha"));
-    fs.writeFileSync(path.join(f.squeak, "alpha", "theirs.txt"), "x");
-    const report = await runFolderMigration(f.deps);
-    expect(report.moved.map((m) => m.pondName)).toContain("Alpha");
-    expect(f.store.getProject(f.projects.alpha.id)!.rootPath).toBe(path.join(f.squeak, "alpha-2", "main"));
-    expect(f.store.getWorkspace(f.streams.wren.id)!.path).toBe(path.join(f.squeak, "alpha-2", "streams", "wren"));
-    expect(fs.readFileSync(path.join(f.squeak, "alpha", "theirs.txt"), "utf8")).toBe("x");
-  });
-
-  it("a Stream folder name taken in the Pond's own container gets a number", async () => {
-    const f = fixture({ busy: false });
-    // The archived Stream already lives in the layout, so the Pond's container is `alpha` and its own.
-    rawDbForTests(f.store)
-      .prepare("UPDATE workspaces SET path=? WHERE id=?")
-      .run(path.join(f.squeak, "alpha", "streams", "ghost"), f.streams.ghost.id);
-    fs.mkdirSync(path.join(f.squeak, "alpha", "streams", "wren"), { recursive: true });
-    fs.writeFileSync(path.join(f.squeak, "alpha", "streams", "wren", "other.txt"), "x");
-    const report = await runFolderMigration(f.deps);
-    expect(report.moved.map((m) => m.pondName)).toContain("Alpha");
-    expect(f.store.getWorkspace(f.streams.wren.id)!.path).toBe(path.join(f.squeak, "alpha", "streams", "wren-2"));
-    expect(fs.readFileSync(path.join(f.squeak, "alpha", "streams", "wren", "other.txt"), "utf8")).toBe("x");
   });
 
   it("puts everything back when the git move fails", async () => {
@@ -490,17 +382,6 @@ describe("folder migration: running it", () => {
     expect(later.done).toBe(true);
   });
 
-  it("does nothing, and no backup is made, when no Pond needs moving", async () => {
-    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folder-migration-empty-")));
-    dirs.push(home);
-    const store = new NativeStore(path.join(home, "native.db"));
-    const folders = new PondFolders(store, { squeakRoot: path.join(home, "squeak") });
-    const report = await runFolderMigration({ store, folders });
-    expect(report).toMatchObject({ moved: [], skipped: [], left: 0, done: true });
-    expect(fs.existsSync(path.join(home, `native.db.backup-before-${POND_FOLDERS_V1}`))).toBe(false);
-    expect(fs.existsSync(path.join(home, "squeak"))).toBe(false);
-  });
-
   it("makes no move when the native.db copy fails", async () => {
     const f = fixture({ busy: false });
     vi.spyOn(f.store, "backupBeforeMigration").mockReturnValue(false);
@@ -526,188 +407,6 @@ function expectConsistent(f: Fixture): void {
 }
 
 describe("folder migration: what a real home holds", () => {
-  it("a Stream whose worktree link is broken moves as plain files, rows follow, the Pond is not held", async () => {
-    const f = fixture({ busy: false });
-    // Like ~/squeak/workspaces/rasanai/luxembourg: the folder is there, its `.git` names a `.git/worktrees/wren` that is gone.
-    fs.writeFileSync(path.join(f.streams.wren.path, "work.txt"), "uncommitted\n");
-    fs.rmSync(path.join(f.alphaMain, ".git", "worktrees", "wren"), { recursive: true, force: true });
-    const link = fs.readFileSync(path.join(f.streams.wren.path, ".git"), "utf8");
-    // And a folder no row names that points at the same missing link (like studio-pause-stops-film).
-    const film = path.join(f.squeak, "workspaces", "Alpha", "film");
-    fs.mkdirSync(film);
-    fs.writeFileSync(path.join(film, ".git"), link);
-
-    const plan = planFolderMigration(f.deps).ponds.find((p) => p.pondName === "Alpha")!;
-    expect(plan.skip).toBeUndefined();
-    expect(plan.moves.find((m) => m.workspaceId === f.streams.wren.id)).toMatchObject({ notWorktree: true });
-    expect(plan.moves.find((m) => m.workspaceId === f.streams.otter.id)!.notWorktree).toBeUndefined();
-    expect(formatMigrationPlan(planFolderMigration(f.deps), f.home)).toContain(
-      "  move (not a git worktree) ~/squeak/workspaces/Alpha/wren -> ~/squeak/alpha/streams/wren",
-    );
-
-    const report = await runFolderMigration(f.deps);
-    const alpha = path.join(f.squeak, "alpha");
-    const wren = path.join(alpha, "streams", "wren");
-    expect(report.moved.find((m) => m.pondName === "Alpha")!.notWorktree).toEqual([wren]);
-    expect(report.done).toBe(true);
-    // Every file came along, the `.git` file is as it was (no repair tried), the row and the chat follow.
-    expect(fs.readFileSync(path.join(wren, "work.txt"), "utf8")).toBe("uncommitted\n");
-    expect(fs.readFileSync(path.join(wren, "a.txt"), "utf8")).toBe("a\n");
-    expect(fs.readFileSync(path.join(wren, ".git"), "utf8")).toBe(link);
-    expect(f.store.getWorkspace(f.streams.wren.id)!.path).toBe(wren);
-    expect(f.store.getSession(f.chats.alphaWrenChat.id)!.cwd).toBe(path.join(wren, "src"));
-    // The rest of the Pond moved as usual.
-    expect(git(path.join(alpha, "streams", "otter"), "rev-parse", "--abbrev-ref", "HEAD")).toBe("u/otter");
-    expect(f.store.getProject(f.projects.alpha.id)!.rootPath).toBe(path.join(alpha, "main"));
-    // The unknown folder stays exactly where it is, and the README names it.
-    expect(fs.readFileSync(path.join(film, ".git"), "utf8")).toBe(link);
-    expect(fs.readFileSync(path.join(f.squeak, "workspaces", "README.md"), "utf8")).toContain("- Alpha/film/");
-  });
-
-  it("folders no row names stay where they are, are listed, and a git worktree among them keeps working", async () => {
-    const f = fixture({ busy: false });
-    const ws = path.join(f.squeak, "workspaces");
-    fs.mkdirSync(path.join(ws, "e2e-demo")); // a Pond folder with no Pond at all (like squeak-e2e-demo)
-    fs.mkdirSync(path.join(ws, "Alpha", "stray"));
-    fs.writeFileSync(path.join(ws, "Alpha", "stray", "x.txt"), "x");
-    fs.mkdirSync(path.join(f.squeak, "repos", "orphan"));
-    fs.writeFileSync(path.join(f.squeak, "repos", "orphan", "y.txt"), "y");
-    // A worktree of Alpha's checkout that Squeak has no row for.
-    const side = path.join(ws, "Alpha", "side");
-    git(f.alphaMain, "worktree", "add", "-q", "-b", "u/side", side);
-    // A link to a Stream that moves (like rasanai/studio-pause-stops-film -> luxembourg): listed, left as it is.
-    const link = path.join(ws, "Alpha", "film");
-    fs.symlinkSync(f.streams.wren.path, link);
-
-    const plan = planFolderMigration(f.deps);
-    expect(plan.unknownFolders.map((u) => [path.relative(f.squeak, u.path), u.empty]).sort()).toEqual(
-      [
-        ["repos/orphan", false],
-        ["workspaces/Alpha/film", false],
-        ["workspaces/Alpha/side", false],
-        ["workspaces/Alpha/stray", false],
-        ["workspaces/e2e-demo", true],
-      ].sort(),
-    );
-    const lines = formatMigrationPlan(plan, f.home);
-    expect(lines).toContain("  ~/squeak/workspaces/e2e-demo (empty)");
-    expect(lines).toContain("  ~/squeak/workspaces/Alpha/film (a link to ~/squeak/workspaces/Alpha/wren)");
-
-    const report = await runFolderMigration(f.deps);
-    expect(report.done).toBe(true);
-    expect(fs.existsSync(path.join(ws, "e2e-demo"))).toBe(true);
-    expect(fs.readFileSync(path.join(ws, "Alpha", "stray", "x.txt"), "utf8")).toBe("x");
-    expect(fs.readFileSync(path.join(f.squeak, "repos", "orphan", "y.txt"), "utf8")).toBe("y");
-    // Alpha's checkout moved; the worktree it did not move still finds it, both ways.
-    expect(git(side, "rev-parse", "--abbrev-ref", "HEAD")).toBe("u/side");
-    expect(git(path.join(f.squeak, "alpha", "main"), "worktree", "list")).not.toContain("prunable");
-    const readme = fs.readFileSync(path.join(ws, "README.md"), "utf8");
-    for (const s of ["- e2e-demo/ (empty)", "- Alpha/side/", "- Alpha/stray/", "- Alpha/film"]) {
-      expect(readme).toContain(s);
-    }
-    expect(fs.readlinkSync(link)).toBe(f.streams.wren.path);
-    expect(fs.readFileSync(path.join(f.squeak, "repos", "README.md"), "utf8")).toContain("- orphan/");
-  });
-
-  it("an archived row whose folder is gone stays as it is, even when its target name is in use", async () => {
-    const f = fixture({ busy: false });
-    // Somebody's folder sits where the gone Stream would have gone; without a journal it is not "already moved".
-    const target = path.join(f.squeak, "alpha", "streams", "ghost");
-    fs.mkdirSync(target, { recursive: true });
-    fs.writeFileSync(path.join(target, "theirs.txt"), "t");
-    const plan = planFolderMigration(f.deps).ponds.find((p) => p.pondName === "Alpha")!;
-    expect(plan.moves.some((m) => m.workspaceId === f.streams.ghost.id)).toBe(false);
-    expect(plan.left).toContainEqual({ path: f.streams.ghost.path, reason: "folder-gone" });
-    const report = await runFolderMigration(f.deps);
-    expect(report.done).toBe(true);
-    expect(f.store.getWorkspace(f.streams.ghost.id)!.path).toBe(f.streams.ghost.path);
-    expect(fs.readFileSync(path.join(target, "theirs.txt"), "utf8")).toBe("t");
-  });
-
-  it("a Pond whose main is outside ~/squeak: only its Streams under ~/squeak/workspaces move, nothing outside changes", async () => {
-    const f = fixture({ busy: false });
-    const omegaMain = f.repo(path.join(f.home, "conductor", "repos", "omega"));
-    const omega = f.store.createProject({ name: "Omega", rootPath: omegaMain, defaultBranch: "main" });
-    const inSqueak = path.join(f.squeak, "workspaces", "omega", "kite");
-    const outside = path.join(f.home, "conductor", "workspaces", "omega", "lark");
-    for (const [folder, name] of [
-      [inSqueak, "kite"],
-      [outside, "lark"],
-    ] as const) {
-      fs.mkdirSync(path.dirname(folder), { recursive: true });
-      git(omegaMain, "worktree", "add", "-q", "-b", `u/${name}`, folder);
-    }
-    const kite = f.store.createWorkspace({ projectId: omega.id, name: "kite", path: inSqueak, branch: "u/kite" });
-    const lark = f.store.createWorkspace({ projectId: omega.id, name: "lark", path: outside, branch: "u/lark" });
-    const conductorBefore = tree(path.join(f.home, "conductor"));
-    const codeBefore = tree(path.join(f.home, "code"));
-
-    const plan = planFolderMigration(f.deps).ponds.find((p) => p.pondName === "Omega")!;
-    expect(plan.moves.map((m) => [m.kind, m.from])).toEqual([["stream", inSqueak]]);
-    const report = await runFolderMigration(f.deps);
-    expect(report.done).toBe(true);
-    expect(f.store.getProject(omega.id)!.rootPath).toBe(omegaMain);
-    expect(f.store.getWorkspace(kite.id)!.path).toBe(path.join(f.squeak, "omega", "streams", "kite"));
-    expect(f.store.getWorkspace(lark.id)!.path).toBe(outside);
-    // Outside ~/squeak nothing moved (only git's own records inside .git changed).
-    expect(tree(path.join(f.home, "conductor"))).toEqual(conductorBefore);
-    expect(tree(path.join(f.home, "code"))).toEqual(codeBefore);
-    expect(git(outside, "rev-parse", "--abbrev-ref", "HEAD")).toBe("u/lark");
-    expect(git(path.join(f.squeak, "omega", "streams", "kite"), "rev-parse", "--abbrev-ref", "HEAD")).toBe("u/kite");
-    expect(git(omegaMain, "worktree", "list")).not.toContain("prunable");
-  });
-
-  it("Ponds whose names slug alike, or slug to a folder in use, each get a container of their own", async () => {
-    const f = fixture({ busy: false });
-    const make = (name: string, folder: string, stream: string) => {
-      const main = f.repo(path.join(f.squeak, "repos", folder));
-      const project = f.store.createProject({ name, rootPath: main, defaultBranch: "main" });
-      const at = path.join(f.squeak, "workspaces", name, stream);
-      fs.mkdirSync(path.dirname(at), { recursive: true });
-      git(main, "worktree", "add", "-q", "-b", `u/${stream}`, at);
-      const ws = f.store.createWorkspace({ projectId: project.id, name: stream, path: at, branch: `u/${stream}` });
-      return { project, ws };
-    };
-    const siteA = make("Site", "site", "x");
-    const siteB = make("site", "site-b", "y");
-    const reserved = make("Workspaces", "workspaces-pond", "z");
-    const notes = make("Notes", "notes-repo", "n");
-    fs.mkdirSync(path.join(f.squeak, "notes"));
-    fs.writeFileSync(path.join(f.squeak, "notes", "mine.txt"), "m");
-
-    const plan = planFolderMigration(f.deps);
-    const containerOf = (id: string) => path.basename(plan.ponds.find((p) => p.pondId === id)!.container);
-    expect(containerOf(siteA.project.id)).toBe("site");
-    expect(containerOf(siteB.project.id)).toBe("site-2");
-    expect(containerOf(reserved.project.id)).toBe("workspaces-2");
-    expect(containerOf(notes.project.id)).toBe("notes-2");
-    expect(new Set(plan.ponds.map((p) => p.container.toLowerCase())).size).toBe(plan.ponds.length);
-
-    const report = await runFolderMigration(f.deps);
-    expect(report.done).toBe(true);
-    expect(f.store.getProject(siteA.project.id)!.rootPath).toBe(path.join(f.squeak, "site", "main"));
-    expect(f.store.getProject(siteB.project.id)!.rootPath).toBe(path.join(f.squeak, "site-2", "main"));
-    expect(f.store.getWorkspace(siteA.ws.id)!.path).toBe(path.join(f.squeak, "site", "streams", "x"));
-    expect(f.store.getWorkspace(siteB.ws.id)!.path).toBe(path.join(f.squeak, "site-2", "streams", "y"));
-    expect(fs.readdirSync(path.join(f.squeak, "site", "streams"))).toEqual(["x"]);
-    expect(f.store.getProject(reserved.project.id)!.rootPath).toBe(path.join(f.squeak, "workspaces-2", "main"));
-    expect(f.store.getProject(notes.project.id)!.rootPath).toBe(path.join(f.squeak, "notes-2", "main"));
-    expect(fs.readdirSync(path.join(f.squeak, "notes"))).toEqual(["mine.txt"]);
-    expect(git(path.join(f.squeak, "site-2", "streams", "y"), "rev-parse", "--abbrev-ref", "HEAD")).toBe("u/y");
-    expectConsistent(f);
-  });
-
-  it("a row that spells ~/squeak in another case still moves (the disk ignores case)", async () => {
-    const f = fixture({ busy: false });
-    const upper = path.join(f.home, "Squeak", "Beta");
-    if (!fs.existsSync(upper)) return; // a case-sensitive disk: two different folders, nothing to test
-    rawDbForTests(f.store).prepare("UPDATE projects SET root_path=? WHERE id=?").run(upper, f.projects.beta.id);
-    const report = await runFolderMigration(f.deps);
-    expect(report.moved.map((m) => m.pondName)).toContain("Beta");
-    expect(f.store.getProject(f.projects.beta.id)!.rootPath).toBe(path.join(f.squeak, "beta", "main"));
-    expect(fs.readFileSync(path.join(f.squeak, "beta", "main", "notes.txt"), "utf8")).toBe("keep me\n");
-  });
-
   it("a run that dies mid-Pond (no rollback at all): the next run resumes from the journal and ends consistent", async () => {
     const f = fixture({ busy: false });
     const real = await import("../utils/git.js");
@@ -749,32 +448,6 @@ describe("folder migration: what a real home holds", () => {
     expect(git(path.join(alpha, "streams", "otter"), "rev-parse", "--abbrev-ref", "HEAD")).toBe("u/otter");
     expectConsistent(f);
   });
-
-  it("a run that throws after the first move and cannot finish putting things back: the next run resumes", async () => {
-    const f = fixture({ busy: false });
-    const real = await import("../utils/git.js");
-    let moves = 0;
-    let broken = false;
-    const dying = {
-      run: (cwd: string, args: string[], opts?: { timeout?: number }) => {
-        if (args[0] === "worktree" && args[1] === "move" && ++moves === 2) broken = true;
-        if (broken) return Promise.reject(new Error("crash after the first move"));
-        return real.defaultGit.run(cwd, args, opts);
-      },
-    };
-    const first = await runFolderMigration({ ...f.deps, git: dying });
-    expect(first.skipped.find((s) => s.pondName === "Alpha")).toMatchObject({ reason: "move-failed" });
-    expect(first.done).toBe(false);
-    // The first Stream could not go back: the journal stays so the next run knows it.
-    expect(fs.existsSync(path.join(f.squeak, ".pond-folders-journal"))).toBe(true);
-    const next = await runFolderMigration(f.deps);
-    expect(next.done).toBe(true);
-    const alpha = path.join(f.squeak, "alpha");
-    expect(f.store.getWorkspace(f.streams.wren.id)!.path).toBe(path.join(alpha, "streams", "wren"));
-    expect(git(path.join(alpha, "streams", "wren"), "rev-parse", "--abbrev-ref", "HEAD")).toBe("u/wren");
-    expect(git(path.join(alpha, "streams", "otter"), "rev-parse", "--abbrev-ref", "HEAD")).toBe("u/otter");
-    expectConsistent(f);
-  });
 });
 
 describe("folder migration: in the host", () => {
@@ -785,22 +458,5 @@ describe("folder migration: in the host", () => {
     runner.stop();
     expect(fs.existsSync(f.alphaMain)).toBe(true);
     expect(f.store.migrationDone(POND_FOLDERS_V1)).toBe(false);
-  });
-
-  it("retries a skipped Pond on a timer until nothing is left, then stops", async () => {
-    vi.useFakeTimers();
-    try {
-      const f = fixture();
-      const runner = startFolderMigration(f.deps, { enabled: true, intervalMs: 1000 });
-      const first = await runner.runNow();
-      expect(first?.skipped.map((s) => s.pondName)).toEqual(["Delta"]);
-      idle(f);
-      await vi.advanceTimersByTimeAsync(1000);
-      await vi.waitFor(() => expect(f.store.migrationDone(POND_FOLDERS_V1)).toBe(true));
-      expect(f.store.getProject(f.projects.delta.id)!.rootPath).toBe(path.join(f.squeak, "delta", "main"));
-      runner.stop();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });

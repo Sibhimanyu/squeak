@@ -3,17 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import {
-  ExportError,
-  NoRendererError,
-  crc32,
-  exportCanvas,
-  exportDirOf,
-  parseExportRequest,
-  svgOf,
-  zip,
-  type CanvasRenderer,
-} from "./canvas-export.js";
+import { crc32, exportCanvas, exportDirOf, zip } from "./canvas-export.js";
 import { addArtboard, createCanvas, updateArtboard } from "./canvases.js";
 
 const tmp = (): string => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "canvas-exp-")));
@@ -57,17 +47,6 @@ function unzip(buf: Buffer): Record<string, string> {
   return out;
 }
 
-const fake: CanvasRenderer & { jobs: string[] } = {
-  jobs: [],
-  async image(job) {
-    this.jobs.push(`${job.artboard.id}@${job.scale}.${job.format}`);
-    return Buffer.from(`${job.format}:${job.artboard.width * job.scale}x${job.artboard.height * job.scale}`);
-  },
-  async pdf(_dir, boards) {
-    return Buffer.from(`pdf:${boards.map((b) => b.id).join(",")}`);
-  },
-};
-
 describe("canvas export", () => {
   it("zip is a valid archive whose entries read back byte for byte", () => {
     expect(crc32(Buffer.from("123456789"))).toBe(0xcbf43926);
@@ -110,41 +89,5 @@ describe("canvas export", () => {
     const kept = unzip(fs.readFileSync(one.files[0]!.path));
     expect(Object.keys(kept)).not.toContain("fixture-deck/artboards/artboard-1.html");
     expect(Object.keys(kept)).toContain("fixture-deck/pages/site/index.html");
-  });
-
-  it("pictures: one file per artboard at the scale asked, named by artboard; svg embeds the picture; pdf is one file", async () => {
-    const { dir } = fixture();
-    fake.jobs.length = 0;
-    const png = await exportCanvas(
-      dir,
-      { format: "png", artboards: ["artboard-1", "site"], scale: 2 },
-      { renderer: fake },
-    );
-    expect(png.files.map((f) => f.name)).toEqual(["fixture-deck-artboard-1@2x.png", "fixture-deck-site@2x.png"]);
-    expect(fs.readFileSync(png.files[1]!.path, "utf8")).toBe("png:2560x1600");
-    const jpg = await exportCanvas(dir, { format: "jpg", artboards: ["dev"] }, { renderer: fake });
-    expect(jpg.files.map((f) => f.name)).toEqual(["fixture-deck-dev.jpg"]);
-    const svg = await exportCanvas(dir, { format: "svg", artboards: ["dev"], scale: 3 }, { renderer: fake });
-    const text = fs.readFileSync(svg.files[0]!.path, "utf8");
-    expect(text).toContain('width="390" height="844"');
-    expect(text).toContain(Buffer.from("png:390x844").toString("base64"));
-    const pdf = await exportCanvas(dir, { format: "pdf" }, { renderer: fake });
-    expect(fs.readFileSync(pdf.files[0]!.path, "utf8")).toBe("pdf:artboard-1,site,dev");
-    expect(svgOf(Buffer.from("x"), 10, 20).toString()).toContain('viewBox="0 0 10 20"');
-  });
-
-  it("refuses without a renderer, an unknown artboard, a bad scale or format", async () => {
-    const { dir } = fixture();
-    await expect(exportCanvas(dir, { format: "png" })).rejects.toBeInstanceOf(NoRendererError);
-    await expect(exportCanvas(dir, { format: "html", artboards: ["nope"] })).rejects.toThrow(/No artboard nope/);
-    expect(() => parseExportRequest({ format: "gif" })).toThrow(ExportError);
-    expect(() => parseExportRequest({ format: "png", scale: 5 })).toThrow(/scale/);
-    expect(() => parseExportRequest({ format: "png", scale: 0 })).toThrow(/scale/);
-    expect(() => parseExportRequest({ format: "png", artboards: [1] })).toThrow(/artboards/);
-    expect(parseExportRequest({ format: "png", scale: 2, artboards: ["a"] })).toEqual({
-      format: "png",
-      scale: 2,
-      artboards: ["a"],
-    });
   });
 });

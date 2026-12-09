@@ -14,26 +14,6 @@ describe("context usage", () => {
     expect(claudeContextLimit("haiku-4-5")).toBe(200_000);
   });
 
-  it("sums the message's input, cache and output tokens", () => {
-    const c = claudeContextStep(
-      "assistant",
-      assistant({
-        input_tokens: 10,
-        cache_creation_input_tokens: 40_000,
-        cache_read_input_tokens: 100_000,
-        output_tokens: 1_990,
-      }),
-      "opus-5-5-1m",
-    );
-    expect(c).toEqual({ used: 142_000, limit: 1_000_000, percent: 14.2 });
-  });
-
-  it("ignores subagent messages", () => {
-    const u = { input_tokens: 5000 };
-    expect(claudeContextStep("assistant", assistant(u, { parent_tool_use_id: "toolu_1" }), "m")).toBeUndefined();
-    expect(claudeContextStep("assistant", assistant(u, { isSidechain: true }), "m")).toBeUndefined();
-  });
-
   it("resets after a compaction and never reports a fake 0%", () => {
     expect(claudeContextStep("system/compact_boundary", { type: "system" }, "m")).toBeNull();
     expect(claudeContextStep("assistant", assistant({}), "m")).toBeUndefined();

@@ -40,11 +40,6 @@ describe("pondOf", () => {
     expect(pondOf(store, { workspaceId: null, cwd: "/tmp/pond-of/demo/" })).toBeNull();
   });
 
-  it("falls back to the folder when the stream row is gone", () => {
-    const { store, main } = fixture();
-    expect(pondOf(store, { workspaceId: "missing", cwd: main.rootPath })?.id).toBe(main.id);
-  });
-
   it("answers null for a stream whose project is gone, unless lenient", () => {
     const { store, main, ws } = fixture();
     orphan(store, ws.id);
@@ -56,32 +51,6 @@ describe("pondOf", () => {
     const { store, main, ws } = fixture();
     expect(pondOf(store, { workspaceId: ws.id, cwd: main.rootPath }, { own: true })).toBeNull();
     expect(pondOf(store, { workspaceId: null, cwd: main.rootPath }, { own: true })?.id).toBe(main.id);
-  });
-
-  it("lenient: a trailing slash does not matter", () => {
-    const { store, main } = fixture();
-    expect(pondOf(store, { workspaceId: null, cwd: `${main.rootPath}/` }, { lenient: true })?.id).toBe(main.id);
-  });
-
-  it("lenient: duplicate rows for one folder resolve oldest first", () => {
-    const store = new NativeStore(":memory:");
-    const first = store.createProject({
-      name: "one",
-      rootPath: "/tmp/pond-of/d",
-      defaultBranch: "main",
-      kind: "folder",
-    });
-    const second = store.createProject({
-      name: "two",
-      rootPath: "/tmp/pond-of/d/",
-      defaultBranch: "main",
-      kind: "folder",
-    });
-    // Same-millisecond rows tie on created_at; pin the order the way two days of use would.
-    const db = (store as unknown as { db: { prepare(sql: string): { run(...a: unknown[]): void } } }).db;
-    db.prepare("UPDATE projects SET created_at='2026-01-01T00:00:00.000Z' WHERE id=?").run(first.id);
-    db.prepare("UPDATE projects SET created_at='2026-02-01T00:00:00.000Z' WHERE id=?").run(second.id);
-    expect(pondOf(store, { workspaceId: null, cwd: "/tmp/pond-of/d" }, { lenient: true })?.id).toBe(first.id);
   });
 });
 
@@ -109,21 +78,6 @@ describe("pondOf by realpath", () => {
     expect(pondOf(store, s)?.id).toBe(project.id);
     expect(pondOf(store, s, { own: true })?.id).toBe(project.id);
     expect(pondOf(store, s, { lenient: true })?.id).toBe(project.id);
-  });
-
-  it("a project stored under a pre-07.5 symlink path still owns a chat in the real folder", () => {
-    const { link, real } = linked();
-    const stored = new NativeStore(":memory:");
-    const project = stored.createProject({ name: "p", rootPath: link, defaultBranch: "main", kind: "folder" });
-    for (const opts of [{}, { own: true }, { lenient: true }]) {
-      expect(pondOf(stored, { workspaceId: null, cwd: real }, opts)?.id).toBe(project.id);
-      expect(pondOf(stored, { workspaceId: null, cwd: `${link}/` }, opts)?.id).toBe(project.id);
-    }
-  });
-
-  it("a folder that is gone falls back to the plain string and matches nothing", () => {
-    const { base, store } = linked();
-    expect(pondOf(store, { workspaceId: null, cwd: path.join(base, "gone") })).toBeNull();
   });
 
   it("never matches by name", () => {

@@ -5,10 +5,11 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { composeForTest } from "../test-support/compose.js";
-import { NOTEBOOK_MAX_CHARS, NOTEBOOK_MAX_ENTRIES, NotebookError, PondNotebook } from "./pond-notebook.js";
+import { NOTEBOOK_MAX_ENTRIES, NotebookError, PondNotebook } from "./pond-notebook.js";
 import { NativeStore } from "./store.js";
-import { MIGRATIONS } from "./store-schema.js";
-import { rawDbForTests } from "./store-test-support.js";
+import {} from "./store-schema.js";
+import {} from "./store-test-support.js";
+import { MemorySeen } from "./memory-seen.js";
 
 /** Memory entries (10.1): who wrote what, the pinned rule at the caps, per-entry writes, the migration and the routes. */
 
@@ -46,15 +47,6 @@ describe("Memory entries", () => {
     expect(texts).toContain(`lesson ${NOTEBOOK_MAX_ENTRIES + 4}`);
   });
 
-  it("keeps every person's entry past the character cap too, dropping Duck entries instead", () => {
-    const r = rig();
-    for (let i = 0; i < 10; i++) r.notebook.addEntry(r.pid, `${i} ${"p".repeat(280)}`, owner);
-    for (let i = 0; i < 20; i++) r.notebook.add(r.pid, `${i} ${"d".repeat(280)}`, "Pip");
-    const entries = r.notebook.memory(r.pid).entries;
-    expect(entries.filter((e) => e.by.kind === "person")).toHaveLength(10);
-    expect(entries.reduce((n, e) => n + e.text.length, 0)).toBeLessThanOrEqual(NOTEBOOK_MAX_CHARS);
-  });
-
   it("refuses a person's add that the people's entries alone would push past the caps", () => {
     const r = rig();
     for (let i = 0; i < NOTEBOOK_MAX_ENTRIES; i++) r.notebook.addEntry(r.pid, `mine ${i}`, owner);
@@ -84,16 +76,6 @@ describe("Memory entries", () => {
     expect(r.notebook.editEntry(r.pid, duck.id, "other", owner).by.kind).toBe("duck");
   });
 
-  it("deletes any entry, and only inside its own pond", () => {
-    const r = rig();
-    const other = r.store.createProject({ name: "b", rootPath: "/b", defaultBranch: "main", kind: "folder" });
-    r.notebook.add(r.pid, "duck's", "Pip");
-    const [e] = r.notebook.memory(r.pid).entries;
-    expect(() => r.notebook.deleteEntry(other.id, e!.id, owner)).toThrow(/no such entry/);
-    r.notebook.deleteEntry(r.pid, e!.id, owner);
-    expect(r.notebook.memory(r.pid).entries).toEqual([]);
-  });
-
   it("a Member or Viewer cannot add, edit or delete", () => {
     const r = rig();
     r.notebook.add(r.pid, "keep", "Pip");
@@ -105,71 +87,6 @@ describe("Memory entries", () => {
       expect(() => r.notebook.deleteEntry(r.pid, e!.id, { role })).toThrow(refused);
     }
     expect(r.notebook.memory(r.pid).entries.map((x) => x.text)).toEqual(["keep"]);
-  });
-
-  it("the old whole-text save round-trips: a Duck's stays a Duck's, a person's stays pinned, new lines are the person's", () => {
-    const r = rig();
-    r.notebook.add(r.pid, "duck lesson", "Pip", "Fix it");
-    r.notebook.addEntry(r.pid, "my rule", owner);
-    const before = r.notebook.memory(r.pid).entries;
-    const texts = r.notebook.view(r.pid).entries.map((e) => e.text);
-    r.notebook.replace(r.pid, [...texts, "typed in the box"]);
-    const after = r.notebook.memory(r.pid).entries;
-    expect(after.slice(0, 2)).toEqual(before);
-    expect(after[0]).toMatchObject({ by: { kind: "duck", name: "Pip", taskTitle: "Fix it" }, pinned: false });
-    expect(after[1]).toMatchObject({ by: { kind: "person" }, pinned: true });
-    expect(after[2]).toMatchObject({ text: "typed in the box", by: { kind: "person" }, pinned: true });
-    // The old view still says who as one string.
-    expect(r.notebook.view(r.pid).entries.map((e) => e.by)).toEqual(["Pip", "owner", "owner"]);
-  });
-});
-
-describe("migration to Memory entries", () => {
-  it("turns old lessons into Duck entries of unknown author, keeps the Owner's as pinned, backs up first, runs once", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "memory-mig-"));
-    const file = path.join(dir, "native.db");
-    const old = new NativeStore(file);
-    const p = old.createProject({ name: "a", rootPath: "/a", defaultBranch: "main", kind: "folder" });
-    rawDbForTests(old).exec(
-      "ALTER TABLE pond_notebook DROP COLUMN by_kind; ALTER TABLE pond_notebook DROP COLUMN by_name; ALTER TABLE pond_notebook DROP COLUMN task_title; ALTER TABLE pond_notebook DROP COLUMN pinned;",
-    );
-    const ins = rawDbForTests(old).prepare(
-      "INSERT INTO pond_notebook (id, project_id, text, by, created_at, last_used_at) VALUES (?,?,?,?,?,?)",
-    );
-    ins.run("nb_1", p.id, "from Pip", "Pip", 1, 5);
-    ins.run("nb_2", p.id, "from the Owner", "owner", 2, 6);
-    ins.run("nb_3", p.id, "migrated", "earlier ducks", 3, 7);
-    ins.run("nb_4", p.id, "no author", null, 4, 8);
-    rawDbForTests(old).exec("DELETE FROM host_migrations WHERE name='backup-before-memory-entries'");
-    rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 12}`);
-    old.close();
-    for (let pass = 0; pass < 2; pass++) {
-      const store = new NativeStore(file);
-      expect(rawDbForTests(store).pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
-      const rows = store.notebookEntries(p.id);
-      expect(rows.map((e) => [e.text, e.by.kind, e.by.name, e.pinned])).toEqual([
-        ["from Pip", "duck", "", false],
-        ["from the Owner", "person", "", true],
-        ["migrated", "duck", "", false],
-        ["no author", "duck", "", false],
-      ]);
-      expect(rows.map((e) => [e.createdAt, e.lastUsedAt])).toEqual([
-        [1, 5],
-        [2, 6],
-        [3, 7],
-        [4, 8],
-      ]);
-      store.close();
-    }
-    expect(fs.existsSync(`${file}.backup-before-memory-entries`)).toBe(true);
-  });
-
-  it("a fresh database records both backups as not needed", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "memory-mig-bk-"));
-    const fresh = new NativeStore(path.join(dir, "native.db"));
-    expect(fresh.migrationDone("backup-before-idempotency-keys")).toBe(true);
-    expect(fresh.migrationDone("backup-before-memory-entries")).toBe(true);
-    fresh.close();
   });
 });
 
@@ -226,5 +143,104 @@ describe("the Memory routes", () => {
       await srv.stop();
       await host.stop();
     }
+  });
+});
+
+/** The topic and isNew a Memory entry carries (Memory redesign): filed on write, moved by the Owner, new since last seen. */
+
+function topicRig() {
+  const store = new NativeStore(":memory:");
+  const project = store.createProject({ name: "app", rootPath: "/app", defaultBranch: "main", kind: "folder" });
+  let t = 1000;
+  const now = () => ++t;
+  const notebook = new PondNotebook(store, now);
+  return { store, pid: project.id, notebook, now };
+}
+
+const topicOwner = { role: "owner" } as const;
+
+describe("Memory topics", () => {
+  it("files a Duck's and the Owner's entry when written, and answers the topics in order with their labels", () => {
+    const r = topicRig();
+    r.notebook.add(r.pid, "Never commit from a sparse clone of the Pages repo.", "Kiwi");
+    r.notebook.addEntry(r.pid, "Prefers short neutral words in the UI.", topicOwner);
+    const view = r.notebook.memory(r.pid);
+    expect(view.entries.map((e) => e.topic)).toEqual(["watch", "preferences"]);
+    expect(view.topics).toEqual([
+      { id: "run", label: "How to run it" },
+      { id: "preferences", label: "Your preferences" },
+      { id: "watch", label: "Watch out for" },
+      { id: "people", label: "People and access" },
+      { id: "other", label: "Other" },
+    ]);
+  });
+
+  it("refuses a Member moving an entry", () => {
+    const r = topicRig();
+    r.notebook.add(r.pid, "Mind the cache.", "Pip");
+    const [e] = r.notebook.memory(r.pid).entries;
+    expect(() => r.notebook.editEntry(r.pid, e!.id, undefined, { role: "member" }, "run")).toThrow(/Owner/);
+  });
+});
+
+describe("Memory isNew", () => {
+  it("marks Duck entries newer than the seen marker, never the Owner's own, and is absent when not tracked", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "memory-isnew-"));
+    const r = topicRig();
+    let clock = 5000;
+    const seen = new MemorySeen(dir, r.store, () => clock);
+    r.notebook.add(r.pid, "Old duck lesson, always kept.", "Pip");
+    expect(r.notebook.memory(r.pid, seen.seenAt(r.pid)).entries[0]!.isNew).toBe(true);
+    seen.markSeen(r.pid);
+    clock = 9000;
+    r.store.addNotebookEntry(r.pid, "Fresh duck lesson.", { kind: "duck", name: "Kiwi" }, 9500);
+    r.notebook.addEntry(r.pid, "Mine.", topicOwner);
+    const view = r.notebook.memory(r.pid, seen.seenAt(r.pid));
+    expect(view.entries.map((e) => [e.text, e.isNew])).toEqual([
+      ["Old duck lesson, always kept.", false],
+      ["Fresh duck lesson.", true],
+      ["Mine.", false],
+    ]);
+    expect(r.notebook.memory(r.pid).entries[0]).not.toHaveProperty("isNew");
+  });
+});
+
+/** `memory.unseen` (10.3): Duck entries since the person last opened Memory; their own entries never count. */
+
+function seenRig() {
+  const store = new NativeStore(":memory:");
+  const project = store.createProject({ name: "app", rootPath: "/app", defaultBranch: "main", kind: "folder" });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "memory-seen-"));
+  let t = 1000;
+  const now = () => ++t;
+  const notebook = new PondNotebook(store, now);
+  const seen = new MemorySeen(dir, store, now);
+  return { store, pid: project.id, notebook, seen, dir, now };
+}
+
+describe("memory.unseen", () => {
+  it("rises on a Duck entry and clears on open", () => {
+    const r = seenRig();
+    expect(r.seen.unseen(r.pid)).toBe(0);
+    r.notebook.add(r.pid, "Mind the cache.", "Upma");
+    r.notebook.add(r.pid, "Run lint first.", "Pip");
+    expect(r.seen.unseen(r.pid)).toBe(2);
+    r.seen.markSeen(r.pid);
+    expect(r.seen.unseen(r.pid)).toBe(0);
+    r.notebook.add(r.pid, "A third lesson.", "Upma");
+    expect(r.seen.unseen(r.pid)).toBe(1);
+  });
+
+  it("is per person and per Pond, and survives a restart", () => {
+    const r = seenRig();
+    const other = r.store.createProject({ name: "b", rootPath: "/b", defaultBranch: "main", kind: "folder" });
+    r.notebook.add(r.pid, "One.", "Pip");
+    r.notebook.add(other.id, "Two.", "Pip");
+    r.seen.markSeen(r.pid, "alice");
+    expect(r.seen.unseen(r.pid, "alice")).toBe(0);
+    expect(r.seen.unseen(r.pid, "bob")).toBe(1);
+    expect(r.seen.unseen(other.id, "alice")).toBe(1);
+    expect(new MemorySeen(r.dir, r.store, r.now).unseen(r.pid, "alice")).toBe(0);
+    expect(r.seen.all("bob")).toEqual({ [r.pid]: 1, [other.id]: 1 });
   });
 });

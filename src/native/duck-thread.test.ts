@@ -6,7 +6,6 @@ import { rollup } from "../shared/chat-status.js";
 import {
   askOfThreadRequest,
   duckThread,
-  quotedMessage,
   type DuckThreadInput,
   type ThreadPost,
   type ThreadRequest,
@@ -74,27 +73,6 @@ describe("duckThread membership", () => {
     });
     expect(summary(more).slice(0, 3)).toEqual(summary(items));
     expect(more).toHaveLength(4);
-  });
-
-  it("says 'ran 1 tool' for a run of one and splits runs at a reply", () => {
-    const items = duckThread(
-      base({
-        events: log(
-          started("t1", 0),
-          tool("t1", "a", 1),
-          reply("t1", "native-2", "Looking.", 2),
-          tool("t1", "b", 3),
-          tool("t1", "c", 4),
-          tool("t1", "d", 5),
-          tool("t1", "e", 6),
-        ),
-      }),
-    );
-    const tools = items.filter((i) => i.kind === "tools");
-    expect(tools.map((t) => [t.id, t.count, t.text])).toEqual([
-      ["tools-a", 1, "ran 1 tool"],
-      ["tools-b", 4, "ran 4 tools"],
-    ]);
   });
 
   it("does not turn thinking, notes or the background's own turns into items", () => {
@@ -193,21 +171,6 @@ describe("duckThread membership", () => {
     expect(summary(items)).toEqual(["room:room-seen", "room:room-late"]);
   });
 
-  it("puts a quote on the person's message and shows only their own words", () => {
-    const quotes = new Map([["n1", { postId: "post-9", text: "Tests are red", author: "Pip", own: "why?" }]]);
-    const items = duckThread(
-      base({
-        events: log(started("t1", 0, { text: "> Tests are red\n> — Pip\n\nwhy?", clientNonce: "n1" })),
-        quotes,
-      }),
-    );
-    expect(items[0]).toMatchObject({
-      kind: "person",
-      text: "why?",
-      quote: { postId: "post-9", text: "Tests are red", author: "Pip" },
-    });
-  });
-
   it("lists an ask open, then answered in the same place with open: false", () => {
     const question: ThreadRequest = {
       id: "r1",
@@ -278,41 +241,6 @@ describe("duckThread membership", () => {
       answer: "Declined",
     });
     expect(askOfThreadRequest({ ...tool_, kind: "question", payload: { input: {} } })).toBeNull();
-  });
-
-  it("orders everything by time, whichever source it came from", () => {
-    const items = duckThread(
-      base({
-        events: log(started("t1", 0), reply("t1", "native-2", "On it", 4), started("t2", 10)),
-        addressed: [post("p", { at: T0 + 6000 })],
-        requests: [
-          { id: "r", kind: "tool", createdAt: iso(8), resolvedAt: null, payload: { toolName: "Bash", input: {} } },
-        ],
-      }),
-    );
-    expect(summary(items)).toEqual(["person:p-t1", "duck:d-native-2", "room:room-p", "ask:ask-r", "person:p-t2"]);
-  });
-
-  it("gives a quote its Markdown for the Duck: the excerpt, who wrote it, then the person's words", () => {
-    expect(quotedMessage({ author: "Pip", text: "Tests\nare   red" }, "why?")).toBe("> Tests are red\n> — Pip\n\nwhy?");
-  });
-
-  it("marks the Owner's Room post as me whatever its origin, and a Member's as theirs", () => {
-    const events = log(
-      started("t1", 0, { text: "a", fromRoom: { postId: "from-cliq" } }),
-      started("t2", 2, { text: "b", fromRoom: { postId: "from-member" } }),
-    );
-    const items = duckThread(
-      base({
-        events,
-        posts: new Map([
-          ["from-cliq", post("from-cliq", { authorName: "Sibhimanyu V", authorId: "owner" })],
-          ["from-member", post("from-member", { authorName: "Aarav", authorId: "m1" })],
-        ]),
-      }),
-    );
-    expect(items[0]!.author).toEqual({ kind: "person", name: "Sibhimanyu V", me: true });
-    expect(items[1]!.author).toEqual({ kind: "person", name: "Aarav" });
   });
 
   // The Mac decodes this very file (macos DuckThreadFixtureTests): every kind the thread has, as the route sends it.

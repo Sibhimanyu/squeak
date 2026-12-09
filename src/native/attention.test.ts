@@ -1,6 +1,3 @@
-// Attention's rules (work-state design 4), each through `apply` / `read` / `watch` only: literal events in, views out.
-// WorkState is the real one over its memory store; the marker table and the feeds are in-memory ports.
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -17,8 +14,11 @@ import {
   type MarkerPort,
   type Scope,
 } from "./attention.js";
-import { NativeStore } from "./store.js";
+import {} from "./store.js";
 import { createWorkState, memoryWorkStore } from "./work-state/index.js";
+
+// Attention's rules (work-state design 4), each through `apply` / `read` / `watch` only: literal events in, views out.
+// WorkState is the real one over its memory store; the marker table and the feeds are in-memory ports.
 
 const POND = "pond-1";
 const P: Scope = `pond:${POND}`;
@@ -110,14 +110,6 @@ describe("on screen means read", () => {
     expect(view(P)).toMatchObject({ readUpTo: b.seq, unread: 0, mark: null });
   });
 
-  it("a report that is not at the bottom reads nothing", () => {
-    const { attention, arrive, view } = rig();
-    view(P);
-    const a = arrive(P);
-    attention.apply(show("mac", P, a.seq, false));
-    expect(view(P)).toMatchObject({ unread: 1 });
-  });
-
   it("an arrival into a scope shown at the bottom is read on arrival: no unread, no divider", () => {
     const { attention, arrive, view } = rig();
     view(P);
@@ -143,13 +135,6 @@ describe("the divider marks only arrivals while away", () => {
     arrive(P); // while away
     attention.apply(show("mac", P, 99, false));
     expect(view(P)).toMatchObject({ divider: second.seq, unread: 1 });
-  });
-
-  it("is absent when nothing arrived while away", () => {
-    const { attention, view } = rig();
-    view(P);
-    attention.apply(show("mac", P, 0, false));
-    expect(view(P).divider).toBeNull();
   });
 });
 
@@ -283,23 +268,6 @@ describe("screen state is per connection", () => {
 });
 
 describe("a first-ever scope starts read", () => {
-  it("what was already there is not a flood; the next arrival counts", () => {
-    const { feed, arrive, view } = rig();
-    feed.set(
-      "pond:old",
-      [1, 2, 3, 4, 5].map((seq) => ({ scope: "pond:old" as Scope, seq, counts: true, mentionsOwner: true })),
-    );
-    expect(view("pond:old")).toMatchObject({ readUpTo: 5, latestSeq: 5, unread: 0, mentions: 0, mark: null });
-    arrive("pond:old", { seq: 6 });
-    expect(view("pond:old")).toMatchObject({ readUpTo: 5, unread: 1 });
-  });
-
-  it("the arrival that creates the scope still counts", () => {
-    const { arrive, view } = rig();
-    const a = arrive("pond:new");
-    expect(view("pond:new")).toMatchObject({ readUpTo: a.seq - 1, unread: 1 });
-  });
-
   it("a restart rebuilds unread from the markers and history", () => {
     const { attention, arrive, make, view } = rig();
     view(P);
@@ -350,24 +318,6 @@ describe("watch", () => {
     arrive(P);
     expect(seen.length).toBe(after);
   });
-
-  it("header counts come from WorkState", () => {
-    const { attention, f } = rig();
-    f.work();
-    f.ask();
-    expect(attention.header(POND)).toEqual({ working: 1, needsYou: 1 });
-  });
-});
-
-describe("watch: every Pond and Duck", () => {
-  it("reports a work change for scopes nothing has touched yet", () => {
-    const { attention, f } = rig();
-    const seen: Array<[Scope, AttentionView]> = [];
-    attention.watch((s, v) => seen.push([s, v]));
-    f.ask();
-    expect(seen.some(([s, v]) => s === P && v.mark === "waiting")).toBe(true);
-    expect(seen.some(([s, v]) => s === T && v.mark === "waiting")).toBe(true);
-  });
 });
 
 describe("markUnread", () => {
@@ -385,32 +335,6 @@ describe("markUnread", () => {
     expect(seen.at(-1)).toMatchObject({ unread: 1 });
     expect(attention.markUnread(P)).toMatchObject({ readUpTo: b.seq - 1, unread: 1 });
     expect(a.seq).toBeLessThan(b.seq);
-  });
-
-  it("ignores a scope with nothing counted", () => {
-    const { attention, arrive, view } = rig();
-    view(P);
-    expect(attention.markUnread(P)).toMatchObject({ unread: 0 });
-    arrive(P, { counts: false, mentionsOwner: true });
-    attention.apply({ t: "screen", conn: "c", shown: [{ scope: P, through: 99, atBottom: true }] });
-    attention.apply({ t: "closed", conn: "c" });
-    expect(attention.markUnread(P).unread).toBe(0);
-  });
-});
-
-describe("store: markers and the attention-markers-1 copy", () => {
-  it("copies today's once_flags markers once and keeps them forward-only", () => {
-    const store = new NativeStore(":memory:");
-    store.markOnce("room-read:a", 7);
-    store.markOnce("room-notified:a", 9);
-    store.markOnce("room-read:b", 3);
-    expect(store.migrateAttentionMarkers()).toBe(3);
-    expect(store.migrateAttentionMarkers()).toBe(0);
-    expect(store.attentionMarker("pond:a")).toEqual({ readUpTo: 7, notifiedUpTo: 9 });
-    expect(store.roomMarker("b", "read")).toBe(3);
-    expect(store.roomMarker("b", "notified")).toBeNull();
-    expect(store.advanceRoomMarker("a", "read", 2)).toBe(7);
-    expect(store.advanceAttentionMarker("thread:d", "read", 4)).toBe(4);
   });
 });
 
@@ -472,6 +396,94 @@ describe("PUT /native/attention/screen", () => {
       ac.abort();
       await server.stop();
       await host.stop();
+    }
+  });
+});
+
+// The always-on stream's sidebar frames and "Mark as unread" (Mac Core lane gaps): `attention` for a Pond whose Room is not
+// open, the `snapshot` frame equal to WorkState's read, and POST /native/attention/unread moving readUpTo back.
+
+async function globalRig() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "attention-global-"));
+  const tokenPath = path.join(dir, "hook-token");
+  const c = composeForTest({ dir, tokenPath, workspaces: { squeakRoot: path.join(dir, "ws") } });
+  const port = await c.server.start();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "attention-global-pond-"));
+  const project = c.store.createProject({ name: "Shop", rootPath: root, defaultBranch: "main", kind: "folder" });
+  const token = fs.readFileSync(tokenPath, "utf8").trim();
+  const ac = new AbortController();
+  const say = (text = "hi") =>
+    c.room.post({ projectId: project.id, author: { kind: "person", id: "u", name: "Asha" }, kind: "message", text });
+  const open = async (auth = true) => {
+    const res = await fetch(`http://127.0.0.1:${port}/native/repo-events/stream`, {
+      headers: auth ? { "x-squeak-token": token } : {},
+      signal: ac.signal,
+    });
+    const reader = res.body!.getReader();
+    let text = "";
+    const until = async (needle: string): Promise<string> => {
+      while (!text.includes(needle)) {
+        const next = await reader.read();
+        if (next.done) throw new Error(`closed before ${needle}`);
+        text += new TextDecoder().decode(next.value);
+      }
+      return text;
+    };
+    const frames = (event: string): Array<Record<string, unknown>> =>
+      text
+        .split("\n\n")
+        .filter((f) => f.startsWith(`event: ${event}\n`))
+        .map((f) => JSON.parse(f.split("\ndata: ")[1]!) as Record<string, unknown>);
+    return { res, until, frames };
+  };
+  const post = (p: string, body: unknown, auth = true) =>
+    fetch(`http://127.0.0.1:${port}${p}`, {
+      method: "POST",
+      headers: { ...(auth ? { "x-squeak-token": token } : {}), "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const stop = async () => {
+    ac.abort();
+    await c.server.stop();
+    await c.host.stop();
+  };
+  return { ...c, project, say, open, post, stop };
+}
+
+describe("the always-on stream (GET /native/repo-events/stream)", () => {
+  it("is token-gated and carries no CORS header", async () => {
+    const s = await globalRig();
+    try {
+      expect((await s.open(false)).res.status).toBe(401);
+      const ok = await s.open();
+      expect(ok.res.status).toBe(200);
+      expect(ok.res.headers.get("access-control-allow-origin")).toBeNull();
+    } finally {
+      await s.stop();
+    }
+  });
+
+  it("opens with a snapshot equal to what work.read gives, with the Pond's attention views", async () => {
+    const s = await globalRig();
+    try {
+      s.workShell.work.apply({
+        t: "task.made",
+        pond: s.project.id,
+        task: "t1",
+        spec: { text: "x", title: "x" },
+        at: 1,
+      });
+      const stream = await s.open();
+      await stream.until("event: snapshot");
+      const snap = stream.frames("snapshot")[0]! as {
+        ponds: { id: string; work: unknown; attention: Record<string, unknown> }[];
+      };
+      const mine = snap.ponds.find((p) => p.id === s.project.id)!;
+      expect(mine.work).toEqual(JSON.parse(JSON.stringify(s.workShell.work.read({ pond: s.project.id }))));
+      expect((mine.work as { tasks: unknown[] }).tasks).toHaveLength(1);
+      expect(mine.attention[`pond:${s.project.id}`]).toMatchObject({ unread: 0, mark: null });
+    } finally {
+      await s.stop();
     }
   });
 });

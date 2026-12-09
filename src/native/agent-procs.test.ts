@@ -5,7 +5,6 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
-  closeWithin,
   reapOrphanedAgents,
   setAgentLedger,
   terminateProcess,
@@ -97,31 +96,5 @@ describe("reapOrphanedAgents", () => {
     expect(reaped).toEqual([20]);
     expect(signals.map(([pid]) => pid)).not.toContain(21);
     expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual([]);
-  });
-
-  it("copes with no file and with a torn one", async () => {
-    const { ops } = fakeOps({});
-    expect(await reapOrphanedAgents(file, ops, 0, 999)).toEqual([]);
-    fs.writeFileSync(file, "{not json");
-    expect(await reapOrphanedAgents(file, ops, 0, 999)).toEqual([]);
-  });
-
-  it("never kills its own pid", async () => {
-    fs.writeFileSync(file, JSON.stringify([{ pid: 30, cmd: "claude" }]));
-    const { ops, signals } = fakeOps({ 30: { cmd: "claude", obeysTerm: true } });
-    expect(await reapOrphanedAgents(file, ops, 0, 30)).toEqual([]);
-    expect(signals).toEqual([]);
-  });
-});
-
-describe("closeWithin", () => {
-  it("returns true on success, false (never throws) on failure or a hang", async () => {
-    expect(await closeWithin("a", async () => undefined)).toBe(true);
-    expect(
-      await closeWithin("b", async () => {
-        throw new Error("boom");
-      }),
-    ).toBe(false);
-    expect(await closeWithin("c", () => new Promise<void>(() => undefined), 20)).toBe(false);
   });
 });

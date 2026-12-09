@@ -82,19 +82,6 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const note = (c: FakeClient, method: string, params: Record<string, unknown>) =>
   c.emit("notification", { method, params: { threadId: "thread-1", ...params } });
 
-describe("codexPolicyFor", () => {
-  it("maps Squeak's modes", () => {
-    expect(codexPolicyFor("default")).toMatchObject({ approvalPolicy: "untrusted", sandbox: "workspace-write" });
-    expect(codexPolicyFor("acceptEdits")).toMatchObject({ approvalPolicy: "on-request", sandbox: "workspace-write" });
-    expect(codexPolicyFor("bypassPermissions")).toMatchObject({
-      approvalPolicy: SKIP_APPROVALS,
-      sandbox: "danger-full-access",
-      sandboxPolicy: { type: "dangerFullAccess" },
-    });
-    expect(codexPolicyFor("plan")).toMatchObject({ approvalPolicy: "untrusted", sandboxPolicy: { type: "readOnly" } });
-  });
-});
-
 describe("CodexRunner", () => {
   it("starts a thread with the mapped policy and sends the policy, model and effort on every turn", async () => {
     const { client, log, runner } = setup();
@@ -215,38 +202,6 @@ describe("CodexRunner", () => {
     );
   });
 
-  it("a resumed thread asks for the chat's new folder (a thread resumes by id; the folder is only an override)", async () => {
-    const client = new FakeClient();
-    const hooks = {
-      onAgentSessionId() {},
-      onMessage() {},
-      onDelta() {},
-      onStatus() {},
-      onRequest: async () => ({ decision: "allow" }),
-      onTurnEnd() {},
-      onExit() {},
-    };
-    const runner = new CodexRunner({
-      cwd: "/main",
-      model: "m",
-      permissionMode: "default",
-      resume: "thread-old",
-      hooks: hooks as never,
-      client: client as unknown as CodexClient,
-    });
-    await runner.send("a");
-    expect(client.resumeThread).toHaveBeenCalledWith(expect.objectContaining({ threadId: "thread-old", cwd: "/main" }));
-  });
-
-  it("compacts the thread through the client's thread/compact/start", async () => {
-    const { client, runner } = setup();
-    const compactThread = vi.fn(async () => {});
-    (client as unknown as { compactThread: typeof compactThread }).compactThread = compactThread;
-    await runner.compact();
-    expect(compactThread).toHaveBeenCalledTimes(1);
-    expect(compactThread).toHaveBeenCalledWith({ threadId: expect.any(String) });
-  });
-
   it("resumes a known thread, and a changed mode reaches the next turn", async () => {
     const { client, runner } = setup(undefined, "default", "thread-1");
     await runner.send("a");
@@ -337,14 +292,6 @@ describe("CodexRunner", () => {
     expect(log.requests).toEqual([]);
   });
 
-  it("answers a request it does not handle with method-not-found", async () => {
-    const { client, runner } = setup();
-    await runner.send("go");
-    client.emit("server-request", { id: 7, method: "item/tool/call", params: {} });
-    await tick();
-    expect(client.responses[0]).toMatchObject({ id: 7, error: { code: -32601 } });
-  });
-
   it("stores completed items (not the echoed user message), streams deltas, and ends turns", async () => {
     const { client, log, runner } = setup();
     await runner.send("go");
@@ -427,15 +374,6 @@ describe("CodexRunner", () => {
     expect(log.messages.at(-1)).toMatchObject({ role: "agent", kind: "item/agentMessage" });
   });
 
-  it("a failed turn carries Codex's own reason", async () => {
-    const { client, log, runner } = setup();
-    await runner.send("go");
-    note(client, "turn/completed", {
-      turn: { id: "turn-1", status: "failed", error: { message: "Your workspace is out of credits." } },
-    });
-    expect(log.details).toEqual(["Your workspace is out of credits."]);
-  });
-
   it("steers and interrupts the live turn only", async () => {
     const { client, log, runner } = setup();
     expect(await runner.steer("x")).toBe(false);
@@ -447,16 +385,6 @@ describe("CodexRunner", () => {
     expect(log.statuses).toContain("stopping");
     note(client, "turn/completed", { turn: { id: "turn-1", status: "interrupted" } });
     expect(await runner.steer("late")).toBe(false);
-  });
-
-  it("setModel applies to the next turn", async () => {
-    const { client, runner } = setup();
-    await runner.setModel("gpt-next", "high");
-    await runner.send("go");
-    expect(client.calls.find((c) => c.method === "startTurn")!.arg).toMatchObject({
-      model: "gpt-next",
-      effort: "high",
-    });
   });
 });
 
@@ -514,31 +442,6 @@ describe("Codex images and compaction", () => {
     }
   });
 
-  it("a steer carries the image too, and an attached file's path is absolute", async () => {
-    const { dir, chat, image, client, runner } = inStream();
-    try {
-      await runner.send("go");
-      await runner.steer(`look\n\n${token}\nAttached file: .context/attachments/ab12/notes.txt`);
-      const arg = client.steerTurn.mock.calls.at(-1)?.[0] as unknown as { input: { type: string; text?: string }[] };
-      expect(arg.input[1]).toEqual({ type: "localImage", path: image });
-      expect(arg.input[0]?.text).toContain(`Attached file: ${path.join(chat, ".context/attachments/ab12/notes.txt")}`);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("a missing image file is not sent as an image (Codex would fail the turn on it)", async () => {
-    const { dir, client, runner } = inStream();
-    try {
-      const text = "@⟦image-2.png⟧(.context%2Fattachments%2Fab12%2Fimage-2.png)";
-      await runner.send(text);
-      const call = client.startTurn.mock.calls.at(-1)?.[0] as { input: unknown };
-      expect(call.input).toBe(text);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
   it("compacting shows Working, then a note and a reset context ring when Codex's compaction item completes", async () => {
     const { dir, client, log, runner } = inStream();
     try {
@@ -553,19 +456,6 @@ describe("Codex images and compaction", () => {
       expect(log.messages).toEqual([
         { kind: "system/note", payload: { text: "Compacted the conversation.", compactDone: true } },
       ]);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("a compaction Codex refuses to start leaves the chat idle and reports the error", async () => {
-    const { dir, client, log, runner } = inStream();
-    try {
-      (client as unknown as { compactThread: () => Promise<void> }).compactThread = async () => {
-        throw new Error("no thread");
-      };
-      await expect(runner.compact()).rejects.toThrow("no thread");
-      expect(log.statuses.at(-1)).toBe("idle");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

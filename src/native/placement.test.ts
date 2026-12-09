@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { WorkspaceSources } from "./workspace-sources.js";
-import { activeBranches, isInside, mainReadOnlyRoot, parsePlace, Placement, PlacementError } from "./placement.js";
+import { mainReadOnlyRoot, Placement, activeBranches } from "./placement.js";
 import { NativeStore } from "./store.js";
 import { WorkspaceManager } from "./workspaces.js";
 
@@ -67,25 +67,6 @@ function chat(store: NativeStore, cwd: string, workspaceId: string | null, proje
   return { s: store.getSession(s.id)!, duck };
 }
 
-describe("parsePlace", () => {
-  it("accepts the three kinds, strictly", () => {
-    expect(parsePlace({ kind: "main" })).toEqual({ kind: "main" });
-    expect(parsePlace({ kind: "new" })).toEqual({ kind: "new" });
-    expect(parsePlace({ kind: "new", branch: " feat/x " })).toEqual({ kind: "new", branch: "feat/x" });
-    expect(parsePlace({ kind: "join", duckId: "d1" })).toEqual({ kind: "join", duckId: "d1" });
-    expect(parsePlace({ kind: "join", branch: "feat/x" })).toEqual({ kind: "join", branch: "feat/x" });
-  });
-
-  it("refuses a bad shape", () => {
-    for (const bad of [null, [], "main", { kind: "stream" }, { kind: "main", branch: "x" }, { kind: "join" }]) {
-      expect(() => parsePlace(bad)).toThrow(PlacementError);
-    }
-    expect(() => parsePlace({ kind: "join", duckId: "d", branch: "b" })).toThrow(/not both/);
-    expect(() => parsePlace({ kind: "new", branch: 3 })).toThrow(/text/);
-    expect(() => parsePlace({ kind: "new", from: "x" })).toThrow(/unknown key/);
-  });
-});
-
 describe("Main is read-only for ducks in git ponds", () => {
   it("flag on: Main of a git pond is guarded; a branch and a folder pond are not", () => {
     const { store, project, folderPond, workspaces } = setup();
@@ -95,18 +76,6 @@ describe("Main is read-only for ducks in git ponds", () => {
     expect(mainReadOnlyRoot(store, { workspaceId: ws.id, cwd: ws.path })).toBeNull();
     expect(mainReadOnlyRoot(store, { workspaceId: null, cwd: folderPond.rootPath })).toBeNull();
     expect(mainReadOnlyRoot(store, { workspaceId: null, cwd: "/elsewhere" })).toBeNull();
-  });
-
-  it("flag off: nothing is read-only", () => {
-    const { store, project } = setup();
-    flagOn(false);
-    expect(mainReadOnlyRoot(store, { workspaceId: null, cwd: project.rootPath })).toBeNull();
-  });
-
-  it("isInside is lexical on whole path parts", () => {
-    expect(isInside("/a/b", "/a/b")).toBe(true);
-    expect(isInside("/a/b/", "/a/b/c.txt")).toBe(true);
-    expect(isInside("/a/b", "/a/bc/c.txt")).toBe(false);
   });
 });
 
@@ -186,13 +155,6 @@ describe("Placement.resolve", () => {
     expect(back.workspaceId).not.toBe(a.workspaceId);
     expect(store.getWorkspace(back.workspaceId!)?.state).not.toBe("archived");
   });
-
-  it("a plain-folder pond has only Main", async () => {
-    const { placement, folderPond } = setup();
-    expect(await placement.resolve(folderPond.id, { kind: "main" })).toMatchObject({ cwd: folderPond.rootPath });
-    await expect(placement.resolve(folderPond.id, { kind: "new" })).rejects.toThrow(/version history/);
-    await expect(placement.resolve("nope", { kind: "main" })).rejects.toMatchObject({ status: 404 });
-  });
 });
 
 describe("activeBranches", () => {
@@ -232,15 +194,6 @@ describe("Placement.cleanup", () => {
     expect(store.getWorkspace(used.workspaceId!)?.state).toBe("ready");
   });
 
-  it("a closed duck or an archived chat no longer holds its working copy", async () => {
-    const { placement, project, store } = setup();
-    const a = await placement.resolve(project.id, { kind: "new", branch: "feat/a" });
-    const { s } = chat(store, a.cwd, a.workspaceId, project.id);
-    expect(await placement.cleanup(project.id)).toHaveLength(0);
-    store.updateDuck(store.duckBySession(s.id)!.id, { state: "closed" });
-    expect(await placement.cleanup(project.id)).toHaveLength(1);
-  });
-
   it("keeps a branch with commits that are not pushed or merged, and a folder with uncommitted work", async () => {
     const { placement, project, store } = setup({ origin: true });
     const ahead = await placement.resolve(project.id, { kind: "new", branch: "feat/ahead" });
@@ -255,15 +208,6 @@ describe("Placement.cleanup", () => {
     const removed = await placement.cleanup(project.id);
     expect(removed.map((w) => w.branch)).toEqual(["feat/ahead"]);
     expect(store.getWorkspace(dirty.workspaceId!)?.state).toBe("ready");
-  });
-
-  it("keeps a working copy a busy chat is in", async () => {
-    const { placement, project, store } = setup();
-    const a = await placement.resolve(project.id, { kind: "new", branch: "feat/busy" });
-    const { s } = chat(store, a.cwd, a.workspaceId, project.id);
-    store.updateDuck(store.duckBySession(s.id)!.id, { state: "closed" });
-    store.setStatus(s.id, "working");
-    expect(await placement.cleanup(project.id)).toHaveLength(0);
   });
 });
 

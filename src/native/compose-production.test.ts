@@ -1,13 +1,15 @@
-// What the production graph (`composeNative`) does that the old thin graph, or main.ts's own wiring, did not. Each test
-// builds the graph the daemon builds, through `composeForTest`, and proves one behaviour.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { composeForTest, type TestGraph } from "../test-support/compose.js";
-import type { PullRequestInfo } from "./git-actions.js";
+import { type PullRequestInfo } from "./git-actions.js";
+
+// What the production graph (`composeNative`) does that the old thin graph, or main.ts's own wiring, did not. Each test
+// builds the graph the daemon builds, through `composeForTest`, and proves one behaviour.
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -145,5 +147,56 @@ describe("composeNative: what the daemon now does that its thin test graph and m
     cleanups.push(() => ponds.flotilla?.stop());
     // Built at compose time, not after `host.start()`: its listeners are on the host already.
     expect(ponds.host.listenerCount("event")).toBeGreaterThan(plain.host.listenerCount("event"));
+  });
+});
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+const stops: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  for (const stop of stops.splice(0)) await stop();
+});
+
+describe("composeNative: the one native graph", () => {
+  it("builds every part the daemon runs on, so a test graph is never the thin one", () => {
+    const g = composeForTest();
+    for (const part of [
+      g.board,
+      g.files,
+      g.decider,
+      g.splitter,
+      g.finishWriters,
+      g.summaryWriters,
+      g.view,
+      g.tools,
+      g.git,
+      g.taskFolders,
+      g.starter,
+      g.placement,
+    ]) {
+      expect(part).toBeDefined();
+    }
+    // One instance of each shared part: the server, the tasks and the tools all hold the graph's own.
+    expect(g.server.room).toBe(g.room);
+    expect(g.server.tasks).toBe(g.tasks);
+    expect(g.server.view).toBe(g.view);
+    expect(g.server.starter).toBe(g.starter);
+    expect(g.server.placement).toBe(g.placement);
+    expect(g.tasks.folders).toBe(g.taskFolders);
+  });
+
+  it("keeps main.ts on this one function: it composes, and builds no part of the graph itself", () => {
+    const main = fs.readFileSync(path.join(here, "main.ts"), "utf8");
+    expect(main).toContain("composeNative(");
+    for (const own of ["new NativeServer(", "new Room(", "new RoomTasks(", "new SessionHost(", "new ChatStarter("]) {
+      expect(main).not.toContain(own);
+    }
+  });
+
+  it("keeps the server from building a graph of its own", () => {
+    const server = fs.readFileSync(path.join(here, "server.ts"), "utf8");
+    for (const own of ["new Room(", "new RoomTasks(", "new ChatStarter(", "new GitActions(", "new PondBoard("]) {
+      expect(server).not.toContain(own);
+    }
   });
 });
