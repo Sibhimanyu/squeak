@@ -84,9 +84,15 @@ S>C is Squeak to Cliq. C>S is Cliq to Squeak.
 ## Delivery limits
 
 Outbound history covers up to 100 messages per chat per pass and returns a 500-character text prefix.
-A thread can be checked once its Cliq chat id is known. History does not expose buttons.
-Bridge buttons, edit error reporting and bridge replies use the refreshed Incoming Webhook handler, still at version 5.
-The Room's detailed Task milestone list is separate from the work-card progress card.
+A thread can be checked once its Cliq chat id is known. History now reports `has_buttons` per message (informational, not yet seen live).
+Bridge buttons, edit error reporting, bridge replies and the batch op need the current Incoming Webhook handler: its version is the hash of its template (`src/cliq/handler-contract.ts`, docs/cliq.md "The handler contract"), and the Room mirror does not send while it is stale.
+
+## How a row is verified
+
+- A "works" row is backed by a Vitest behaviour test with a fake adapter or fake bridge (the Evidence column names it). Source line anchors drift as files change; the named test is the evidence.
+- A fake cannot prove what Cliq does. These stay unproven on live Cliq until the owner runs `squeak cliq probe` (docs/cliq.md): the `batch` op and its `toJSONList` parse, its caps (8 ops, 24,000 characters), buttons on a posted card and their tap, `reply_to`, the as-you thread post and `delete`.
+- The commit "Cliq gap fixes (unverified)" (506e569f) added `buttons` and `reply_to` to the Deluge without a version bump, so a Mac could run old handlers unnoticed. That cannot recur: a template change changes its version and an old handler reads stale.
+  The Room's detailed Task milestone list is separate from the work-card progress card.
 
 ## Remaining gaps
 

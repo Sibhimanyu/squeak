@@ -341,7 +341,38 @@ Optional: `SQUEAK_CLIQ_MIRROR_IMAGE` is a public https picture for Duck lines th
 Proven live 2026-12-08: the Incoming Webhook endpoint never returns the handler's `return` to the HTTP caller (always
 200 `{"user_ids":[..]}`). Every command's result therefore comes back as a signed `kind:"result"` relay record that the
 Mac waits for by command id (`RelayResultTransport`; the inbox is woken to poll at once). The handler stamps each record
-with `v` (`CLIQ_INCOMING_VERSION`); the wizard asks for a re-paste until it hears a current one.
+with `v`, and every other piece stamps its own: see "The handler contract" below.
+
+### The handler contract, the batch and the probe
+
+- One module owns handler versions: `src/cliq/handler-contract.ts`. A piece's version is the first 12 hex of the sha256
+  of its Deluge template (per-install values replaced by placeholders, both relay shapes hashed), so editing a template
+  changes its version and no integer is bumped by hand. Every record a piece sends carries it as `v`. An older integer
+  reads as `legacy-<n>` and never equals the expected one, so a handler pasted before this change reads stale until it
+  is pasted again. The five pieces are message, incoming, participation, button and reply.
+- What each piece last reported is `cliq-handler-contract.json` in the support dir: the daemon (which hears the relay
+  records) writes it, the session host reads it by stat. The wizard, the Room mirror and the probe all ask it; nobody
+  keeps a copy. A piece going current or stale logs one line.
+- The gate: while the Incoming Webhook handler is not current, the Room mirror's Cliq lanes do not send (`ready()` is
+  false). The durable outbox keeps everything. Hearing a current Incoming record resumes the lanes and reconciles; while
+  stale the mirror sends a `hello` every 60 s so a fresh paste is noticed.
+- One transport: every Cliq write is a signed command to the Incoming Webhook handler. The `line`, `card` and `recent`
+  ops, the handler's `postToChannelAsBot` fallback and the adapter's read-back guessing (`findPosted`, `resolveId`,
+  `pickMessageId`) are gone. A refused post is refused for good (dead letter). A post whose answer is lost (timeout, no id
+  in the answer, a 5xx) is recorded as sent without an id and never posted twice: the delivery check reads the
+  channel's history, adopts a message whose text matches and that the mirror has no id for, and posts again only once
+  the history covers the post's time, 60 s have passed and it is still missing.
+- The `batch` op: `ops` is a JSON string of up to 8 sub-commands (`send`, `edit`, `delete`, each with the single
+  command's string fields; `buttons` stays a JSON string). The handler runs them in order, stops at the first refusal
+  and answers `results:[{ok, message_id | error, fallback}]` in one relay result. The core batches only first sends of
+  single-part posts, in queue order, and ends a batch before a post whose thread root or quote is another post of it. The
+  adapter trims a batch to 24,000 characters of command. **The caps (`MAX_BATCH_OPS` 8, `MAX_BATCH_BOX_CHARS` 24,000) are
+  guesses until `squeak cliq probe` has run; write the measured ones here.**
+- The history op also reports `has_buttons` per message (informational).
+- `squeak cliq probe` (Squeak must be running; it asks the daemon, never Cliq itself): lists each piece's contract state,
+  posts a 3-post batch into a "Squeak probe" channel (the middle post a card with a button), reports the batch's accepted
+  and result times, reads the history back, and waits up to 60 s for the owner to tap the button. Pass is the tap coming
+  back; the exit code is 1 on failure.
 
 Not probed, so unverified until the first live try:
 
@@ -355,8 +386,8 @@ Not probed, so unverified until the first live try:
   signed `joined` record has not been seen arriving; the step also ticks from the first message the bot hears.
 - The REST post's answer (`message_id`, `sync_message`) and the thread posts match the 2026-12-08 probe; the create
   call's `configurations.reply_mode` is from the v3 channel docs and not run against v2. The handler's fallback (a
-  refused plain post falls back to `postToChannelAsBot` and the read-back) keeps a missing scope from losing messages;
-  a thread post with no scope is refused loudly instead.
+  refused post is refused for good and dead-lettered, never posted another way); a thread post with no scope is refused
+  loudly too.
 - An edit's empty response is treated as success. An error body with a code is reported to the mirror by the refreshed
   handler. Button changes through the refreshed handler have yet to be verified on live Cliq.
 
@@ -489,7 +520,7 @@ dedupe by record id, who tapped (owner, or a linked Member under the Pond policy
 RoomTasks and Squeak replies in the card's thread (or quoting the title when threads are off). A card whose version is no
 longer live answers "This changed; use the newer card." and changes nothing. New card kinds add a `CardFamily`.
 
-The button function now sends `orgid` and `name`: paste it again (`CLIQ_INCOMING_VERSION` 4). Without it only the owner can tap.
+The button function now sends `orgid` and `name`: paste it again (the wizard shows when the Button piece is stale). Without it only the owner can tap.
 
 A Suggested card whose Suggestion leaves without a Cliq tap (taken up or dropped on the Mac, covered by another Task) is
 edited, once, from the same WorkState change feed to "Started by <name>", "Dropped" or "Covered by <title>", buttons off.
