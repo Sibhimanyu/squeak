@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.55.0
+
+**Cliq never drops a message, and it mirrors the Room both ways.**
+
+- **Nothing lost:** every message from Cliq is saved before it's shown. Anything Squeak can't place shows in the Cliq popout's Diagnostics with the reason, and messages missed while your Mac was off are fetched back from Cliq's history.
+- **The right place every time:** replying to a message in Cliq puts your reply in that message's Room thread. Edits made in the Room show in Cliq as "Edited:" in the thread.
+- **Thread with a Duck:** a Duck's own conversation with you is mirrored to Cliq as its own thread.
+- **Same buttons everywhere:** a Task's buttons in Cliq and on the Mac (Approve, Change and the rest) come from one list, so they always match.
+- **Fix that fixes:** the Cliq popout's Fix button reports exactly what's wrong and turns on threads for the channel.
+- **One-time step:** re-paste the three Cliq handlers and reconnect once. The connection now also asks to delete messages and read chats.
+- Files and reactions in Cliq aren't mirrored yet.
+
 ## 2.54.0
 
 **The Room notices work from the whole conversation, and Cliq gets real buttons.**
