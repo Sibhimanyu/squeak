@@ -93,6 +93,7 @@ export async function runHost(supportDir: string): Promise<void> {
     members: {
       memberFor: (projectId, accountId) => graph.flotilla?.service?.memberForAccount(projectId, accountId) ?? null,
     },
+    sharedPondOfProject: (projectId) => graph.flotilla?.service?.sharedPondOfProject(projectId) ?? null,
     // A Member's "make it a task" from Cliq goes through the same approval gate as the Mac path, and the same hourly quota.
     tasks: graph.tasks,
     ...(graph.flotilla?.roomSync ? { memberSlots: graph.flotilla.roomSync.slots } : {}),

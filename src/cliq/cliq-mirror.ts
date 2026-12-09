@@ -334,7 +334,10 @@ export class CliqMirrorService {
         externalUser,
         text: this.textOf(m, pondId),
       });
-      if (turn) return turn;
+      if (turn) {
+        if (turn.ok && m.name && (m.userId === this.o.ownerId || m.accountId)) this.o.people?.remember(m.name, m.userId);
+        return turn;
+      }
     }
     const taskId = quotedTaskId || (root && taskOfPost(root));
     const taskRoot = taskId ? this.o.taskPostId?.(taskId) : null;
@@ -351,14 +354,14 @@ export class CliqMirrorService {
       ...(roomRoot ? { threadRootPostId: roomRoot } : {}),
       ...(m.sentAt ? { sentAt: m.sentAt } : {}),
     });
-    if (result.ok && m.name) this.o.people?.remember(m.name, m.userId);
+    if (result.ok && m.name && (m.userId === this.o.ownerId || m.accountId)) this.o.people?.remember(m.name, m.userId);
     return result;
   }
 }
 
 /** Task and card ids are synthetic addresses, with a separator after the full Task id. */
 function askTaskOfPost(postId: string): string | null {
-  return /^ask:(.+):[^:]+$/.exec(postId)?.[1] ?? null;
+  return parseAskPostId(postId)?.taskId ?? /^ask:(.+):[^:]+$/.exec(postId)?.[1] ?? null;
 }
 
 function taskOfPost(postId: string): string | null {
@@ -667,12 +670,19 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
         sink: mirror.sink(),
         store: d.store,
         port: {
-          ...port,
+          watch: (listener) => port.watch(listener),
+          pondOf: (sessionId) => port.pondOf(sessionId),
+          sessionOf: (duckId) => port.sessionOf(duckId),
+          send: (sessionId, text, o) => port.send(sessionId, text, o),
+          ...(port.asks ? { asks: port.asks } : {}),
           read(sessionId) {
             const snapshot = port.read(sessionId);
             if (snapshot)
-              cliqStore.indexDuckEntries(snapshot.pondId, snapshot.duckId, snapshot.items
-                .filter((item) => item.kind === "person" || item.kind === "duck").map((item) => item.id));
+              cliqStore.indexDuckEntries(
+                snapshot.pondId,
+                snapshot.duckId,
+                snapshot.items.filter((item) => item.kind === "person" || item.kind === "duck").map((item) => item.id),
+              );
             return snapshot;
           },
         },

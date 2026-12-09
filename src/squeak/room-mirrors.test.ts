@@ -236,7 +236,7 @@ it("seeds linked Member mentions and recovers their missed posts and an undiscov
     expect(await running.reconciler.trigger("manual")).toMatchObject({ imported: 2, failed: 0 });
     const root = store.roomPostById("mx:cliq:1900_1");
     expect(root).toMatchObject({ at: twoDaysAgo, text: "@Ren Li please review" });
-    expect(store.roomThreadPosts(pond.id, root!.id)).toMatchObject([
+    expect(store.roomThreadPosts(pond.id, root!.id).filter((p) => p.id !== root!.id)).toMatchObject([
       { id: "mx:cliq:1900_2", authorId: "ren", authorName: "Ren Li", text: "I saw this" },
     ]);
     expect(await running.reconciler.trigger("manual")).toMatchObject({ imported: 0, failed: 0 });

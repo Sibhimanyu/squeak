@@ -5,13 +5,19 @@ import { refusalWords } from "../flotilla/room-sync.js";
 import type { TaskActor } from "../native/room-task-decide.js";
 import { TaskError, type RoomTask, type RoomTaskItem } from "../native/room-task-types.js";
 import type { WorkCard } from "../native/room-work-card.js";
-import { controlEndedText, controlFactsOf, type ControlsPort } from "./task-control-card.js";
+import {
+  controlEndedText,
+  controlFactsOf,
+  type ControlAction,
+  type ControlsPort,
+} from "./task-control-card.js";
 
 /** The slice of RoomTasks the port uses (the real one fits). */
 export interface ControlTasks {
   get(id: string): { task: RoomTask; projectId: string } | null;
   cardOf(taskId: string): WorkCard | undefined;
   item?(task: RoomTask): RoomTaskItem;
+  workShell?: { reader: { task(taskId: string): { version: number } | null } };
   act(projectId: string, taskId: string, body: Record<string, unknown>, actor?: TaskActor): Promise<RoomTask>;
 }
 
@@ -33,9 +39,11 @@ export function controlsPort(
       if (!found) return { live: null, ended: "Done here" };
       if (card) return { live: controlFactsOf(card, found.projectId), ended: controlEndedText(card) };
       const item = tasks.item?.(found.task);
-      const actions = (item?.actions ?? []).filter(
-        (a): a is typeof a & { id: "approve" | "reroute" } => a.id === "approve" || a.id === "reroute",
-      );
+      const shown = new Set<string>(["go", "new-duck"]);
+      if (item?.suggestionCard) {
+        for (const button of item.suggestionCard.buttons) shown.add(button === "newDuck" ? "new-duck" : button);
+      }
+      const actions = (item?.actions ?? []).filter((a): a is ControlAction => !shown.has(a.id));
       if (!item || actions.length === 0) return { live: null, ended: "Done here" };
       return {
         live: {
@@ -43,7 +51,7 @@ export function controlsPort(
           pending: true,
           pondId: found.projectId,
           title: item.title,
-          version: item.updatedAt,
+          version: item.work?.version ?? tasks.workShell?.reader.task(taskId)?.version ?? item.updatedAt,
           line: item.approval ? `Waiting for approval · requested by ${item.approval.name}` : "",
           actions,
         },

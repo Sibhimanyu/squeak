@@ -234,6 +234,7 @@ export function startRoomMirrors(d: {
       for (const { name, cliqUserId } of directory) if (name) cliqStore.setCliqPerson(name, cliqUserId);
     };
     const preparePerson = async (projectId: string, m: CliqRoomMessage): Promise<CliqRoomMessage> => {
+      if (!directories.has(projectId)) await preparePeople(projectId).catch(() => undefined);
       if (m.userId === ownerCliqId) return { ...m, name: d.room.ownerName() };
       const candidates = m.orgId ? [] : (directories.get(projectId) ?? []).filter((person) => person.cliqUserId === m.userId);
       const historicalAccount = candidates[0]?.accountId;

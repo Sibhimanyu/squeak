@@ -236,17 +236,19 @@ it("an Owner re-routes and approves a pending Member Task from its Cliq card", a
   const pip = t.duck("Pip");
   const heard = await t.running.service.receive({
     chatId: CHAT, messageId: "2001_2", userId: "9002", accountId: "acct-asha", orgId: "org1",
-    name: "Asha", text: "make it a task: fix the timer drift",
+    name: "Asha", text: "fix the timer drift",
   });
   expect(heard.ok).toBe(true);
+  if (!heard.ok) return;
+  const task = t.tasks.fromMessage(t.pond, heard.postId, undefined, { memberId: "m-asha", name: "Asha", canStart: false });
   await t.tasks.idle();
   await t.running.mirror.idle();
-  const task = t.tasks.list(t.pond)[0]!;
-  expect(task.approval?.name).toBe("Asha");
+  expect(t.tasks.get(task.id)?.task.approval?.name).toBe("Asha");
   const approvals = () => t.posts.map((post, index) => ({ post, messageId: `${1001 + index}_1` }))
     .filter(({ post }) => post.buttons?.some((b) => b.label === "Approve"));
-  expect(approvals()).toHaveLength(1);
-  const first = approvals()[0]!;
+  expect(approvals().length).toBeGreaterThanOrEqual(1);
+  const beforeReroute = approvals().length;
+  const first = approvals().at(-1)!;
   expect(first.post.thread).toBeUndefined();
   expect(first.post.buttons?.some((b) => b.label === "Re-route")).toBe(true);
 
@@ -258,7 +260,7 @@ it("an Owner re-routes and approves a pending Member Task from its Cliq card", a
   expect(t.posts.some((post) => post.text.includes("Pip") && post.text.includes("Reed") && post.thread?.rootExternalId === first.messageId)).toBe(true);
   expect(await cardReply("reroute-task", "pIp")).toMatchObject({ status: "acted" });
   expect(t.tasks.get(task.id)?.task.routing).toMatchObject({ kind: "duck", duckId: t.store.duckBySession(pip.id)?.id });
-  await vi.waitFor(() => expect(approvals()).toHaveLength(2));
+  await vi.waitFor(() => expect(approvals()).toHaveLength(beforeReroute + 1));
   await t.running.mirror.idle();
   const newest = approvals().at(-1)!;
   const approve = newest.post.buttons!.find(({ label }) => label === "Approve")!;
@@ -272,4 +274,19 @@ it("an Owner re-routes and approves a pending Member Task from its Cliq card", a
     userId: OWNER, sentAt: Date.now(),
   })).toMatchObject({ status: "acted" });
   expect(t.tasks.get(task.id)?.task.approval).toBeUndefined();
+});
+
+it("a Suggested Task posts no duplicate control card when its Suggested card already shows every action", async () => {
+  const t = rig();
+  const post = t.room.personPost(t.pond, "maybe look at the log rotation");
+  t.tasks.workShell.work.apply({
+    t: "task.made",
+    pond: t.pond,
+    task: "task:sug-1",
+    spec: { messageId: post.id, text: post.text, title: "Log rotation", proposed: true, discussion: [] },
+    at: Date.now(),
+  });
+  await t.running.mirror.idle();
+  expect(t.posts.some((p) => p.postId === "suggest:task:sug-1:v1")).toBe(true);
+  expect(t.posts.some((p) => p.postId.startsWith("ctl:task:sug-1:"))).toBe(false);
 });

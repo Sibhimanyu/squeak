@@ -347,6 +347,33 @@ describe("a reply in a Duck's Cliq thread", () => {
     expect(await t.running.service.receive(msg({ replyToId: quote, text: "quote this line" }))).toMatchObject({ ok: true });
     expect(t.thread.sent).toMatchObject([{ sessionId: SESSION, text: "quote this line" }]);
     expect(t.posted).toHaveLength(0);
+    // A legacy Duck-thread entry outside both the index and the projection dead-letters with a reason.
+    t.mstore.setMessage("cliq", t.project.id, "dt:legacy-1", "9999_1", "line");
+    expect(await t.running.service.receive(msg({ replyToId: "9999_1", messageId: "2000_6", text: "too old" }))).toEqual({
+      ok: false,
+      reason: "rejected",
+      message: "That Duck thread entry is no longer available.",
+    });
+  });
+
+  it("delivers concurrent copies of the same Duck-thread message single-flight", async () => {
+    const { t, rootExternal } = await opened();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const calls: string[] = [];
+    const baseSend = t.thread.port.send;
+    t.thread.port.send = async (sessionId, text, o) => {
+      calls.push(text);
+      await gate;
+      return baseSend(sessionId, text, o);
+    };
+    const first = t.running.service.receive(inThread(rootExternal, { messageId: "2000_8", text: "once only" }));
+    const second = t.running.service.receive(inThread(rootExternal, { messageId: "2000_8", text: "once only" }));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    release();
+    expect(await first).toMatchObject({ ok: true, duplicate: false });
+    expect(await second).toMatchObject({ ok: true, duplicate: true });
+    expect(calls).toHaveLength(1);
   });
 
   it("keeps the journal entry through a rejected Duck delivery and clears it after acceptance", async () => {

@@ -11,8 +11,8 @@ export const CONTROL_FAMILY = "t";
 export const CONTROL_CHANGES_TYPED = "x";
 export const CONTROL_REROUTE_TYPED = "u";
 
-type ControlKind = Exclude<TaskActionId, "go" | "new-duck">;
-type ControlAction = TaskAction & { id: ControlKind };
+export type ControlKind = Exclude<TaskActionId, "go" | "new-duck">;
+export type ControlAction = TaskAction & { id: ControlKind };
 
 const LETTERS: Record<ControlKind, string> = {
   ship: "s",

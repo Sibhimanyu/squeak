@@ -52,7 +52,12 @@ describe("taskActionsOf", () => {
   });
 
   it("a Member's Task waiting for the Owner's approval offers Approve, Re-route and Drop", () => {
-    expect(ids({ ...base, approval: { by: "m1", name: "Ana" } }, "waiting")).toEqual(["approve", "reroute", "drop"]);
+    const actions = taskActionsOf({ ...base, approval: { by: "m1", name: "Ana" } }, "waiting");
+    expect(actions.map((x) => [x.id, x.who])).toEqual([
+      ["approve", "owner"],
+      ["reroute", "owner"],
+      ["drop", "anyone"],
+    ]);
   });
 
   it("a Suggested Task offers Go and Drop, New Duck only when Go names a Duck", () => {
