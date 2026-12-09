@@ -10,7 +10,8 @@ import {
   startCliqMirror,
   type RunningCliqMirror,
 } from "../cliq/cliq-mirror.js";
-import { parseCliqTarget } from "../cliq/cliq-mirror-adapter.js";
+import { configurePeople, parseCliqTarget } from "../cliq/cliq-mirror-adapter.js";
+import { CliqStore } from "../cliq/cliq-store.js";
 import { CLIQ_MIRROR_STATE_FILE } from "../cliq/mirror-setup.js";
 import type { MirrorMembersPort, RoomMirrorOptions } from "../mirror/room-mirror.js";
 import { duckImageUrl } from "../shared/duck-colour.js";
@@ -90,11 +91,19 @@ export function memberPort(
     memberFor(
       projectId: string,
       accountId: string,
-    ): Promise<{ memberId: string; role: Role; policy: PondPolicy } | null> | null;
+    ): Promise<{ memberId: string; role: Role; policy: PondPolicy; name?: string } | null> | null;
   },
   now: () => number = Date.now,
-): { port: MirrorMembersPort; prime(projectId: string, accountId: string): Promise<void> } {
-  const known = new Map<string, { at: number; member: { memberId: string; role: Role } | null; policy: PondPolicy }>();
+): {
+  port: MirrorMembersPort;
+  prime(projectId: string, accountId: string): Promise<void>;
+  /** The Member's Squeak name (from the Pond's Member documents), while their lookup stands. */
+  nameOf(projectId: string, accountId: string): string | null;
+} {
+  const known = new Map<
+    string,
+    { at: number; member: { memberId: string; role: Role } | null; policy: PondPolicy; name: string | null }
+  >();
   const key = (pond: string, account: string) => `${pond}\u0000${account}`;
   const port: MirrorMembersPort = {
     memberOf: (pondId, accountId) => {
@@ -111,16 +120,46 @@ export function memberPort(
   };
   return {
     port,
+    nameOf(projectId, accountId) {
+      const hit = known.get(key(projectId, accountId));
+      return hit && now() - hit.at < MEMBER_KEEP_MS ? hit.name : null;
+    },
     async prime(projectId, accountId) {
       const found = await source.memberFor(projectId, accountId);
       known.set(key(projectId, accountId), {
         at: now(),
         member: found ? { memberId: found.memberId, role: found.role } : null,
         policy: found?.policy ?? DEFAULT_POLICY,
+        name: found?.name?.trim() || null,
       });
       if (known.size > 200) known.delete(known.keys().next().value as string);
     },
   };
+}
+
+/** A picture is sent to Cliq only when it is a public https address. */
+export function publicHttpsImage(url: string | null | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.hostname.includes(".") ? u.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Who an inbound Cliq message is, in Squeak's words: the Owner by the Room's own name for them, a linked Member by the
+ * name the Pond's Member documents give. Cliq's own display name is not used for either. Anyone else keeps Cliq's.
+ */
+export function squeakNameOf(d: {
+  ownerId: string;
+  ownerName: () => string;
+  userId: string;
+  memberName: string | null;
+}): string | null {
+  if (d.userId === d.ownerId) return d.ownerName();
+  return d.memberName;
 }
 
 /**
@@ -139,6 +178,8 @@ export function startRoomMirrors(d: {
   asks?: AsksPort;
   /** Who a linked Squeak account is in a Pond (Flotilla's Member documents). Absent: only the Owner can post from Cliq. */
   members?: Parameters<typeof memberPort>[0];
+  /** A person's Squeak picture (a public https URL), by Pond and the post's author id. Absent: the bot's own picture. */
+  personAvatar?: (pondId: string, authorId: string) => string | null | undefined;
   /** The support folder (where `cliq-mirror-state.json` lives): per-channel threads state feeds the mirror's `threadsOn`. */
   supportDir?: string;
   /** Tests pass settings; the host reads the env file's. */
@@ -148,6 +189,13 @@ export function startRoomMirrors(d: {
     const config = d.settings ?? currentCliqSettings();
     if (!config.cliqWebhookUrl || !config.cliqTwoWay) return null;
     const members = d.members ? memberPort(d.members) : null;
+    // @mentions: the Owner is seeded from the Room's own name; people heard in Cliq are kept in squeak.db across restarts.
+    const cliqStore = new CliqStore(d.store.sharedDb());
+    const ownerCliqId = config.cliqTwoWay.ownerId;
+    configurePeople({
+      storage: { load: () => cliqStore.listCliqPeople(), save: (name, id) => cliqStore.setCliqPerson(name, id) },
+      seed: () => [{ name: d.room.ownerName(), id: ownerCliqId }],
+    });
     const running = startCliqMirror({
       ...(members ? { members: members.port } : {}),
       env: {
@@ -163,6 +211,12 @@ export function startRoomMirrors(d: {
       store: new MirrorStore(d.store.sharedDb()),
       ...(d.supportDir ? { threadsOn: cliqThreadsOn(new MirrorStore(d.store.sharedDb()), d.supportDir) } : {}),
       room: d.room,
+      ...(d.personAvatar
+        ? {
+            personAvatarUrl: (pondId: string, row: { authorId: string | null }) =>
+              publicHttpsImage(d.personAvatar!(pondId, row.authorId ?? "")),
+          }
+        : {}),
       feed: { store: d.store, turnsOf: (id) => d.room.turnsOf(id) },
       postById: (id) => d.store.roomPostById(id),
       duckImageUrl,
@@ -175,6 +229,16 @@ export function startRoomMirrors(d: {
         const tapped = body.kind === "tap" || body.kind === "card-reply";
         const pondId = members && accountId ? (tapped ? pondOfTap(running, body) : pondOfInbound(running, body)) : null;
         if (members && pondId) await members.prime(pondId, accountId).catch(() => undefined);
+        // A person is named as Squeak names them, not as Cliq does.
+        if (body.kind === "room") {
+          const named = squeakNameOf({
+            ownerId: config.cliqTwoWay!.ownerId,
+            ownerName: () => d.room.ownerName(),
+            userId: typeof body.userId === "string" ? body.userId : "",
+            memberName: members && pondId && accountId ? members.nameOf(pondId, accountId) : null,
+          });
+          if (named) body = { ...body, name: named };
+        }
         // A tap on a Room card's button goes through the one seam (`mirror/room-card-taps.ts`), not the message path.
         if (tapped) return handleMirrorTap(running, body);
         return handleMirrorInbound(running, body);

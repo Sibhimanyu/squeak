@@ -213,6 +213,8 @@ export const CLIQ_MIRROR_SCOPES = [
   "Channels.UPDATE",
   "Messages.READ",
   "Messages.UPDATE",
+  // Deletes a Squeak-origin post's copy in Cliq (the `delete` op, handler v5).
+  "Messages.DELETE",
   // Posts through the REST message API: returns the message id and can start or join a thread.
   "Webhooks.CREATE",
 ];
@@ -530,6 +532,21 @@ if(op == "edit")
 		connection:"${connection}"
 	];
 }
+if(op == "delete")
+{
+	deleteid = encodeUrl(cmd.get("messageId"));
+	deleteurl = "${base}/chats/" + cmd.get("chat") + "/messages/" + deleteid;
+	deleteresp = invokeurl
+	[
+		url :deleteurl
+		type :DELETE
+		connection:"${connection}"
+	];
+	if(deleteresp != null && deleteresp.toString().contains("code"))
+	{
+${refuse("Cliq refused the delete", "\t\t")}
+	}
+}
 if(op == "create-channel")
 {
 	createurl = "${base}/channels";
@@ -695,6 +712,12 @@ ${postToRelay(settings, "return Map();").replace(/^/gm, "	")}
 }
 if(operation != "message_sent" && operation != "message_edited" && operation != "message_deleted")
 {
+	record = Map();
+	record.put("kind","op-seen");
+	record.put("src","participation");
+	record.put("operation",operation);
+	record.put("sentat",zoho.currenttime.toLong());
+${postToRelay(settings, "return Map();").replace(/^/gm, "	")}
 	return Map();
 }
 action = "sent";
@@ -720,9 +743,11 @@ if(action != "deleted" && text == "")
 {
 	return Map();
 }
+cut = false;
 if(text.length() > ${CLIQ_MAX_MESSAGE_CHARS})
 {
 	text = text.subString(0,${CLIQ_MAX_MESSAGE_CHARS});
+	cut = true;
 }
 name = "";
 if(user.get("first_name") != null)
@@ -745,6 +770,10 @@ record.put("name",name);
 record.put("body",text);
 record.put("messageid",message.get("id"));
 record.put("sentat",zoho.currenttime.toLong());
+if(cut)
+{
+	record.put("truncated",true);
+}
 replied = message.get("replied_message");
 if(replied != null)
 {

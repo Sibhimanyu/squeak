@@ -1,6 +1,12 @@
-import { PostAnswerLost, type MirrorAdapter, type MirrorMessage } from "../mirror/mirror-types.js";
+import {
+  PostAnswerLost,
+  type MirrorAdapter,
+  type MirrorMessage,
+  type MirrorThreadRef,
+} from "../mirror/mirror-types.js";
 import { BridgeError, type CliqBridge, type RecentMessage } from "./cliq-bridge.js";
 import { cliqButtonsPayload, markdownToCliq, parseCliqWebhookUrl } from "./client.js";
+import { logger } from "../utils/logger.js";
 import { canonicalMessageId, cliqWireId } from "./inbox.js";
 
 /** Cliq's own cap is higher; staying under it leaves room for the markup conversion. */
@@ -8,6 +14,7 @@ const MAX_TEXT = 4000;
 /** The handler clips each read-back message to this many characters. */
 const READBACK_CLIP = 200;
 const RESOLVE_TRIES = 3;
+const CONTINUATION_TRIES = 3;
 const CLAIMED_KEEP = 100;
 
 /**
@@ -90,21 +97,73 @@ export class EchoGuard {
   }
 }
 
-/** Who is in the Cliq channel, by the name a Room message would @mention: seen when they spoke, never guessed. */
+/** Where a PeopleBook keeps what it learned (squeak.db, through `CliqStore`): survives a restart. */
+export interface PeopleStorage {
+  load(): Array<{ name: string; id: string }>;
+  save(name: string, id: string): void;
+}
+
+export interface PeopleBookOptions {
+  /** What the book remembers between runs. Absent: nothing (a fresh book is empty). */
+  storage?: PeopleStorage | undefined;
+  /**
+   * The daemon's own people directory (the Owner by name and Cliq id, linked Members by their Squeak name): read at every
+   * lookup, never copied, so a rename in Squeak is followed. Wins over what was learned from Cliq.
+   */
+  seed?: (() => Array<{ name: string; id: string }>) | undefined;
+}
+
+let defaultPeople: PeopleBookOptions = {};
+
+/** The host sets where every new PeopleBook keeps its names and what it is seeded from (before the mirror starts). */
+export function configurePeople(options: PeopleBookOptions): void {
+  defaultPeople = options;
+}
+
+/**
+ * Who in the Cliq channel can be @mentioned, by the name a Room message uses: seeded from the Squeak directory, plus
+ * whoever spoke (their Cliq user id learned and kept in squeak.db, so `@Owner` still works after a restart).
+ */
 export class PeopleBook {
   private readonly byName = new Map<string, string>();
+  private readonly storage: PeopleStorage | undefined;
+  private readonly seed: PeopleBookOptions["seed"];
+  constructor(options: PeopleBookOptions = defaultPeople) {
+    this.storage = options.storage;
+    this.seed = options.seed;
+    for (const { name, id } of this.storage?.load() ?? []) {
+      const key = name.trim().toLowerCase();
+      if (key && id) this.byName.set(key, id);
+    }
+  }
   remember(name: string, cliqUserId: string): void {
     const key = name.trim().toLowerCase();
-    if (key && cliqUserId) this.byName.set(key, cliqUserId);
+    if (!key || !cliqUserId) return;
+    const changed = this.byName.get(key) !== cliqUserId;
+    this.byName.set(key, cliqUserId);
+    if (!changed) return;
+    try {
+      this.storage?.save(name.trim(), cliqUserId);
+    } catch {
+      // a book that cannot be written still works in memory
+    }
+  }
+  private all(): Map<string, string> {
+    const merged = new Map(this.byName);
+    for (const { name, id } of this.seed?.() ?? []) {
+      const key = name.trim().toLowerCase();
+      if (key && id) merged.set(key, id);
+    }
+    return merged;
   }
   /** The name a user id was heard under (as typed), or null. */
   nameOf(cliqUserId: string): string | null {
-    for (const [name, id] of this.byName) if (id === cliqUserId) return name;
+    for (const [name, id] of this.all()) if (id === cliqUserId) return name;
     return null;
   }
   /** Names longest first, so "Ann Lee" is tried before "Ann". */
   names(): Array<{ name: string; id: string }> {
-    return [...this.byName].map(([name, id]) => ({ name, id })).sort((a, b) => b.name.length - a.name.length);
+    return [...this.all()].map(([name, id]) => ({ name, id })).sort((a, b) => b.name.length - a.name.length);
   }
 }
 
@@ -162,10 +221,45 @@ export class CliqMirrorAdapter implements MirrorAdapter {
 
   constructor(private readonly o: CliqMirrorAdapterOptions) {}
 
+  /**
+   * A message over Cliq's limit goes out as consecutive posts (same sender, same thread), cut at paragraph and line
+   * boundaries, never clipped. The first post's id is the message's id; the rest are continuations the mirror does not track.
+   */
   async post(target: string, msg: MirrorMessage): Promise<string | null> {
-    const { unique, chatId } = parseCliqTarget(target);
     const mentioned = this.o.people ? applyMentions(markdownToCliq(msg.text), this.o.people) : markdownToCliq(msg.text);
-    const text = clip(mentioned);
+    const parts = splitForCliq(mentioned);
+    if (parts.length <= 1) return this.postPart(target, msg, parts[0] ?? "");
+    const first = await this.postPart(target, { ...msg, text: parts[0]! }, parts[0]!);
+    for (const part of parts.slice(1)) {
+      // Buttons stay on the first part only.
+      const next: MirrorMessage = { ...msg, text: part };
+      delete next.buttons;
+      await this.postContinuation(target, next, part);
+    }
+    return first;
+  }
+
+  /** A continuation is retried a few times; the first part is already out, so a failure here must not repost it. */
+  private async postContinuation(target: string, msg: MirrorMessage, text: string): Promise<void> {
+    for (let attempt = 1; attempt <= CONTINUATION_TRIES; attempt++) {
+      try {
+        await this.postPart(target, msg, text);
+        return;
+      } catch (error) {
+        if (error instanceof PostAnswerLost) return;
+        if (attempt === CONTINUATION_TRIES) {
+          logger.warn("cliq mirror: a continuation of a long post did not go out", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        } else {
+          await (this.o.sleep ?? wait)(500);
+        }
+      }
+    }
+  }
+
+  private async postPart(target: string, msg: MirrorMessage, text: string): Promise<string | null> {
+    const { unique, chatId } = parseCliqTarget(target);
     // The core sends a `room` sender for a card (and for Squeak's own lines): the bot's own identity, no override.
     const card = msg.sender.kind === "room";
     const image = msg.sender.avatarUrl ?? this.o.defaultImage ?? "";
@@ -362,6 +456,22 @@ export class CliqMirrorAdapter implements MirrorAdapter {
       throw error;
     }
   }
+
+  /**
+   * Deletes a sent post (the `delete` op: `DELETE /chats/<chat>/messages/<id>` through the connection, scope
+   * `Messages.DELETE`). A post inside a thread lives in the thread's own chat. False when the platform refused; a
+   * transport failure throws (retried).
+   */
+  async delete(target: string, externalId: string, thread?: MirrorThreadRef): Promise<boolean> {
+    const chatId = thread?.chatId ?? parseCliqTarget(target).chatId;
+    try {
+      await this.o.bridge.run("delete", { chat: chatId, messageId: cliqWireId(externalId) });
+      return true;
+    } catch (error) {
+      if (error instanceof BridgeError && /refused|not found|invalid/i.test(error.message)) return false;
+      throw error;
+    }
+  }
 }
 
 function messageIdOf(answer: string): string {
@@ -383,6 +493,42 @@ function codeOf(answer: string): string {
   } catch {
     return "";
   }
+}
+
+/**
+ * Cuts text into pieces of at most `max` characters at paragraph boundaries, else line boundaries, else (one endless
+ * line) at the limit. Pieces are trimmed and none is empty.
+ */
+export function splitForCliq(text: string, max: number = MAX_TEXT): string[] {
+  if (text.length <= max) return [text];
+  const pieces: string[] = [];
+  let current = "";
+  const flush = (): void => {
+    if (current.trim()) pieces.push(current.trim());
+    current = "";
+  };
+  const add = (unit: string, glue: string): void => {
+    if (current && current.length + glue.length + unit.length > max) flush();
+    current = current ? current + glue + unit : unit;
+  };
+  for (const paragraph of text.split("\n\n")) {
+    if (paragraph.length <= max) {
+      add(paragraph, "\n\n");
+      continue;
+    }
+    flush();
+    for (const line of paragraph.split("\n")) {
+      if (line.length <= max) {
+        add(line, "\n");
+        continue;
+      }
+      flush();
+      for (let at = 0; at < line.length; at += max) pieces.push(line.slice(at, at + max));
+    }
+    flush();
+  }
+  flush();
+  return pieces;
 }
 
 function clip(text: string): string {

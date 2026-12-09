@@ -83,6 +83,13 @@ describe("CliqRelayInbox", () => {
     expect(records.map((r) => r.id)).toEqual(["a", "b", "b-edit", "c"]);
   });
 
+  it("reads an op-seen probe as a harmless record that carries only the operation's name", async () => {
+    const t = setup([{ id: "1", doc: signed({ kind: "op-seen", operation: "message_reacted", sentat: 100 }) }]);
+    const [probe] = await t.inbox.list();
+    expect(probe).toMatchObject({ kind: "op-seen", operation: "message_reacted", body: "", userId: "" });
+    expect(probe!.room).toBeUndefined();
+  });
+
   it("reads a thread message's chat type, parent channel and title", async () => {
     const t = setup([
       {

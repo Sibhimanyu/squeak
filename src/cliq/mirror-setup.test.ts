@@ -103,6 +103,7 @@ describe("the Room in Cliq view", () => {
         "Channels.UPDATE",
         "Messages.READ",
         "Messages.UPDATE",
+        "Messages.DELETE",
         "Webhooks.CREATE",
       ],
     });

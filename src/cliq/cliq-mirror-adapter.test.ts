@@ -1,8 +1,22 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
 import { describe, expect, it } from "vitest";
 
+import { FleetStore } from "../fleet/fleet-store.js";
 import { BridgeError, type BridgeOp, type BridgeResult } from "./cliq-bridge.js";
+import { CliqStore } from "./cliq-store.js";
 import { canonicalMessageId } from "./inbox.js";
-import { CliqMirrorAdapter, cliqTarget, parseCliqTarget, pickMessageId } from "./cliq-mirror-adapter.js";
+import {
+  CliqMirrorAdapter,
+  PeopleBook,
+  applyMentions,
+  cliqTarget,
+  parseCliqTarget,
+  pickMessageId,
+  splitForCliq,
+} from "./cliq-mirror-adapter.js";
 import { PostAnswerLost, type MirrorMessage } from "../mirror/mirror-types.js";
 
 const TARGET = cliqTarget("squeakpond", "CT_1");
@@ -373,12 +387,109 @@ describe("CliqMirrorAdapter relay answer lost", () => {
     await new CliqMirrorAdapter({ bridge }).post(TARGET, self as never);
     expect(bridge.calls[0]).toMatchObject({
       op: "send",
-      fields: { asUser: "1", name: "Sibhi", image: "https://img/s.png", thread: "1_1", threadChat: "CT_t" },
+      fields: { asUser: "1", name: "Sibhi", image: "https://img/s.png", thread: "1 1", threadChat: "CT_t" },
     });
   });
 
   it("a plain failure still throws as itself", async () => {
     const bridge = fakeBridge(() => new BridgeError("Cliq returned 500"));
     await expect(new CliqMirrorAdapter({ bridge }).post(TARGET, duck)).rejects.toThrow("Cliq returned 500");
+  });
+});
+
+describe("CliqMirrorAdapter.delete", () => {
+  it("sends the delete op with Cliq's id form in the chat, or the thread's own chat", async () => {
+    const bridge = fakeBridge(() => ({ ok: true }));
+    const a = new CliqMirrorAdapter({ bridge });
+    expect(await a.delete(TARGET, "1796693689711_61526902127")).toBe(true);
+    expect(await a.delete(TARGET, "5_1", { rootExternalId: "1_2", chatId: "CT_1-T-9" })).toBe(true);
+    expect(bridge.calls).toEqual([
+      { op: "delete", fields: { chat: "CT_1", messageId: "1796693689711 61526902127" } },
+      { op: "delete", fields: { chat: "CT_1-T-9", messageId: "5 1" } },
+    ]);
+  });
+
+  it("reports a refusal as false and lets a network failure throw", async () => {
+    expect(await new CliqMirrorAdapter({ bridge: fakeBridge(() => ({ ok: false })) }).delete(TARGET, "5_1")).toBe(
+      false,
+    );
+    const down = new CliqMirrorAdapter({ bridge: fakeBridge(() => new BridgeError("Cliq returned 500")) });
+    await expect(down.delete(TARGET, "5_1")).rejects.toThrow("500");
+  });
+});
+
+describe("long messages", () => {
+  it("a 9000-character message goes out as 3 ordered posts in the same thread, never clipped", async () => {
+    const paragraphs = Array.from({ length: 9 }, (_, i) => `${String(i)}`.repeat(990) + ".");
+    const text = paragraphs.join("\n\n");
+    const bridge = fakeBridge(() => restOk("9_9"));
+    const a = new CliqMirrorAdapter({ bridge });
+    const thread = { rootExternalId: "1_2", chatId: "CT_1-T-9" };
+    const id = await a.post(TARGET, { ...duck, text, thread, sender: { kind: "person", name: "Ann · via Squeak" } });
+    expect(id).toBe("9_9");
+    expect(bridge.calls).toHaveLength(3);
+    const sent = bridge.calls.map((c) => c.fields.text!);
+    for (const part of sent) expect(part.length).toBeLessThanOrEqual(4000);
+    expect(sent.join("\n\n")).toBe(text);
+    for (const c of bridge.calls) {
+      expect(c.fields.thread).toBe("1 2");
+      expect(c.fields.threadChat).toBe("CT_1-T-9");
+      expect(c.fields.name).toBe("Ann · via Squeak");
+    }
+  });
+
+  it("a short message stays one post", async () => {
+    const bridge = fakeBridge(() => restOk("9_9"));
+    await new CliqMirrorAdapter({ bridge }).post(TARGET, duck);
+    expect(bridge.calls).toHaveLength(1);
+  });
+
+  it("splitForCliq breaks an endless line at the limit", () => {
+    expect(splitForCliq("x".repeat(9000)).map((p) => p.length)).toEqual([4000, 4000, 1000]);
+  });
+});
+
+describe("PeopleBook", () => {
+  function db() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cliq-people-"));
+    const fleet = new FleetStore(path.join(dir, "bridge.db"));
+    fleet.init();
+    return { store: new CliqStore(fleet.sharedDb()), done: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  }
+
+  it("resolves @Owner after a fresh instance on the same db", () => {
+    const { store, done } = db();
+    const storage = { load: () => store.listCliqPeople(), save: (n: string, i: string) => store.setCliqPerson(n, i) };
+    new PeopleBook({ storage }).remember("Owner", "zuid-1");
+    const fresh = new PeopleBook({ storage });
+    expect(fresh.nameOf("zuid-1")).toBe("owner");
+    expect(applyMentions("ping @Owner now", fresh)).toBe("ping {@zuid-1} now");
+    done();
+  });
+
+  it("is seeded from the Squeak directory without anyone speaking, and the directory wins", () => {
+    const book = new PeopleBook({ seed: () => [{ name: "Sibhi", id: "zuid-9" }] });
+    expect(applyMentions("hi @Sibhi", book)).toBe("hi {@zuid-9}");
+    book.remember("Sibhi", "other");
+    expect(book.names().find((n) => n.name === "sibhi")?.id).toBe("zuid-9");
+  });
+});
+
+describe("a Member's post in Cliq", () => {
+  it("carries the Squeak name (via Squeak) and the Squeak picture, not Cliq's", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const f = (async (_u: URL, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return new Response('{"message_id":"1_2"}', { status: 200 });
+    }) as unknown as typeof fetch;
+    const a = new CliqMirrorAdapter({
+      bridge: fakeBridge(() => restOk()),
+      direct: { webhookUrl: "https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=T", botName: "squeak", fetch: f },
+    });
+    await a.post(TARGET, {
+      ...duck,
+      sender: { kind: "person", name: "Ann Lee · via Squeak", avatarUrl: "https://img/ann.png" },
+    });
+    expect(bodies[0]!.bot).toEqual({ name: "Ann Lee · via Squeak", image: "https://img/ann.png" });
   });
 });

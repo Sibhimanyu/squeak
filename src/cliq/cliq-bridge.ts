@@ -17,6 +17,7 @@ export type BridgeOp =
   | "recent"
   | "history"
   | "edit"
+  | "delete"
   | "create-channel"
   | "repair";
 

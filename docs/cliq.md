@@ -88,8 +88,19 @@ bot handler (Deluge) ──PUT {doc:{box,sig,at}}, header x-squeak-cliq──►
   newer question. Then the same replier as Telegram and the Mac window runs,
   with the same busy rules: a working or blocked Conductor chat is refused,
   a terminal agent is only typed into at an empty prompt.
-- A handler forwards up to 4000 characters; a longer message is refused in
-  Cliq rather than cut short.
+- The Message handler refuses a message over 4000 characters in Cliq rather than cut it short. The Participation handler
+  forwards the first 4000 and marks the record `truncated:true` (the relay's record size limit is not documented, so it
+  is not raised).
+- Handler version 5 (not yet pasted): a `delete` op, `DELETE /chats/<chat>/messages/<encodeUrl(id)>` through the
+  connection (scope `Messages.DELETE`; the owner must reconnect the connection for it). **Untested live**: no live delete
+  probe has run, and whether the connection may delete the bot's own messages is unknown. The Participation handler also
+  forwards any operation other than added, message_sent, message_edited and message_deleted as a signed
+  `{kind:"op-seen", operation}` record (no text, no ids); the daemon logs each name once (a probe for reaction events).
+  The quote-reply id is `message.replied_message.id`, sent as `replytoid`.
+- A Room post over 4000 characters goes to Cliq as consecutive posts (same sender, same thread) cut at paragraph and line
+  boundaries; the first post's id is the mirror id. @mentions use the Squeak directory (the Owner by the Room's name and
+  Cliq id) plus people heard in the channel, kept in squeak.db (`cliq_people`) across restarts. A Member's post is named
+  "<Squeak name> · via Squeak" with their Squeak picture when the host supplies a public https one.
 
 What Cliq can do:
 
@@ -288,7 +299,7 @@ button. The owner does this once:
    hears a channel (a message, or being added to one).
 3. In Cliq make a connection: Integrations, Connections, Create, Default Services, Zoho Cliq, named `squeakmirror`
    (another name goes in `SQUEAK_CLIQ_MIRROR_CONNECTION`), scopes Channels.CREATE, Channels.READ, Channels.UPDATE,
-   Messages.READ, Messages.UPDATE, Webhooks.CREATE (new: posts with ids and threads; add it to an existing connection and
+   Messages.READ, Messages.UPDATE, Messages.DELETE (new in v5: the `delete` op; reconnect the connection to add it), Webhooks.CREATE (new: posts with ids and threads; add it to an existing connection and
    reconnect it, then paste handler 1 again). Connect it with your own account. The step ticks when Check finds it working.
 4. Paste handler 1 into Bots, Squeak, Edit Handlers, Incoming Webhook Handler, and handler 2 into the Participation
    Handler (both replace everything). Press Check: the app sends a signed `ping`, the handler answers, and the step
