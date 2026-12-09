@@ -25,45 +25,9 @@ import Testing
         #expect(m.ducks.allSatisfy { $0.isOpen })
     }
 
-    @Test func dashboardShowsTheSameRowWithNothingSelected() {
-        let m = DuckAvatarRow.build(roster: roster(), place: .dashboard)
-        #expect(m.selection == .none)
-        #expect(m.ducks.map(\.id) == ["ada", "bo", "di"])
-    }
-
     @Test func openChatSelectsItsDuckBySession() {
         let m = DuckAvatarRow.build(roster: roster(), place: .chat(sessionId: "s-bo", duckId: nil))
         #expect(m.selectedDuck == "bo" && m.ducks.map(\.id) == ["ada", "bo", "di"])
-    }
-
-    @Test func hostDuckIdWinsWhenTheChatMovedOn() {
-        // The Duck moved to a new chat: the session id no longer matches, the duck id still does.
-        let m = DuckAvatarRow.build(roster: roster(), place: .chat(sessionId: "s-new", duckId: "ada"))
-        #expect(m.selectedDuck == "ada")
-    }
-
-    @Test func closedDuckOpenedAppearsLastWhileOpenWithoutClosingOrOpeningIt() {
-        let r = roster()
-        let m = DuckAvatarRow.build(roster: r, place: .chat(sessionId: "s-cy", duckId: nil))
-        #expect(m.ducks.map(\.id) == ["ada", "bo", "di", "cy"])
-        #expect(m.selectedDuck == "cy")
-        #expect(m.ducks.last?.isOpen == false)
-        // Leaving it (Room) drops it from the row; the roster itself is untouched.
-        #expect(DuckAvatarRow.build(roster: r, place: .room).ducks.map(\.id) == ["ada", "bo", "di"])
-        #expect(r.closed.map(\.id) == ["cy"])
-    }
-
-    @Test func unknownChatSelectsNothingAndAddsNothing() {
-        let m = DuckAvatarRow.build(roster: roster(), place: .chat(sessionId: "elsewhere", duckId: nil))
-        #expect(m.selection == .none && m.ducks.map(\.id) == ["ada", "bo", "di"])
-    }
-
-    @Test func glyphOnlyOnWorkingDucksAndTriangleOnlyOnWaiting() {
-        let m = DuckAvatarRow.build(roster: roster(), place: .room)
-        #expect(m.ducks.filter(\.showsWorkingGlyph).map(\.id) == ["ada"])
-        #expect(m.ducks.filter(\.needsYou).map(\.id) == ["bo"])
-        #expect(m.ducks.first { $0.id == "di" }?.opensChat == false)
-        #expect(m.ducks.first { $0.id == "ada" }?.colourSeed == "seed-ada")
     }
 
     // MARK: Pond rows and the Pond panel

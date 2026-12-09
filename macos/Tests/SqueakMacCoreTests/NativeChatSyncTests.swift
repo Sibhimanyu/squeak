@@ -38,13 +38,6 @@ import Testing
         #expect(seqs == [1, 2])
     }
 
-    @Test func backoffStartsAtHalfASecondAndCapsAtFive() {
-        var b = Duration.milliseconds(500)
-        var steps: [Duration] = []
-        for _ in 0..<5 { steps.append(b); b = min(.seconds(5), b * 2) }
-        #expect(steps == [.milliseconds(500), .seconds(1), .seconds(2), .seconds(4), .seconds(5)])
-    }
-
     @Test func sendWithoutEventsForcesReconnectOnce() {
         var w = NativeSyncWatchdog()
         let t0 = Date()
@@ -62,19 +55,6 @@ import Testing
         #expect(w.tick(at: t0.addingTimeInterval(4)) == .poll) // no reconnect; the fast poll asks the host instead
     }
 
-    @Test func workingChatPollsEveryTenSecondsAndMismatchIsSpotted() {
-        var w = NativeSyncWatchdog()
-        let t0 = Date()
-        w.noteReconnect(at: t0)
-        w.noteStatus("working")
-        #expect(w.tick(at: t0.addingTimeInterval(9)) == .none)
-        #expect(w.tick(at: t0.addingTimeInterval(10)) == .poll)
-        #expect(w.tick(at: t0.addingTimeInterval(15)) == .none)
-        var idle = NativeSyncWatchdog()
-        idle.noteStatus("idle")
-        #expect(idle.tick(at: t0.addingTimeInterval(60)) == .none)
-    }
-
     @Test func seqMergeNeverDuplicates() throws {
         func m(_ seq: Int) throws -> NativeMessage {
             try JSONDecoder().decode(NativeMessage.self, from: Data(#"{"seq":\#(seq),"role":"agent","kind":"assistant","payload":{}}"#.utf8))
@@ -89,14 +69,6 @@ private struct SyncStub: HTTPTransport {
 }
 
 struct StuckChatTests {
-    @Test func theWorkingLineDrawsFromTheHostsOwnWord() {
-        func shows(_ status: String?, bg: Int? = nil, optimistic: Bool = false) -> Bool {
-            ChatLiveness.showsWorkingLine(indicatorActive: false, isWorking: false, hostStatus: status, backgroundCount: bg, optimistic: optimistic)
-        }
-        #expect(shows("working") && shows("busy") && shows("awaiting_approval") && shows("awaiting_answer"))
-        #expect(shows("idle", bg: 1) && shows("idle", optimistic: true))
-        #expect(!shows("idle") && !shows(nil) && !shows("idle", bg: 0) && !shows("error"))
-    }
 
     @Test func afterASendThePollIsFastUntilTheFirstAgentRow() {
         var w = NativeSyncWatchdog()

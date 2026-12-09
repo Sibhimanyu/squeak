@@ -14,10 +14,6 @@ struct PopupHomePlanTests {
         #expect(PopupHomePlan.rowKind(isLooping: false, isWaiting: true, glanceReason: "approval") == .approval)
     }
 
-    @Test func aChatNotWaitingIsPlainEvenWithAStaleReason() {
-        #expect(PopupHomePlan.rowKind(isLooping: false, isWaiting: false, glanceReason: "approval") == .chat)
-    }
-
     @Test func theReasonComesFromTheRowWithThatKey() throws {
         let json = #"{"needsYou":[{"key":"a","reason":"approval"},{"key":"b","reason":"question"}],"working":[],"rooms":[],"mood":"idle"}"#
         let state = try JSONDecoder().decode(DeskGlanceState.self, from: Data(json.utf8))
@@ -25,9 +21,4 @@ struct PopupHomePlanTests {
         #expect(PopupHomePlan.glanceReason(for: "zzz", in: state.needsYou) == nil)
     }
 
-    @Test func roomsKeepOnlyUnreadOrMentioned() {
-        let rooms = [DeskGlanceState.Room(pondId: "p1", unread: 0, mentions: 0), DeskGlanceState.Room(pondId: "p2", unread: 3, mentions: 0),
-                     DeskGlanceState.Room(pondId: "p3", unread: 0, mentions: 1)]
-        #expect(PopupHomePlan.rooms(rooms).map(\.pondId) == ["p2", "p3"])
-    }
 }

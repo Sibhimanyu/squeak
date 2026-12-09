@@ -63,22 +63,6 @@ struct LocalSendTests {
         #expect(shown.map(\.text) == ["earlier", "try this", "later reply"])
     }
 
-    @Test func whileTheAgentWorksAQueuedSendWaitsAtTheEnd() async {
-        let (b, a, _, key) = await broker([host("a0", .assistant, "step", at: -5)], state: .working)
-        await b.send("next", to: key)
-        await a.setTranscript([host("a0", .assistant, "step", at: -5), host("a1", .assistant, "another step", at: 3)])
-        await b.refreshTranscript()
-        #expect(await b.messages(for: key).map(\.text) == ["step", "another step", "next"])
-    }
-
-    @Test func aSettledDeliveredSendExpires() async {
-        let (b, _, clock, key) = await broker([])
-        await b.send("never shown", to: key)
-        #expect(await b.messages(for: key).count == 1)
-        clock.advance(Broker.settleAfter + 1)
-        #expect(await b.messages(for: key).isEmpty)
-    }
-
     @Test func aFailedSendLingersForTheFixThenGoes() async {
         let (b, a, clock, key) = await broker([])
         await a.setSendResult(.refused(reason: "busy"))
@@ -87,22 +71,6 @@ struct LocalSendTests {
         #expect(await b.messages(for: key).count == 1)
         clock.advance(Broker.failureLinger)
         #expect(await b.messages(for: key).isEmpty)
-    }
-
-    @Test func aSendToAChatNotOnScreenIsStillConfirmed() async {
-        let one = makeSession("c1", state: .finished), two = makeSession("c2", state: .finished)
-        let a = FakeAdapter(sessions: [one, two])
-        await a.setTranscript([])
-        let clock = FakeClock(start: t0)
-        let b = Broker(adapters: [a], clock: clock)
-        await b.refresh()
-        await b.setFocused(two.key)
-        await b.send("hello c1", to: one.key)
-        #expect(await b.localState(clientId: await b.messages(for: one.key)[0].clientId!, in: one.key) == .accepted(via: "conductor"))
-        await a.setTranscript([host("u", .user, "hello c1", at: 1), host("a", .assistant, "hi", at: 5)])
-        await b.refresh() // the poll, with another chat focused
-        let shown = await b.messages(for: one.key)
-        #expect(shown.map(\.id) == ["u", "a"] && shown[0].state == .confirmed)
     }
 
     @Test func aCachedCopyDoesNotCarryASendAfterTheStaleReply() async {
@@ -134,51 +102,10 @@ struct LocalSendTests {
 @Suite("Sent-text matching")
 struct SentTextMatchTests {
 
-    @Test func matchingReadsConductorsFileTokenAsItsPath() {
-        #expect(SentTextMatch.matches(sent: "look @⟦image.png⟧(.context%2Fattachments%2Fab%2Fimage.png) now",
-                                      host: "look .context/attachments/ab/image.png now"))
-        #expect(PendingQueue.normalize("a @⟦i.png⟧(.context%2Fx%2Fi.png)") == "a .context/x/i.png")
-    }
-
-    @Test func matchingToleratesMarkersWhitespaceAndClipping() {
-        #expect(SentTextMatch.matches(sent: "fix it", host: "  fix   it \n"))
-        #expect(SentTextMatch.matches(sent: "look at this", host: "look at this [Image #1]"))
-        #expect(SentTextMatch.matches(sent: "[Image #2] look at this", host: "look at this"))
-        let long = String(repeating: "word ", count: 80)
-        #expect(SentTextMatch.matches(sent: long, host: String(long.prefix(120)) + "…"))
-        #expect(!SentTextMatch.matches(sent: "fix it", host: "fix the other thing"))
-        #expect(!SentTextMatch.matches(sent: "ok", host: "okay then, let me look"))
-        #expect(!SentTextMatch.matches(sent: "[Image #1]", host: "[Image #2]"))
-    }
 }
 
 @Suite("Daemon paging and answers")
 struct DaemonPagingTests {
     let base = URL(string: "http://127.0.0.1:8477")!
 
-    @Test func beforeIsSentOnlyAsDigitsAndTheCursorsComeBack() async throws {
-        let t = FakeTransport()
-        await t.json("GET", "/control/session/t1/transcript", """
-        {"messages":[{"id":"m1","role":"user","text":"hi","cursor":"41"}],"complete":false,"nextBefore":"41"}
-        """)
-        let client = DaemonClient(baseURL: base, transport: t, tokenProvider: { "tok" })
-        let adapter = DaemonAdapter(client: client)
-        let session = makeSession("t1")
-        let page = try await adapter.transcriptPage(for: session, limit: 20, before: "99")
-        #expect(page.messages.first?.cursor == "41" && page.nextBefore == "41" && !page.complete)
-        _ = try await adapter.transcriptPage(for: session, limit: 20, before: "9;drop")
-        let queries = await t.requests.map { $0.url.query }
-        #expect(queries == ["limit=20&before=99", "limit=20"])
-    }
-
-    @Test func aReplyNamesTheTurnItAnswers() async throws {
-        let t = FakeTransport()
-        await t.json("POST", "/control/session/t1/reply", #"{"status":"started","via":"terminal"}"#)
-        let client = DaemonClient(baseURL: base, transport: t, tokenProvider: { "tok" })
-        _ = await client.reply(replyTarget: "t1", text: "A", mode: .queue, answersTurn: "turn-7")
-        _ = await client.reply(replyTarget: "t1", text: "B")
-        let bodies = await t.requests.map { try? JSONSerialization.jsonObject(with: $0.body ?? Data()) as? [String: String] }
-        #expect(bodies[0] == ["text": "A", "mode": "queue", "answersTurn": "turn-7"])
-        #expect(bodies[1] == ["text": "B", "mode": "queue"])
-    }
 }

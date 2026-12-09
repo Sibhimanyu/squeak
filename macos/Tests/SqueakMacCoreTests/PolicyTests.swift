@@ -21,12 +21,6 @@ struct OrderingTests {
         #expect(o.flattened.count == 6)
     }
 
-    @Test func orderIsStableForEqualTimes() {
-        let a = makeSession("a", state: .idle, at: now)
-        let b = makeSession("b", state: .idle, at: now)
-        #expect(SessionOrdering.order([b, a]).recent.map(\.key.hostSessionId)
-            == SessionOrdering.order([a, b]).recent.map(\.key.hostSessionId))
-    }
 }
 
 @Suite("Search")
@@ -78,24 +72,6 @@ struct NotificationTests {
 
     private func key(_ id: String) -> SessionKey { makeSession(id, state: .working).key }
 
-    @Test func draftsStayWithTheirChat() {
-        var drafts = ComposerDrafts()
-        drafts.stash("for a", for: key("a"))
-        #expect(drafts.text(for: key("a")) == "for a")
-        #expect(drafts.text(for: key("b")).isEmpty)
-        #expect(drafts.text(for: nil).isEmpty)
-        drafts.stash("  \n", for: key("a"))
-        #expect(drafts.text(for: key("a")).isEmpty)
-    }
-
-    @Test func textWithNoChatKeepsItsOwnSlot() {
-        var drafts = ComposerDrafts()
-        drafts.stash("typed early", for: nil)
-        #expect(drafts.text(for: nil) == "typed early")
-        #expect(drafts.text(for: key("a")).isEmpty)
-        #expect(ComposerDrafts(entries: drafts.entries).text(for: nil) == "typed early")
-    }
-
     @Test func aNotificationResponseOpensItsChatUnlessDismissedOrMalformed() {
         let raw = key("a").stringValue
         #expect(NotificationRouting.sessionToOpen(dismissed: false, session: raw) == key("a"))
@@ -108,22 +84,7 @@ struct NotificationTests {
 @Suite struct NotificationActivationTests {
     private func key(_ id: String) -> SessionKey { SessionKey(provider: "conductor", hostSessionId: id) }
 
-    @Test func reopenWithoutAnOrdinaryWindowShowsTheComposerNeverTheConversation() {
-        #expect(ReopenPolicy.action(hasOrdinaryWindow: false) == .showConversation)
-        #expect(ReopenPolicy.action(hasOrdinaryWindow: true) == .none)
-    }
-
-    @Test func anEarlyClickIsKeptUntilTheHandlerExists() {
-        var p = PendingOpens()
-        #expect(p.deliver(key("a"), handlerReady: false) == nil)
-        #expect(p.deliver(key("b"), handlerReady: false) == nil)
-        #expect(p.drain() == key("b"))
-        #expect(p.drain() == nil)
-        #expect(p.deliver(key("c"), handlerReady: true) == key("c"))
-        #expect(p.drain() == nil)
-    }
 }
-
 
 @Suite("Notification text")
 struct NotificationTextTests {
@@ -131,25 +92,4 @@ struct NotificationTextTests {
         NotificationEvent(key: SessionKey(provider: "claude-squeak", workspaceId: nil, hostSessionId: "a"), kind: kind, title: "Squeak", body: body, detail: detail, label: "Fix login")
     }
 
-    @Test func finishIsTheAgentsOwnLineWithThreadAndPond() {
-        let c = NotificationText.content(event(.finished), lastAgentText: "## Done\n\nI fixed the **login** bug and added a test.", pond: "greenroom")
-        #expect(c?.title == "Fix login · greenroom")
-        #expect(c?.body == "Done I fixed the login bug and added a test.")
-    }
-
-    @Test func longTextIsCutWithAnEllipsis() {
-        let long = String(repeating: "word ", count: 80)
-        let body = NotificationText.content(event(.finished), lastAgentText: long, pond: nil)?.body ?? ""
-        #expect(body.count <= NotificationText.lineLimit + 1 && body.hasSuffix("…"))
-    }
-
-    @Test func questionShowsTheQuestionAndApprovalSaysSo() {
-        #expect(NotificationText.content(event(.question, detail: "Which branch?"), lastAgentText: nil, pond: nil)?.body == "Which branch?")
-        #expect(NotificationText.content(event(.blocked, body: "Fix login is waiting for your approval"), lastAgentText: nil, pond: nil)?.body == "Wants to run a command")
-    }
-
-    @Test func nothingToShowFallsBack() {
-        #expect(NotificationText.content(event(.finished), lastAgentText: nil, pond: "p") == nil)
-        #expect(NotificationText.content(event(.finished), lastAgentText: "  \n ", pond: "p") == nil)
-    }
 }

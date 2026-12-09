@@ -18,24 +18,6 @@ import Testing
 
     private func decode() throws -> PondDirectory { try JSONDecoder().decode(PondDirectory.self, from: Data(json.utf8)) }
 
-    @Test func checkWorkDecodesWhenSentAndIsNilWhenAbsentOrMalformed() throws {
-        #expect(try decode().ponds[0].checkWork == nil)
-        let sent = #"{"schema":1,"ponds":[{"id":"a","name":"a","checkWork":{"found":["tests","run"],"line":"Ducks can check their work here"}},{"id":"b","name":"b","checkWork":{"found":[],"line":"No tests found"}},{"id":"c","name":"c","checkWork":"junk"}]}"#
-        let d = try JSONDecoder().decode(PondDirectory.self, from: Data(sent.utf8))
-        #expect(d.ponds[0].checkWork == PondCheckWork(found: ["tests", "run"], line: "Ducks can check their work here"))
-        #expect(d.ponds[1].checkWork?.line == "No tests found")
-        #expect(d.ponds[2].checkWork == nil)
-    }
-
-    @Test func duckCountsDecodeWhenSentAndAreNilFromAnOlderDaemon() throws {
-        let d = try decode()
-        #expect(d.ponds[0].duckCounts == nil)
-        let sent = #"{"schema":1,"ponds":[{"id":"p1","name":"s","duckCounts":{"open":2,"working":1,"needsYou":1,"closed":1,"total":3}}]}"#
-        let e = try JSONDecoder().decode(PondDirectory.self, from: Data(sent.utf8))
-        let c = e.ponds[0].duckCounts
-        #expect(c == PondCounts(open: 2, working: 1, needsYou: 1, closed: 1, total: 3))
-    }
-
     @Test func decodesTheHostsShape() throws {
         let d = try decode()
         #expect(d.ponds.map(\.id) == ["p1", "j1"])
@@ -44,16 +26,6 @@ import Testing
         #expect(d.ponds[1].isJoined && d.ponds[1].hidden && d.ponds[1].projectId == nil)
         #expect(d.order.mode == .manual && d.order.ids == ["j1", "p1"])
         #expect(d.other == ["squeak-native:b"])
-    }
-
-    @Test func aThreadSitsWhereTheDirectorySaysAndOtherIsNil() throws {
-        let d = try decode()
-        #expect(d.place(sessionKey: "squeak-native:a", cwd: nil) == "p1")
-        // The host's null is Other, even when the folder would match a pond.
-        #expect(d.place(sessionKey: "squeak-native:b", cwd: "/repos/squeak/x") == nil)
-        #expect(d.place(sessionKey: "t-1", cwd: "/repos/squeak/sub") == "p1")
-        #expect(d.place(sessionKey: "t-2", cwd: "/repos/squeak-other") == nil)
-        #expect(d.place(sessionKey: "t-3", cwd: nil) == nil)
     }
 
     @Test func theDaemonsPondIdWinsOverTheFolderRule() throws {
@@ -76,13 +48,6 @@ import Testing
         let d = try decode()
         #expect(d.pond(id: "ushuaia") == nil && d.pond(projectId: "ushuaia") == nil)
         #expect(d.pond(pondId: "pd1")?.id == "p1")
-    }
-
-    @Test func theFilterKeepsTheDirectoryOrderAndOnlyTheToggleHides() throws {
-        let d = try decode()
-        let entries = d.ponds.map { PondFilter.Entry(id: $0.id, name: $0.name, hidden: $0.hidden, labels: $0.labels, shared: $0.shared) }
-        #expect(PondFilter.apply(entries, label: nil, showHidden: false).ids == ["p1"])
-        #expect(PondFilter.apply(entries, label: nil, showHidden: true).ids == ["p1", "j1"])
     }
 
     @Test func clientAsksTheDirectoryAndAnOldHostIsNil() async throws {

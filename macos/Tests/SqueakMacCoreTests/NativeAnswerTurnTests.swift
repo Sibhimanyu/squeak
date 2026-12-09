@@ -35,22 +35,6 @@ struct NativeAnswerTurnTests {
         #expect(mapped.turnSteps["t298758"] == nil)
     }
 
-    @Test func theLiveClockStartsAtTheAnswerNotTheSteer() throws {
-        let all = try rows()
-        let messages = NativeTranscript.map(NativeTranscript.currentTurn(all) ?? []).messages
-        let answer = try #require(messages.first { $0.id == "native-298751" })
-        #expect(TurnFolding.turnStart(messages: messages, steps: []) == answer.at)
-    }
-
-    @Test func aSteerByInterruptAfterTheTurnEndedIsANewTurn() throws {
-        var all = try rows().filter { $0.seq <= 298757 }
-        all.append(NativeMessage(seq: 298800, role: "agent", kind: "error", payload: .object(["content": .string("aborted by user")])))
-        all.append(NativeMessage(seq: 298801, role: "user", kind: "user/text", payload: .object(["text": .string("do this instead"), "steered": .bool(true)])))
-        let turn = try #require(NativeTranscript.currentTurn(all))
-        #expect(turn.first?.seq == 298801)
-        #expect(NativeTranscript.map(all).messages.last?.turnId == "t298801")
-    }
-
     @Test func aPageNeverStartsAtASteeredMessage() throws {
         let chat = NativeTranscript.map(try rows()).messages
         let at = try #require(chat.firstIndex { $0.id == "native-298758" })

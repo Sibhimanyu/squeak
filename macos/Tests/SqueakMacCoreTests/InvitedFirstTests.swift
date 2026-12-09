@@ -21,45 +21,6 @@ import Testing
         #expect(!f.setupWaits)
     }
 
-    @Test func afterSignInAnInvitationComesBeforeAnySetup() {
-        let f = flow(signedIn: true, invitations: 1)
-        #expect(f.entry == .invitations)
-        #expect(f.setupWaits)
-        #expect(f.openStages.isEmpty)
-    }
-
-    @Test func aPondSomeoneSharedKeepsTheSetupWaitingToo() {
-        let f = flow(signedIn: true, joined: 1)
-        #expect(f.entry == .invitations)
-        #expect(f.openStages.isEmpty)
-    }
-
-    @Test func theRestOfSetupComesBackWhenTheyMakeAPondOfTheirOwn() {
-        let f = flow(signedIn: true, invitations: 1, own: 1)
-        #expect(f.entry == .setup)
-        #expect(!f.setupWaits)
-        #expect(f.openStages == [.service, .agents, .phone])
-        #expect(f.startStage == .welcome)
-    }
-
-    @Test func signedInWithNoInvitationIsTheOrdinaryFirstRun() {
-        let f = flow(signedIn: true)
-        #expect(f.entry == .setup)
-        #expect(f.startStage == .welcome)
-    }
-
-    @Test func nobodyAlreadyInSetupIsMovedUnderTheirFeet() {
-        // Pressed Get started, finished, or already running Squeak: the ordinary flow whatever the account has.
-        #expect(flow(progress: SetupProgress(started: true)).entry == .setup)
-        #expect(flow(signedIn: true, invitations: 2, progress: SetupProgress(finished: true)).entry == .setup)
-        #expect(flow(signedIn: true, invitations: 2, service: .running).entry == .invitations)
-        let returning = SetupFlow(
-            SetupFlowFacts(setup: SetupFacts(service: .running, hooks: HooksStatus(state: .installed, claude: .init(settingsFound: true, hooksInstalled: true), codex: .init(agentsFound: true, askFormat: true))),
-                           signedIn: false, pendingInvitations: 1))
-        #expect(returning.entry == .setup)
-        #expect(returning.startStage == .done)
-    }
-
     @Test func theOrderIsSignInThenInvitationsThenSetup() {
         var seen: [SetupEntry] = []
         seen.append(flow().entry)

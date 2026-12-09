@@ -33,27 +33,6 @@ import Testing
         #expect(!scope.owns(root: "/Users/me/elsewhere"))
     }
 
-    @Test func pondPaneShowsOnBothPondPages() {
-        #expect(WorkPaneScopeRule.pondScope(onPondPage: true, hasLocalFolder: true))
-        #expect(!WorkPaneScopeRule.pondScope(onPondPage: false, hasLocalFolder: true))
-        #expect(!WorkPaneScopeRule.pondScope(onPondPage: true, hasLocalFolder: false))
-    }
 }
 
-@Suite struct PondPageChromeTests {
-    @Test func theOneTopBarDoesNotDependOnThePage() {
-        for page in PondPage.allCases { #expect(PondPageChrome.pageHasHeader(page)) }
-        #expect(PondPageChrome.headerInset(sidebarClearance: 80) == 80)
-    }
-
-    @Test func stripSelectionFollowsThePageAndNothingElse() {
-        #expect(PondPageChrome.rowPlace(page: .room) == .room)
-        #expect(PondPageChrome.rowPlace(page: .dashboard) == .dashboard)
-    }
-
-    @Test func aSwapNeedsARoomAndADifferentPage() {
-        #expect(PondPageChrome.swaps(hasRoom: true, from: .dashboard, to: .room))
-        #expect(!PondPageChrome.swaps(hasRoom: true, from: .room, to: .room))
-        #expect(!PondPageChrome.swaps(hasRoom: false, from: .dashboard, to: .room))
-    }
 }

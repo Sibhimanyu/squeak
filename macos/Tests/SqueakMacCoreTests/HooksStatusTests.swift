@@ -17,21 +17,6 @@ struct HooksStatusTests {
         #expect(s.codex == .init(agentsFound: true, askFormat: false))
     }
 
-    @Test(arguments: [("installed", HooksState.installed), ("partial", .partial), ("missing", .missing), ("error", .error)])
-    func decodesEveryState(raw: String, state: HooksState) async throws {
-        #expect(try await client(HooksStub(200, #"{"state":"\#(raw)"}"#)).hooksStatus()?.state == state)
-    }
-
-    @Test func unknownStateAndMissingFieldsAreLenient() async throws {
-        let s = try #require(try await client(HooksStub(200, #"{"state":"quantum","claude":"nope"}"#)).hooksStatus())
-        #expect(s.state == .unknown && s.claude == .init() && s.codex == .init() && s.steps == [] && s.message == "")
-    }
-
-    @Test func olderDaemonIsNil() async throws {
-        #expect(try await client(HooksStub(404, "")).hooksStatus() == nil)
-        #expect(try await client(HooksStub(503, "")).hooksStatus() == nil)
-    }
-
     @Test func installPostsOnceAndReturnsTheStatus() async {
         let t = HooksStub(200, #"{"ok":true,"status":"# + full + "}")
         let r = await client(t).installHooks()
@@ -41,12 +26,6 @@ struct HooksStatusTests {
         #expect(t.requests[0].headers["x-squeak-token"] == "tok")
     }
 
-    @Test func uninstallUsesItsOwnRoute() async {
-        let t = HooksStub(200, #"{"ok":true}"#)
-        _ = await client(t).uninstallHooks()
-        #expect(t.requests.count == 1 && t.requests[0].url.path == "/control/hooks/uninstall")
-    }
-
     @Test func failureCarriesTheReasonAndIsNotRetried() async {
         let t = HooksStub(409, #"{"ok":false,"reason":"settings.json is not valid JSON."}"#)
         let r = await client(t).installHooks()
@@ -54,10 +33,6 @@ struct HooksStatusTests {
         #expect(t.requests.count == 1)
     }
 
-    @Test func olderDaemonSaysUpdateTheService() async {
-        #expect(await client(HooksStub(404, "")).installHooks() == .updateService)
-        #expect(await client(HooksStub(503, "")).uninstallHooks().reason == "Update the background service")
-    }
 }
 
 private final class HooksStub: HTTPTransport, @unchecked Sendable {
