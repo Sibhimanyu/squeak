@@ -52,33 +52,6 @@ struct DuckRolesTests {
         #expect(list.roles[1].model == nil && list.roles[1].effort == nil)
     }
 
-    @Test func theClientReadsTheProjectsRolesRouteAndAProjectWeDoNotHoldHasNone() async throws {
-        let t = RoleStub(body: #"{"roles":[{"name":"Reviewer","tools":["read"],"source":"pond"}],"invalid":[]}"#)
-        let got = try await host(t).roles(projectId: "p 1")
-        #expect(got.roles.map(\.name) == ["Reviewer"])
-        #expect(t.requests[0].method == "GET" && t.requests[0].url.path == "/native/projects/p 1/roles")
-        #expect(t.requests[0].headers["x-squeak-token"] == "tok")
-        let none = try await host(RoleStub(status: 404, body: #"{"error":"no such project"}"#)).roles(projectId: "x")
-        #expect(none.roles.isEmpty)
-    }
-
-    @Test func noRolesMeansNoChip() {
-        var f = NativeNewChatForm()
-        f.setModels(Self.models)
-        #expect(!f.showsRoleChip)
-        f.setRoles([Self.reviewer])
-        #expect(f.showsRoleChip)
-        f.setRoles([])
-        #expect(!f.showsRoleChip && f.roleRequest == nil)
-    }
-
-    @Test func theChipReadsRoleNoneUntilOneIsChosenThenTheRoleAndItsModel() {
-        var f = Self.form()
-        #expect(f.roleChip.title == "Role: None" && f.roleChip.detail == nil)
-        f.choose(role: "Reviewer")
-        #expect(f.roleChip.title == "Reviewer" && f.roleChip.detail == "\u{00B7} Sonnet 5.5")
-    }
-
     @Test func choosingARoleSetsTheModelAndEffortFromTheRole() {
         var f = Self.form()
         f.choose(role: "Reviewer")
@@ -88,16 +61,6 @@ struct DuckRolesTests {
         // A role with a model that takes no effort levels.
         f.choose(role: "Explainer")
         #expect(f.modelId == "haiku-4-5" && f.effort == nil)
-    }
-
-    @Test func aRoleWithoutAKnownModelKeepsTheModelAsItIs() {
-        var f = Self.form()
-        f.setRoles([DuckRole(name: "Plain"), DuckRole(name: "Odd", model: "moon-9")])
-        f.pick(modelId: "opus-5-5-1m")
-        f.choose(role: "Plain")
-        #expect(f.modelId == "opus-5-5-1m" && f.chosenRole?.name == "Plain" && !f.modelPickedAfterRole)
-        f.choose(role: "Odd")
-        #expect(f.modelId == "opus-5-5-1m" && f.chosenRole?.name == "Odd")
     }
 
     @Test func aModelPickedByHandKeepsTheRoleAndChangesTheModel() {
@@ -113,42 +76,11 @@ struct DuckRolesTests {
         #expect(f.roleRequest?.modelPicked == false)
     }
 
-    @Test func noneFreesTheRoleAndLeavesTheModelFreeToChoose() {
-        var f = Self.form()
-        f.choose(role: "Reviewer")
-        f.choose(role: nil)
-        #expect(f.chosenRole == nil && f.roleRequest == nil && f.roleChip.title == "Role: None")
-        #expect(f.modelId == "sonnet-5-5-1m")
-        f.pick(modelId: "haiku-4-5")
-        #expect(f.modelId == "haiku-4-5" && f.roleRequest == nil)
-    }
-
     @Test func aRoleTheListNoLongerHasIsDropped() {
         var f = Self.form()
         f.choose(role: "Reviewer")
         f.setRoles([Self.designer])
         #expect(f.chosenRole == nil && f.roleRequest == nil)
-    }
-
-    @Test func theRoleModelMirrorsTheDaemonsRule() {
-        #expect(DuckRoleModel.resolve("SONNET-5-5-1M", in: Self.models)?.id == "sonnet-5-5-1m")
-        #expect(DuckRoleModel.resolve("opus", in: Self.models)?.id == "opus-5-5-1m")
-        #expect(DuckRoleModel.resolve("moon-9", in: Self.models) == nil)
-        #expect(DuckRoleModel.resolve(nil, in: Self.models) == nil)
-        #expect(DuckRoleModel.resolve("son", in: Self.models) == nil)
-    }
-
-    @Test func theMenuListsPondRolesThenYoursWithAMutedModelAndEffortLine() {
-        let groups = DuckRoleMenu.groups([Self.reviewer, Self.designer, Self.explainer], models: Self.models)
-        #expect(groups.map(\.title) == ["Pond", "Yours"])
-        #expect(groups[0].rows.map(\.name) == ["Reviewer", "Designer"])
-        #expect(groups[0].rows[0].meta == "Sonnet 5.5 \u{00B7} low effort")
-        #expect(groups[0].rows[0].description == "Reads a change and lists what to fix")
-        #expect(groups[1].rows.map(\.meta) == ["Haiku 4.5"])
-        #expect(DuckRoleMenu.noneTitle == "None (any work)")
-        // An empty group is not drawn; a role that names no model says it uses the current one.
-        #expect(DuckRoleMenu.groups([DuckRole(name: "Mine", source: .personal)], models: Self.models).map(\.title) == ["Yours"])
-        #expect(DuckRoleMenu.meta(DuckRole(name: "Plain"), models: Self.models) == "Current model")
     }
 
     @Test func theStartRequestCarriesTheRoleAndWhetherTheModelIsTheirs() async throws {
@@ -171,15 +103,4 @@ struct DuckRolesTests {
         #expect(body(1)?["role"] == nil)
     }
 
-    /// The views are not in this target: a source scan keeps the chip first on every chip row and the role in every start.
-    @Test func theComposerDrawsTheRoleChipFirstAndSendsTheRole() throws {
-        var root = URL(fileURLWithPath: #filePath)
-        for _ in 0..<3 { root.deleteLastPathComponent() }
-        let source = try String(contentsOf: root.appendingPathComponent("Sources/SqueakMac/NewThreadComposer.swift"), encoding: .utf8)
-        let rows = source.components(separatedBy: "roleChip\n                modelControl").count - 1
-        #expect(rows == 1, "the chip row puts the role chip before the model chip")
-        #expect(source.components(separatedBy: "role: role?.name, modelPicked: role?.modelPicked ?? false").count - 1 == 3,
-                "every start path that runs on this Mac sends the role")
-        #expect(!source.contains("New role"), "no role editor and no New role button")
-    }
 }

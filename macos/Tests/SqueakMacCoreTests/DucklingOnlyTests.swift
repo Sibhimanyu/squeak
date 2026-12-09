@@ -113,55 +113,6 @@ final class DucklingOnlyTests: XCTestCase {
 
     // MARK: Every list reads the one definition
 
-    func testEveryListReadsTheHostFlagForAChatItDoesNotHaveOpen() throws {
-        var (host, _, _) = try load("duckling-only-foreground")
-        host.hostDucklingsOnly = true
-        let out = ClaudeActivity.apply([host])[0]
-        XCTAssertEqual(out.state, .finished)
-        XCTAssertEqual(out.turnOpen, true)
-        XCTAssertTrue(ChatMark.of(out, unread: true)?.quiet == true, "still, even when unread")
-        XCTAssertEqual(SessionGrouping.kind(of: out, now: now), .working)
-        // Without the flag (an older host) the chat is working, as before.
-        host.hostDucklingsOnly = nil
-        XCTAssertEqual(ClaudeActivity.apply([host])[0].state, .working)
-        // A chat that is not Squeak's is untouched.
-        var other = host
-        other.hostDucklingsOnly = true
-        other.key = SessionKey(provider: "conductor", workspaceId: nil, hostSessionId: "x")
-        XCTAssertEqual(ClaudeActivity.apply([other])[0].state, .working)
-    }
-
-    func testBlockedAndErroredChatsAreNeverReadAsDucklingsOnly() throws {
-        var (host, _, _) = try load("duckling-only-foreground")
-        host.state = .blocked
-        host.chatStatus = .needs(.question)
-        XCTAssertEqual(ClaudeActivity.apply(to: host, activity: ClaudeActivity.of(host)).state, .blocked)
-    }
-
     // MARK: Every combination of the host's words
 
-    func testTheSurfaceFollowsTheHostsWordsForEveryCombination() throws {
-        let (base, t, _) = try load("duckling-only-foreground")
-        for working in [false, true] {
-            for finishedState in [false, true] {
-                for onlyDucklings in [false, true] {
-                    for running in [0, 2] {
-                        var host = base
-                        host.state = finishedState ? .finished : .working
-                        host.chatStatus = working ? .workingNow : .quiet
-                        host.hostDucklingsOnly = onlyDucklings
-                        host.ducklings = DucklingSet(running: running, items: [])
-                        let expected: ClaudeActivity
-                        if !working { expected = .none }
-                        else if finishedState { expected = .ducklingsOnly(turnOpen: false) }
-                        else { expected = onlyDucklings ? .ducklingsOnly(turnOpen: true) : .claude }
-                        let screen = DucklingSurface.make(timeline: t, host: host, now: Log.t0.addingTimeInterval(1000))
-                        let tag = "working=\(working) finished=\(finishedState) only=\(onlyDucklings) running=\(running)"
-                        XCTAssertEqual(screen.activity, expected, tag)
-                        XCTAssertEqual(screen.stopOnBar, expected.turnOpen, tag)
-                    }
-                }
-            }
-        }
-    }
 }

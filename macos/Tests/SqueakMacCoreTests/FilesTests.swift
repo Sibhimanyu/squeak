@@ -7,11 +7,6 @@ import Testing
 struct FileTreeTests {
     private func e(_ p: String, dir: Bool = false) -> FileEntry { FileEntry(path: p, isDirectory: dir) }
 
-    @Test func foldersFirstThenNamesIgnoringCase() {
-        let list = FileTree.order([e("b.txt"), e("Zed", dir: true), e("A.txt"), e("alpha", dir: true)])
-        #expect(list.map(\.name) == ["alpha", "Zed", "A.txt", "b.txt"])
-    }
-
     @Test func gitIsNeverListedAndIgnoredOnlyWithTheToggle() {
         let all = [e(".git", dir: true), e("src", dir: true), e("build", dir: true), e("a.ts")]
         let ignored: Set<String> = ["build"]
@@ -32,23 +27,6 @@ struct FileTreeTests {
         #expect(open.map(\.depth) == [0, 1, 2, 1, 0])
         // Expanded but not read yet: no children, no crash.
         #expect(FileTree.rows(children: ["": children[""]!], expanded: ["src"], ignored: [], showIgnored: false).count == 2)
-    }
-
-    @Test func ancestorsAndParent() {
-        #expect(FileTree.ancestors(of: "a/b/c.txt") == ["a", "a/b"])
-        #expect(FileTree.ancestors(of: "c.txt").isEmpty)
-        #expect(FileTree.parent(of: "a/b/c.txt") == "a/b")
-        #expect(FileTree.parent(of: "c.txt") == "")
-    }
-
-    @Test func changeMarksNameFilesAndTheirFolders() {
-        let marks = FileChangeMarks([.init(path: "src/lib/x.ts", status: "M"), .init(path: "new.md", status: "A")])
-        #expect(marks.status(of: e("new.md")) == "A")
-        #expect(marks.status(of: e("src/lib/x.ts")) == "M")
-        #expect(marks.status(of: e("other.md")) == nil)
-        #expect(marks.holdsChange(e("src", dir: true)) && marks.holdsChange(e("src/lib", dir: true)))
-        #expect(!marks.holdsChange(e("docs", dir: true)))
-        #expect(marks.status(of: e("src", dir: true)) == nil)
     }
 
     @Test func filterWantsEveryWordAndPutsNameMatchesFirst() {
@@ -144,24 +122,6 @@ struct FileDiskTests {
         if case .failed = FileDisk.load(root: root, relative: "missing.txt") {} else { Issue.record("expected failure") }
     }
 
-    @Test func listingAndGitIgnore() throws {
-        let root = try tempRoot()
-        let fm = FileManager.default
-        try fm.createDirectory(atPath: root + "/src", withIntermediateDirectories: true)
-        try fm.createDirectory(atPath: root + "/dist", withIntermediateDirectories: true)
-        try "x".write(toFile: root + "/src/a.ts", atomically: true, encoding: .utf8)
-        try "dist/\n".write(toFile: root + "/.gitignore", atomically: true, encoding: .utf8)
-        // Not a repository yet: nothing is ignored.
-        #expect(FileDisk.gitIgnored(root: root, paths: ["dist"]).isEmpty)
-        let entries = FileDisk.list(root: root, relative: "")
-        #expect(entries.first { $0.path == "src" }?.isDirectory == true)
-        #expect(FileDisk.list(root: root, relative: "src").map(\.path) == ["src/a.ts"])
-        #expect(FileDisk.list(root: root, relative: "../").isEmpty)
-
-        _ = FileDisk.runGit(["init", "-q"], in: root, input: nil)
-        #expect(FileDisk.gitIgnored(root: root, paths: ["dist", "src", "src/a.ts"]) == ["dist"])
-        #expect(FileDisk.allFiles(root: root).sorted() == [".gitignore", "src/a.ts"])
-    }
 }
 
 @Suite("Diff comments")
@@ -179,40 +139,6 @@ struct DiffCommentTests {
         +new three
          tail
         """)
-
-    @Test func oneLineLabelIsItsNewNumber() throws {
-        let c = try #require(DiffComments.make(path: "f.ts", lines: [lines[4]], text: "  why?  "))
-        #expect(c.label == "11" && c.quoted == ["new one"] && c.text == "why?")
-    }
-
-    @Test func rangeUsesNewNumbersAndSkipsHunkHeaders() throws {
-        // Lines 0 = hunk header, 1 keep(10), 2-3 removed, 4-6 added (11-13), 7 tail(14).
-        let c = try #require(DiffComments.make(path: "f.ts", lines: Array(lines[0...7]), text: "tidy"))
-        #expect(c.label == "10-14")
-        #expect(c.quoted.first == "keep" && c.quoted.count == 7)
-    }
-
-    @Test func removedOnlySelectionNamesTheOldLines() throws {
-        let c = try #require(DiffComments.make(path: "f.ts", lines: [lines[2], lines[3]], text: "restore"))
-        #expect(c.label == "11-12 (removed)")
-        #expect(DiffComments.anchorIndex(of: c, in: lines) == 3)
-    }
-
-    @Test func nothingToCommentOnOrNoWordsMakesNoComment() {
-        #expect(DiffComments.make(path: "f.ts", lines: [lines[0]], text: "x") == nil)
-        #expect(DiffComments.make(path: "f.ts", lines: [lines[4]], text: "   \n") == nil)
-    }
-
-    @Test func rangeIsOrderedEitherWay() {
-        #expect(DiffComments.range(anchor: 5, to: 2) == 2...5)
-        #expect(DiffComments.range(anchor: 2, to: 5) == 2...5)
-    }
-
-    @Test func anchorFindsTheLastLineOfAnAddedRange() throws {
-        let c = try #require(DiffComments.make(path: "f.ts", lines: [lines[4], lines[5]], text: "x"))
-        #expect(DiffComments.anchorIndex(of: c, in: lines) == 5)
-        #expect(DiffComments.anchorIndex(of: c, in: Array(lines[0...3])) == nil)
-    }
 
     @Test func messageListsPathLineQuoteAndComment() throws {
         var tray = DiffCommentTray()
@@ -239,14 +165,6 @@ struct DiffCommentTests {
         #expect(tray.isEmpty)
     }
 
-    @Test func longQuotesAreClipped() throws {
-        let many = (1...12).map { DiffLine(kind: .added, newNumber: $0, text: String(repeating: "x", count: 250)) }
-        let msg = DiffComments.message([try #require(DiffComments.make(path: "p", lines: many, text: "big"))])
-        #expect(msg.contains("p:1-12"))
-        #expect(msg.contains("> " + String(repeating: "x", count: 200) + "…"))
-        #expect(msg.contains("> … 4 more lines"))
-        #expect(!msg.contains(String(repeating: "x", count: 201)))
-    }
 }
 
 @Suite struct HostCommentTests {

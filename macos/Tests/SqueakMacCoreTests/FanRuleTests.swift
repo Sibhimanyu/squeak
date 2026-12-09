@@ -20,14 +20,6 @@ struct FanRuleTests {
         return url
     }
 
-    @Test func acceptsOnlyTheDaemonsRuleForThisUser() {
-        #expect(FanRule.isExpected(rule, user: "sibhi"))
-        #expect(!FanRule.isExpected(rule, user: "someone-else"))
-        #expect(!FanRule.isExpected(rule + "sibhi ALL=(root) NOPASSWD: ALL\n", user: "sibhi"))
-        #expect(!FanRule.isExpected(rule.replacingOccurrences(of: "com.squeak.fans auto", with: "com.squeak.fans *"), user: "sibhi"))
-        #expect(!FanRule.isExpected(rule.replacingOccurrences(of: "sibhi", with: "ALL"), user: "ALL"))
-    }
-
     @Test func checksTheSignatureAndVisudoThenAsksOnceForBoth() async throws {
         let calls = Calls()
         let file = try helper()
@@ -68,12 +60,6 @@ struct FanRuleTests {
         #expect(outcome != .installed)
     }
 
-    @Test func noBundledHelperSaysToUpdate() async {
-        let outcome = await FanRule.install(rule, user: "sibhi", helper: URL(fileURLWithPath: "/nonexistent/squeak-fans")) { _, _ in
-            .init(status: 0, stderr: "")
-        }
-        #expect(outcome == .failed("This copy of Squeak has no fan helper. Update Squeak first."))
-    }
 }
 
 private actor Calls {

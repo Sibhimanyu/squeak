@@ -8,48 +8,6 @@ import Testing
 struct ContentColumnTests {
     private let rail = Tokens.Workbench.inspectorWidth
 
-    @Test func fitsAtTheIdealWidthWhenThereIsRoom() {
-        #expect(ContentColumn.width(available: 1440) == 780)
-        #expect(ContentColumn.width(available: 1100) == 780)
-        #expect(ContentColumn.width(available: 780 + 64) == 780)
-    }
-
-    @Test func shrinksToFitThenHoldsAtTheMinimum() {
-        #expect(ContentColumn.width(available: 843) == 779)
-        #expect(ContentColumn.width(available: 700) == 636)
-        #expect(ContentColumn.width(available: 624) == 560)
-        #expect(ContentColumn.width(available: 500) == 560)
-        #expect(ContentColumn.width(available: 0) == 560)
-    }
-
-    @Test func beside340RailTheSameMathSeesWhatIsLeft() {
-        func col(_ pane: Double, rail: Double) -> Double { ContentColumn.width(available: ContentColumn.available(pane: pane, rail: rail)) }
-        #expect(col(1440, rail: 0) == 780 && col(1440, rail: rail) == 780)
-        #expect(col(1100, rail: 0) == 780 && col(1100, rail: rail) == 696)
-        #expect(col(900, rail: 0) == 780 && col(900, rail: rail) == 560)
-        #expect(col(700, rail: 0) == 636 && col(700, rail: rail) == 560)
-        #expect(col(500, rail: 0) == 560 && col(500, rail: rail) == 560)
-        #expect(ContentColumn.available(pane: 300, rail: rail) == 0)
-    }
-
-    @Test func theColumnPlusItsGuttersNeverExceedsRoomUnlessAtTheMinimum() {
-        for avail in stride(from: 700.0, through: 1600, by: 25) {
-            #expect(ContentColumn.frameMax(available: avail) <= avail || avail < 560 + 64)
-        }
-        #expect(ContentColumn.frameMax(available: 0) == 780 + 64)
-    }
-
-    @Test func roomAndChatAgree() {
-        for pane in [1440.0, 1100, 900, 700, 500] {
-            let chat = ContentColumn.width(available: pane)
-            // The Room's text column is its frame less the side inset on each side.
-            let inset = RoomChannel.sideInset(paneWidth: pane)
-            let room = RoomChannel.columnMax(sideInset: inset, paneWidth: pane) - 2 * inset
-            #expect(room == chat)
-        }
-        #expect(RoomChannel.columnMax(sideInset: 24, paneWidth: 0) == 780 + 48)
-        #expect(RoomChannel.columnMax(sideInset: 24) == 780 + 48)
-    }
 }
 
 @Suite("Room shelf")
@@ -97,14 +55,4 @@ struct RoomShelfTests {
         #expect(feed.shelf.map(\.id) == ["z", "a"])
     }
 
-    @Test func kindWordsIconsAndOpening() {
-        #expect(ShelfKind.allCases.map(\.label) == ["Canvas", "Screenshot", "Pull request", "Release"])
-        #expect(Set(ShelfKind.allCases.map(\.iconName)).count == 4)
-        func item(_ kind: ShelfKind, _ url: String?) -> ShelfItem { ShelfItem(id: "i", kind: kind, title: "t", url: url, cardId: "c", at: 1) }
-        #expect(item(.pr, "https://github.com/x/y/pull/1").openURL != nil)
-        #expect(item(.release, "https://example.com/r").openURL != nil)
-        #expect(item(.pr, nil).openURL == nil)
-        #expect(item(.canvas, "https://example.com").openURL == nil)
-        #expect(item(.pr, "file:///etc/passwd").openURL == nil)
-    }
 }

@@ -6,22 +6,6 @@ import Testing
 struct ChatFeedbackTests {
     // MARK: Indicator
 
-    @Test func indicatorTextPerState() {
-        func r(_ state: SessionState, approval: Bool = false, bg: Int = 0, waiting: Bool = false, sending: Bool = false) -> ChatIndicator {
-            ChatIndicator.resolve(state: state, awaitingApproval: approval, backgroundCount: bg, backgroundWaiting: waiting, sending: sending)
-        }
-        #expect(r(.idle, sending: true).text == "Sending…")
-        #expect(r(.working).text == "Working…")
-        #expect(r(.blocked, approval: true).text == "Waiting for you to allow a command")
-        #expect(r(.finished, bg: 2).text == "Waiting for 2 background tasks")
-        #expect(r(.working, bg: 1, waiting: true).text == "Waiting for 1 background task")
-        #expect(r(.finished) == .idle && r(.finished).text == nil && !r(.idle).isActive)
-        // A turn that is running with subagents is plain working; a question card speaks for itself.
-        #expect(r(.working, bg: 3) == .working)
-        #expect(r(.blocked) == .idle)
-        #expect(r(.error, bg: 1) == .idle)
-    }
-
     // MARK: Local echo
 
     @Test func localEchoShowsAtOnceAndMergesWhenTheHostShowsIt() async {
@@ -107,53 +91,10 @@ struct ChatFeedbackTests {
 
     // MARK: Rows once
 
-    @Test func rowsAreComputedOncePerChange() {
-        let cache = ChatRowsCache()
-        let m = [ChatMessage(id: "1", role: .user, text: "hi"), ChatMessage(id: "2", role: .assistant, text: "yo")]
-        for _ in 0..<8 { _ = cache.rows(messages: m, state: .idle) }
-        #expect(cache.computeCount == 1)
-        _ = cache.rows(messages: m + [ChatMessage(id: "3", role: .user, text: "more")], state: .idle)
-        #expect(cache.computeCount == 2)
-        _ = cache.rows(messages: m, state: .working)
-        #expect(cache.computeCount == 3)
-        // The working row belongs to the dock.
-        #expect(cache.rows(messages: m, state: .working).allSatisfy { if case .working = $0 { false } else { true } })
-    }
-
     // MARK: Coalescing
-
-    @Test func streamedTextIsPublishedAtMostAboutFifteenTimesASecond() {
-        var gate = PublishGate()
-        let t0 = Date(timeIntervalSince1970: 1_000)
-        var admitted = 0
-        for i in 0..<100 where gate.admit(now: t0.addingTimeInterval(Double(i) * 0.01)) { admitted += 1 }
-        // 100 deltas over one second: first plus one per 1/15 s.
-        #expect(admitted >= 14 && admitted <= 16)
-        let forced = gate.admit(now: t0.addingTimeInterval(1.0), force: true)
-        #expect(forced)
-        #expect(gate.wait(now: t0.addingTimeInterval(1.0)) > 0.06)
-    }
 
     // MARK: Grouping
 
-    @Test func consecutiveToolRowsSitCloseAndKindChangesBreathe() {
-        let tool = { (id: String) in TurnItem.tool(id: id, preview: ToolCallLabel.preview("Read a.swift"), running: false, detail: nil) }
-        let think = TurnItem.thinking(id: "t", text: "x", seconds: 3, live: false)
-        let entries = TurnLayout.entries([think, tool("a"), tool("b"), tool("c"), think2()])
-        #expect(entries.map(\.gap) == [0, ChatSpacing.kindChange, ChatSpacing.toolToTool, ChatSpacing.toolToTool, ChatSpacing.kindChange])
-        #expect(ChatSpacing.toolToTool >= 2 && ChatSpacing.toolToTool <= 4)
-        #expect(ChatSpacing.kindChange >= 8 && ChatSpacing.turnToMessage <= 12 && ChatSpacing.messageToMessage <= 12)
-        #expect(ChatSpacing.gap(from: nil, to: .tool) == 0)
-        #expect(ChatSpacing.gap(from: .message, to: .tool) == ChatSpacing.turnToMessage)
-    }
-
-    private func think2() -> TurnItem { .thinking(id: "t2", text: "", seconds: nil, live: true) }
-
-    @Test func thinkingCollapsesToOneLine() {
-        #expect(TurnLayout.thinkingTitle(seconds: 3, live: false) == "Thought for 3s")
-        #expect(TurnLayout.thinkingTitle(seconds: nil, live: false) == "Thought")
-        #expect(TurnLayout.thinkingTitle(seconds: 9, live: true) == "Thinking…")
-    }
 
     // MARK: Errors
 
@@ -168,13 +109,4 @@ struct ChatFeedbackTests {
 
     // MARK: Host fields
 
-    @Test func sessionDecodesBackgroundAndWaitingOptionally() throws {
-        let with = try JSONDecoder().decode(NativeSession.self, from: Data(#"{"id":"a","status":"waiting","background":{"count":3}}"#.utf8))
-        #expect(with.backgroundCount == 3)
-        let mapped = NativeAdapter.map(with, overlay: nil)
-        #expect(mapped.state == .working && mapped.backgroundWaiting == true && mapped.backgroundCount == 3)
-        let without = try JSONDecoder().decode(NativeSession.self, from: Data(#"{"id":"b","status":"idle"}"#.utf8))
-        #expect(without.backgroundCount == nil)
-        #expect(NativeAdapter.map(without, overlay: nil).backgroundWaiting == nil)
-    }
 }

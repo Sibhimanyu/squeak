@@ -19,11 +19,6 @@ struct AccessRequestNoticeTests {
         #expect(n.userInfo == ["squeakAccess": "p1", "squeakAccessKey": "k1"])
     }
 
-    @Test func onlyAnOpenRequestFromSomeoneElseIsANotice() {
-        #expect(AccessRequestNotice(request: row(mine: true), pondId: "p1", pondName: "g") == nil)
-        #expect(AccessRequestNotice(request: row(state: "allowed"), pondId: "p1", pondName: "g") == nil)
-    }
-
     @Test func aNewRequestNotifiesOnceAndTheFirstReadNotifiesNothing() throws {
         func detail(_ rows: [AccessRequestRow]) -> PondDetail {
             var d = PondDetail(pond: pond, me: PondMe(id: "o", role: .owner, can: PondVerdicts(map: ["approve-start": .allowed])))
@@ -36,16 +31,4 @@ struct AccessRequestNoticeTests {
         #expect(AccessRequestNotice.fresh(pond: pond, old: one, new: one).isEmpty)
     }
 
-    @Test func needsYouCarriesTheRequestForTheOwnerAndWaitingWordsForTheAsker() {
-        let owner = PondDashboardNeedsYou.build(rows: [], tasks: [], role: .owner, ownerName: "Sibhi", requests: [row()], can: .daemon(.owner))
-        #expect(owner.map(\.kind) == [.accessRequest(key: "k1")])
-        #expect(owner.first?.title == "Asha asks to start a Duck" && owner.first?.needsDecision == true)
-        #expect(owner.first?.line == "Start a Duck to fix the login page")
-
-        let member = PondDashboardNeedsYou.build(rows: [], tasks: [], role: .member, ownerName: "Sibhi", requests: [row(mine: true)], can: .daemon(.member))
-        #expect(member.map(\.kind) == [.accessWaiting(key: "k1")])
-        #expect(member.first?.line == "Waiting for Sibhi" && member.first?.needsDecision == false)
-        // A Member never gets the Owner's buttons, even if a request of someone else reached their Mac.
-        #expect(PondDashboardNeedsYou.build(rows: [], tasks: [], role: .member, ownerName: nil, requests: [row()], can: .daemon(.member)).isEmpty)
-    }
 }

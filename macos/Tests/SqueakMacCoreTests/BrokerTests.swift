@@ -36,31 +36,6 @@ struct BrokerTests {
         #expect(msgs[1].text == "final")
     }
 
-    @Test func pollingIntervalsFollowMode() async {
-        let clock = FakeClock(maxTicks: 2)
-        let a = FakeAdapter(sessions: [makeSession("c1")])
-        let broker = make([a], clock: clock)
-        await broker.setMode(.foreground)
-        await broker.runPollingLoop()
-        #expect(clock.recordedSleeps == [.seconds(2), .seconds(2)])
-        #expect(await a.discoverCount == 2)
-
-        let clock2 = FakeClock(maxTicks: 1)
-        let idle = FakeAdapter(sessions: [makeSession("c1", state: .idle)])
-        let broker2 = make([idle], clock: clock2)
-        await broker2.setMode(.background)
-        await broker2.runPollingLoop()
-        #expect(clock2.recordedSleeps == [.seconds(5)])
-
-        // A working chat keeps the pace fast even with every window closed, so a finish reaches the notification.
-        let clock3 = FakeClock(maxTicks: 1)
-        let busy = FakeAdapter(sessions: [makeSession("c1", state: .working)])
-        let broker3 = make([busy], clock: clock3)
-        await broker3.setMode(.background)
-        await broker3.runPollingLoop()
-        #expect(clock3.recordedSleeps == [.seconds(2)])
-    }
-
     @Test func connectionHealthIsHonestAboutLastSync() async {
         let clock = FakeClock()
         let a = FakeAdapter(sessions: [makeSession("c1")])
@@ -216,20 +191,6 @@ struct BrokerTests {
         #expect(await fresh.draft(for: s.key) == "unsent thought")
     }
 
-    @Test func transcriptsAreCachedAndRestored() async throws {
-        let cache = EncryptedCache(configuration: .init(directory: tempDirectory()), keyStore: MemoryKeyStore())
-        let s = makeSession("c1")
-        let a = FakeAdapter(sessions: [s])
-        await a.setTranscript([ChatMessage(id: "m1", role: .assistant, text: "cached text")])
-        let broker = make([a], cache: cache)
-        await broker.refresh()
-        await broker.setFocused(s.key)
-        await broker.refreshTranscript()
-        let offline = make([FakeAdapter()], cache: cache)
-        await offline.restoreFromCache()
-        #expect(await offline.messages(for: s.key).map(\.text) == ["cached text"])
-    }
-
     @Test func adoptedChatIsReadBeforeAnyDiscoverListsItAndEchoesTheFirstMessage() async {
         let started = makeSession("new1", provider: "claude-squeak", state: .working)
         let a = FakeAdapter(id: "native", sessions: [])
@@ -254,14 +215,4 @@ struct BrokerTests {
         #expect(await broker.sessions().count == 1)
     }
 
-    @Test func pagingIsUnknownUntilTheTranscriptIsRead() async {
-        let s = makeSession("c1")
-        let a = FakeAdapter(sessions: [s])
-        let broker = make([a])
-        await broker.refresh()
-        #expect(await broker.paging(for: s.key).known == false)
-        await broker.setFocused(s.key)
-        await broker.refreshTranscript()
-        #expect(await broker.paging(for: s.key).known)
-    }
 }

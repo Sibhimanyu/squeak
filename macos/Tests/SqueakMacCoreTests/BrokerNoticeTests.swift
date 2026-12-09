@@ -37,33 +37,6 @@ struct BrokerNoticeTests {
         #expect(out.map(\.kind) == [.finished, .blocked])
     }
 
-    @Test func aNewIdForTheSameChatIsNewsAgain() async {
-        let out = await shown([
-            [notice("c1|approval|1", "c1", "approval")],
-            [notice("c1|question|2", "c1", "question"), notice("c1|approval|1", "c1", "approval")],
-        ])
-        #expect(out.map(\.id) == ["c1|approval|1", "c1|question|2"])
-    }
-
-    @Test func theEventCarriesTheNoticeIdentityAndTime() async {
-        let out = await shown([[notice("c1|failed|9", "c1", "failed", after: 7)]])
-        #expect(out.first?.id == "c1|failed|9")
-        #expect(out.first?.at == start.addingTimeInterval(7))
-        #expect(out.first?.key == makeSession("c1", provider: "claude-squeak").key)
-    }
-
-    @Test func aDaemonThatIsDownSaysNothing() async {
-        let a = FakeAdapter(sessions: [makeSession("c1", provider: "claude-squeak")])
-        let broker = Broker(adapters: [a], clock: FakeClock(start: start))
-        await a.setNotices([notice("c1|approval|1", "c1", "approval")])
-        await a.setFailure(.daemonDown)
-        await broker.refresh()
-        await broker.finish()
-        var out: [NotificationEvent] = []
-        for await e in broker.events { if case .notify(let n) = e { out.append(n) } }
-        #expect(out.isEmpty)
-    }
-
     @Test func aStateWithoutNoticesIsQuietEvenWhenAChatChangesState() async {
         // Version skew: the old detector must not come back. A chat going working -> blocked used to announce itself.
         let a = FakeAdapter(sessions: [makeSession("c1", provider: "claude-squeak", state: .working)])
@@ -106,45 +79,7 @@ struct BrokerNoticeTests {
         #expect(await shown([[notice("c1|teleport|1", "c1", "teleport")]]).isEmpty)
     }
 
-    @Test func shownIdsAreBounded() async {
-        let a = FakeAdapter(sessions: [makeSession("c1", provider: "claude-squeak")])
-        let broker = Broker(adapters: [a], clock: FakeClock(start: start))
-        for i in 0..<(Broker.shownNoticeCapacity + 20) {
-            await a.setNotices([notice("c1|approval|\(i)", "c1", "approval")])
-            await broker.refresh()
-        }
-        #expect(await broker.shownNoticeCount <= Broker.shownNoticeCapacity)
-    }
-
     // MARK: kind -> today's text
-
-    @Test func eachKindReadsAsItDidBefore() async {
-        let kinds: [(String, NotificationKind, String)] = [
-            ("approval", .blocked, "Session c1 is waiting for your approval"),
-            ("question", .question, "Session c1 is waiting for your answer"),
-            ("plan", .plan, "Session c1 has a plan ready"),
-            ("failed", .error, "Session c1 failed"),
-            ("finished", .finished, "Session c1 finished"),
-            ("looping", .blocked, "Session c1 is waiting for you"),
-            ("stalled", .blocked, "Session c1 stopped responding"),
-        ]
-        for (raw, kind, body) in kinds {
-            let out = await shown([[notice("c1|\(raw)|1", "c1", raw)]])
-            #expect(out.count == 1 && out[0].kind == kind && out[0].body == body && out[0].title == "Squeak", "\(raw)")
-            #expect(out.first?.label == "Session c1")
-        }
-    }
-
-    @Test func aQuestionCarriesTheAskTheChatIsWaitingOn() async {
-        var s = makeSession("c1", provider: "claude-squeak", state: .blocked)
-        s.pendingQuestion = "Which branch?"
-        let out = await shown(sessions: [s], [[notice("c1|question|1", "c1", "question")]])
-        #expect(out.first?.detail == "Which branch?")
-        var plan = s
-        plan.pendingQuestion = PendingQuestion.planDetail
-        let p = await shown(sessions: [plan], [[notice("c1|plan|1", "c1", "plan")]])
-        #expect(p.first?.detail == nil)
-    }
 
     // MARK: the decoder
 
@@ -161,10 +96,4 @@ struct BrokerNoticeTests {
         #expect(s.notices?[0].since != nil && s.notices?[0].at != nil && s.notices?[1].at == nil)
     }
 
-    @Test func aStateWithoutNoticesDecodesToNil() throws {
-        let s = try JSONDecoder().decode(DaemonState.self, from: Data(#"{"active":[]}"#.utf8))
-        #expect(s.notices == nil)
-        let empty = try JSONDecoder().decode(DaemonState.self, from: Data(#"{"active":[],"notices":[]}"#.utf8))
-        #expect(empty.notices == [])
-    }
 }

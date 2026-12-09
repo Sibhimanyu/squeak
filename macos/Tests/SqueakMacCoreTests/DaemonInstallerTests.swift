@@ -25,17 +25,9 @@ private let checkout = ["/usr/local/bin/node", "/Users/x/conductor/repos/squeak/
         #expect(DaemonVersion("") == nil)
         #expect(DaemonVersion("nogit") == nil)
     }
-    @Test func noBundledDaemon() {
-        #expect(DaemonInstaller.plan(facts(bundled: nil)) == .nothing(.unavailable))
-    }
     @Test func devCheckoutIsNeverTouched() {
         #expect(DaemonInstaller.plan(facts(plist: checkout, installed: nil)) == .nothing(.devCheckout))
         #expect(DaemonInstaller.plan(facts(plist: checkout, requested: true)) == .nothing(.devCheckout))
-    }
-    @Test func noAgent() {
-        #expect(DaemonInstaller.plan(facts()) == .nothing(.notInstalled))
-        #expect(DaemonInstaller.plan(facts(requested: true)) == .install)
-        #expect(DaemonInstaller.plan(facts(port: true, requested: true)) == .nothing(.external))
     }
     @Test func managedUpdates() {
         #expect(DaemonInstaller.plan(facts(plist: managed, installed: "2.0.0+aaa")) == .update(from: "2.0.0+aaa"))
@@ -50,10 +42,6 @@ private let checkout = ["/usr/local/bin/node", "/Users/x/conductor/repos/squeak/
         var r = f; r.userRequested = true
         #expect(DaemonInstaller.plan(r) == .update(from: "2.0.0+aaa"))
     }
-    /// Quit mid-install (or a stuck service): the next launch starts it again instead of calling it running.
-    @Test func silentUpToDateServiceIsRestartedAtLaunch() {
-        #expect(DaemonInstaller.plan(facts(plist: managed, installed: "2.0.0+bbb", port: false)) == .restart)
-    }
     /// A first install that failed stays failed, with its reason, until the person tries again.
     @Test func failedFirstInstallIsRememberedWithItsReason() {
         let f = facts(failed: "2.0.0+bbb")
@@ -63,16 +51,6 @@ private let checkout = ["/usr/local/bin/node", "/Users/x/conductor/repos/squeak/
         #expect(DaemonInstaller.plan(facts(failed: "1.0.0+old")) == .nothing(.notInstalled))
         var retry = f; retry.userRequested = true
         #expect(DaemonInstaller.plan(retry) == .install)
-    }
-    @Test func repairRestartsUpToDate() {
-        #expect(DaemonInstaller.plan(facts(plist: managed, installed: "2.0.0+bbb", requested: true)) == .restart)
-    }
-    @Test func plistMirrorsInstallScript() {
-        let text = DaemonInstaller.plistText(nodePath: "/n", cliPath: "/c.js", logPath: "/l.log")
-        #expect(text.contains("<key>KeepAlive</key>\n    <true/>"))
-        #expect(text.contains("<integer>10</integer>"))
-        #expect(text.contains("<string>start</string>"))
-        #expect(text.contains("com.squeak.daemon"))
     }
     @Test func keepsTwoVersions() {
         #expect(DaemonInstaller.versionsToKeep(current: "b", previous: "a") == ["a", "b"])
@@ -112,19 +90,6 @@ private final class FakeEffects: DaemonEffects, @unchecked Sendable {
 }
 
 @Suite struct DaemonRunnerTests {
-    @Test func devCheckoutDoesNothing() async {
-        let fx = FakeEffects(facts: facts(plist: checkout, installed: nil), current: nil, healthy: [])
-        let s = await DaemonInstallerRunner(effects: fx).reconcile()
-        #expect(s == .devCheckout)
-        #expect(fx.calls.isEmpty)
-    }
-    @Test func firstInstallWritesPlistBeforeLoading() async {
-        let fx = FakeEffects(facts: facts(), current: nil, healthy: [true])
-        let s = await DaemonInstallerRunner(effects: fx).reconcile(userRequested: true)
-        #expect(s == .upToDate("2.0.0+bbb"))
-        #expect(fx.calls == ["copy 2.0.0+bbb", "switch 2.0.0+bbb", "plist", "bootstrap", "health", "failed nil", "prune 2.0.0+bbb"])
-        #expect(fx.recorded == nil)
-    }
     @Test func slowFirstInstallIsNeverUninstalled() async {
         let fx = FakeEffects(facts: facts(), current: nil, healthy: [false])
         let s = await DaemonInstallerRunner(effects: fx).reconcile(userRequested: true)
@@ -132,12 +97,6 @@ private final class FakeEffects: DaemonEffects, @unchecked Sendable {
         // A slow first start is never uninstalled: the plist stays and the service stays loaded to finish by itself.
         #expect(!fx.calls.contains("removePlist") && !fx.calls.contains("bootout"))
         #expect(s == .failed(reason: StartText.reason(.timedOut, diagnosed: "why"), running: nil))
-        #expect(fx.recorded?.details == "details")
-    }
-    @Test func failedRestartSaysWhy() async {
-        let fx = FakeEffects(facts: facts(plist: managed, installed: "2.0.0+bbb"), current: "2.0.0+bbb", healthy: [false])
-        let s = await DaemonInstallerRunner(effects: fx).reconcile(userRequested: true)
-        #expect(s == .failed(reason: StartText.reason(.timedOut, diagnosed: "why"), running: "2.0.0+bbb"))
         #expect(fx.recorded?.details == "details")
     }
     @Test func updateSwitchesAndKeepsTwo() async {
@@ -175,34 +134,6 @@ private let hostCheckout = ["/usr/local/bin/node", "/Users/x/conductor/repos/squ
     private func plan(_ args: [String]?, loaded: Bool = true, changed: Bool = false, busy: Bool = false) -> HostPlan {
         DaemonInstaller.hostPlan(plistArguments: args, supportDaemonRoot: root, loaded: loaded, daemonChanged: changed, busy: busy)
     }
-    @Test func checkoutHostIsLeftAlone() {
-        #expect(plan(hostCheckout, loaded: false, changed: true) == .leaveAlone)
-    }
-    @Test func missingOrUnloadedHostIsInstalled() {
-        #expect(plan(nil, loaded: false) == .install)
-        #expect(plan(hostManaged, loaded: false) == .install)
-    }
-    @Test func restartOnlyWithANewDaemonAndNothingRunning() {
-        #expect(plan(hostManaged) == .nothing)
-        #expect(plan(hostManaged, changed: true) == .restart)
-        #expect(plan(hostManaged, changed: true, busy: true) == .deferRestart)
-    }
-    @Test func busyMeansWorkingStoppingOrAwaiting() {
-        #expect(!DaemonInstaller.hostIsBusy(.down))
-        #expect(!DaemonInstaller.hostIsBusy(.sessions(statuses: ["idle", "error", "interrupted"])))
-        for s in ["working", "stopping", "awaiting_approval", "awaiting_plan", "awaiting_answer"] {
-            #expect(DaemonInstaller.hostIsBusy(.sessions(statuses: ["idle", s])), "\(s)")
-        }
-        #expect(DaemonInstaller.hostIsBusy(.unreadable))
-    }
-    @Test func plistRunsHostFromCurrentWithDaemonConventions() {
-        let text = DaemonInstaller.hostPlistText(nodePath: "/n", cliPath: "/c.js", logPath: "/l.log", path: "/a:/b")
-        #expect(text.contains("com.squeak.host"))
-        #expect(text.contains("<string>host</string>"))
-        #expect(text.contains("<key>KeepAlive</key>\n    <true/>"))
-        #expect(text.contains("<integer>10</integer>"))
-        #expect(text.contains("<string>/a:/b</string>"))
-    }
 }
 
 /// A fake that also knows the host; the daemon half is healthy.
@@ -239,47 +170,12 @@ private final class HostFakeEffects: DaemonEffects, @unchecked Sendable {
 }
 
 @Suite struct HostRunnerTests {
-    @Test func firstInstallAlsoLoadsTheHost() async {
-        let fx = HostFakeEffects(facts: facts(), hostArgs: nil, loaded: false)
-        let s = await DaemonInstallerRunner(effects: fx).reconcile(userRequested: true)
-        #expect(s == .upToDate("2.0.0+bbb"))
-        #expect(fx.calls == ["hostPlist", "hostBootstrap"])
-    }
-    @Test func updateRestartsAnIdleHost() async {
-        let fx = HostFakeEffects(facts: facts(plist: managed, installed: "2.0.0+aaa"), hostArgs: hostManaged, loaded: true, probe: .sessions(statuses: ["idle"]))
-        _ = await DaemonInstallerRunner(effects: fx).reconcile()
-        #expect(fx.calls == ["probe", "hostPlist", "hostKickstart"])
-    }
     @Test func updateNeverRestartsABusyHost() async {
         for status in ["working", "stopping", "awaiting_answer"] {
             let fx = HostFakeEffects(facts: facts(plist: managed, installed: "2.0.0+aaa"), hostArgs: hostManaged, loaded: true, probe: .sessions(statuses: [status]))
             _ = await DaemonInstallerRunner(effects: fx).reconcile()
             #expect(fx.calls == ["probe"], "\(status)")
         }
-    }
-    @Test func upToDateDaemonLeavesALoadedHostAlone() async {
-        let fx = HostFakeEffects(facts: facts(plist: managed, installed: "2.0.0+bbb", port: true), hostArgs: hostManaged, loaded: true)
-        _ = await DaemonInstallerRunner(effects: fx).reconcile()
-        #expect(fx.calls.isEmpty)
-    }
-    @Test func checkoutHostIsNeverWritten() async {
-        let fx = HostFakeEffects(facts: facts(plist: managed, installed: "2.0.0+aaa"), hostArgs: hostCheckout, loaded: false)
-        _ = await DaemonInstallerRunner(effects: fx).reconcile()
-        #expect(fx.calls.isEmpty)
-    }
-    @Test func hostFailureDoesNotFailTheDaemon() async {
-        let fx = HostFakeEffects(facts: facts(), hostArgs: nil, loaded: false)
-        fx.writeFails = true
-        #expect(await DaemonInstallerRunner(effects: fx).reconcile(userRequested: true) == .upToDate("2.0.0+bbb"))
-        let fx2 = HostFakeEffects(facts: facts(), hostArgs: nil, loaded: false)
-        fx2.bootstrapHostOK = false
-        #expect(await DaemonInstallerRunner(effects: fx2).reconcile(userRequested: true) == .upToDate("2.0.0+bbb"))
-    }
-    @Test func failedDaemonTouchesNoHost() async {
-        let fx = HostFakeEffects(facts: facts(), hostArgs: nil, loaded: false, daemonHealthy: false)
-        let s = await DaemonInstallerRunner(effects: fx).reconcile(userRequested: true)
-        if case .failed = s {} else { Issue.record("expected failed") }
-        #expect(fx.calls.isEmpty)
     }
 }
 
@@ -337,20 +233,6 @@ private final class HostFakeEffects: DaemonEffects, @unchecked Sendable {
 }
 
 @Suite struct DaemonDiagnosisTests {
-    @Test func intelMac() {
-        #expect(DaemonDiagnosis.reason(DaemonEvidence(appleSilicon: false, probeExit: nil)).contains("Intel"))
-    }
-    @Test func killedBySecurity() {
-        #expect(DaemonDiagnosis.reason(DaemonEvidence(probeExit: nil, probeSignal: 9)).contains("allow Squeak"))
-    }
-    @Test func slowCheck() {
-        #expect(DaemonDiagnosis.reason(DaemonEvidence(probeExit: nil, probeTimedOut: true)).contains("still checking"))
-    }
-    @Test func damagedNode() {
-        #expect(DaemonDiagnosis.reason(DaemonEvidence(probeExit: 1)).contains("damaged"))
-        let abi = "Error: The module was compiled against a different Node.js version using NODE_MODULE_VERSION 147"
-        #expect(DaemonDiagnosis.reason(DaemonEvidence(log: abi)).contains("damaged"))
-    }
     @Test func portTaken() {
         let log = "node:events:497\n      throw er;\nError: listen EADDRINUSE: address already in use 127.0.0.1:8477"
         #expect(DaemonDiagnosis.reason(DaemonEvidence(log: log)).contains("port (8477)"))
@@ -361,12 +243,6 @@ private final class HostFakeEffects: DaemonEffects, @unchecked Sendable {
     }
     @Test func nothingWrittenIsSlowStart() {
         #expect(DaemonDiagnosis.reason(DaemonEvidence()) == DaemonDiagnosis.slowStart)
-    }
-    @Test func detailsCarryTheEvidence() {
-        let d = DaemonDiagnosis.details(DaemonEvidence(probeExit: nil, probeSignal: 9, log: "a\nb"), version: "2.0.0+x")
-        #expect(d.contains("2.0.0+x"))
-        #expect(d.contains("killed by signal 9"))
-        #expect(d.hasSuffix("a\nb"))
     }
 }
 

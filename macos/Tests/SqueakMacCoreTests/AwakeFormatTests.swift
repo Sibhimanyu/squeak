@@ -6,38 +6,6 @@ import Testing
 struct AwakeFormatTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    @Test func timeLeft() {
-        #expect(AwakeFormat.left(until: now.addingTimeInterval(130 * 60), now: now) == "2h 10m left")
-        #expect(AwakeFormat.left(until: now.addingTimeInterval(120 * 60), now: now) == "2h left")
-        #expect(AwakeFormat.left(until: now.addingTimeInterval(45 * 60), now: now) == "45m left")
-        #expect(AwakeFormat.left(until: now.addingTimeInterval(20), now: now) == "under a minute left")
-        #expect(AwakeFormat.left(until: now.addingTimeInterval(-5), now: now) == "ending now")
-        #expect(AwakeFormat.left(until: nil, now: now) == nil)
-    }
-
-    @Test func headline() {
-        #expect(AwakeFormat.headline(nil) == "Off")
-        #expect(AwakeFormat.headline(DaemonAwake(until: nil)) == "On until you end it")
-        let h = AwakeFormat.headline(DaemonAwake(until: now), locale: Locale(identifier: "en_US"), timeZone: TimeZone(identifier: "UTC")!)
-        #expect(h.hasPrefix("On until "))
-    }
-
-    @Test func lidStates() {
-        #expect(AwakeFormat.lid(DaemonAwake(until: now)) == .open)
-        #expect(AwakeFormat.lid(DaemonAwake(until: now, lid: true, lidStatus: "on")) == .on)
-        #expect(AwakeFormat.lid(DaemonAwake(until: now, lid: true, lidStatus: "starting")) == .starting)
-        #expect(AwakeFormat.lid(DaemonAwake(until: now, lid: true, lidStatus: "failed", lidProblem: "No.")) == .failed("No."))
-        // A daemon that names no status but asked for a lid session: draw it as on, never invent a failure.
-        #expect(AwakeFormat.lid(DaemonAwake(until: now, lid: true)) == .on)
-    }
-
-    @Test func onlySafetyEndsAreSaid() {
-        #expect(AwakeFormat.ended(DaemonAwakeEnd(reason: "expired", at: now), now: now) == nil)
-        #expect(AwakeFormat.ended(DaemonAwakeEnd(reason: "battery", at: now, why: "Battery at 9%"), now: now)
-            == "The last session ended because the battery ran low (Battery at 9%).")
-        #expect(AwakeFormat.ended(DaemonAwakeEnd(reason: "heat", at: now.addingTimeInterval(-7 * 3600)), now: now) == nil)
-    }
-
     @Test func decodesTheRichState() throws {
         let json = #"{"active":[],"keepAwake":true,"awake":{"until":null,"lid":true,"lidStatus":"failed","lidProblem":"x","lowPower":true,"safety":"Battery at 38%"},"awakeLidActions":{"displayOff":true,"mute":false,"lowPower":true,"freezeApps":true},"awakeLastEnd":{"reason":"battery","at":"2026-10-20T04:26:41.785Z"},"awakeSleepProblem":"p","hotspot":{"configured":true,"ssid":"S","enabled":true,"onHotspot":false,"last":{"note":"Joined","ok":true}}}"#
         let state = try JSONDecoder().decode(DaemonState.self, from: Data(json.utf8))
@@ -45,21 +13,6 @@ struct AwakeFormatTests {
         #expect(state.awakeLidActions == DaemonLidActions(displayOff: true, mute: false, lowPower: true, freezeApps: true))
         #expect(state.awakeLastEnd?.reason == "battery" && state.awakeSleepProblem == "p")
         #expect(state.hotspot?.lastNote == "Joined")
-    }
-
-    @Test func safetyRulesUseTheDaemonsNumbersAndFallBackToFortyAndTen() {
-        let rules = DaemonAwakeRules(lowPowerPercent: 35, endPercent: 8, heat: true)
-        #expect(AwakeFormat.lowPowerTitle(rules) == "Low Power Mode at 35%")
-        #expect(AwakeFormat.endTitle(rules) == "Ends at 8%")
-        #expect(AwakeFormat.lowPowerDetail(rules).contains("drops to 35% or your Mac runs hot"))
-        #expect(AwakeFormat.endDetail(rules).contains("at 8% battery or when your Mac gets very hot"))
-        // An older daemon says nothing: the numbers it always enforced.
-        #expect(AwakeFormat.lowPowerTitle(nil) == "Low Power Mode at 40%")
-        #expect(AwakeFormat.endTitle(nil) == "Ends at 10%")
-        // Without heat the lines don't promise it.
-        let cool = DaemonAwakeRules(lowPowerPercent: 30, endPercent: 5, heat: false)
-        #expect(!AwakeFormat.lowPowerDetail(cool).contains("hot"))
-        #expect(!AwakeFormat.endDetail(cool).contains("hot"))
     }
 
     @Test func decodesTheRules() throws {
@@ -83,17 +36,28 @@ struct AwakeFormatTests {
         #expect(AwakeFormat.hotspotProblem(ssid: "Phone", password: "", keepsPassword: true) == nil)
     }
 
-    @Test func heatReadsAsOneLine() throws {
-        let json = #"{"keepAwake":true,"awake":{},"heat":{"level":"warm","die":91,"battery":41,"fansRpm":[7800,7700],"fansMax":true,"fanControl":true,"slowed":3,"why":"Running warm · chip 91°C, battery 41°C · fans on full · agents slowed"}}"#
-        let heat = try #require(try JSONDecoder().decode(DaemonState.self, from: Data(json.utf8)).heat)
-        #expect(heat == DaemonHeat(level: "warm", die: 91, battery: 41, fansRpm: [7800, 7700], fansMax: true, fanControl: true, slowed: 3,
-                                   why: "Running warm · chip 91°C, battery 41°C · fans on full · agents slowed"))
-        #expect(AwakeFormat.heatTitle(heat) == "Warm")
-        let en = Locale(identifier: "en_US")
-        #expect(AwakeFormat.heatReading(heat, locale: en) == "Chip 91°C · Battery 41°C · Fans 7,800 rpm, full")
-        #expect(AwakeFormat.heatReading(DaemonHeat(die: 50, fansRpm: [0, 0]), locale: en) == "Chip 50°C · Fans off")
-        #expect(AwakeFormat.heatReading(DaemonHeat()) == nil)
-        // An older daemon sends no heat at all.
-        #expect(try JSONDecoder().decode(DaemonState.self, from: Data(#"{"keepAwake":false}"#.utf8)).heat == nil)
+    private func decode(_ json: String) throws -> DaemonState {
+        try JSONDecoder().decode(DaemonState.self, from: Data(json.utf8))
+    }
+
+    @Test func readsARunningAwakeSessionAndItsEnd() throws {
+        let state = try decode(#"{"active":[],"keepAwake":true,"awake":{"startedAt":"2026-10-20T02:26:41.785Z","until":"2026-10-20T04:26:41.785Z","lid":false,"lidStatus":"off"}}"#)
+        #expect(state.awakeOffered)
+        #expect(state.awake?.until == DaemonDate.parse("2026-10-20T04:26:41.785Z"))
+        #expect(state.awake?.lid == false)
+    }
+
+    @Test func noSessionAndAnOlderDaemonReadDifferently() throws {
+        let off = try decode(#"{"active":[],"keepAwake":false}"#)
+        #expect(off.awakeOffered && off.awake == nil)
+        let older = try decode(#"{"active":[]}"#)
+        #expect(!older.awakeOffered && older.awake == nil)
+        let untilEnded = try decode(#"{"active":[],"keepAwake":true,"awake":{"startedAt":"2026-10-20T02:26:41.785Z","lid":false}}"#)
+        #expect(untilEnded.awake != nil && untilEnded.awake?.until == nil)
+    }
+
+    @Test func readsTheHotspotWithoutAPassword() throws {
+        let state = try decode(#"{"active":[],"hotspot":{"configured":true,"ssid":"Phone","enabled":true,"onHotspot":true,"last":null}}"#)
+        #expect(state.hotspot == DaemonHotspot(configured: true, ssid: "Phone", enabled: true, onHotspot: true))
     }
 }

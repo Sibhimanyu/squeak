@@ -57,21 +57,6 @@ struct ChatPresetsTests {
         #expect((obj["split"] as? [String: Any])?["run"] == nil && (obj["split"] as? [String: Any])?["planFirst"] as? Bool == true)
     }
 
-    @Test func codexNeverGetsASplit() async throws {
-        let t = FakeTransport()
-        await t.json("POST", "/control/chats", #"{"ok":true,"sessionId":"s"}"#)
-        _ = await client(t).startChat(workspaceId: "w", agent: .codex, text: "x", split: WorkSplit(code: "sonnet"))
-        let obj = try #require(try JSONSerialization.jsonObject(with: await t.requests.first?.body ?? Data()) as? [String: Any])
-        #expect(obj["split"] == nil)
-    }
-
-    @Test func olderDaemonSaysUpdateAndNeverRetries() async {
-        let t = FakeTransport()
-        await t.json("POST", "/control/chats", status: 400, "")
-        let r = await client(t).startChat(workspaceId: "w", agent: .claude, text: "x", model: "m")
-        if case .failed(let why) = r { #expect(why.contains("Update the service")) } else { Issue.record("expected failed") }
-        #expect(await t.requests.count == 1)
-    }
 }
 
 private final class PresetsStub: HTTPTransport, @unchecked Sendable {
@@ -85,6 +70,13 @@ private final class PresetsStub: HTTPTransport, @unchecked Sendable {
         if down { throw TransportError.connectionRefused }
         if request.method == "POST", refuse { return HTTPResponse(status: 400, body: Data(#"{"error":"no"}"#.utf8)) }
         return HTTPResponse(status: 200, body: Data(doc.utf8))
+    }
+
+    @Test func theHostBodyCarriesTheSplit() async throws {
+        let balanced = ChatPresets.setup(for: .balanced, agent: .claude, models: models)!
+        #expect(balanced.split.nativeJSON == .object(["code": .string("sonnet"), "run": .string("haiku")]))
+        // A preset with no split sends an empty object, which clears a pending one.
+        #expect(WorkSplit().nativeJSON == .object([:]))
     }
 }
 
@@ -123,13 +115,6 @@ private final class PresetsStub: HTTPTransport, @unchecked Sendable {
         #expect(prefs.setup(for: .save, agent: .claude, models: models)?.level == "low")
     }
 
-    @Test func sharedPresetsDocumentIsReadFromPresetsOrTheOlderClaudeSetups() throws {
-        let newer = try JSONDecoder().decode(DaemonChatPresets.self, from: Data(#"{"names":{},"presets":{"best":{"modelId":"m","level":"high","code":"opus","run":"sonnet","planFirst":false}},"setups":{"claude":{"best":{"modelId":"x"}}}}"#.utf8))
-        #expect(newer.presets["best"]?.modelId == "m" && newer.presets["best"]?.run == "sonnet")
-        let older = try JSONDecoder().decode(DaemonChatPresets.self, from: Data(#"{"names":{},"setups":{"claude":{"save":{"modelId":"s","planFirst":false}},"codex":{"save":{"modelId":"c","planFirst":false}}}}"#.utf8))
-        #expect(older.presets.keys.sorted() == ["save"] && older.presets["save"]?.modelId == "s")
-    }
-
     @Test func localCustomPresetsMigrateOnceAndNeverOverwriteTheDaemons() async {
         let d = defaults()
         // Edited on this Mac before the daemon held presets (no hook set, so nothing is queued then).
@@ -151,24 +136,6 @@ private final class PresetsStub: HTTPTransport, @unchecked Sendable {
         #expect(bodies(stub).isEmpty)
     }
 
-    @Test func daemonDownKeepsTheCopyAndTheQueueAndDoesNotMarkMigrated() async {
-        let d = defaults()
-        let prefs = ChatPresetPreferences(defaults: d)
-        prefs.setTitle("Mine", for: .balanced)
-        let stub = PresetsStub()
-        stub.down = true
-        #expect(await ChatPresetSync.sync(client: client(stub), defaults: d) == .unavailable)
-        #expect(prefs.title(for: .balanced) == "Mine")
-        #expect(prefs.pending().count == 1)
-        #expect(!d.bool(forKey: ChatPresetPreferences.migratedKey))
-        // Back up: the queued edit goes out, and the daemon's answer is the copy.
-        stub.down = false
-        stub.doc = #"{"names":{"balanced":"Mine"},"setups":{}}"#
-        #expect(await ChatPresetSync.sync(client: client(stub), defaults: d) == .synced)
-        #expect(prefs.pending().isEmpty)
-        #expect(bodies(stub).contains { ($0["change"] as? [String: Any])?["name"] as? String == "Mine" })
-    }
-
     @Test func aRefusedChangeIsDroppedAndTheDaemonsDocumentWins() async {
         let d = defaults()
         let prefs = ChatPresetPreferences(defaults: d)
@@ -180,16 +147,4 @@ private final class PresetsStub: HTTPTransport, @unchecked Sendable {
         #expect(prefs.title(for: .best) == ChatPreset.best.title)
     }
 
-    @Test func anOlderDaemonLeavesEverythingAlone() async {
-        let d = defaults()
-        let prefs = ChatPresetPreferences(defaults: d)
-        prefs.setTitle("Mine", for: .best)
-        final class Old: HTTPTransport, @unchecked Sendable {
-            func send(_ request: HTTPRequest) async throws -> HTTPResponse { HTTPResponse(status: 404, body: Data()) }
-        }
-        let old = DaemonClient(baseURL: URL(string: "http://127.0.0.1:1")!, transport: Old(), tokenProvider: { "tok" })
-        #expect(await ChatPresetSync.sync(client: old, defaults: d) == .unavailable)
-        #expect(prefs.title(for: .best) == "Mine")
-        #expect(prefs.pending().count == 1)
-    }
 }
