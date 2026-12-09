@@ -298,7 +298,7 @@ How it works, in short:
   reconcile can compare what Cliq's history exposes. Cliq's not-found answer to an edit causes the part to be re-posted.
 - An outbound Room quote sends Cliq's documented [`reply_to` field](https://www.zoho.com/cliq/help/restapi/v2/messages/)
   with the quoted post's mapped id. If Cliq refuses the quote in a threaded conversation, the reply goes into the
-  quoted post's thread. The local probe verified `reply_to` on Deluge's bot posting function.
+  quoted post's thread. Not yet verified against live Cliq.
 - Task progress uses one Squeak card per Task in the channel, updated at most once every 30 seconds from the work-card
   projection. It shows the current step, Ducklings and files as available. A blocked Need also gets its own line.
 - The refreshed version-5 Incoming Webhook handler carries buttons on bridge posts and edits, and returns a refusal
