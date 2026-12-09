@@ -409,6 +409,26 @@ Who a Room post appears as in Cliq:
 - More than three lettered options do not fit as buttons (Cliq's five-button
   limit, less Reply and Full message); reply with the letter instead.
 
+## What Cliq can't mirror
+
+The Room is the source of truth and Cliq mirrors everything it does (ADR 0017), except where Cliq itself has no way to
+say it. Each of these is a Cliq limit, not a choice; the parity matrix lists the rest as working.
+
+- **Editing a Duck's or Member's line in place.** Cliq drops a message's custom sender (name and picture) when it is
+  edited. The new text goes as an "Edited: …" reply in that line's thread, from the same sender. The Owner's own lines
+  and Squeak's cards edit in place.
+- **Read, unread and attention.** Cliq gives a bot no read state and lets no app set it, in either direction. Mentions
+  and the Needs-you cards are how Cliq gets someone's attention.
+- **Ducks in Cliq's @ picker.** Cliq's mention picker lists only Cliq users. "@Puddle" typed as text still reaches the
+  Duck.
+- **A "Make task" item on a message's menu.** Cliq has no message actions for this bot (no extensions). Saying "make it a
+  task" in the channel or the thread does it.
+- **More than four options on a question.** Cliq allows five buttons on a message; one is Reply. The rest stay in the
+  Duck's line, and replying with the option's words picks it.
+- **The Stage and a post's context** (the open file, artifact or diff). Cliq has no Stage; the post's words go through.
+- **A file sent as a Duck.** Cliq's file upload refuses a custom sender. The file goes as the bot, with a Duck line
+  beside it ("Puddle shared hi.txt").
+
 ## Notification settings
 
 Which cards and quota alerts reach Cliq (and, separately, Telegram) is set in `notify-settings.json`, edited from the Mac app and the phone: mute, approvals, questions, stalls, quota, finishes (Conductor / all / off) and quiet hours. The filter is applied in `CliqChannel` itself, after the monitor's own rules, so a muted card still shows on the radar. See `docs/remote-channel.md`, "Notification settings".
