@@ -208,8 +208,17 @@ struct RoomTaskCardView: View {
                 Text(verbatim: f).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(2).padding(.top, 4)
             }
             if let e = card.error { Text(verbatim: e).font(.system(size: 12)).foregroundStyle(Theme.negative).padding(.top, 4) }
+            if let n = card.pendingNote { Text(verbatim: n).font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.top, 4) }
+            if let c = card.place, card.pendingNote == nil { RoomPlaceChipView(jobId: card.taskId, chip: c).padding(.top, 4) }
             if open != nil || card.trimmable || !card.actions.isEmpty || card.planSwitch != nil {
                 HStack(spacing: 8) {
+                    ForEach(card.actions, id: \.self) { a in
+                        switch a {
+                        case .go(let sessionId, let name): Button("Go") { act(card.taskId, .go(sessionId: sessionId), name) }.buttonStyle(SmallButtonStyle(role: .primary))
+                        case .newDuck: Button("New Duck") { act(card.taskId, .newThread, nil) }.buttonStyle(SmallButtonStyle(role: .secondary))
+                        default: EmptyView()
+                        }
+                    }
                     if let open {
                         Button(action: open) {
                             HStack(spacing: 6) { Lucide(.externalLink, size: 13, color: Theme.ink); Text("Open") }
@@ -284,7 +293,7 @@ struct RoomTaskCardView: View {
     /// The one quiet routing line; while the Task waits, one tap gives it to another Duck.
     private func routingLine(_ line: RoomRoutingLine) -> some View {
         HStack(spacing: 6) {
-            Text(verbatim: line.text).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1).truncationMode(.tail)
+            if !line.text.isEmpty { Text(verbatim: line.text).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1).truncationMode(.tail) }
             if !line.choices.isEmpty {
                 Menu {
                     ForEach(line.choices) { c in
