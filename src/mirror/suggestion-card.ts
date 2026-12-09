@@ -5,14 +5,19 @@
 // gated by RoomTasks as always, and the tap only reports what it said.
 
 import { CARD_CHANGED, encodeCardKey, type CardFamily, type Tapper } from "./room-card-taps.js";
-import type { SuggestionButton, SuggestionCardView } from "../native/task-suggestion-card.js";
+import type { TaskAction } from "../native/task-actions.js";
+import type { SuggestionCardView } from "../native/task-suggestion-card.js";
 import type { MirrorButton } from "./mirror-types.js";
 
 /** The one letter that names this family in a button id. */
 export const SUGGESTION_FAMILY = "s";
-const GO = "g";
-const NEW_DUCK = "n";
-const DROP = "d";
+const LETTERS = { go: "g", "new-duck": "n", drop: "d" } as const;
+type SuggestionAction = TaskAction & { id: keyof typeof LETTERS };
+
+const suggestionActions = (s: SuggestionFacts): SuggestionAction[] =>
+  s.actions.filter(
+    (action): action is SuggestionAction => action.id === "go" || action.id === "new-duck" || action.id === "drop",
+  );
 
 /** What an outdated Suggested card says once the next one is posted; its buttons are taken off where the platform lets. */
 export const REPLACED_TEXT = "Replaced ↓";
@@ -22,7 +27,8 @@ export const REPLACED_TEXT = "Replaced ↓";
  * draws: version, title, what it carries, who it goes to, which buttons) with the Task and Pond it belongs to. Nothing here
  * derives any of it.
  */
-export interface SuggestionFacts extends SuggestionCardView {
+export interface SuggestionFacts extends Omit<SuggestionCardView, "buttons"> {
+  actions: readonly TaskAction[];
   taskId: string;
   pondId: string;
 }
@@ -77,20 +83,13 @@ export function suggestionText(s: SuggestionFacts): string {
   return [`**${s.title}**`, carries, `Goes to: ${s.goesTo ?? "a new Duck"}`].join("\n");
 }
 
-/** How each button the projection offers is worded and told apart in a tap's key. The set and its order are the projection's. */
-const BUTTONS: Record<SuggestionButton, { label: string; action: string }> = {
-  go: { label: "Go", action: GO },
-  newDuck: { label: "New Duck", action: NEW_DUCK },
-  drop: { label: "Drop", action: DROP },
-};
-
-/** The buttons the projection offers (`buttons`), in its order: Go always, New Duck only when Go names a Duck. */
+/** The Task's projected Suggestion actions, in their projected order. */
 export function suggestionButtons(s: SuggestionFacts): MirrorButton[] {
-  return s.buttons.map((id) => ({
-    label: BUTTONS[id].label,
+  return suggestionActions(s).map(({ id, label }) => ({
+    label,
     key: encodeCardKey({
       family: SUGGESTION_FAMILY,
-      action: BUTTONS[id].action,
+      action: LETTERS[id],
       taskId: s.taskId,
       ref: String(s.version),
     }),
@@ -112,10 +111,9 @@ export function suggestionFamily(port: SuggestionsPort): CardFamily {
       const live = port.live(taskId);
       const changed = { acted: false, reply: CARD_CHANGED };
       if (!live || String(live.version) !== ref) return changed;
-      const offered = (Object.keys(BUTTONS) as SuggestionButton[]).find((id) => BUTTONS[id].action === action);
-      // A button the projection does not offer on this card (New Duck when Go names no Duck) does nothing.
-      if (!offered || !live.buttons.includes(offered)) return changed;
-      const how = offered === "go" ? "go" : offered === "newDuck" ? "new" : "drop";
+      const offered = suggestionActions(live).find(({ id }) => LETTERS[id] === action);
+      if (!offered) return changed;
+      const how = offered.id === "new-duck" ? "new" : offered.id;
       // A Member may make a Task or not: the Pond's policy, read once for the tapper by the seam.
       if (!who.canMakeTask) return { acted: false, reply: "The Pond's policy does not let you do that." };
       // A Member without the start permission only asks: RoomTasks gates the Task (`approval`) and nothing starts.

@@ -506,7 +506,7 @@ export class RoomMirror {
   }
 
   /**
-   * The Task's controls (what its work card offers: Ship it, Ask for changes, Retry) are ONE Squeak card per work-card
+   * The Task's projected controls are ONE Squeak card per work-card
    * version, in the Task's thread. A new version posts its card and edits the older ones to "Replaced" with their buttons
    * off; controls that are gone (used on the Mac or here, the Task moved on) end the newest card with who did what.
    */

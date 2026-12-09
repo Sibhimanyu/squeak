@@ -3,14 +3,13 @@
 
 import type { RoomTask, TaskOrigin } from "../native/room-tasks.js";
 import type { RoomTaskItem } from "../native/room-task-types.js";
-import { suggestionCardOf } from "../native/task-suggestion-card.js";
 import type { SuggestionsPort } from "./suggestion-card.js";
 
 /** The slice of RoomTasks the port uses (the real one fits). */
 export interface SuggestionTasks {
   get(id: string): { task: RoomTask; projectId: string } | null;
-  /** The Task as the Room feed carries it (what the Mac decodes and draws); the real RoomTasks has it. Absent: the Task itself. */
-  item?(task: RoomTask): Pick<RoomTaskItem, "suggestionCard">;
+  /** The Task as the Room feed carries it, including the Suggested card and its action labels. */
+  item(task: RoomTask): Pick<RoomTaskItem, "suggestionCard" | "actions">;
   fromMessage(projectId: string, messageId: unknown, parentTaskId?: unknown, origin?: TaskOrigin): RoomTask;
   act(projectId: string, taskId: string, body: Record<string, unknown>): Promise<RoomTask>;
 }
@@ -35,8 +34,10 @@ export function suggestionPort(tasks: SuggestionTasks, o: { ownerName?: () => st
       const found = tasks.get(taskId);
       if (!found) return null;
       // The feed item's `suggestionCard`, as the Mac draws it: one projection of the Suggestion, nothing derived here.
-      const card = tasks.item ? tasks.item(found.task).suggestionCard : suggestionCardOf(found.task);
-      return card ? { ...card, taskId: found.task.id, pondId: found.projectId } : null;
+      const { suggestionCard, actions } = tasks.item(found.task);
+      return suggestionCard
+        ? { ...suggestionCard, actions: actions ?? [], taskId: found.task.id, pondId: found.projectId }
+        : null;
     },
     pondOf: (taskId) => tasks.get(taskId)?.projectId ?? null,
     titleOf: (taskId) => tasks.get(taskId)?.task.title ?? null,

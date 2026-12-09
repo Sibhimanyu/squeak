@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import type { DecideFacts } from "./room-task-decide.js";
 import { isSplit } from "./work-state/moves.js";
 import { TASK_LISTED_MS, type RoomTask, type RoomTasksOptions } from "./room-task-types.js";
+import { taskActionsOf } from "./task-actions.js";
 import { momentOf } from "./room-task-decide.js";
 import {
   artifactsOfTask,
@@ -136,12 +137,12 @@ export class WorkCards {
    * The Task's work card: its own, or for a split parent the one made of its sub-Tasks; none for a sub-Task, a proposed
    * Task or one nobody holds. The `version` is stable while the card's content is.
    */
-  project(task: RoomTask): WorkCard | undefined {
+  project(task: RoomTask, state = task.state): WorkCard | undefined {
     const to = task.handedTo;
-    if (!to) return isSplit(task) ? this.splitParent(task) : undefined;
+    if (!to) return isSplit(task) ? this.splitParent(task, state) : undefined;
     if (this.isSubTask(task)) return undefined;
     const input = this.input(task, to);
-    return input ? this.versioned(task.id, (version) => buildWorkCard({ ...input, version })) : undefined;
+    return input ? this.versioned(task, state, buildWorkCard({ ...input, version: 0 })) : undefined;
   }
 
   /** Spec 30: a Task cut into sub-Tasks by a split that was not undone is the parent of each; they share its Room message. */
@@ -245,17 +246,16 @@ export class WorkCards {
   }
 
   /** A card's version moves only when the card itself changes (the signature of the card at version 0 differs). */
-  private versioned(id: string, build: (version: number) => WorkCard): WorkCard {
-    const sig = createHash("sha1")
-      .update(JSON.stringify(build(0)))
-      .digest("hex");
-    let v = this.versions.get(id);
-    if (!v) this.versions.set(id, (v = { sig, version: this.d.now() }));
+  private versioned(task: RoomTask, state: RoomTask["state"], card: WorkCard): WorkCard {
+    const projected = { ...card, actions: taskActionsOf(task, state, card.moment) };
+    const sig = createHash("sha1").update(JSON.stringify(projected)).digest("hex");
+    let v = this.versions.get(task.id);
+    if (!v) this.versions.set(task.id, (v = { sig, version: this.d.now() }));
     else if (v.sig !== sig) {
       v.sig = sig;
       v.version += 1;
     }
-    return build(v.version);
+    return { ...projected, version: v.version };
   }
 
   /** Is this the newest Task its chat holds? (The chat's live pull request belongs to that one alone.) */
@@ -285,7 +285,7 @@ export class WorkCards {
   }
 
   /** The split parent's one card, from its sub-Tasks' cards (`buildSplitCard`), in sub-Task creation order. */
-  private splitParent(task: RoomTask): WorkCard | undefined {
+  private splitParent(task: RoomTask, state: RoomTask["state"]): WorkCard | undefined {
     const kids = (task.split?.children ?? []).flatMap((id) => {
       const t = this.byId(id);
       return t ? [t] : [];
@@ -296,7 +296,7 @@ export class WorkCards {
       return { task: t, card: input ? buildWorkCard({ ...input, version: 0 }) : undefined };
     });
     const askedBy = this.askedByOf(task);
-    return this.versioned(task.id, (version) => buildSplitCard({ task, askedBy, children, version }));
+    return this.versioned(task, state, buildSplitCard({ task, askedBy, children, version: 0 }));
   }
 
   private input(task: RoomTask, to: NonNullable<RoomTask["handedTo"]>) {

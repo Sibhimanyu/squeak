@@ -1,6 +1,4 @@
-// The Task controls card in a mirrored chat: the buttons are the ones the Task's work card offers (Ship it, Ask for changes,
-// Retry), nothing computed here; a tap acts through RoomTasks once, with the Mac's action, and a tap on an old card, or by
-// someone the Pond does not allow, changes nothing.
+// Exercise the projected Task controls through the mirror and the Cliq tap entry point.
 
 import { EventEmitter } from "node:events";
 
@@ -10,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { handleMirrorTap } from "../cliq/cliq-mirror.js";
 import { NativeStore, type RoomPostRow } from "../native/store.js";
 import type { TaskActor } from "../native/room-task-decide.js";
+import { taskActionsOf, type TaskAction, type TaskActionId } from "../native/task-actions.js";
 import { TaskError, type RoomTask } from "../native/room-task-types.js";
 import type { WorkCard } from "../native/room-work-card.js";
 import type { Change } from "../native/work-state/index.js";
@@ -18,7 +17,7 @@ import { MirrorStore } from "./mirror-store.js";
 import type { MirrorAdapter, MirrorMessage } from "./mirror-types.js";
 import { CARD_CHANGED, encodeCardKey, parseCardKey, RoomCardTaps, type CardTap } from "./room-card-taps.js";
 import { RoomMirror } from "./room-mirror.js";
-import { controlFamily, controlsOf } from "./task-control-card.js";
+import { controlFamily } from "./task-control-card.js";
 import { controlsPort } from "./task-control-port.js";
 
 class FakeAdapter implements MirrorAdapter {
@@ -51,7 +50,7 @@ const RESULT: Moment = {
 const FAILURE: Moment = { kind: "failure", title: "Publishing the appcast", detail: "exit 1" };
 
 /** A RoomTasks with one Task whose work card carries `moment`; its card version bumps with every change, as the real one's. */
-function fakeTasks(moment: Moment) {
+function fakeTasks(moment: Moment, actions?: TaskAction[]) {
   const calls: Array<{
     projectId: string;
     taskId: string;
@@ -69,10 +68,12 @@ function fakeTasks(moment: Moment) {
       status: "done",
       version: state.version,
       decisions: state.decisions,
+      actions: actions ?? taskActionsOf(row, row.state, state.moment),
       ...(state.moment ? { moment: state.moment } : {}),
     }) as unknown as WorkCard;
   const tasks = {
-    get: (id: string) => (id === "t1" ? { task: row, projectId: POND } : null),
+    get: (id: string) =>
+      id === "t1" || id === state.moment?.taskId ? { task: { ...row, id }, projectId: POND } : null,
     cardOf: (id: string) => (id === "t1" ? card() : undefined),
     act: async (projectId: string, taskId: string, body: Record<string, unknown>, actor?: TaskActor) => {
       calls.push({ projectId, taskId, body, actor });
@@ -93,11 +94,11 @@ function fakeTasks(moment: Moment) {
   return { tasks, calls, state, card };
 }
 
-function setup(moment: Moment = RESULT, policyOf = () => DEFAULT_POLICY) {
+function setup(moment: Moment = RESULT, actions?: TaskAction[]) {
   const store = new NativeStore(":memory:");
   const mstore = new MirrorStore(new Database(":memory:"));
   const adapter = new FakeAdapter();
-  const t = fakeTasks(moment);
+  const t = fakeTasks(moment, actions);
   const ledger = new Set<string>();
   const port = controlsPort(
     t.tasks,
@@ -121,7 +122,7 @@ function setup(moment: Moment = RESULT, policyOf = () => DEFAULT_POLICY) {
           : account === "acct-vee"
             ? { memberId: "m-vee", role: "viewer" as const }
             : null,
-    policyOf,
+    policyOf: () => DEFAULT_POLICY,
   };
   const accounts = { accountOf: (_p: string, _org: string, user: string) => (user === OWNER_ZUID ? "owner" : null) };
   const mirror = new RoomMirror({
@@ -173,7 +174,7 @@ function setup(moment: Moment = RESULT, policyOf = () => DEFAULT_POLICY) {
   };
   const cardId = (): string => String(101 + adapter.posts.findIndex((p) => p.postId.startsWith("ctl:")));
   const cards = () => adapter.posts.filter((p) => p.postId.startsWith("ctl:"));
-  return { adapter, mirror, mstore, taps, t, changed, tap, cards, cardId };
+  return { adapter, mirror, mstore, taps, t, changed, tap, cards, cardId, ledger };
 }
 
 describe("the Task controls card", () => {
@@ -199,7 +200,7 @@ describe("the Task controls card", () => {
     await failed.mirror.idle();
     expect(failed.cards()[0]!.buttons!.map((b) => b.label)).toEqual(["Retry"]);
 
-    const plain = setup(null);
+    const plain = setup(RESULT, []);
     plain.changed();
     const shipped = setup({
       ...RESULT!,
@@ -214,17 +215,70 @@ describe("the Task controls card", () => {
     expect(merged.cards()).toHaveLength(0);
   });
 
-  it("a result with no pull request offers only Ask for changes", () => {
-    expect(controlsOf({ moment: { kind: "result" } }).kinds).toEqual(["changes"]);
-    expect(controlsOf({}).kinds).toEqual([]);
-  });
-
-  it("a split parent's card sends the action to the sub-Task its moment names", async () => {
-    const s = setup({ ...RESULT!, taskId: "t1" } as Moment);
-    expect(controlsOf({ moment: { kind: "failure", taskId: "sub9", title: "x", detail: "" } }).target).toBe("sub9");
+  it("a paused Task draws exactly its projected controls, in order and with their labels", async () => {
+    const s = setup(null, [
+      { id: "go", label: "Start", order: 10, who: "owner" },
+      { id: "new-duck", label: "Assign", order: 20, who: "owner" },
+      { id: "resume", label: "Resume this Task", order: 50, who: "anyone" },
+      { id: "drop", label: "Drop this Task", order: 100, who: "anyone" },
+    ]);
     s.changed();
     await s.mirror.idle();
-    expect(s.cards()).toHaveLength(1);
+    expect(s.cards()[0]!.buttons).toEqual([
+      { label: "Resume this Task", key: "rc:t:r:t1:3" },
+      { label: "Drop this Task", key: "rc:t:d:t1:3" },
+    ]);
+  });
+
+  it("a split parent's Retry uses the failure's sub-Task while Drop uses the parent", async () => {
+    const moment = { ...FAILURE, taskId: "sub9" };
+    const s = setup(moment, [
+      { id: "retry", label: "Retry", order: 90, who: "anyone" },
+      { id: "drop", label: "Drop", order: 100, who: "anyone" },
+    ]);
+    s.changed();
+    await s.mirror.idle();
+    expect((await s.taps.handle(s.tap("d", OWNER))).status).toBe("acted");
+    expect((await s.taps.handle(s.tap("y", OWNER))).status).toBe("acted");
+    expect(s.t.calls.map(({ taskId }) => taskId)).toEqual(["t1", "sub9"]);
+  });
+
+  it.each<{ id: TaskActionId; letter: string; who: TaskAction["who"] }>([
+    { id: "pause", letter: "p", who: "anyone" },
+    { id: "resume", letter: "r", who: "anyone" },
+    { id: "continue", letter: "c", who: "anyone" },
+    { id: "approve-plan", letter: "a", who: "owner" },
+    { id: "drop", letter: "d", who: "anyone" },
+  ])("$id reaches RoomTasks with the Mac's body and a redelivery acts once", async ({ id, letter, who }) => {
+    const s = setup(null, [{ id, label: id, order: 10, who }]);
+    s.changed();
+    await s.mirror.idle();
+    const running = { taps: s.taps, cardOf: (id: string) => s.mstore.cardOfMessage("cliq", id) };
+    const tapper = who === "owner" ? OWNER : RAVI;
+    const record = {
+      kind: "tap",
+      key: s.cards()[0]!.buttons![0]!.key,
+      recordId: "same-record",
+      messageId: s.cardId(),
+      orgId: "org",
+      ...tapper,
+    };
+    expect(record.key).toBe(`rc:t:${letter}:t1:3`);
+    const [first, redelivery] = await Promise.all([handleMirrorTap(running, record), handleMirrorTap(running, record)]);
+    expect(first).toEqual({ ok: true, status: "acted" });
+    expect(redelivery).toEqual({ ok: false, status: "duplicate" });
+    expect(s.t.calls).toEqual([
+      {
+        projectId: POND,
+        taskId: "t1",
+        body: { action: id },
+        actor:
+          who === "owner"
+            ? { id: "owner", name: "Sibhi", kind: "owner" }
+            : { id: "m-ravi", name: "Ravi", kind: "person" },
+      },
+    ]);
+    expect([...s.ledger]).toEqual([expect.stringMatching(new RegExp(`^task:t1\\|cliq-${id}-v3-[0-9a-z]+$`))]);
   });
 
   it("Ship it acts through RoomTasks as the Owner, once, even when the record arrives twice", async () => {
@@ -287,12 +341,14 @@ describe("the Task controls card", () => {
   });
 
   it("a tap on an old version is refused and acts nothing", async () => {
-    const s = setup(RESULT);
+    const s = setup(null, [{ id: "resume", label: "Resume", order: 50, who: "anyone" }]);
     s.changed();
     await s.mirror.idle();
-    const stale = s.tap("s", OWNER); // drawn for version 3
-    s.t.state.version = 4; // the card moved on
+    const stale = s.tap("r", OWNER, { key: s.cards()[0]!.buttons![0]!.key, messageId: s.cardId() });
+    s.t.state.version = 4; // the card moved on and still offers Resume
     expect(await s.taps.handle(stale)).toEqual({ status: "refused", reply: CARD_CHANGED });
+    await s.mirror.idle();
+    expect(s.adapter.posts.at(-1)).toMatchObject({ text: CARD_CHANGED, thread: { rootExternalId: s.cardId() } });
     expect(s.t.calls).toHaveLength(0);
   });
 
@@ -336,6 +392,18 @@ describe("the Task controls card", () => {
       status: "refused",
       reply: "Only the Pond's owner can ship.",
     });
+    expect(s.t.calls).toHaveLength(0);
+  });
+
+  it("a Member cannot approve a plan when the projection reserves it for the Owner", async () => {
+    const s = setup(null, [{ id: "approve-plan", label: "Approve plan", order: 30, who: "owner" }]);
+    s.changed();
+    await s.mirror.idle();
+    const reply = "Only the Pond's owner can do that.";
+    const tap = s.tap("a", RAVI, { key: s.cards()[0]!.buttons![0]!.key, messageId: s.cardId() });
+    expect(await s.taps.handle(tap)).toEqual({ status: "refused", reply });
+    await s.mirror.idle();
+    expect(s.adapter.posts.at(-1)).toMatchObject({ text: reply, thread: { rootExternalId: s.cardId() } });
     expect(s.t.calls).toHaveLength(0);
   });
 

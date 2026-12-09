@@ -1,6 +1,5 @@
-// The Task controls card's side of RoomTasks: reads the Task's controls from its work card and does what the Mac's Ship it,
-// Ask for changes and Retry buttons do, for whoever tapped, through the same `tasks.act` and action key ledger the Mac's
-// route uses (`src/native/routes/tasks.ts`), so a retried tap acts once.
+// Read the projected work card and send its actions through RoomTasks. The action body and ledger scope match the Mac's
+// route (src/native/routes/tasks.ts), which also consumes the key before calling tasks.act.
 
 import { refusalWords } from "../flotilla/room-sync.js";
 import type { TaskActor } from "../native/room-task-decide.js";

@@ -311,8 +311,7 @@ export class RoomTasks extends EventEmitter {
   cardOf(taskId: string): WorkCard | undefined {
     const task = this.book.get(taskId)?.task;
     if (!task) return undefined;
-    const card = this.cards.project(task);
-    return card ? { ...card, actions: taskActionsOf(task, this.wireState(task), card.moment) } : undefined;
+    return this.cards.project(task, this.wireState(task));
   }
 
   /** `RoomTask.state` as the wire carries it (WorkState's word when it holds the Task). */
@@ -335,12 +334,11 @@ export class RoomTasks extends EventEmitter {
     const suggestionCard = suggestionCardOf(task);
     if (suggestionCard) Object.assign(thread, { suggestionCard });
     // Spec 30: a split parent has one card made of its sub-Tasks; a sub-Task has none of its own (`project` knows).
-    const projected = this.cards.project(task);
     // `state` on the wire is WorkState's status in the old words; the row keeps the move's own word.
     const state = this.wireState(task);
     // The one list of buttons (ADR 0016): the Task item and its card carry the same `actions`.
-    const actions = taskActionsOf(task, state, projected?.moment);
-    const card = projected ? { ...projected, actions } : undefined;
+    const card = this.cards.project(task, state);
+    const actions = card?.actions ?? taskActionsOf(task, state);
     const work = this.o.work?.()?.task(task.id);
     if (!to) return { ...task, state, ...thread, actions, ...(card ? { card } : {}), ...(work ? { work } : {}) };
     const documents = this.documentsOf(task);

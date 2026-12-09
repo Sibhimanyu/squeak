@@ -23,6 +23,7 @@ import {
 import { RoomMirror } from "./room-mirror.js";
 import { REPLACED_TEXT, suggestionFamily, suggestionText, type SuggestionFacts } from "./suggestion-card.js";
 import { suggestionPort, type SuggestionTasks } from "./suggestion-port.js";
+import { taskActionsOf } from "../native/task-actions.js";
 import { suggestionCardOf } from "../native/task-suggestion-card.js";
 
 class FakeAdapter implements MirrorAdapter {
@@ -59,7 +60,7 @@ const facts = (version: number, over: Partial<SuggestionFacts> = {}): Suggestion
     ],
   },
   goesTo: "Pixel",
-  buttons: ["go", "newDuck", "drop"],
+  actions: [],
   ...over,
 });
 
@@ -85,6 +86,10 @@ function fakeTasks() {
     suggestion: { name: "Pixel", title: "Pixel", sessionId: "s1", reason: "", pitch: "", state: "idle" },
   } as unknown as RoomTask;
   const tasks: SuggestionTasks = {
+    item: (task) => {
+      const suggestionCard = suggestionCardOf(task);
+      return { ...(suggestionCard ? { suggestionCard } : {}), actions: taskActionsOf(task, task.state) };
+    },
     get: (id) => (id === "task:t1" ? { task: row, projectId: POND } : null),
     act: async (_p, _id, body) => {
       calls.push(`act:${String(body.action)}`);
@@ -105,15 +110,19 @@ function fakeTasks() {
   return { tasks, row, calls };
 }
 
-function setup(o: { policy?: PondPolicy; threadsOn?: boolean; project?: (card: unknown) => unknown } = {}) {
+type SuggestionProjection = ReturnType<SuggestionTasks["item"]>;
+
+function setup(
+  o: { policy?: PondPolicy; threadsOn?: boolean; project?: (item: SuggestionProjection) => SuggestionProjection } = {},
+) {
   const store = new NativeStore(":memory:");
   const mstore = new MirrorStore(new Database(":memory:"));
   const adapter = new FakeAdapter();
   const t = fakeTasks();
-  // The feed item, as RoomTasks.item() sends it: the card is the projection `suggestionCardOf`, which the Mac draws too.
   if (o.project) {
-    const project = o.project;
-    t.tasks.item = (task) => ({ suggestionCard: project(suggestionCardOf(task)) as never });
+    const { project } = o;
+    const item = t.tasks.item;
+    t.tasks.item = (task) => project(item(task));
   }
   const port = suggestionPort(t.tasks, { ownerName: () => "Sibhi" });
   const listeners = new Set<(c: Change) => void>();
@@ -216,11 +225,12 @@ describe("the Suggested Task card", () => {
 
   it("draws only the daemon's projection: its words and its buttons, nothing derived by the mirror", async () => {
     const s = setup({
-      project: (card) => ({
-        ...(card as object),
-        title: "Words from the projection",
-        goesTo: "Projected Duck",
-        buttons: ["go", "drop"],
+      project: (item) => ({
+        suggestionCard: { ...item.suggestionCard!, title: "Words from the projection", goesTo: "Projected Duck" },
+        actions: [
+          { id: "go", label: "Hand to Duck", order: 10, who: "owner" },
+          { id: "drop", label: "Dismiss suggestion", order: 100, who: "anyone" },
+        ],
       }),
     });
     s.changed();
@@ -228,7 +238,7 @@ describe("the Suggested Task card", () => {
     const card = s.adapter.posts[0]!;
     expect(card.text.split("\n")[0]).toBe("**Words from the projection**");
     expect(card.text).toContain("Goes to: Projected Duck");
-    expect(card.buttons?.map((b) => b.label)).toEqual(["Go", "Drop"]);
+    expect(card.buttons?.map((b) => b.label)).toEqual(["Hand to Duck", "Dismiss suggestion"]);
     // A button the projection does not offer does nothing, even if its key is sent.
     expect(await s.taps.handle(s.tap("n", OWNER))).toMatchObject({ status: "refused", reply: CARD_CHANGED });
     expect(s.t.calls).toEqual([]);

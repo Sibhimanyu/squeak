@@ -407,7 +407,11 @@ describe("outbound reconcile", () => {
       title: "Clean logs",
       carries: { count: 2, from: [{ name: "Sibhi", kind: "owner" }] },
       goesTo: "Pip",
-      buttons: ["go", "newDuck", "drop"],
+      actions: [
+        { id: "go", label: "Go", order: 10, who: "owner" },
+        { id: "new-duck", label: "New Duck", order: 20, who: "owner" },
+        { id: "drop", label: "Drop", order: 100, who: "anyone" },
+      ],
     };
     let sugOutcome: SuggestionOutcome | null = null;
     let liveAsk: AskFacts | null = {
