@@ -523,7 +523,7 @@ export async function handleMirrorTap(
 
 /**
  * The key a forwarded record acts under. A button tap carries its own. A reply form's text (`card-reply`) carries only the
- * message the form was opened on: when that message is a question card, the text is a typed answer to its request.
+ * message the form was opened on. The text answers a question or asks for changes on a Task controls card.
  */
 function tapKey(
   running: Pick<RunningCliqMirror, "cardOf">,
