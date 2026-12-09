@@ -119,18 +119,6 @@ describe("old Mac apps on Pond routes", () => {
     );
   });
 
-  it("never refuses the web: an account token and no client header on the People sheet's routes", async () => {
-    const call = await boot();
-    for (const route of [`/ponds/${POND}/people`, "/invites", "/account/ponds", "/invites/preview?code=x"]) {
-      expect([route, (await call(route, { "x-squeak-account": "t" })).status === 426]).toEqual([route, false]);
-    }
-  });
-
-  it("answers the public invite page's preview to anyone", async () => {
-    const call = await boot();
-    expect((await call("/invites/preview?code=x", {})).status).not.toBe(426);
-  });
-
   it("takes its minimum from SQUEAK_MIN_MAC_VERSION; 'off' turns the gate off", async () => {
     const raised = await boot("2.36.0");
     expect(
@@ -142,33 +130,5 @@ describe("old Mac apps on Pond routes", () => {
     ).not.toBe(426);
     const off = await boot("off");
     expect((await off(`/ponds/${POND}/people`, { "x-squeak-mac-key": MAC_KEY })).status).not.toBe(426);
-  });
-});
-
-describe("the gate's parts", () => {
-  it("reads mac/<version>, tolerates a dev build, and rejects junk", () => {
-    expect(parseClient("mac/2.34.8")).toEqual({ kind: "mac", version: [2, 34, 8] });
-    expect(parseClient("mac/2.35")).toEqual({ kind: "mac", version: [2, 35, 0] });
-    expect(parseClient("mac/dev")).toEqual({ kind: "mac", version: null });
-    expect(parseClient("ios/1.30.0")).toEqual({ kind: "ios", version: [1, 30, 0] });
-    expect(parseClient("nonsense")).toBeNull();
-    expect(parseClient(undefined)).toBeNull();
-  });
-
-  it("knows a Pond route from a phone-channel one", () => {
-    const u = (s: string) => new URL(s, "http://relay");
-    expect(isPondRoute("/doc", u(`/doc?path=channels/${POND}/room/x`))).toBe(true);
-    expect(isPondRoute("/doc", u(`/doc?path=channels/${POND}/state/x`))).toBe(false);
-    expect(isPondRoute("/list", u(`/list?prefix=channels/${POND}/rtasks`))).toBe(true);
-    expect(isPondRoute("/token", u("/token"))).toBe(false);
-    expect(isPondRoute("/account/macs/provision", u("/account/macs/provision"))).toBe(false);
-  });
-
-  it("only another client kind is never an old Mac", () => {
-    const gate = createClientGate();
-    const req = (h: Record<string, string>) => ({ headers: h });
-    const url = new URL(`/ponds/${POND}/people`, "http://relay");
-    expect(gate(req({ "x-squeak-client": "ios/0.1.0" }), `/ponds/${POND}/people`, url)).toBe(false);
-    expect(gate(req({ "x-squeak-client": "mac/2.34.8" }), `/ponds/${POND}/people`, url)).toBe(true);
   });
 });

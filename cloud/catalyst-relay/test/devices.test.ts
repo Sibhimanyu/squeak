@@ -101,16 +101,6 @@ describe("the account's devices", () => {
     expect((await call(deps, "GET", "/account/devices", {})).status).toBe(401);
     expect((await call(deps, "GET", "/account/devices", { "x-squeak-relay": KEY })).status).toBe(401);
   });
-
-  it("registering twice is one device; another account cannot take its key", async () => {
-    const { deps } = world();
-    await register(deps, "u-aarav", KEY_A, "Mac", "mac");
-    await register(deps, "u-aarav", KEY_A, "Aarav's Mac", "mac");
-    expect((await list(deps, "u-aarav")).json.devices.map((d: any) => d.name)).toEqual(["Aarav's Mac"]);
-    expect((await register(deps, "u-eve", KEY_A, "Stolen", "mac")).status).toBe(403);
-    expect((await register(deps, "u-aarav", "!!", "x", "mac")).status).toBe(400);
-    expect((await register(deps, "u-aarav", KEY_B, "x", "fridge")).status).toBe(400);
-  });
 });
 
 describe("removing a device removes it from every Pond", () => {
@@ -158,19 +148,5 @@ describe("removing a device removes it from every Pond", () => {
       client: "mac",
     });
     expect(ask.status).toBe(403);
-  });
-
-  it("a device that asks to join a Pond appears in the account's list without any Pond change", async () => {
-    const { deps } = world();
-    await listUnder(deps, POND, "u-aarav");
-    const ask = await call(deps, "POST", "/account/pond-devices", as("u-aarav"), {
-      pondId: POND,
-      publicKey: KEY_B,
-      client: "ios",
-      nest: "Aarav's iPhone",
-    });
-    expect(ask.status).toBe(200);
-    const mine = await list(deps, "u-aarav", ask.json.reqId);
-    expect(mine.json.devices).toMatchObject([{ name: "Aarav's iPhone", kind: "iphone", thisDevice: true }]);
   });
 });

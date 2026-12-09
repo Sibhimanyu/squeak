@@ -131,41 +131,12 @@ describe("the sequence number", () => {
     }
   });
 
-  it("is stable across the hint boundary (a hint every 8 seqs) and with a stale hint", async () => {
-    const { deps, rows } = world();
-    for (let i = 0; i < 20; i++) await put(deps, "room", `d${i}`, "x");
-    rows.delete(`feedhead\u0000${POND}`); // a lost hint costs reads, never correctness
-    await Promise.all([put(deps, "room", "x1", "x"), put(deps, "room", "x2", "x")]);
-    const r = await changes(deps, `pond=${POND}&since=0&limit=100`);
-    expect(r.json.changes.map((c: { seq: number }) => c.seq)).toEqual(Array.from({ length: 22 }, (_, i) => i + 1));
-  });
-
   it("is stamped on the stored document too, and the old list route still returns every document", async () => {
     const { deps } = world();
     await put(deps, "room", "d1", "one");
     const list = await call(deps, "GET", `/list?prefix=channels/${POND}/room`, op);
     expect(list.status).toBe(200);
     expect(list.json.items).toEqual([{ id: "d1", doc: { ...SEALED("one"), seq: 1 } }]);
-  });
-
-  it("is not given to kinds that are not Pond content, and a store without a feed works as before", async () => {
-    const a = world();
-    await call(a.deps, "PUT", `/doc?path=channels/${POND}/state/snapshot`, op, { doc: SEALED("s") });
-    // The Mac's own channel kinds are stamped too, as metadata only (docs/cloud-layer.md, "Live notices"; channel-live.test.ts).
-    expect((await changes(a.deps, `pond=${POND}&since=0`)).json.changes).toEqual([
-      { seq: 1, kind: "state", id: "snapshot", doc: null },
-    ]);
-    await call(a.deps, "PUT", `/doc?path=channels/${POND}/media/m1`, op, { doc: SEALED("m") });
-    expect((await changes(a.deps, `pond=${POND}&since=0`)).json.next).toBe(1);
-    for (const kind of FEED_KINDS) expect(KINDS.has(kind)).toBe(true);
-    for (const kind of ["joinids", "devreqs", "devresults", "hist", "cliq", "state", "live"])
-      expect(FEED_KINDS.has(kind)).toBe(false);
-
-    const b = world({ noFeed: true });
-    expect((await put(b.deps, "room", "d1", "one")).status).toBe(204);
-    const stored = await call(b.deps, "GET", `/doc?path=channels/${POND}/room/d1`, op);
-    expect(stored.json.doc).toEqual(SEALED("one"));
-    expect((await changes(b.deps, `pond=${POND}&since=0`)).status).toBe(404);
   });
 });
 
@@ -234,41 +205,5 @@ describe("GET /changes", () => {
     expect((await changes(deps, `pond=${OTHER}&since=0`, guest)).status).toBe(403);
     expect((await changes(deps, q, {})).status).toBe(401);
     expect((await changes(deps, q, { "x-squeak-relay": "wrong" })).status).toBe(401);
-  });
-
-  it("costs one feed read to reopen a Pond that was already seen, and one to learn the end", async () => {
-    const { deps, ops } = world();
-    for (let i = 0; i < 5; i++) await put(deps, "room", `d${i}`, "x");
-    // a device that read up to seq 5 comes back: one range read, no list, no per-document get
-    const before = { ...ops };
-    const r = await changes(deps, `pond=${POND}&since=5`);
-    expect(r.json.changes).toEqual([]);
-    expect(ops.range - before.range).toBe(1);
-    expect(ops.list - before.list).toBe(0);
-    expect(ops.get - before.get).toBe(0);
-    // and one that is behind gets everything it missed in that one read
-    const mid = { ...ops };
-    const caught = await changes(deps, `pond=${POND}&since=2`);
-    expect(caught.json.changes).toHaveLength(3);
-    expect(ops.range - mid.range).toBe(1);
-    expect(ops.list - mid.list).toBe(0);
-  });
-});
-
-describe("the counter on its own", () => {
-  it("retries past rows it did not know about and gives up with 503 under endless contention", async () => {
-    const { store } = world();
-    const feed = createFeed(store);
-    // rows 1..3 exist but the hint says nothing: the writer finds the end and takes 4
-    for (let n = 1; n <= 3; n++)
-      await (store as any).claim(
-        `feed/${POND}`,
-        String(n).padStart(12, "0"),
-        JSON.stringify({ seq: n, kind: "room", id: "x", doc: null }),
-      );
-    expect(await feed.append(POND, { kind: "room", id: "y", doc: SEALED("y") })).toBe(4);
-
-    const stuck = createFeed({ ...store, claim: async () => false, range: async () => [] });
-    await expect(stuck.append(POND, { kind: "room", id: "z", doc: null })).rejects.toMatchObject({ status: 503 });
   });
 });

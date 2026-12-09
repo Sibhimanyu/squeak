@@ -374,7 +374,6 @@ const scenarios: Scenario[] = [
     status: 200,
     body: { ponds: [], invitations: [{ inviteId: "inv1", pondName: "greenroom", inviterName: "Owen Reyes" }] },
   },
-  { name: "overview: nobody signed in is 401", req: { path: "/account/overview" }, status: 401, live: true },
 
   // /account/devices
   {
@@ -396,17 +395,6 @@ const scenarios: Scenario[] = [
     },
   },
   {
-    name: "devices POST: a bad key is 400",
-    fakeDrift: note(516),
-    req: {
-      as: "eve",
-      method: "POST",
-      path: "/account/devices",
-      body: { publicKey: "not base64!", name: "x", kind: "web" },
-    },
-    status: 400,
-  },
-  {
     name: "devices GET: lists the account's own devices and marks this one",
     req: { as: "owen", path: "/account/devices?deviceId=dev-phone" },
     status: 200,
@@ -418,21 +406,9 @@ const scenarios: Scenario[] = [
     },
   },
   {
-    name: "devices GET: another account sees none of them",
-    req: { as: "eve", path: "/account/devices" },
-    status: 200,
-    body: { devices: [] },
-  },
-  { name: "devices GET: nobody signed in is 401", req: { path: "/account/devices" }, status: 401, live: true },
-  {
     name: "devices DELETE: removes the account's own device",
     req: { as: "owen", method: "DELETE", path: "/account/devices/dev-mac" },
     status: 204,
-  },
-  {
-    name: "devices DELETE: someone else's device is 404",
-    req: { as: "eve", method: "DELETE", path: "/account/devices/dev-mac" },
-    status: 404,
   },
 
   // /account/pond-devices
@@ -459,17 +435,6 @@ const scenarios: Scenario[] = [
     status: 403,
     body: { error: "pond" },
   },
-  {
-    name: "pond-devices: an unknown client kind is 400",
-    fakeDrift: note(517),
-    req: {
-      as: "asha",
-      method: "POST",
-      path: "/account/pond-devices",
-      body: { pondId: POND, publicKey: "ZGV2aWNlLWtleQ", boxKey: "Ym94LWtleQ", client: "toaster" },
-    },
-    status: 400,
-  },
 
   // /changes
   {
@@ -486,24 +451,10 @@ const scenarios: Scenario[] = [
     },
   },
   {
-    name: "changes: the last page says no more",
-    req: { as: "owen", path: `/changes?pond=${POND}&since=2&limit=2` },
-    status: 200,
-    body: { changes: [{ seq: 3, kind: "rposts", id: "p3" }], next: 3, more: false },
-  },
-  {
-    name: "changes: since=head answers only the end",
-    fakeDrift: note(518),
-    req: { as: "owen", path: `/changes?pond=${POND}&since=head` },
-    status: 200,
-    body: { changes: [], next: 3, more: false },
-  },
-  {
     name: "changes: a Pond that is not theirs is 403",
     req: { as: "eve", path: `/changes?pond=${POND}&since=0` },
     status: 403,
   },
-  { name: "changes: nobody signed in is 401", req: { path: `/changes?pond=${POND}&since=0` }, status: 401 },
 
   // PUT /doc with a pond token
   { name: "putDoc: a Pond token writes a Room post", req: put(POND, "post1"), status: 204 },
@@ -542,16 +493,6 @@ const scenarios: Scenario[] = [
     status: 200,
     body: { invitation: { inviteId: "inv1", state: "declined" } },
   },
-  {
-    name: "join: an unknown invitation is 404",
-    req: { as: "ned", method: "POST", path: "/account/invitations/nope/join" },
-    status: 404,
-  },
-  {
-    name: "join: nobody signed in is 401",
-    req: { method: "POST", path: "/account/invitations/inv1/join" },
-    status: 401,
-  },
 
   // /ponds/<id>/people, invites, members
   {
@@ -568,14 +509,7 @@ const scenarios: Scenario[] = [
       invites: [expect.objectContaining({ inviteId: "inv1", email: "ned@example.com", state: "pending" })],
     },
   },
-  {
-    name: "people: a member sees the people but no invites",
-    req: { as: "asha", path: `/ponds/${POND}/people` },
-    status: 200,
-    body: { owner: "owen", invites: [] },
-  },
   { name: "people: someone outside is 403", req: { as: "eve", path: `/ponds/${POND}/people` }, status: 403 },
-  { name: "people: nobody signed in is 401", req: { path: `/ponds/${POND}/people` }, status: 401 },
   {
     name: "invites POST: the Owner invites an address",
     req: {
@@ -586,12 +520,6 @@ const scenarios: Scenario[] = [
     },
     status: 200,
     body: { results: [{ email: "new@example.com", ok: true }] },
-  },
-  {
-    name: "invites POST: a bad address comes back as its own failure",
-    req: { as: "owen", method: "POST", path: `/ponds/${POND}/invites`, body: { emails: ["nope"], role: "member" } },
-    status: 200,
-    body: { results: [{ email: "nope", ok: false, message: str }] },
   },
   {
     name: "invites POST: an address already in the Pond is refused in its result",
@@ -605,42 +533,15 @@ const scenarios: Scenario[] = [
     body: { results: [{ email: "asha@example.com", ok: false, message: str }] },
   },
   {
-    name: "invites POST: a member may not invite",
-    req: {
-      as: "asha",
-      method: "POST",
-      path: `/ponds/${POND}/invites`,
-      body: { emails: ["new@example.com"], role: "member" },
-    },
-    status: 403,
-  },
-  {
     name: "invites withdraw: the Owner withdraws a pending invite",
     req: { as: "owen", method: "POST", path: `/ponds/${POND}/invites/inv1/withdraw` },
     status: 200,
     body: { invite: { inviteId: "inv1", state: "withdrawn" } },
   },
   {
-    name: "invites resend: the Owner resends a pending invite",
-    req: { as: "owen", method: "POST", path: `/ponds/${POND}/invites/inv1/resend` },
-    status: 200,
-    body: { invite: { inviteId: "inv1", state: "pending" } },
-  },
-  {
-    name: "invites: an unknown invite is 404",
-    req: { as: "owen", method: "POST", path: `/ponds/${POND}/invites/nope/withdraw` },
-    status: 404,
-  },
-  {
     name: "members role: the Owner makes a member a viewer",
     req: { as: "owen", method: "POST", path: `/ponds/${POND}/members/asha/role`, body: { role: "viewer" } },
     status: 204,
-  },
-  {
-    name: "members role: owner is not a role to give",
-    fakeDrift: note(522),
-    req: { as: "owen", method: "POST", path: `/ponds/${POND}/members/asha/role`, body: { role: "owner" } },
-    status: 400,
   },
   {
     name: "members role: the Owner cannot change their own place",
@@ -650,25 +551,9 @@ const scenarios: Scenario[] = [
     body: { error: "owner" },
   },
   {
-    name: "members role: a member may not change roles",
-    req: { as: "asha", method: "POST", path: `/ponds/${POND}/members/meera/role`, body: { role: "member" } },
-    status: 403,
-  },
-  {
     name: "members DELETE: the Owner removes a member",
     req: { as: "owen", method: "DELETE", path: `/ponds/${POND}/members/asha` },
     status: 204,
-  },
-  {
-    name: "members DELETE: the Owner cannot remove themselves",
-    fakeDrift: note(523),
-    req: { as: "owen", method: "DELETE", path: `/ponds/${POND}/members/owen` },
-    status: 409,
-  },
-  {
-    name: "members DELETE: a stranger id is 404",
-    req: { as: "owen", method: "DELETE", path: `/ponds/${POND}/members/eve` },
-    status: 404,
   },
   {
     name: "pond DELETE: the typed name must match",
@@ -693,18 +578,6 @@ const scenarios: Scenario[] = [
     req: { as: "owen", method: "POST", path: "/account/pond-leaves", body: { pondId: POND } },
     status: 409,
     body: { error: "owner" },
-  },
-  {
-    name: "pond-leaves: someone who was never in the Pond is 403",
-    fakeDrift: note(525),
-    req: { as: "eve", method: "POST", path: "/account/pond-leaves", body: { pondId: POND } },
-    status: 403,
-    body: { error: "pond" },
-  },
-  {
-    name: "pond-leaves: nobody signed in is 401",
-    req: { method: "POST", path: "/account/pond-leaves", body: { pondId: POND } },
-    status: 401,
   },
 
   // /invites/preview

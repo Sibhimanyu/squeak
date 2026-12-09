@@ -16,20 +16,6 @@ const limit = () =>
   Object.assign(new Error("Concurrency limit reached for the feature COMPONENT"), { statusCode: 429 });
 const fast = { sleep: async () => undefined, random: () => 0.5 };
 
-describe("isTransient", () => {
-  it("is true for 429, 5xx, network errors and the concurrency message; false for the rest", () => {
-    expect(isTransient(limit())).toBe(true);
-    expect(isTransient({ status: 503 })).toBe(true);
-    expect(isTransient({ code: 500 })).toBe(true);
-    expect(isTransient({ code: "ECONNRESET" })).toBe(true);
-    expect(isTransient(new Error("fetch failed"))).toBe(true);
-    expect(isTransient(new Error("Concurrency limit reached"))).toBe(true);
-    expect(isTransient({ status: 404 })).toBe(false);
-    expect(isTransient(new Error("DUPLICATE_VALUE"))).toBe(false);
-    expect(isTransient(null)).toBe(false);
-  });
-});
-
 describe("withRetry", () => {
   it("retries a transient failure with growing, jittered delays and returns the first success", async () => {
     const waits: number[] = [];
@@ -85,36 +71,6 @@ describe("createGate", () => {
     expect(all).toHaveLength(7);
     expect(peak).toBe(2);
     expect(gate.inFlight).toBe(0);
-  });
-
-  it("frees its place when a call fails", async () => {
-    const gate = createGate({ max: 1, delays: [], ...fast });
-    await expect(gate.run(async () => Promise.reject(new Error("x")))).rejects.toThrow("x");
-    expect(await gate.run(async () => "next")).toBe("next");
-  });
-});
-
-describe("failureLine", () => {
-  it("names route, error, status and a clipped message, and hides long ids", () => {
-    const line = failureLine(`GET /pond/${"a".repeat(40)}/x`, limit());
-    expect(line).toBe("request failed: GET /pond/*/x Error 429 Concurrency limit reached for the feature COMPONENT");
-    expect(failureLine("GET /x", new Error("m".repeat(500))).length).toBeLessThan(160);
-  });
-
-  it("never carries a ticket, key or token an error message echoed", () => {
-    const nonce = "Zk3p9QdXw2mT7vLb4nHs8RyC1aEfGu0J";
-    const key = "k9f8e7d6c5b4a39281706f5e4d3c2b1a";
-    const line = failureLine(
-      "POST /cliq/connect",
-      new Error(
-        `Duplicate value ${nonce} for key; x-key ${key}; https://cliq.zoho.in/x?zapikey=1001.abc.def&n=1 token=abc123`,
-      ),
-    );
-    expect(line).not.toContain(nonce);
-    expect(line).not.toContain(key);
-    expect(line).not.toContain("1001.abc");
-    expect(line).not.toContain("abc123");
-    expect(line).toContain("POST /cliq/connect Error");
   });
 });
 

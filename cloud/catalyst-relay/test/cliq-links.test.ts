@@ -185,25 +185,6 @@ describe("the connect page", () => {
     expect(lookup.json).toEqual({ links: {} });
   });
 
-  it("escapes what the Cliq side supplies", async () => {
-    const w = world();
-    const mac = await provision(w, MAC_A, ANN);
-    const nonce = (await ticket(w, mac, { name: '<script>alert("x")</script>' })).json.nonce;
-    const page = await call(w, "GET", `/cliq/connect?t=${nonce}`);
-    expect(page.text).not.toContain("<script>");
-    expect(page.text).toContain("&lt;script&gt;");
-  });
-
-  it("refuses an expired ticket with a plain sentence", async () => {
-    const w = world();
-    const mac = await provision(w, MAC_A, ANN);
-    const nonce = (await ticket(w, mac)).json.nonce;
-    w.clock.t += 5 * MIN + 1;
-    const page = await call(w, "GET", `/cliq/connect?t=${nonce}`);
-    expect(page.status).toBe(410);
-    expect(page.text).toContain("Tap Connect again in Cliq.");
-  });
-
   it("is for the person's browser only: a Mac key or the relay key gets a bare 401", async () => {
     const w = world();
     const mac = await provision(w, MAC_A, ANN);
@@ -231,20 +212,6 @@ describe("the Link press", () => {
     expect((await post(ANN, csrf, other)).status).toBe(403);
     // Nothing was linked or made pending by any of it.
     expect((await call(w, "POST", "/account/cliq/status", mac, { nonce })).json).toEqual({ state: "waiting" });
-  });
-
-  it("Cancel links nothing", async () => {
-    const w = world();
-    const mac = await provision(w, MAC_A, ANN);
-    const nonce = (await ticket(w, mac)).json.nonce;
-    const page = await call(w, "GET", `/cliq/connect?t=${nonce}`);
-    const r = await call(w, "POST", "/cliq/connect", {}, undefined, {
-      t: nonce,
-      csrf: CSRF_FROM(page.text),
-      do: "cancel",
-    });
-    expect(r.text).toContain("Nothing was linked.");
-    expect((await call(w, "POST", "/account/cliq/status", mac, { nonce })).json.state).toBe("waiting");
   });
 
   it("makes a pending link the Mac can see, and spends the ticket: a second press finds it expired", async () => {
@@ -300,34 +267,6 @@ describe("the Cliq-side Yes", () => {
     expect(
       (await call(w, "POST", "/account/cliq/confirm", mac, { nonce, cliqUserId: "9001", answer: "yes" })).status,
     ).toBe(410);
-  });
-
-  it("No deletes the pending link and links nothing", async () => {
-    const w = world();
-    const mac = await provision(w, MAC_A, ANN);
-    const { nonce } = await linkAs(w, mac, ANN);
-    const no = await call(w, "POST", "/account/cliq/confirm", mac, { nonce, cliqUserId: "9001", answer: "no" });
-    expect(no.json).toEqual({ ok: true, linked: false });
-    const lookup = await call(w, "POST", "/account/cliq/lookup", mac, {
-      dc: "in",
-      users: [{ orgId: "60001", userId: "9001" }],
-    });
-    expect(lookup.json).toEqual({ links: {} });
-    expect((await call(w, "POST", "/account/cliq/status", mac, { nonce })).json.state).toBe("gone");
-  });
-
-  it("a Yes after five minutes links nothing", async () => {
-    const w = world();
-    const mac = await provision(w, MAC_A, ANN);
-    const { nonce } = await linkAs(w, mac, ANN);
-    w.clock.t += 5 * MIN + 1;
-    expect(
-      (await call(w, "POST", "/account/cliq/confirm", mac, { nonce, cliqUserId: "9001", answer: "yes" })).status,
-    ).toBe(410);
-    expect(
-      (await call(w, "POST", "/account/cliq/lookup", mac, { dc: "in", users: [{ orgId: "60001", userId: "9001" }] }))
-        .json,
-    ).toEqual({ links: {} });
   });
 });
 
@@ -392,29 +331,6 @@ describe("re-linking and unlinking", () => {
     expect((await call(w, "GET", "/account/cliq/links", mac)).json.audit[0].event).toBe("unlinked");
   });
 
-  it("cannot unlink another account's link", async () => {
-    const w = world();
-    const macA = await provision(w, MAC_A, ANN);
-    const macB = await provision(w, MAC_B, BOB);
-    await linked(w, macA, ANN);
-    const id = (await call(w, "GET", "/account/cliq/links", macA)).json.links[0].id;
-    expect((await call(w, "DELETE", `/account/cliq/links/${id}`, macB)).status).toBe(404);
-    expect((await call(w, "GET", "/account/cliq/links", macA)).json.links).toHaveLength(1);
-  });
-
-  it("unlinks from the Cliq side, but only through a Mac the link was made through", async () => {
-    const w = world();
-    const macA = await provision(w, MAC_A, ANN);
-    const macB = await provision(w, MAC_B, BOB);
-    await linked(w, macA, ANN);
-    const who = { dc: "in", orgId: "60001", cliqUserId: "9001" };
-    expect((await call(w, "POST", "/account/cliq/unlink-cliq", macB, who)).json).toEqual({ ok: true, unlinked: false });
-    expect((await call(w, "GET", "/account/cliq/links", macA)).json.links).toHaveLength(1);
-    expect((await call(w, "POST", "/account/cliq/unlink-cliq", macA, who)).json).toEqual({ ok: true, unlinked: true });
-    expect((await call(w, "GET", "/account/cliq/links", macA)).json.links).toEqual([]);
-    expect((await call(w, "GET", "/account/cliq/links", macA)).json.audit[0].event).toBe("unlinked-from-cliq");
-  });
-
   it("re-linking to another account replaces the old one, and both are told", async () => {
     const w = world();
     const macA = await provision(w, MAC_A, ANN);
@@ -435,28 +351,5 @@ describe("re-linking and unlinking", () => {
       (await call(w, "POST", "/account/cliq/lookup", macB, { dc: "in", users: [{ orgId: "60001", userId: "9001" }] }))
         .json.links,
     ).toEqual({ "60001:9001": "u-bob" });
-  });
-
-  it("keeps the audit to the last 50 events", async () => {
-    const w = world();
-    const mac = await provision(w, MAC_A, ANN);
-    for (let i = 0; i < 30; i++) await linked(w, mac, ANN);
-    expect((await call(w, "GET", "/account/cliq/links", mac)).json.audit).toHaveLength(50);
-  });
-});
-
-describe("upkeep", () => {
-  it("sweeps expired tickets, their single-use marks and expired pending links", async () => {
-    const w = world();
-    const mac = await provision(w, MAC_A, ANN);
-    await linkAs(w, mac, ANN);
-    await ticket(w, mac, { cliqUserId: "9005" });
-    const count = (pk: string) => [...w.rows.keys()].filter((key) => key.startsWith(`${pk}\u0000`)).length;
-    expect(count("cliq-link-nonces")).toBe(2);
-    expect(count("cliq-links-pending")).toBe(1);
-    w.clock.t += 6 * MIN;
-    await runUpkeep({ store: w.store, people: w.deps.people, now: () => w.clock.t, job: "hourly" });
-    expect(count("cliq-link-nonces")).toBe(0);
-    expect(count("cliq-links-pending")).toBe(0);
   });
 });

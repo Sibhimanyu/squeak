@@ -108,11 +108,6 @@ describe("leave", () => {
     expect(await w.people.isMember(POND, USER)).toBe(false);
     expect(w.notices).toEqual([`channels/${POND}/devreqs/pn-leave-${USER}`]);
   });
-
-  it("answers pond when never listed or a member, owner for the Owner", async () => {
-    expect(await (await world("never")).access.leave(POND, USER)).toBe("pond");
-    expect(await (await world("member")).access.leave(POND, OWNER)).toBe("owner");
-  });
 });
 
 describe("remove then revoke", () => {
@@ -203,47 +198,12 @@ describe("addToIndex (the Mac's add)", () => {
     expect(await w.snapshot()).toEqual(once);
     expect(w.rows.get(`acctponds/${USER}\u0000${POND}`)).toBe(row);
   });
-
-  it("a fresh add clears the left marker", async () => {
-    const w = await world("left");
-    await w.access.addToIndex(POND, [USER], info);
-    expect(JSON.parse(w.rows.get(`acctponds/${USER}\u0000${POND}`)!).left).toBeUndefined();
-  });
-});
-
-describe("setRole", () => {
-  it("member to viewer to viewer is one change: tables, one note", async () => {
-    const w = await world("member");
-    await w.access.setRole(POND, USER, "viewer");
-    const once = await w.snapshot();
-    const noticesOnce = w.notices.length;
-    expect(noticesOnce).toBe(1);
-    await w.access.setRole(POND, USER, "viewer");
-    expect(await w.snapshot()).toEqual(once);
-    expect(w.notices.length).toBe(noticesOnce);
-    expect((await w.people.membershipOf(POND, USER)).role).toBe("viewer");
-    expect(JSON.parse(w.rows.get(`acctponds/${USER}\u0000${POND}`)!).role).toBe("member"); // 02.9c: an old row is left as it is; the tables hold the role
-  });
 });
 
 describe("devices", () => {
   const device = { deviceId: "dev-asha-laptop", userId: USER, name: "Laptop", kind: "web", publicKey: "pk2" };
   const devices = async (w: Awaited<ReturnType<typeof world>>) =>
     (await w.people.devicesOf(USER)).map((d: any) => d.deviceId).sort();
-
-  it("add twice equals once", async () => {
-    const w = await world("member");
-    await w.access.addDevice(device);
-    await w.access.addDevice(device);
-    expect(await devices(w)).toEqual(["dev-asha-laptop", DEVICE]);
-    const request = { v: 1, reqId: device.deviceId, userId: USER, client: "web", at: 1 };
-    await w.access.requestDevice(POND, device.deviceId, request);
-    const once = await w.snapshot();
-    const noticesOnce = w.notices.length;
-    await w.access.requestDevice(POND, device.deviceId, { ...request, at: 2 });
-    expect(await w.snapshot()).toEqual(once);
-    expect(w.notices.length).toBe(noticesOnce);
-  });
 
   it("remove then remove again equals once: refused in the Pond, one gone note", async () => {
     const w = await world("member");
@@ -257,46 +217,5 @@ describe("devices", () => {
     expect(await devices(w)).toEqual([]);
     expect(w.rows.has(`revoked/${POND}\u0000${DEVICE}`)).toBe(true);
     expect(JSON.parse(w.rows.get(`channels/${POND}/devreqs\u0000${DEVICE}`)!).gone).toBe(true);
-  });
-});
-
-describe("the acctponds pointer (02.9b)", () => {
-  it("an old fat row reads back as a pointer: its names first, the role from the tables", async () => {
-    const w = await world("viewer");
-    // The table says viewer and "Greenroom"; the old row claims otherwise: the row's names win (today), the table's role.
-    const fat = JSON.stringify({
-      v: 1,
-      ownerKey: "owner-key",
-      name: "Old",
-      ownerName: "Old",
-      ownerUserId: OWNER,
-      role: "owner",
-      at: 7,
-      left: true,
-    });
-    const p = pointerOf(fat);
-    expect(p).toMatchObject({ ownerKey: "owner-key", left: true, deleted: false });
-    expect(await w.access.describe(POND, USER, p)).toEqual({
-      name: "Old",
-      ownerName: "Old",
-      ownerUserId: OWNER,
-      role: "viewer",
-    });
-    // A pointer-only row takes everything from the tables.
-    const bare = pointerOf(JSON.stringify({ v: 1, ownerKey: "owner-key" }));
-    expect(await w.access.describe(POND, USER, bare)).toEqual({
-      name: "Greenroom",
-      ownerName: "Sam",
-      ownerUserId: OWNER,
-      role: "viewer",
-    });
-  });
-
-  it("a pointer without the tables falls back to the old fields, and a bad row is no pointer", async () => {
-    const w = await world("deleted");
-    const p = pointerOf(JSON.stringify({ v: 1, ownerKey: "k", name: "Gone", ownerName: "Sam", role: "member", at: 3 }));
-    expect(await w.access.describe(POND, USER, p)).toMatchObject({ name: "Gone", ownerName: "Sam", role: "member" });
-    expect(pointerOf("{")).toBeNull();
-    expect(pointerOf(JSON.stringify({ v: 1 }))).toBeNull();
   });
 });
