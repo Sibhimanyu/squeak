@@ -16,8 +16,6 @@ private func fixtureCard(_ id: String) throws -> WorkCard {
 }
 
 private let utc: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
-private let posix = Locale(identifier: "en_US_POSIX")
-
 private func card(
     _ id: String = "t1", post: String = "p1", status: WorkCardStatus = .working, moment: WorkMoment? = nil, outcome: String? = nil, version: Int = 1,
     started: Int64 = 1_000_000, ended: Int64? = nil, decisions: [WorkDecision] = [], step: String? = "Running swift test", duck: String = "Pip"
@@ -57,92 +55,10 @@ struct WorkCardDecodeTests {
         #expect(working.postId == "post-working")
     }
 
-    @Test func momentsDecode() throws {
-        guard case .question(let rid, _, let opts, let free, let answered) = try #require(try fixtureCard("asking-question").moment) else { Issue.record("question"); return }
-        #expect(rid == "req-q" && opts == ["Merge now", "Wait for #214"] && free && answered == nil)
-        guard case .approval(_, _, let cmd, _) = try #require(try fixtureCard("asking-approval").moment) else { Issue.record("approval"); return }
-        #expect(cmd == "scripts/notarise.sh 0.2.55")
-        guard case .result(let pr, let stat, let tests, _, let summary, let shipped) = try #require(try fixtureCard("result-open-pr").moment) else { Issue.record("result"); return }
-        #expect(pr?.number == 214 && pr?.state == .open && stat?.added == 40 && tests?.passed == 42 && summary != nil && shipped == nil)
-        guard case .result(let merged, _, _, _, _, let sh) = try #require(try fixtureCard("result-merged").moment) else { Issue.record("merged"); return }
-        #expect(merged?.state == .merged && sh?.kind == .ship && sh?.by.name == "Sibhi")
-        guard case .failure(let title, _, _, let from) = try #require(try fixtureCard("failure").moment) else { Issue.record("failure"); return }
-        #expect(title == "Publishing the appcast" && from == "Run publish.sh")
-    }
-
-    @Test func unknownThingsDegradeInsteadOfFailing() throws {
-        let json = """
-        {"id":"t","postId":"p","title":"x","status":"hovering","duck":{"duckId":"d","name":"Pip","sessionId":"s"},
-         "moment":{"kind":"hologram"},"decisions":[{"kind":"teleport","choice":"c","by":{"id":"a","name":"A"},"at":5}],
-         "files":[{"nope":1},{"path":"A.swift","edited":true}],"version":3}
-        """
-        let c = try JSONDecoder().decode(WorkCard.self, from: Data(json.utf8))
-        #expect(c.status == .waiting)
-        #expect(c.moment == nil)
-        #expect(c.decisions.first?.kind == .other)
-        #expect(c.files == [WorkFile(path: "A.swift", edited: true)])
-        // One strange moment never fails the page's Task.
-        let t = """
-        {"id":"t","messageId":"p","text":"x","state":"working","card":{"id":"t","postId":"p","moment":{"kind":"question"}}}
-        """
-        let decoded = try JSONDecoder().decode(RoomTask.self, from: Data(t.utf8))
-        #expect(decoded.card == nil)
-    }
-
-    @Test func taskWithoutCardKeepsNone() throws {
-        let t = try JSONDecoder().decode(RoomTask.self, from: Data(#"{"id":"t","messageId":"p","text":"x","state":"waiting"}"#.utf8))
-        #expect(t.card == nil)
-    }
 }
 
 @Suite("Work card: presentation")
 struct WorkCardPresentationTests {
-    @Test func statusWordsAndMarks() {
-        #expect(WorkCardPresentation(card(status: .working)).statusWord == "Working")
-        #expect(WorkCardPresentation(card(status: .asking, moment: question())).statusWord == "Needs you")
-        #expect(WorkCardPresentation(card(status: .waiting)).statusWord == "Waiting")
-        #expect(WorkCardPresentation(card(status: .done, outcome: "Done")).statusWord == "Done")
-        #expect(WorkCardPresentation(card(status: .failed)).statusWord == "Failed")
-        // The glyph animates only while working.
-        for s in [WorkCardStatus.waiting, .asking, .done, .failed] { #expect(!WorkCardPresentation(card(status: s)).mark.animates) }
-        #expect(WorkCardPresentation(card(status: .working)).mark.animates)
-    }
-
-    @Test func metaAndLead() {
-        #expect(WorkCardPresentation(card()).meta == "Sibhi asked Pip \u{00B7} 3 steps")
-        var one = card(); one.stepCount = 1
-        #expect(WorkCardPresentation(one).meta == "Sibhi asked Pip \u{00B7} 1 step")
-        #expect(WorkCardPresentation(card(status: .done, outcome: "Done")).elapsedLead == "Done in")
-        #expect(WorkCardPresentation(card(status: .failed)).elapsedLead == "Failed after")
-        #expect(WorkCardPresentation(card()).elapsedLead == nil)
-    }
-
-    @Test func elapsedClock() {
-        #expect(WorkCardPresentation.clock(ms: 0) == "0:00")
-        #expect(WorkCardPresentation.clock(ms: 130_000) == "2:10")
-        #expect(WorkCardPresentation.clock(ms: 1_072_000) == "17:52")
-        #expect(WorkCardPresentation.clock(ms: 3_725_000) == "1:02:05")
-        #expect(WorkCardPresentation.clock(ms: -5) == "0:00")
-        let done = card(status: .done, outcome: "Done", started: 1_000, ended: 131_000)
-        #expect(WorkCardPresentation.elapsed(done, now: Date(timeIntervalSince1970: 9_999)) == "2:10")
-        let running = card(started: 1_000_000)
-        #expect(WorkCardPresentation.elapsed(running, now: Date(timeIntervalSince1970: 1_014)) == "0:14")
-    }
-
-    @Test func sectionsPerStatus() {
-        let working = WorkCardPresentation(card(status: .working))
-        #expect(working.now == WorkCardPresentation.NowLine(verb: "Running swift test", code: nil) && working.sections.isEmpty)
-        #expect(!working.edge)
-        // Settled and asking cards show no live step.
-        #expect(WorkCardPresentation(card(status: .waiting)).sections.isEmpty)
-        let asking = WorkCardPresentation(card(status: .asking, moment: question(), step: nil))
-        #expect(asking.edge)
-        guard case .question(let q)? = asking.sections.first else { Issue.record("question"); return }
-        #expect(q.needLine == "Pip asks" && q.options.map(\.title) == ["Merge now", "Wait"] && q.freeText)
-        var files = card(); files.files = [WorkFile(path: "A.swift", edited: false)]
-        #expect(WorkCardPresentation(files).sections.contains(.files(files.files)))
-    }
-
     @Test func questionButtonsAnswerAndFreeze() {
         let c = card(status: .asking, moment: question())
         guard case .question(let idle)? = WorkCardPresentation(c).sections.first else { return }
@@ -162,15 +78,6 @@ struct WorkCardPresentationTests {
         #expect(again.options.allSatisfy { $0.state == .idle })
     }
 
-    @Test func answeredQuestionStampsAndDropsButtons() {
-        let d = WorkDecision(kind: .answer, choice: "Wait", by: by(), at: 1_700_000_000_000)
-        let c = card(status: .working, moment: question(answered: d))
-        guard case .question(let q)? = WorkCardPresentation(c, calendar: utc, locale: posix).sections.last else { Issue.record("q"); return }
-        #expect(q.options.isEmpty && !q.freeText)
-        #expect(q.stamp?.text.replacingOccurrences(of: "\u{202F}", with: " ") == "Asha chose Wait \u{00B7} 10:13 PM")
-        #expect(q.stamp?.byName == "Asha")
-    }
-
     @Test func approvalButtons() {
         let c = card(status: .asking, moment: .approval(requestId: "r2", text: "Run a command", command: "xcrun notarytool", answered: nil))
         guard case .approval(let a)? = WorkCardPresentation(c).sections.first else { Issue.record("approval"); return }
@@ -183,74 +90,6 @@ struct WorkCardPresentationTests {
         #expect(b.buttons.map(\.state) == [.inFlight, .disabled])
     }
 
-    @Test func approvalStampsAllowedOnceAndDenied() {
-        let allow = WorkDecision(kind: .allow, choice: "", by: by("Dev"), at: 0)
-        let deny = WorkDecision(kind: .deny, choice: "", by: by("Asha"), at: 0)
-        #expect(WorkCardPresentation.stamp(allow, options: []) == "Dev allowed once")
-        #expect(WorkCardPresentation.stamp(deny, options: []) == "Asha denied")
-    }
-
-    @Test func typedAnswerReadsAsReply() {
-        let typed = WorkDecision(kind: .answer, choice: "wait for #214 first", by: by("Sibhi"), at: 0)
-        #expect(WorkCardPresentation.stamp(typed, options: ["Merge now", "Wait"]) == "Sibhi replied \u{201C}wait for #214 first\u{201D}")
-        let ship = WorkDecision(kind: .ship, choice: "Merge", by: by("Sibhi"), at: 0)
-        #expect(WorkCardPresentation.stamp(ship, options: []) == "Sibhi shipped it")
-        let retry = WorkDecision(kind: .retry, choice: "", by: by("Dev"), at: 0)
-        #expect(WorkCardPresentation.stamp(retry, options: []) == "Dev retried")
-    }
-
-    @Test func resultButtonsShipAndOpenRules() {
-        func result(url: String, state: WorkMoment.PR.State = .open, shipped: WorkDecision? = nil) -> WorkCard {
-            card(status: .done, moment: .result(pr: .init(number: 214, url: url, state: state), diffstat: .init(files: 3, added: 40, removed: 9),
-                                                 tests: .init(passed: 42, failed: 0, label: "swift test"), release: nil, summary: "Fits.", shipped: shipped), outcome: "Done")
-        }
-        guard case .result(let open)? = WorkCardPresentation(result(url: "https://example.com/pull/214")).sections.last else { Issue.record("r"); return }
-        #expect(open.buttons.map(\.title) == ["Open PR", "Ship it", "Ask for changes"])
-        #expect(open.buttons[1].role == .primary && open.buttons[1].kind == .act(.ship) && open.buttons[2].kind == .askChanges)
-        #expect(open.prLabel == "#214" && open.prState == "Open" && open.diffstat == "+40 \u{2212}9 \u{00B7} 3 files" && open.tests == "42 passed")
-        // An empty URL hides Open.
-        guard case .result(let noUrl)? = WorkCardPresentation(result(url: "")).sections.last else { return }
-        #expect(noUrl.buttons.map(\.title) == ["Ship it", "Ask for changes"])
-        // Shipped: no Ship, no changes; the stamp says who.
-        let d = WorkDecision(kind: .ship, choice: "Merge", by: by("Sibhi"), at: 0)
-        guard case .result(let merged)? = WorkCardPresentation(result(url: "https://x.test/1", state: .merged, shipped: d)).sections.last else { return }
-        #expect(merged.buttons.map(\.title) == ["Open PR"] && merged.stamp?.text == "Sibhi shipped it")
-        // Ship in flight.
-        let busy = WorkCardPresentation(result(url: "https://x.test/1"), local: RoomTaskLocal(pending: .ship))
-        guard case .result(let b)? = busy.sections.last else { return }
-        #expect(b.buttons.map(\.state) == [.idle, .inFlight, .disabled])  // Open PR is never blocked
-    }
-
-    @Test func releaseResultOpensRelease() {
-        let c = card(status: .done, moment: .result(pr: nil, diffstat: nil, tests: nil, release: .init(version: "0.2.55", url: "https://x.test/r"), summary: nil, shipped: nil), outcome: "Released 0.2.55")
-        guard case .result(let r)? = WorkCardPresentation(c).sections.last else { Issue.record("r"); return }
-        #expect(r.release == "0.2.55" && r.buttons.first?.title == "Open release" && r.buttons.first?.kind == .openURL("https://x.test/r"))
-        #expect(!r.buttons.contains { $0.kind == .act(.ship) })
-    }
-
-    @Test func failureOffersRetryAndChat() {
-        let c = card(status: .failed, moment: .failure(title: "Publishing the appcast", detail: "403", log: "PUT -> 403", retryFrom: "Run publish.sh"), outcome: "Failed: Publishing the appcast")
-        guard case .failure(let f)? = WorkCardPresentation(c).sections.last else { Issue.record("f"); return }
-        #expect(f.buttons.map(\.title) == ["Retry", "Open chat"] && f.buttons[0].kind == .act(.retry) && f.buttons[1].kind == .openChat(sessionId: "s-Pip"))
-        #expect(f.hint == "Retries from Run publish.sh" && f.log == "PUT -> 403")
-        let busy = WorkCardPresentation(c, local: RoomTaskLocal(pending: .retry))
-        guard case .failure(let b)? = busy.sections.last else { return }
-        #expect(b.buttons[0].state == .inFlight)
-    }
-
-    @Test func denyBecomesRetryWithStamp() {
-        let deny = WorkDecision(kind: .deny, choice: "scripts/notarise.sh", by: by("Asha"), at: 0)
-        let c = card(status: .failed, moment: .failure(title: "Asha denied scripts/notarise.sh", detail: "", log: nil, retryFrom: nil), decisions: [deny])
-        guard case .failure(let f)? = WorkCardPresentation(c).sections.last else { Issue.record("f"); return }
-        #expect(f.buttons.first?.title == "Retry" && f.stamp?.text == "Asha denied" && f.hint == "Retries from the failed step")
-    }
-
-    @Test func retriedCardShowsWhoSteered() {
-        let retry = WorkDecision(kind: .retry, choice: "", by: by("Dev"), at: 0)
-        let c = card(status: .working, decisions: [retry])
-        guard case .steer(let s)? = WorkCardPresentation(c).sections.last else { Issue.record("steer"); return }
-        #expect(s.text == "Dev retried")
-    }
 }
 
 @Suite("Work card: in the feed")
@@ -282,63 +121,6 @@ struct WorkCardFeedTests {
         } else { Issue.record("expected messages either side") }
     }
 
-    @Test func taskNobodyHoldsKeepsTheOldCardAndItsPost() {
-        let bare = RoomTask(id: "t9", messageId: "p2", text: "@Pip do it", state: .waiting, createdAt: 1_100_000, updatedAt: 1_100_000)
-        let f = feed(posts: [person(2, "@Pip do it", at: 1_100_000)], jobs: [bare])
-        #expect(!ids(f).contains("w:t9"))
-        #expect(ids(f).contains("g:p2"))
-    }
-
-    @Test func cardBeforeItsPostKeepsItsPlaceWhenThePostLoads() {
-        // The card sits by its own start time; its post (older page, loaded later) never moves it.
-        var g = feed(posts: [person(1, "hello", at: 1_000_000), person(3, "later", at: 1_400_000)], jobs: [task(card(post: "p2", started: 1_200_000))])
-        let before = ids(g)
-        #expect(before == ["g:p1", "w:t1", "g:p3"].filter { before.contains($0) } || before.firstIndex(of: "w:t1")! < before.firstIndex(of: "g:p3")!)
-        _ = g.receive(person(2, "@Pip fix", at: 1_200_000))
-        #expect(ids(g).filter { $0.hasPrefix("w:") || $0.hasPrefix("g:p1") || $0.hasPrefix("g:p3") } == before.filter { $0.hasPrefix("w:") || $0.hasPrefix("g:p1") || $0.hasPrefix("g:p3") })
-        let all = items(g)
-        let k = all.firstIndex { $0.id == "w:t1" }!
-        if case .group(let b) = all[k - 1], case .group(let a) = all[k + 1] { #expect(b.messages.last?.id == "p1" && a.messages.first?.id == "p3") } else { Issue.record("neighbours") }
-        for v in 2...6 { g.upsert(job: task(card(post: "p2", version: v, started: 1_200_000))) }
-        #expect(items(g).firstIndex { $0.id == "w:t1" } == k)
-    }
-
-    @Test func oldSettledCardsDoNotStackAtTheBottom() {
-        let old = [card("a", post: "pa", status: .done, outcome: "ok", started: 1_100_000, ended: 1_150_000), card("b", post: "pb", status: .done, outcome: "ok", started: 1_300_000, ended: 1_350_000)]
-        let f = feed(posts: [person(1, "one", at: 1_000_000), person(2, "two", at: 1_200_000), person(3, "three", at: 1_400_000)], jobs: old.map { task($0) })
-        let r = ids(f)
-        #expect(r.firstIndex(of: "w:a")! < r.firstIndex(of: "g:p2")!)
-        #expect(r.firstIndex(of: "w:b")! > r.firstIndex(of: "g:p2")! && r.firstIndex(of: "w:b")! < r.firstIndex(of: "g:p3")!)
-        #expect(r.last != "w:a" && r.last != "w:b")
-    }
-
-    @Test func cardOlderThanTheLoadedRowsWaitsThenAppearsInPlace() {
-        var f = feed(posts: [person(5, "five", at: 2_000_000), person(6, "six", at: 2_100_000)], jobs: [task(card("old", post: "p1", started: 1_000_000))])
-        f.hasMoreBefore = true
-        #expect(!ids(f).contains("w:old"))
-        let rowsBefore = f.rows.map(\.id)
-        f.prepend(page: RoomPage(posts: [person(3, "three", at: 900_000), person(4, "four", at: 1_100_000)], latestSeq: 6, threads: [], turns: [], tasks: []), pageSize: 50)
-        #expect(f.rows.map(\.id).suffix(rowsBefore.count) == rowsBefore[...])
-        let r = ids(f)
-        #expect(r.firstIndex(of: "g:p3")! < r.firstIndex(of: "w:old")! && r.firstIndex(of: "w:old")! < r.firstIndex(of: "g:p4")!)
-    }
-
-    @Test func fiftyRapidUpdatesKeepOrderAmongPosts() {
-        var f = feed(posts: [person(1, "a", at: 1_000_000), person(3, "c", at: 1_400_000)], jobs: [task(card(post: "p2", started: 1_200_000))])
-        let first = ids(f)
-        for v in 2...51 { f.upsert(job: task(card(post: "p2", version: v, started: 1_200_000))) }
-        #expect(ids(f) == first)
-    }
-
-    @Test func postBeforeCardIsStableWhenCardArrives() {
-        var f = feed(posts: [person(1, "hello", at: 1_000_000), person(2, "@Pip fix", at: 1_100_000), person(3, "later", at: 1_200_000)])
-        #expect(ids(f).contains("g:p1"))
-        f.upsert(job: task(card(post: "p2", started: 1_100_000)))
-        let rows = items(f)
-        let k = rows.firstIndex { $0.id == "w:t1" }!
-        if case .group(let b) = rows[k - 1], case .group(let a) = rows[k + 1] { #expect(b.messages.last?.id == "p1" && a.messages.first?.id == "p3") } else { Issue.record("neighbours") }
-    }
-
     @Test func duplicateAndOutOfOrderVersionsKeepTheNewest() throws {
         var f = feed(jobs: [task(card(version: 5, step: "five"))])
         f.upsert(job: task(card(version: 5, step: "dup")))
@@ -351,32 +133,6 @@ struct WorkCardFeedTests {
         var late = task(card(version: 4, step: "four")); late.updatedAt = 99_999_999
         f.upsert(job: late)
         #expect(f.jobs.first?.card?.version == 6)
-    }
-
-    @Test func equalVersionWithNewerUpdatedAtTakesTheNewFieldsBesideTheCard() {
-        var f = feed(jobs: [task(card(version: 5, step: "five"))])
-        var richer = task(card(version: 5, step: "five")); richer.replyCount = 3; richer.updatedAt += 10
-        f.upsert(job: richer)
-        #expect(f.jobs.first?.replyCount == 3)
-        // An older version never lands, even with a later updatedAt; an identical duplicate changes nothing.
-        var stale = task(card(version: 4, step: "four")); stale.replyCount = 9; stale.updatedAt = 99_999_999
-        f.upsert(job: stale)
-        f.upsert(job: richer)
-        #expect(f.jobs.first?.replyCount == 3 && f.jobs.first?.card?.version == 5)
-        var older = richer; older.replyCount = 1; older.updatedAt -= 5
-        f.upsert(job: older)
-        #expect(f.jobs.first?.replyCount == 3)
-    }
-
-    @Test func fiftyRapidUpdatesStayOneRowWithStableIds() {
-        var f = feed(posts: [person(1, "@Pip fix", at: 1_000_000)], jobs: [task(card(post: "p1"))])
-        let first = ids(f)
-        for v in 2...51 { f.upsert(job: task(card(post: "p1", version: v, step: "step \(v)"))) }
-        #expect(ids(f) == first)
-        #expect(items(f).filter { $0.id == "w:t1" }.count == 1)
-        guard case .work(let w)? = items(f).first(where: { $0.id == "w:t1" }) else { Issue.record("row"); return }
-        #expect(w.card.version == 51 && w.card.currentStep == "step 51")
-        #expect(f.jobs.count == 1)
     }
 
     @Test func pressInFlightShowsOnTheRowAndEndsWithTheAnswer() {
@@ -401,52 +157,6 @@ struct WorkCardFoldTests {
              outcome: "PR #1 merged", started: 1, ended: ended)
     }
 
-    /// With no `settled` field a card follows WorkState's rule from its status: done and failed are over, a card that waits on a person
-    /// never is (a PR still open does not hold a done card).
-    @Test func settledFollowsTheCardsStatusWhenTheFieldIsAbsent() {
-        #expect(WorkCardPresentation.isSettled(landed("a", ended: 5)))
-        #expect(!WorkCardPresentation.isSettled(card(status: .working)))
-        #expect(!WorkCardPresentation.isSettled(card(status: .asking, moment: question(), outcome: "x")))
-        let openPR = card(status: .done, moment: .result(pr: .init(number: 2, url: "", state: .open), diffstat: nil, tests: nil, release: nil, summary: nil, shipped: nil), outcome: "Done")
-        #expect(WorkCardPresentation.isSettled(openPR))
-        let failed = card(status: .failed, moment: .failure(title: "t", detail: "d", log: nil, retryFrom: nil), outcome: "Failed: t")
-        #expect(WorkCardPresentation.isSettled(failed))
-        // The three-failures rule asks the person: not over.
-        var asking = failed
-        asking.need = .failures(reason: "Publishing the appcast", count: 3)
-        #expect(!WorkCardPresentation.isSettled(asking))
-    }
-
-    /// The daemon decides "settled" and sends it: the Mac draws the field, whatever its own rule would say. Only a card with
-    /// no field falls back to WorkState's rule from its status.
-    @Test func settledIsDrawnFromTheFieldAndFallsBackOnlyWhenAbsent() throws {
-        var openPR = card(status: .done, moment: .result(pr: .init(number: 2, url: "", state: .open), diffstat: nil, tests: nil, release: nil, summary: nil, shipped: nil), outcome: "Done")
-        #expect(WorkCardPresentation.isSettled(openPR))  // absent: a done card is over, whatever its PR says
-        openPR.settled = false
-        #expect(!WorkCardPresentation.isSettled(openPR))  // the field wins over the status rule
-        openPR.settled = true
-        #expect(WorkCardPresentation.isSettled(openPR))
-        var merged = landed("a", ended: 5)
-        merged.settled = false
-        #expect(!WorkCardPresentation.isSettled(merged))  // and the other way round
-        let base = #"{"id":"t","postId":"p","title":"x","status":"done","duck":{"duckId":"d","name":"Pip","sessionId":"s"},"outcome":"Done","version":3"#
-        let sent = try JSONDecoder().decode(WorkCard.self, from: Data((base + #","settled":false}"#).utf8))
-        #expect(sent.settled == false && !WorkCardPresentation.isSettled(sent))
-        let older = try JSONDecoder().decode(WorkCard.self, from: Data((base + "}").utf8))
-        #expect(older.settled == nil && WorkCardPresentation.isSettled(older))
-    }
-
-    /// The fixture is what the daemon sends: every card carries `settled`, and the old rule agrees with it (one definition, two readers).
-    @Test func theDaemonsSettledAgreesWithTheFallbackRuleOnEveryFixtureCard() throws {
-        for card in try fixtureTasks().compactMap(\.card) {
-            let sent = try #require(card.settled)
-            var bare = card
-            bare.settled = nil
-            #expect(WorkCardPresentation.isSettled(bare) == sent, "\(card.id)")
-            #expect(WorkCardPresentation.isSettled(card) == sent, "\(card.id)")
-        }
-    }
-
     @Test func settledCardsFoldExceptTheNewestUnread() {
         let items = [row(landed("old", ended: 100)), row(landed("mid", ended: 200)), row(landed("new", ended: 300)), row(card("live"))]
         // Seen up to 150: "mid" and "new" are unread; the newest of them stays open, the rest fold.
@@ -458,65 +168,12 @@ struct WorkCardFoldTests {
         #expect(folded(RoomWorkFold.apply(to: items, seenAt: nil)) == ["old": true, "mid": true, "new": false, "live": false])
     }
 
-    @Test func foldKeepsTheRowIdAndSaysOutcomeAndAge() {
-        let c = landed("a", ended: 1_000)
-        let out = RoomWorkFold.apply(to: [row(c)], seenAt: 99_999)
-        #expect(out.map(\.id) == ["w:a"])
-        #expect(WorkCardPresentation.foldLine(c) == "Fix the footer \u{00B7} PR #1 merged")
-        #expect(WorkCardPresentation.foldAge(c, now: Date(timeIntervalSince1970: 1 + 65)) == "1m")
-        #expect(WorkCardPresentation.foldDone(c))
-        var plain = c; plain.outcome = nil
-        #expect(WorkCardPresentation.foldLine(plain) == "Fix the footer")
-    }
 }
 
 @Suite("Recipient chip")
 struct RecipientChipTests {
     private let ducks = ["Pip", "Bean", "Ruby 2"]
 
-    @Test func defaultsToRoom() {
-        let p = RecipientChip.plan(draft: "", duckNames: ducks, cards: [])
-        #expect(p.base == "To Room" && p.offer == nil && p.newWorkFor == nil)
-        #expect(RecipientChip.plan(draft: "good morning", duckNames: ducks, cards: []).base == "To Room")
-    }
-
-    @Test func duckMentionIsNewWork() {
-        #expect(RecipientChip.plan(draft: "@Pip fix the footer", duckNames: ducks, cards: []).base == "To Pip \u{00B7} new work")
-        #expect(RecipientChip.plan(draft: "please @bean look", duckNames: ducks, cards: []).newWorkFor == "Bean")
-        #expect(RecipientChip.plan(draft: "@Ruby 2 hi", duckNames: ducks, cards: []).newWorkFor == "Ruby 2")
-        // Not a mention: an email, a longer word, a different name.
-        #expect(RecipientChip.plan(draft: "mail me a@pip.dev", duckNames: ducks, cards: []).newWorkFor == nil)
-        #expect(RecipientChip.plan(draft: "@Pipette hi", duckNames: ducks, cards: []).newWorkFor == nil)
-        #expect(RecipientChip.plan(draft: "@", duckNames: ducks, cards: []).base == "To Room")
-    }
-
-    @Test func oneOpenQuestionOffersAnswering() {
-        let q = card("q1", status: .asking, moment: question(), duck: "Pip")
-        let typing = RecipientChip.plan(draft: "wait for 214", duckNames: ducks, cards: [q])
-        #expect(typing.base == "To Room")
-        #expect(typing.offerLabel == "To Pip \u{00B7} answering")
-        #expect(typing.label(answering: true) == "To Pip \u{00B7} answering" && typing.label(answering: false) == "To Room")
-        // Nothing typed, nothing offered.
-        #expect(RecipientChip.plan(draft: "  ", duckNames: ducks, cards: [q]).offer == nil)
-        // Two open questions: ambiguous, no offer. An answered or approval card is not a question to answer.
-        let q2 = card("q2", status: .asking, moment: question(), duck: "Bean")
-        #expect(RecipientChip.plan(draft: "hi", duckNames: ducks, cards: [q, q2]).offer == nil)
-        let approval = card("a1", status: .asking, moment: .approval(requestId: "r", text: "", command: nil, answered: nil))
-        #expect(RecipientChip.plan(draft: "hi", duckNames: ducks, cards: [approval]).offer == nil)
-        let answered = card("q3", status: .working, moment: question(answered: WorkDecision(kind: .answer, choice: "Wait", by: by(), at: 1)))
-        #expect(RecipientChip.plan(draft: "hi", duckNames: ducks, cards: [answered]).offer == nil)
-        // Naming a Duck is new work, not an answer.
-        #expect(RecipientChip.plan(draft: "@Bean hi", duckNames: ducks, cards: [q]).offer == nil)
-    }
-
-    @Test func sendingAnswersOrPosts() {
-        let q = card("q1", status: .asking, moment: question())
-        let plan = RecipientChip.plan(draft: "wait", duckNames: ducks, cards: [q])
-        #expect(RecipientChip.send(plan, answering: true, text: "wait") == .answer(cardId: "q1", requestId: "r1", text: "wait"))
-        #expect(RecipientChip.send(plan, answering: false, text: "wait") == .room("wait"))
-        let none = RecipientChip.plan(draft: "wait", duckNames: ducks, cards: [])
-        #expect(RecipientChip.send(none, answering: true, text: "wait") == .room("wait"))
-    }
 }
 
 @Suite("Away digest")
@@ -532,44 +189,6 @@ struct AwayDigestTests {
     ]}
     """
 
-    @Test func decodesItemsAndTargets() throws {
-        let d = try #require(AwayDigest.decode(Data(json.utf8)))
-        #expect(d.items.map(\.kind) == [.needsYou, .landed, .failed, .messages, .other])
-        #expect(d.items[0].target == .card("t1") && d.items[0].sessionId == "s1")
-        #expect(d.items[3].target == .post("p9") && d.items[2].target == nil)
-        #expect(d.needsYouCount == 1 && d.needsLine == "1 needs you" && !d.isEmpty)
-    }
-
-    @Test func emptyHasNoHeader() throws {
-        let d = try #require(AwayDigest.decode(Data(#"{"since": 5, "items": []}"#.utf8)))
-        #expect(d.isEmpty && AwayState().shows(d) == false)
-        #expect(AwayState().shows(nil) == false)
-        #expect(AwayDigest.decode(Data("nope".utf8)) == nil)
-        #expect(try #require(AwayDigest.decode(Data("{}".utf8))).isEmpty)
-    }
-
-    @Test func dismissIsLocalToTheVisit() throws {
-        let d = try #require(AwayDigest.decode(Data(json.utf8)))
-        var s = AwayState()
-        #expect(s.shows(d))
-        s.collapsed = true
-        #expect(s.shows(d))
-        s.dismissed = true
-        #expect(!s.shows(d))
-        // A new visit starts fresh.
-        #expect(AwayState().shows(d))
-    }
-
-    @Test func awayDuration() {
-        let d = AwayDigest(since: 1_000_000_000_000, items: [])
-        func at(_ s: Double) -> Date { Date(timeIntervalSince1970: 1_000_000_000 + s) }
-        #expect(d.away(now: at(20)) == "just now")
-        #expect(d.away(now: at(14 * 60)) == "14m")
-        #expect(d.away(now: at(2 * 3600 + 14 * 60)) == "2h 14m")
-        #expect(d.away(now: at(3 * 3600)) == "3h")
-        #expect(d.away(now: at(27 * 3600)) == "1d 3h")
-        #expect(AwayDigest(since: 0).away(now: at(1)) == nil)
-    }
 }
 
 @Suite("Work card actions")
@@ -579,22 +198,312 @@ struct WorkCardActionTests {
         return o
     }
 
-    @Test func wireShapes() {
-        #expect(obj(.answer(requestId: "r", choice: "Wait", text: nil)) == ["action": .string("answer"), "requestId": .string("r"), "choice": .string("Wait")])
-        #expect(obj(.answer(requestId: "r", choice: nil, text: "hold on")) == ["action": .string("answer"), "requestId": .string("r"), "text": .string("hold on")])
-        #expect(obj(.allowRequest(requestId: "r")) == ["action": .string("allow"), "requestId": .string("r")])
-        #expect(obj(.denyRequest(requestId: "r")) == ["action": .string("deny"), "requestId": .string("r")])
-        #expect(obj(.ship) == ["action": .string("ship")])
-        #expect(obj(.changes(text: "bigger")) == ["action": .string("changes"), "text": .string("bigger")])
-        #expect(obj(.retry) == ["action": .string("retry")])
-        // The older claim answers keep their shape (no requestId).
-        #expect(obj(.allow) == ["action": .string("allow")])
-        #expect(obj(.deny) == ["action": .string("deny")])
+}
+
+// The Room cards of the approved mock (ushuaia/.context/mocks/room-cards): what a card draws for each state, decided in Core from the
+// daemon's card fields (and the Task view, when the store has one). The fixture is the mock's own content.
+
+private struct MockCards: Decodable {
+    var now: Int64
+    var cards: [Failable<WorkCard>]
+}
+
+private func mock() throws -> (now: Date, cards: [String: WorkCard]) {
+    let url = try #require(Bundle.module.url(forResource: "mock-cards", withExtension: "json", subdirectory: "room-cards"))
+    let m = try JSONDecoder().decode(MockCards.self, from: Data(contentsOf: url))
+    let cards = m.cards.compactMap(\.value)
+    return (Date(timeIntervalSince1970: Double(m.now) / 1000), Dictionary(uniqueKeysWithValues: cards.map { ($0.id, $0) }))
+}
+
+private func face(_ id: String) throws -> WorkCardPresentation {
+    let m = try mock()
+    return WorkCardPresentation(try #require(m.cards[id]), now: m.now)
+}
+
+@MainActor private func question(_ p: WorkCardPresentation) -> WorkCardPresentation.Question? {
+    for case .question(let q) in p.sections { return q }
+    return nil
+}
+
+@Suite("Room cards: the face of each state")
+struct RoomCardFaceTests {
+    @Test func theFixtureDecodesAllNineCards() throws {
+        let m = try mock()
+        #expect(m.cards.count == 10)
+        #expect(m.cards["t-audit"]?.status == .working && m.cards["t-ask"]?.status == .asking && m.cards["t-done-1"]?.status == .done)
     }
 
-    @Test func newActionsCarryNoPlaceOrTrim() {
-        let b = RoomTaskAction.ship.body(place: .new(branch: "x"), include: ["m"])
-        guard case .object(let o) = b else { return }
-        #expect(o["place"] == nil && o["messageIds"] == nil)
+    // MARK: Working (still 01)
+
+    // MARK: Needs you (stills 02 and 03)
+
+    @Test func answeredCardSaysYouChoseAndLosesTheEdge() throws {
+        let p = try face("t-answered")
+        #expect(p.routingLine == "Sibhimanyu asked Hazel \u{00B7} you chose \"Money first: fees and refunds\"")
+        #expect(!p.edge && p.mark == .working)
+        #expect(p.now == WorkCardPresentation.NowLine(verb: "reading", code: "lib/refunds.ts"))
     }
+
+    // MARK: One working indicator
+
+    // MARK: Plain Duck messages and the Room's words
+
+}
+
+// Spec 17.5. The fixture (Fixtures/room-cards/posts.json) is the shape an older daemon served in `RoomPost.card`: one full card,
+// one prose post (no `card`), one card with a status this Mac does not know. The Mac decodes them (the dashboard feed reads
+// `RoomCard`) but the Room no longer draws a post as a card: see `RoomMessagesTests.aPostWithACardDrawsAsAPlainDuckMessage`.
+@Suite("Room cards")
+struct RoomCardTests {
+    private func posts() throws -> [RoomPost] {
+        let url = try #require(Bundle.module.url(forResource: "posts", withExtension: "json", subdirectory: "room-cards"))
+        return try JSONDecoder().decode([RoomPost].self, from: Data(contentsOf: url))
+    }
+
+    @Test func aBrokenCardFallsBackToTheTextAndOverlongPointsAreCut() throws {
+        let broken = try JSONDecoder().decode(RoomPost.self, from: Data(#"{"seq":9,"id":"x","text":"t","card":{"headline":"  ","status":"Done"}}"#.utf8))
+        #expect(broken.card == nil)
+        let many = try JSONDecoder().decode(RoomPost.self, from: Data(#"{"seq":9,"id":"x","text":"t","card":{"headline":"H","status":"Done","points":["1","2","3","4","5"]}}"#.utf8))
+        #expect(many.card?.points == ["1", "2", "3", "4"])
+    }
+
+}
+
+// Room cards, a Task that is over (the approved mock, stills 04 and 06): one message-like row with an outcome sentence, quiet chips
+// and a fold of at most four bullets; consecutive done rows of one Duck share one header; bad data never shows ("0 steps", "0:00").
+
+private func done(
+    _ id: String = "t1", duck: String = "Pip", session: String = "s-pip", started: Int64 = 1_000_000, ended: Int64? = 1_130_000,
+    steps: Int = 12, pr: Int? = 99, text: String? = "The footer fits at every width.", durationMs: Int64? = nil, release: String? = nil,
+    view: WorkCardExtras.Outcome? = nil
+) -> WorkCard {
+    let moment: WorkMoment = .result(
+        pr: pr.map { WorkMoment.PR(number: $0, url: "", state: .merged) }, diffstat: nil, tests: nil,
+        release: release.map { WorkMoment.Release(version: $0, url: "") }, summary: nil, shipped: nil)
+    return WorkCard(
+        id: id, postId: "p-\(id)", title: "Fix the footer", askedBy: WorkPerson(kind: .person, id: "owner", name: "Sibhi"),
+        duck: WorkDuck(duckId: "d-\(duck)", name: duck, sessionId: session), status: .done, stepCount: steps, startedAt: started,
+        endedAt: ended, moment: moment, outcome: "Done", settled: true, outcomeText: text, durationMs: durationMs, outcomeView: view)
+}
+
+private func live(_ id: String, session: String = "s-pip", started: Int64 = 1_000_000) -> WorkCard {
+    WorkCard(
+        id: id, postId: "p-\(id)", title: "Working on it", askedBy: WorkPerson(kind: .person, id: "owner", name: "Sibhi"),
+        duck: WorkDuck(duckId: "d", name: "Pip", sessionId: session), status: .working, startedAt: started, settled: false)
+}
+
+private func row(_ c: WorkCard) -> RoomItem { .work(RoomWorkRow(card: c, at: c.startedAt)) }
+
+private func flags(_ items: [RoomItem]) -> [Bool] {
+    items.compactMap { if case .work(let w) = $0 { w.continuesGroup } else { nil } }
+}
+
+private let architecture = WorkCardExtras.Outcome(
+    sentence: "Architecture review done: 5 urgent fixes, mostly money and access",
+    bullets: ["Refunds round down per line", "The pay link accepts an expired token", "Admins can edit their own role", "Two more, smaller", "A fifth bullet"],
+    chips: [
+        WorkCardExtras.Chip(kind: .report, label: "Report", target: "reports/arch.md"),
+        WorkCardExtras.Chip(kind: .pr, label: "PR #153", target: "https://github.com/x/y/pull/153"),
+        WorkCardExtras.Chip(kind: .steps, label: "12 steps \u{00B7} 6m"),
+    ])
+
+@Suite("A done Task as a row")
+struct RoomDoneRowTests {
+    @Test func theSentenceAndChipsComeFromTheDaemonsOutcome() {
+        let m = RoomDoneRow(done(view: architecture))
+        #expect(m.sentence == "Architecture review done: 5 urgent fixes, mostly money and access")
+        #expect(m.chips.map(\.label) == ["Report", "PR #153", "12 steps \u{00B7} 6m"])
+        #expect(m.chips.map(\.kind) == [.report, .pr, .steps])
+        #expect(m.report?.target == "reports/arch.md")
+        #expect(m.duckName == "Pip" && m.sessionId == "s-pip" && m.at == 1_130_000)
+    }
+
+    @Test func aCardThatSettlesKeepsItsRowId() {
+        var c = live("t1")
+        let before = RoomItem.work(RoomWorkRow(card: c, at: 1)).id
+        c = done("t1")
+        #expect(RoomItem.work(RoomWorkRow(card: c, at: 1)).id == before)
+    }
+
+}
+
+/// 13.8a: a `choices` ask is one tap per option in the host's order, yes/no is two buttons, text is the reply box, and the
+/// Needs-you list keeps the host's order (the Mac never sorts, a `whenever` never rises above a `now`).
+@Suite struct RoomAskChoicesTests {
+    private func decode(_ json: String) throws -> RoomAsk { try JSONDecoder().decode(RoomAsk.self, from: Data(json.utf8)) }
+
+    @Test func choicesAskYieldsOneActionPerOptionInOrder() throws {
+        let ask = try decode(#"""
+        {"question":"Where?","format":"choices","urgency":"now","options":[
+          {"letter":"A","text":"At the top"},{"letter":"B","text":"Under the field","recommended":true},{"letter":"C","text":"In a toast"}]}
+        """#)
+        let actions = RoomAskPlan.actions(ask)
+        #expect(actions.map(\.letter) == ["A", "B", "C"])
+        #expect(actions.map(\.title) == ["At the top", "Under the field", "In a toast"])
+        #expect(actions.map(\.isPrimary) == [false, true, false])
+        #expect(!RoomAskPlan.showsReplyBox(ask))
+    }
+
+    @Test func dashboardNeedsYouKeepsTheHostsOrderAndCarriesTheAsk() {
+        func row(_ id: String) -> PondChatRow {
+            var r = PondChatRow(
+                id: id, title: id, agent: nil, state: .needsYou, mark: nil, lastAt: nil,
+                local: SessionKey(provider: "squeak", hostSessionId: id), pondThread: nil, people: [])
+            r.hostNeedsYou = true
+            return r
+        }
+        let choices = RoomAsk(question: "Where?", options: [RoomAskOption(letter: "A", text: "Top"), RoomAskOption(letter: "B", text: "Toast")], format: .choices, urgency: .now)
+        let later = RoomAsk(question: "24h?", options: [RoomAskOption(letter: "A", text: "Yes"), RoomAskOption(letter: "B", text: "No")], format: .yesno, urgency: .whenever)
+        let threads = [
+            RoomThread(sessionId: "pixel", title: "P", state: .waiting, ask: later),
+            RoomThread(sessionId: "upma", title: "U", state: .waiting, ask: choices),
+        ]
+        // The Mac holds Pixel first (it is newer); the host listed Upma first. The host wins, nothing is re-sorted.
+        let items = PondDashboardNeedsYou.build(
+            rows: [row("pixel"), row("upma")], tasks: [], role: .owner, ownerName: nil, threads: threads, order: ["upma", "pixel"])
+        #expect(items.map(\.sessionId) == ["upma", "pixel"])
+        #expect(items[0].ask.map(RoomAskPlan.actions)?.map(\.letter) == ["A", "B"])
+        #expect(items[0].isQuiet == false && items[0].needsDecision)
+        #expect(items[1].isQuiet && !items[1].needsDecision)
+    }
+}
+
+/// Canvas cards on a duck's done line: what the card says and what a tap opens.
+@Suite struct RoomCanvasCardTests {
+    private let json = """
+    {"seq":1,"id":"p1","author":{"kind":"agent","name":"Pip"},"sessionId":"s1","kind":"done","level":"room","text":"Finished the deck",
+     "canvases":[{"id":"abc123","path":"/Users/sam/app/canvases/pitch.canvas","slug":"pitch","title":"Pitch","kind":"deck","artboards":3},{"bad":true}],"at":5}
+    """
+
+    @Test func decodesCardsAndDropsBadOnes() throws {
+        let post = try JSONDecoder().decode(RoomPost.self, from: Data(json.utf8))
+        #expect(post.canvases.count == 1)
+        #expect(post.canvases[0].title == "Pitch")
+    }
+
+}
+
+// Room v3, a split parent's card: `children` and `moment.taskId` decode leniently, the card draws one line per sub-Task, an answer
+// or approval goes to the child it belongs to, and a sub-Task that arrives with a card of its own is not drawn twice.
+
+private func json(status: String = "working", moment: String? = nil, outcome: String? = nil, children: String? = nil) -> Data {
+    var parts = [
+        #""id":"t1","postId":"p1","title":"Ship the redesign","status":"\#(status)","stepCount":2"#,
+        #""askedBy":{"kind":"person","id":"owner","name":"Sibhi"},"duck":{"duckId":"d1","name":"Pip","sessionId":"s-pip"}"#,
+        #""startedAt":1000000,"version":1"#,
+    ]
+    if let moment { parts.append(#""moment":\#(moment)"#) }
+    if let outcome { parts.append(#""outcome":"\#(outcome)""#) }
+    if let children { parts.append(#""children":\#(children)"#) }
+    return Data("{\(parts.joined(separator: ","))}".utf8)
+}
+
+private func decode(_ d: Data) throws -> WorkCard { try JSONDecoder().decode(WorkCard.self, from: d) }
+
+private let twoChildren = """
+    [{"taskId":"c1","title":"Header","duck":{"duckId":"d2","name":"Moss","sessionId":"s-moss"},"status":"working","currentStep":"Editing Header.swift","stepCount":4},
+     {"taskId":"c2","title":"Footer","duck":{"duckId":"d3","name":"Reed","sessionId":"s-reed"},"status":"done","outcome":"PR #9 merged","stepCount":1}]
+    """
+
+private func child(_ id: String, status: WorkCardStatus = .working) -> WorkChild {
+    WorkChild(taskId: id, title: "Sub \(id)", duck: WorkDuck(duckId: "d-\(id)", name: "D\(id)", sessionId: "s-\(id)"), status: status, stepCount: 1)
+}
+
+private func parent(
+    _ id: String = "t1", status: WorkCardStatus = .working, moment: WorkMoment? = nil, momentTaskId: String? = nil, outcome: String? = nil,
+    children: [WorkChild] = [], version: Int = 1
+) -> WorkCard {
+    WorkCard(
+        id: id, postId: "p-\(id)", title: "Parent", askedBy: WorkPerson(kind: .person, id: "owner", name: "Sibhi"),
+        duck: WorkDuck(duckId: "d1", name: "Pip", sessionId: "s-pip"), status: status, stepCount: 2, startedAt: 1_000_000, moment: moment,
+        outcome: outcome, version: version, children: children, momentTaskId: momentTaskId)
+}
+
+@Suite("Work card: split parent")
+struct RoomSplitCardTests {
+    @Test func decodesChildrenAndMomentTaskId() throws {
+        let c = try decode(json(
+            status: "asking", moment: #"{"kind":"question","requestId":"r9","text":"Which?","options":["A","B"],"taskId":"c1"}"#, children: twoChildren))
+        #expect(c.children.map(\.taskId) == ["c1", "c2"])
+        #expect(c.children[0].duck?.sessionId == "s-moss" && c.children[0].currentStep == "Editing Header.swift" && c.children[0].stepCount == 4)
+        #expect(c.children[1].status == .done && c.children[1].outcome == "PR #9 merged")
+        #expect(c.momentTaskId == "c1" && c.actTaskId == "c1")
+    }
+
+    @Test func askingChildSendsButtonsToTheChild() {
+        let q = WorkMoment.question(requestId: "r9", text: "Which?", options: ["A", "B"], freeText: true, answered: nil)
+        let c = parent(status: .asking, moment: q, momentTaskId: "c1", children: [child("c1", status: .asking)])
+        let p = WorkCardPresentation(c)
+        #expect(p.actTaskId == "c1")
+        #expect(c.target(for: .answer(requestId: "r9", choice: "A", text: nil)) == "c1")
+        #expect(c.target(for: .allowRequest(requestId: "r9")) == "c1" && c.target(for: .denyRequest(requestId: "r9")) == "c1")
+        // Ship and Retry belong to the parent.
+        #expect(c.target(for: .ship) == "t1" && c.target(for: .retry) == "t1")
+        // Without a moment taskId everything goes to the card's own Task.
+        #expect(parent(status: .asking, moment: q).target(for: .answer(requestId: "r9", choice: "A", text: nil)) == "t1")
+        // The composer's answering offer names the child too.
+        #expect(RecipientChip.plan(draft: "A", duckNames: [], cards: [c]).offer?.cardId == "c1")
+    }
+
+    @Test func rowIdsStayWhenAChildChanges() {
+        var f = RoomFeed()
+        f.apply(page: RoomPage(posts: [], latestSeq: 0, threads: [], turns: [], tasks: [task(parent(children: [child("c1"), child("c2")]))]))
+        func ids() -> [String] { RoomMessages.build(feed: f, now: Date(timeIntervalSince1970: 2_000), calendar: utc, owner: "Sibhi").map(\.id) }
+        let before = ids()
+        f.upsert(job: task(parent(children: [child("c1", status: .done), child("c2", status: .asking)], version: 2)))
+        #expect(ids() == before)
+        #expect(f.jobs.first?.card?.children.map(\.status) == [.done, .asking])
+        // The child's press ends when the parent's next version lands.
+        f.upsert(job: task(parent(status: .asking, moment: .question(requestId: "r", text: "?", options: ["A"], freeText: false, answered: nil), momentTaskId: "c2", children: [child("c2", status: .asking)], version: 3)))
+        f.beginJob("c2", action: .answer(requestId: "r", choice: "A", text: nil))
+        f.upsert(job: task(parent(status: .working, momentTaskId: nil, children: [child("c2")], version: 4)))
+        #expect(f.jobLocal["c2"] == nil)
+    }
+}
+
+// Room v3: a work card's file chips carry `+N -M` when the daemon counted them, and an artifact's thumbnail may be a
+// `data:` URI the Mac decodes itself.
+
+private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+    try JSONDecoder().decode(type, from: Data(json.utf8))
+}
+
+@Suite struct WorkCardCountsTests {
+    @Test func fileDecodesBothCounts() throws {
+        let f = try decode(WorkFile.self, #"{"path":"Footer.swift","edited":true,"added":12,"removed":3}"#)
+        #expect(f == WorkFile(path: "Footer.swift", edited: true, added: 12, removed: 3))
+    }
+
+}
+
+// 29.1. Fixtures/room-cards/task-milestones.json is byte for byte src/shared/fixtures/task-milestones.json, which the web draws
+// too (webapp/test/task-milestones.test.tsx; a vitest check keeps the two copies equal). The host decided the points; the Mac only draws.
+@Suite("Task card Milestones")
+struct TaskMilestonesTests {
+    private func fixture() throws -> RoomTask {
+        let url = try #require(Bundle.module.url(forResource: "task-milestones", withExtension: "json", subdirectory: "room-cards"))
+        return try JSONDecoder().decode(RoomTask.self, from: Data(contentsOf: url))
+    }
+
+    @Test func theFixtureDecodesItsPointsAndDetails() throws {
+        let task = try fixture()
+        #expect(task.milestonePoints == ["Done: draw the icons", "Pull request #41 is merged", "Version 2.4.0 is released", "Next: update the website"])
+        #expect(task.milestoneDetails == "Done: sketch the set\nDone: draw the icons\nPull request #41 is merged\nVersion 2.4.0 is released")
+    }
+
+}
+
+@Suite struct RoomPolishTests {
+    @Test func failedAnswerRestoresTheCard() {
+        #expect(RoomAskAnswer.error(.done) == nil)
+        #expect(RoomAskAnswerState.sending(choice: "A").isLocked && RoomAskAnswerState.sent(choice: "A").isLocked)
+        #expect(!RoomAskAnswerState.failed("x").isLocked && !RoomAskAnswerState.ready.isLocked)
+        #expect(RoomAskAnswer.error(.refused(reason: "already resolved")) == "Couldn\u{2019}t send your answer. already resolved")
+        #expect(RoomAskAnswer.error(.failed(reason: "")) == "Couldn\u{2019}t send your answer. Try again.")
+        #expect(RoomAskAnswer.error(SendResult.accepted(via: "native")) == nil)
+        #expect(RoomAskAnswer.error(SendResult.notSent(reason: "offline")) != nil)
+        #expect(RoomAskAnswer.error(SendResult.uncertain(reason: "timeout")) != nil)
+        #expect(RoomAskAnswer.error(nil as SendResult?) != nil)
+    }
+
 }

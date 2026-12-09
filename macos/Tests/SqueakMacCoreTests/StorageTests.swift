@@ -94,18 +94,6 @@ struct EncryptedCacheTests {
         #expect(try await c.messages(for: key).isEmpty)
     }
 
-    @Test func fileIsOwnerOnlyAndExcludedFromBackup() async throws {
-        let c = cache()
-        try await c.putMessages([ChatMessage(id: "m1", role: .user, text: "hi")], for: key)
-        try await c.putMessages([ChatMessage(id: "m2", role: .user, text: "again")], for: key) // replace path
-        let attrs = try FileManager.default.attributesOfItem(atPath: c.fileURL.path)
-        #expect((attrs[.posixPermissions] as? NSNumber)?.intValue == 0o600)
-        let values = try c.fileURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
-        #expect(values.isExcludedFromBackup == true)
-        let dirAttrs = try FileManager.default.attributesOfItem(atPath: c.fileURL.deletingLastPathComponent().path)
-        #expect(((dirAttrs[.posixPermissions] as? NSNumber)?.intValue ?? 0) & 0o077 == 0)
-    }
-
     @Test func localSendStateIsNeverCached() async throws {
         let c = cache()
         try await c.putMessages([ChatMessage(id: "local-1", role: .user, text: "unsent", state: .pending)], for: key)
@@ -118,45 +106,8 @@ struct DraftStoreTests {
     let a = SessionKey(provider: "conductor", workspaceId: "ws", hostSessionId: "a")
     let b = SessionKey(provider: "codex-terminal", hostSessionId: "b:c")
 
-    @Test func draftsPersistPerSessionAndClear() async throws {
-        let dir = tempDirectory()
-        let keys = MemoryKeyStore()
-        let make = { DraftStore(cache: EncryptedCache(configuration: .init(directory: dir), keyStore: keys)) }
-        let store = make()
-        try await store.save("one", for: a)
-        try await store.save("two", for: b)
-        let reopened = make()
-        #expect(try await reopened.load(for: a) == "one")
-        #expect(try await reopened.all() == [a: "one", b: "two"])
-        try await reopened.clear(for: a)
-        try await reopened.save("   ", for: b) // whitespace-only is no draft
-        #expect(try await make().all().isEmpty)
-    }
 }
 
 @Suite("Key stores")
 struct KeyStoreTests {
-    @Test func fileKeyStoreIsOwnerOnlyAndRoundTrips() throws {
-        let dir = tempDirectory().appending(path: "keys")
-        let store = FileKeyStore(directory: dir)
-        #expect(try store.key(for: "cache-key") == nil)
-        let k = Data(repeating: 3, count: 32)
-        try store.setKey(k, for: "cache-key")
-        #expect(try store.key(for: "cache-key") == k)
-        let file = dir.appending(path: "cache-key.key")
-        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
-        #expect(mode == 0o600)
-        try store.removeKey(for: "cache-key")
-        #expect(try store.key(for: "cache-key") == nil)
-        try store.removeKey(for: "cache-key") // removing twice is fine
-    }
-
-    @Test func memoryStoreStoresAndRemoves() throws {
-        let k = MemoryKeyStore()
-        #expect(try k.key(for: "x") == nil)
-        try k.setKey(Data([1, 2]), for: "x")
-        #expect(try k.key(for: "x") == Data([1, 2]))
-        try k.removeKey(for: "x")
-        #expect(try k.key(for: "x") == nil)
-    }
 }

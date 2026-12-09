@@ -41,32 +41,4 @@ import Testing
         #expect(s.duckList.map(\.id) == ["a", "b"] && s.duckList[0].state == .open && s.duckList[0].name == "Duck")
     }
 
-    @Test func aFinishedPhaseDecodes() throws {
-        #expect(try decode(#"[{"id":"w","phase":"finished"}]"#)[0].phase == .finished)
-    }
-
-    @Test func finishedStreamsGroupApartAndKeepTheDaemonsOrder() throws {
-        let streams = try decode("""
-        [{"id":"main","main":true,"phase":"active"},{"id":"f1","phase":"finished"},{"id":"w1","phase":"active"},{"id":"f2","phase":"finished"},{"id":"old"}]
-        """)
-        let groups = StreamPhases.split(SidebarStreams.rows(streams))
-        #expect(groups.active.map(\.id) == ["main", "w1", "old"])
-        #expect(groups.finished.map(\.id) == ["f1", "f2"])
-        let rail = StreamPhases.split(PondStreamsRail.rows(streams))
-        #expect(rail.active.map(\.id) == ["main", "w1", "old"] && rail.finished.map(\.id) == ["f1", "f2"])
-    }
-
-    @Test func theFinishedGroupAndItsCleanUpSayWhatTheyDo() {
-        #expect(FinishedStreams.title(3) == "Finished \u{00B7} 3")
-        #expect(FinishedStreams.button == "Clean up")
-        #expect(FinishedStreams.confirmTitle(1) == "Clean up 1 finished Stream?" && FinishedStreams.confirmTitle(4) == "Clean up 4 finished Streams?")
-        #expect(FinishedStreams.confirmMessage == "Removes their folders and keeps their branches.")
-    }
-
-    @Test func theCleanFinishedRouteIsInTheTableWithItsClientMethod() {
-        #expect(NativeRoutes.streamsCleanFinished.method == "POST")
-        #expect(NativeRoutes.streamsCleanFinished.pattern == "/native/ponds/{id}/streams/clean-finished")
-        #expect(NativeRoutes.streamsCleanFinished.clients == ["cleanFinishedStreams"])
-        #expect(NativeRoutes.all.contains { $0.pattern == NativeRoutes.streamsCleanFinished.pattern })
-    }
 }

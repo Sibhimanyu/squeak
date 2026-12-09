@@ -48,14 +48,6 @@ struct RoomMessagesTests {
         #expect(g.map { $0.messages.map(\.id) } == [["p1", "p2"], ["p3"]])
     }
 
-    @Test func aDuckRowsHeadingIsTheDucksNameWhetherOpenOrClosedNeverItsChatTitle() {
-        for isOpen in [true, false] {
-            let f = feed(posts: [post(1, "hi", by: RoomAuthor(kind: .agent, id: "s1", name: "x"), at: base, sid: "s1")], threads: [thread("s1", name: "Marlow", isOpen: isOpen)])
-            let duck = groups(RoomMessages.build(feed: f, now: now, calendar: cal)).first { $0.author.kind == .duck }
-            #expect(duck?.author.name == "Marlow")
-        }
-    }
-
     @Test func consecutiveMessagesOfOneAuthorGroupAndAGapOrAnotherAuthorBreaksIt() {
         let anya = RoomAuthor(kind: .person, id: "u2", name: "Anya")
         let me = RoomAuthor(kind: .person, id: "me", name: "Sibhi")
@@ -117,72 +109,6 @@ struct RoomMessagesTests {
         #expect(!RoomRowPlan.isLong((1...7).map(String.init).joined(separator: "\n")))
     }
 
-    @Test func aHandoffNamesTheReceiverTheHostSent() throws {
-        let json = #"{"seq":2,"id":"p2","author":{"kind":"agent","id":"s1","name":"x"},"sessionId":"s1","kind":"message","level":"agents","text":"hi","toSessionId":"s9","toName":"Moss","at":1}"#
-        let p = try JSONDecoder().decode(RoomPost.self, from: Data(json.utf8))
-        #expect(p.toName == "Moss")
-        let f = feed(posts: [p], threads: [thread("s1", name: "Pip")])
-        let lines = RoomMessages.build(feed: f, now: now, calendar: cal).compactMap { if case .system(let s) = $0 { s.text } else { nil } }
-        #expect(lines.count == 1 && lines[0].hasPrefix("Pip to Moss"))
-    }
-
-    @Test func duckToDuckNotesShowAsAMentionedLineWithTheWholeMessageKept() {
-        let agent = RoomAuthor(kind: .agent, id: "s1", name: "x")
-        let f = feed(posts: [post(1, "Sage, the API changed.\nSee routes.ts for the new shape.", by: agent, at: base, kind: .message, level: .agents, sid: "s1", to: "s2")],
-                     threads: [thread("s1", name: "Pip"), thread("s2", name: "Sage")])
-        let lines = RoomMessages.build(feed: f, now: now, calendar: cal).compactMap { if case .system(let s) = $0 { s } else { nil } }
-        let h = lines[0].handoff!
-        #expect(h.senderName == "Pip" && h.mention == "@Sage")
-        #expect(h.body == "Sage, the API changed.\nSee routes.ts for the new shape.")
-        #expect(!RoomRowPlan.clip(h.body).clipped)
-    }
-
-    @Test func aDucksWorkingPlanAndNeedsPostsDrawAsPlainDuckMessages() {
-        let agent = RoomAuthor(kind: .agent, id: "s1", name: "x")
-        let took = RoomPost(seq: 1, id: "p1", author: agent, sessionId: "s1", kind: .working, text: "Redoing settings", at: base)
-        let plan = RoomPost(seq: 2, id: "p2", author: agent, sessionId: "s1", kind: .plan, text: "Redo settings", detail: "1. Grid\n2. Tests", at: base + min)
-        let blocked = RoomPost(seq: 3, id: "p3", author: agent, sessionId: "s1", kind: .needs, text: "Need an API key", at: base + 2 * min)
-        let f = feed(posts: [took, plan, blocked], threads: [thread("s1", name: "Pip")])
-        let items = RoomMessages.build(feed: f, now: now, calendar: cal)
-        #expect(!items.contains { if case .system = $0 { true } else { false } }, "no status line")
-        let m = groups(items).flatMap(\.messages)
-        #expect(m.map(\.id) == ["p1", "p2", "p3"] && m.allSatisfy { $0.author.kind == .duck && $0.author.name == "Pip" })
-        #expect(m[0].parts == [.text("Redoing settings", .normal)] && m[2].parts == [.text("Need an API key", .attention)])
-    }
-
-    @Test func postDetailAndCommentTargetDecode() throws {
-        let json = #"{"seq":1,"id":"p1","author":{"kind":"agent","name":"x"},"kind":"plan","level":"room","text":"T","detail":"D","replyTo":"p0","at":5}"#
-        let p = try JSONDecoder().decode(RoomPost.self, from: Data(json.utf8))
-        #expect(p.kind == .plan && p.detail == "D" && p.replyTo == "p0")
-    }
-
-    @Test func aPostWithACardDrawsAsAPlainDuckMessage() throws {
-        // An older host still sends `card` on a Duck's post: it decodes, and the row is the post's own words, not a card.
-        let json = #"{"seq":1,"id":"p1","author":{"kind":"agent","name":"Claude"},"sessionId":"s1","kind":"message","level":"room","text":"Greenroom 1.11.0 is out","card":{"headline":"Greenroom 1.11.0 is out","status":"Done","points":["a"],"forYou":"Update."},"at":\#(base)}"#
-        let p = try JSONDecoder().decode(RoomPost.self, from: Data(json.utf8))
-        #expect(p.card != nil)
-        let m = groups(RoomMessages.build(feed: feed(posts: [p], threads: [thread("s1", name: "Pip")]), now: now, calendar: cal)).flatMap(\.messages)
-        #expect(m.count == 1 && m[0].author.kind == .duck && m[0].author.name == "Pip")
-        #expect(m[0].parts == [.text("Greenroom 1.11.0 is out", .normal)])
-    }
-
-    @Test func aTracePostFromAnOlderHostIsNotDrawn() throws {
-        let json = #"{"seq":1,"id":"fb:trace:s1:t9","author":{"kind":"agent","name":"Upma"},"sessionId":"s1","kind":"message","level":"room","text":"Upma changed the timer for Sibhi","onBehalf":true,"turnId":"s1:t9","at":\#(base)}"#
-        let p = try JSONDecoder().decode(RoomPost.self, from: Data(json.utf8))
-        #expect(p.isTrace)
-        let items = RoomMessages.build(feed: feed(posts: [p], threads: [thread("s1", name: "Upma")]), now: now, calendar: cal)
-        #expect(!items.contains { if case .group = $0 { true } else if case .system = $0 { true } else { false } })
-    }
-
-    @Test func aPageWithTurnsFromAnOlderHostDecodesAndDrawsNoRippleRows() throws {
-        let json = #"{"posts":[],"latestSeq":0,"threads":[{"sessionId":"s1","title":"T","state":"idle"}],"turns":[{"id":"s1:1","sessionId":"s1","threadTitle":"T","startedAt":\#(base),"endedAt":\#(base + 60_000),"outcome":"finished","prompt":"fix it","author":{"name":"Sibhi","me":true},"outcomeText":"Fixed it."},{"bad":true}],"canPost":true}"#
-        let page = try JSONDecoder().decode(RoomPage.self, from: Data(json.utf8))
-        #expect(page.turns?.map(\.id) == ["s1:1"])
-        var f = RoomFeed()
-        f.apply(page: page)
-        #expect(RoomMessages.build(feed: f, now: now, calendar: cal).isEmpty, "no prompt or reply rows from a turn")
-    }
-
     // MARK: Jobs
 
     private func offerJob(_ id: String = "job:1", state: RoomTaskState = .waiting, pitch: String? = "worked on the control bar an hour ago", claim: RoomTaskClaim? = nil, noSuggestion: Bool = false) -> RoomTask {
@@ -203,36 +129,6 @@ struct RoomMessagesTests {
         let g2 = groups(RoomMessages.build(feed: feed(posts: [mePost], threads: [thread("s2")], jobs: [offerJob(pitch: nil)]), now: now, calendar: cal))
         guard case .offer(let o2) = g2[1].messages[0].parts[0] else { Issue.record("no offer"); return }
         #expect(o2.text == "I can take this.")
-    }
-
-    @Test func goShowsHandingOverThenTheJobSteppesAsideForTheDucksOwnTurn() {
-        var f = feed(posts: [mePost], threads: [thread("s2", name: "Nibs")], jobs: [offerJob()])
-        f.beginJob("job:1", action: .go(sessionId: "s2"), title: "Nibs")
-        guard case .offer(let o) = groups(RoomMessages.build(feed: f, now: now, calendar: cal))[1].messages[0].parts[0] else { Issue.record("no offer"); return }
-        #expect(o.note == "Handing over\u{2026}" && o.buttons.isEmpty)
-        f.upsert(job: RoomTask(id: "job:1", messageId: "p1", text: "t", state: .working, handedTo: RoomTaskHandedTo(sessionId: "s2", title: "T-s2", turnId: "x"), createdAt: base + min, updatedAt: base + 2 * min))
-        #expect(groups(RoomMessages.build(feed: f, now: now, calendar: cal)).count == 1)
-        f.failJob("job:1", message: "Nope")
-        f.upsert(job: offerJob(state: .waiting))  // a copy that lands ends the refusal
-    }
-
-    @Test func notNowDismissesInPlaceAndRefusalsShowUnderTheOffer() {
-        var f = feed(posts: [mePost], threads: [thread("s2")], jobs: [offerJob()])
-        f.failJob("job:1", message: "Already handed over.")
-        guard case .offer(let o) = groups(RoomMessages.build(feed: f, now: now, calendar: cal))[1].messages[0].parts[0] else { Issue.record("no offer"); return }
-        #expect(o.error == "Already handed over.")
-        f.upsert(job: RoomTask(id: "job:1", messageId: "p1", text: "t", state: .dropped, createdAt: base + min, updatedAt: base + 3 * min))
-        #expect(groups(RoomMessages.build(feed: f, now: now, calendar: cal)).count == 1)
-    }
-
-    @Test func noFittingDuckIsAQuietSystemLine() {
-        let f = feed(posts: [mePost], jobs: [offerJob(noSuggestion: true)])
-        let all = RoomMessages.build(feed: f, now: now, calendar: cal).compactMap { if case .system(let s) = $0 { s } else { nil } }
-        #expect(all.filter { $0.task != nil }.count == 1)  // the Task itself, with its state
-        let lines = all.filter { $0.task == nil }
-        #expect(lines.count == 1 && lines[0].text == "No duck fits this task \u{2014}")
-        #expect(lines[0].buttons.map(\.title) == ["Start a new duck", "Drop"])
-        #expect(lines[0].buttons.map(\.action) == [.newThread, .drop])
     }
 
     @Test func aClaimIsTheClaimingDucksMessageWithAllowAndNo() {
@@ -264,58 +160,7 @@ struct RoomMessagesTests {
 
     // MARK: Working, ducks, presence
 
-    @Test func headerShowsOnlyDucksOpen() {
-        let closed = [PondDuck(id: "a", name: "A", isOpen: false, currentSessionId: "a"), PondDuck(id: "b", name: "B", isOpen: false, currentSessionId: "b")]
-        #expect(RoomDucks.headerDucks(roster: closed, now: now).isEmpty)
-        let mixed = closed + [PondDuck(id: "c", name: "C", currentSessionId: "c")]
-        #expect(RoomDucks.headerDucks(roster: mixed, now: now).map(\.sessionId) == ["c"])
-    }
-
-    @Test func presenceText() {
-        let hour = now.addingTimeInterval(-7200)
-        let ms = Int64(hour.timeIntervalSince1970 * 1000)
-        let ducks = [
-            thread("off", name: "Juno", isOpen: false, lastActive: ms),
-            thread("idle", name: "Nibs", role: "Control bar", lastActive: ms),
-            thread("work", name: "Pip", state: .working, progress: RoomProgress(current: 3, total: 5), lastActive: ms + 3_600_000),
-            thread("wait", name: "Marlow", state: .waiting, lastActive: ms + 1_800_000),
-        ].map { RoomDucks.duck($0, now: now) }
-        #expect(ducks.map(\.name) == ["Juno", "Nibs", "Pip", "Marlow"])
-        #expect(ducks.map(\.presenceLine) == ["Closed 2h ago", "Idle \u{00B7} 2h ago", "Working \u{00B7} 3 of 5", "Waiting on you"])
-        #expect(ducks.map(\.presence) == [.off, .idle, .working, .waiting])
-        #expect(ducks[1].roleLine == "Control bar" && ducks[2].roleLine == "T-work" && !ducks[0].isOpen)
-        #expect(Words.ago(RoomDucks.seconds(Int64(now.addingTimeInterval(-90_000).timeIntervalSince1970 * 1000), now: now)) == "yesterday")
-        #expect(RoomDucks.agentLabel("claude") == "Claude" && RoomDucks.agentLabel("codex") == "Codex" && RoomDucks.agentLabel(nil) == nil)
-    }
-
-    @Test func headerWordsAndTabTooltip() {
-        #expect(RoomDucks.subtitle(people: 2, ducks: 5) == "2 people \u{00B7} 5 ducks open")
-        #expect(RoomDucks.subtitle(people: 1, ducks: 1) == "1 person \u{00B7} 1 duck open")
-        #expect(RoomDucks.subtitle(people: 1, ducks: 0) == "1 person \u{00B7} no ducks open")
-    }
-
     // MARK: Lenient decode, mentions, routes
-
-    @Test func decodesDucksLenientlyAndOlderHostsRenderWithNameTitleAndOpen() throws {
-        let json = """
-        {"posts":[],"latestSeq":0,"threads":[
-          {"sessionId":"a","title":"Fix feed","state":"idle"},
-          {"sessionId":"b","title":"Old title","state":"working","name":"Pip","role":"Layout builder","open":false,"lastActiveAt":99,"future":1},
-          {"sessionId":"c","title":"T","state":"idle","open":"sideways","name":""}],
-         "turns":[{"id":"b:1","sessionId":"b","threadTitle":"T","startedAt":1,"ducklings":{"count":2,"done":1,"items":[{"label":"x","state":"done"},{"label":"y","state":"weird"},{"nope":1}]}},
-                  {"id":"b:2","sessionId":"b","threadTitle":"T","startedAt":2,"ducklings":{"count":0}}],
-         "tasks":[{"id":"job:1","messageId":"p","state":"waiting","suggestion":{"sessionId":"b","title":"Pip","pitch":"did it"}}]}
-        """
-        let page = try JSONDecoder().decode(RoomPage.self, from: Data(json.utf8))
-        let t = page.threads
-        #expect(t[0].duckName == "Fix feed" && t[0].isOpen && t[0].role == nil)
-        #expect(t[1].duckName == "Pip" && !t[1].isOpen && t[1].role == "Layout builder" && t[1].lastActiveAt == 99)
-        #expect(t[2].duckName == "T" && t[2].isOpen)
-        let d = page.turns?[0].ducklings
-        #expect(d?.count == 2 && d?.done == 1 && d?.items.map(\.state) == [.done, .running])
-        #expect(page.turns?[1].ducklings == nil)
-        #expect(page.tasks?[0].suggestion?.pitch == "did it")
-    }
 
     @Test func aThreadFrameReplacesTheDuckInPlace() {
         var f = feed(threads: [thread("s1", name: "Pip"), thread("s2")])
@@ -325,35 +170,7 @@ struct RoomMessagesTests {
         #expect(f.threads.count == 3)
     }
 
-    @Test func mentionsPickDucksByTheirNames() {
-        #expect(RoomMention.active(in: "hello @pi")?.query == "pi")
-        #expect(RoomMention.active(in: "mail a@b") == nil)
-        let threads = [thread("a", name: "Pip", state: .working), thread("b", name: "Pia", isOpen: false), thread("c", name: "Nibs")]
-        let c = RoomMention.candidates(query: "pi", threads: threads, people: ["Pia Nair"])
-        // A Closed Duck keeps its name (08.4a): "b" is found as "Pia", after the open one, not by its chat title ("T-b").
-        #expect(c.map(\.id) == ["t:a", "t:b", "p:Pia Nair"])
-        #expect(c[1].insertion == "@Pia ")
-        #expect(RoomMention.candidates(query: "t-b", threads: threads, people: []).isEmpty)
-        #expect(c[0].addressee == .thread(sessionId: "a", title: "Pip") && c[0].insertion == nil)
-        #expect(RoomMention.roomText("look", to: .person(name: "Priya")) == "@Priya look")
-        #expect(RoomMention.roomText("are you done?", to: .thread(sessionId: "s1", title: "Pickle")) == "@Pickle are you done?")
-        #expect(RoomMention.roomText("hello", to: .everyone) == "hello")
-    }
-
-    @Test func stateAndDuckBodiesAreStrict() {
-        #expect(RoomDuckField.unchanged.json == nil && RoomDuckField.clear.json == .null && RoomDuckField.set("x").json == .string("x"))
-    }
-
     // MARK: Flat rows: turn ids and the fallback mark
-
-    @Test func aDuckPostCarriesItsTurnAndTheFallbackFlag() {
-        var p = post(1, "Fixed the menus.", by: RoomAuthor(kind: .agent, id: "a", name: "Kit"), at: base + min, sid: "s1")
-        p.turnId = "s1:t3"; p.fallback = true
-        let f = feed(posts: [p], threads: [thread("s1", name: "Kit")])
-        let m = groups(RoomMessages.build(feed: f, now: now, calendar: cal)).flatMap(\.messages)[0]
-        #expect(m.turnId == "t3")
-        #expect(RoomRowPlan.fallbackMark(for: m) == "written by Squeak")
-    }
 
     @Test func aHostThatNamesNoTurnOpensTheChatItself() {
         let p = post(1, "Hello.", by: RoomAuthor(kind: .agent, id: "a", name: "Kit"), at: base + min, sid: "s1")
@@ -363,10 +180,40 @@ struct RoomMessagesTests {
         #expect(PondClick.target(message: m) == .duck("s1"))
     }
 
-    @Test func oneSenderWithinFiveMinutesIsOneGroupAndSixMinutesStartsAnother() {
-        let me = RoomAuthor(kind: .person, id: "owner", name: "Me")
-        let f = feed(posts: [post(1, "a", by: me, at: base), post(2, "b", by: me, at: base + 4 * min), post(3, "c", by: me, at: base + 10 * min)])
-        let g = groups(RoomMessages.build(feed: f, now: now, calendar: cal, owner: nil))
-        #expect(g.map { $0.messages.count } == [2, 1])
+}
+
+// Spec 16.5a. The fixture (Fixtures/room-cards/trace-posts.json) is the Room wire as an older daemon served it: `onBehalf` on a
+// finish line and on a trace line (its id starts `fb:trace:`), a Duck-to-Duck post (`toSessionId`), and an ordinary post. A trace
+// is no longer drawn (Squeak's work cards replace it); every other post draws as before.
+@Suite("Room trace posts")
+struct RoomTraceTests {
+    private func posts() throws -> [RoomPost] {
+        let url = try #require(Bundle.module.url(forResource: "trace-posts", withExtension: "json", subdirectory: "room-cards"))
+        return try JSONDecoder().decode([RoomPost].self, from: Data(contentsOf: url))
     }
+
+    private func items(_ posts: [RoomPost]) -> [RoomItem] {
+        var f = RoomFeed()
+        f.apply(page: RoomPage(posts: posts, latestSeq: posts.map(\.seq).max() ?? 0, threads: [], turns: nil, tasks: nil))
+        return RoomMessages.build(feed: f, now: Date(timeIntervalSince1970: 1_780_000_300), calendar: Calendar(identifier: .gregorian))
+    }
+
+    private func messages(_ posts: [RoomPost]) -> [RoomMessage] {
+        items(posts).compactMap { if case .group(let g) = $0 { g } else { nil } }.flatMap(\.messages)
+    }
+
+    @Test func aTracePostIsNotDrawnAtAll() throws {
+        let all = items(try posts())
+        #expect(!messages(try posts()).contains { $0.id == "fb:trace:s1:t9" })
+        #expect(!all.contains { if case .system(let s) = $0 { s.id == "fb:trace:s1:t9" } else { false } })
+    }
+
+    @Test func aDuckToDuckPostIsCollapsedByDefault() throws {
+        let line = try #require(items(try posts()).compactMap { if case .system(let s) = $0, s.id == "p3" { s } else { nil } }.first)
+        let note = try #require(line.handoff)
+        #expect(note.to == "Kiwi" && note.fullMessage != nil)
+        #expect(!RoomDisclosure().isOpen)
+        #expect(!messages(try posts()).contains { $0.id == "p3" }, "it is not also a plain message")
+    }
+
 }

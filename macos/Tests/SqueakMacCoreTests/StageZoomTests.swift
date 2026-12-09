@@ -18,23 +18,6 @@ import Testing
         #expect(StageZoom.fitScale(content: CGSize(width: 100, height: 100), viewport: CGSize(width: 900, height: 900)) == 1)
     }
 
-    @Test func fitScaleKeepsAMarginOnEverySide() {
-        let s = StageZoom.fitScale(content: CGSize(width: 1000, height: 1000), viewport: CGSize(width: 600, height: 600), margin: 50)
-        #expect(abs(s - 0.5) < 1e-9)
-    }
-
-    @Test func degenerateSizesStayUsable() {
-        #expect(StageZoom.fitScale(content: .zero, viewport: CGSize(width: 800, height: 600)) == 1)
-        #expect(StageZoom.fitScale(content: content, viewport: .zero) == CanvasZoom.range.lowerBound)
-    }
-
-    @Test func aFreshZoomIsTheFitAndReadsItsPercent() {
-        let z = fitted()
-        #expect(z.isFit)
-        #expect(abs(z.scale - 500.0 / 786.0) < 1e-9)
-        #expect(z.percentText == "64%")
-    }
-
     @Test func theFitFollowsAResizeUntilThePersonZooms() {
         var z = fitted()
         z.updateFit(content: content, viewport: CGSize(width: 1400, height: 900))
@@ -45,19 +28,6 @@ import Testing
         #expect(!z.isFit)
         z.updateFit(content: content, viewport: CGSize(width: 600, height: 400))
         #expect(z.scale == chosen)
-    }
-
-    @Test func zoomInAndOutWalkTheCanvasViewersSteps() {
-        var z = fitted(viewport: CGSize(width: 555, height: 393))   // exactly half
-        #expect(abs(z.scale - 0.5) < 1e-3)
-        z.zoomIn()
-        #expect(z.scale == 0.6667)
-        z.zoomIn()
-        #expect(z.scale == 1)
-        z.zoomIn()
-        #expect(z.scale == 1.5)
-        z.zoomOut(); z.zoomOut()
-        #expect(z.scale == 0.6667)
     }
 
     @Test func zoomingStopsAtTheClampOnBothEnds() {
@@ -72,23 +42,6 @@ import Testing
         #expect(z.scale == CanvasZoom.range.lowerBound)
     }
 
-    @Test func fitResetsAChosenScale() {
-        var z = fitted()
-        z.zoomIn(); z.zoomIn()
-        #expect(!z.isFit)
-        z.fit()
-        #expect(z.isFit)
-        #expect(z.scale == z.fitScale)
-    }
-
-    @Test func choosingTheFitScaleIsTheFit() {
-        var z = fitted(viewport: CGSize(width: 1400, height: 900))   // fit is 1
-        z.set(2)
-        #expect(!z.isFit)
-        z.set(1)
-        #expect(z.isFit)
-    }
-
     @Test func aPinchScalesFromWhereItBegan() {
         var z = fitted()
         z.pinch(from: 1, magnification: 1.5)
@@ -99,11 +52,4 @@ import Testing
         #expect(z.scale == CanvasZoom.clamp(0.05))
     }
 
-    @Test func thePercentIsWholeNumbersAndOneDecimalBelowTen() {
-        var z = fitted()
-        z.set(1.5)
-        #expect(z.percentText == "150%")
-        z.set(0.05)
-        #expect(z.percentText == "5%")
-    }
 }

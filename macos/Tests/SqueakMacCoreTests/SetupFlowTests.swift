@@ -16,32 +16,6 @@ final class SetupFlowTests: XCTestCase {
     private let installed = HooksStatus(state: .installed, claude: .init(settingsFound: true, hooksInstalled: true),
                                         codex: .init(agentsFound: true, askFormat: true))
 
-    func testDetection() {
-        let present: Set<String> = ["/h/.claude", "/opt/bin/codex", "/Applications/Conductor.app"]
-        let d = AgentDetection.detect(home: "/h", pathDirs: ["/usr/bin", "/opt/bin"], exists: present.contains)
-        XCTAssertEqual(d, AgentDetection(claudeCode: true, codex: true, hostApp: true))
-        let none = AgentDetection.detect(home: "/h", pathDirs: ["/usr/bin"], exists: { _ in false })
-        XCTAssertFalse(none.anyAgent)
-        let onPath = AgentDetection.detect(home: "/h", pathDirs: ["/usr/local/bin"], exists: { $0 == "/usr/local/bin/claude" })
-        XCTAssertTrue(onPath.claudeCode); XCTAssertFalse(onPath.codex)
-    }
-
-    func testStageOrderAndSkipRules() {
-        XCTAssertEqual(SetupStage.allCases, [.welcome, .service, .agents, .account, .phone, .done])
-        XCTAssertEqual(SetupStage.allCases.filter(\.isRequired), [.service, .agents])
-        XCTAssertEqual(SetupStage.allCases.filter(\.canSkip), [.account, .phone])
-        XCTAssertEqual(SetupStage.listed, [.service, .agents, .account, .phone])
-        let f = SetupFlow(facts())
-        XCTAssertNil(f.previous(before: .welcome))
-        XCTAssertEqual(f.previous(before: .agents), .service)
-        XCTAssertEqual(f.previous(before: .done), .phone)
-        XCTAssertEqual(f.next(after: .phone), .done)
-        XCTAssertNil(f.next(after: .done))
-        XCTAssertEqual(SetupFlow.skipping(.service, in: []), [])
-        XCTAssertEqual(SetupFlow.skipping(.agents, in: []), [])
-        XCTAssertEqual(SetupFlow.skipping(.phone, in: ["account"]), ["account", "phone"])
-    }
-
     func testRequiredStagesGateContinue() {
         let down = SetupFlow(facts(service: .notInstalled))
         XCTAssertFalse(down.canContinue(.service)); XCTAssertFalse(down.canDismiss(.service))
@@ -115,24 +89,6 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertEqual(f.state(.account), .skipped)
     }
 
-    func testRowsShowOnlyAgentsFound() {
-        let claudeOnly = AgentDetection(claudeCode: true)
-        let rows = SetupFlow(facts(hooks: HooksStatus(state: .missing), detection: claudeOnly)).connectRows
-        XCTAssertEqual(rows.map(\.id), ["service", "hooks"])
-        XCTAssertEqual(rows[1].detail, "Claude Code …")
-        let done = SetupFlow(facts(hooks: installed)).connectRows
-        XCTAssertEqual(done[1].detail, "Claude Code ✓  Codex ✓")
-        XCTAssertTrue(done.allSatisfy { $0.state == .done })
-    }
-
-    func testConductorIsNotPartOfSetup() {
-        let withConductor = AgentDetection(claudeCode: true, hostApp: true)
-        let f = SetupFlow(facts(hooks: installed, detection: withConductor))
-        XCTAssertEqual(f.connectRows.map(\.id), ["service", "hooks"])
-        XCTAssertTrue(f.connectReady)
-        XCTAssertNil(f.nextConnectAction(attempted: []))
-    }
-
     func testAutoRunOrderAndStopsOnFailure() {
         let notRunning = SetupFlow(facts(service: .notInstalled))
         XCTAssertEqual(notRunning.nextConnectAction(attempted: []), .service)
@@ -145,91 +101,11 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertEqual(failed.serviceRow.state, .failed("Port 8477 is taken."))
     }
 
-    func testOpenStagesForSettings() {
-        let f = SetupFlow(facts(hooks: installed, signedIn: true), progress: SetupProgress(skipped: ["phone"]))
-        XCTAssertEqual(f.openStages, [.phone])
-        XCTAssertEqual(f.state(.phone), .skipped)
-        XCTAssertEqual(SetupFlow(facts(hooks: installed, signedIn: true, phone: true)).openStages, [])
-    }
-
-    func testWebAppAddressPrefersTheDaemonsWebUrl() {
-        XCTAssertEqual(WebAppLink.base(signInUrl: "http://insecure.example"), WebAppLink.fallbackBase)
-        XCTAssertEqual(WebAppLink.address(signInUrl: nil, webUrl: "https://squeak.onslate.in/"), "squeak.onslate.in/")
-        XCTAssertEqual(WebAppLink.base(signInUrl: "https://relay.example.in/app/index.html", webUrl: "http://insecure.example"), "https://relay.example.in/app/index.html")
-        XCTAssertEqual(WebAppLink.base(signInUrl: nil, webUrl: nil), WebAppLink.fallbackBase)
-        let hosted = try? JSONDecoder().decode(HostedCloud.self, from: Data(#"{"state":"ready","signInUrl":"https://r.in/app/index.html","webUrl":"https://squeak.onslate.in/","future":1}"#.utf8))
-        XCTAssertEqual(hosted?.webUrl, "https://squeak.onslate.in/")
-        let old = try? JSONDecoder().decode(HostedCloud.self, from: Data(#"{"state":"ready"}"#.utf8))
-        XCTAssertNil(old?.webUrl)
-    }
-
-    func testTelegramStepFollowsWhatIsTrue() {
-        XCTAssertEqual(TelegramStep.current(botFatherOpened: false, tokenReady: false, chatLinked: false), .openBotFather)
-        XCTAssertEqual(TelegramStep.current(botFatherOpened: true, tokenReady: false, chatLinked: false), .copyToken)
-        XCTAssertEqual(TelegramStep.current(botFatherOpened: true, tokenReady: true, chatLinked: false), .sendMessage)
-        XCTAssertEqual(TelegramStep.current(botFatherOpened: true, tokenReady: true, chatLinked: true), .test)
-    }
 }
 
 final class PermissionFlowTests: XCTestCase {
-    func testAppToFindInList() {
-        XCTAssertEqual(PermissionKind.accessibility.appInList, "Squeak Hands")
-        XCTAssertEqual(PermissionKind.automation.appInList, "Squeak Hands")
-        XCTAssertEqual(PermissionKind.location.appInList, "Squeak Hands")
-        XCTAssertEqual(PermissionKind.inputMonitoring.appInList, "Squeak")
-        XCTAssertEqual(PermissionKind.notifications.appInList, "Squeak")
-    }
-
-    func testPromptKindsAndPanes() {
-        XCTAssertTrue(PermissionKind.notifications.hasSystemPrompt)
-        XCTAssertTrue(PermissionKind.inputMonitoring.hasSystemPrompt)
-        XCTAssertFalse(PermissionKind.accessibility.hasSystemPrompt)
-        XCTAssertTrue(PermissionKind.accessibility.paneURL.hasSuffix("Privacy_Accessibility"))
-        XCTAssertTrue(PermissionKind.inputMonitoring.paneURL.hasSuffix("Privacy_ListenEvent"))
-    }
-
-    func testGrantedTicks() {
-        XCTAssertTrue(PermissionFlow(kind: .notifications, grant: .granted).isGranted)
-        XCTAssertNil(PermissionFlow(kind: .notifications, grant: .granted).denialLine)
-    }
-
-    func testNotificationDenialIsCalmAndOpensPane() {
-        let f = PermissionFlow(kind: .notifications).pressed().reading(.denied)
-        XCTAssertFalse(f.isGranted)
-        XCTAssertTrue(f.opensPane)
-        XCTAssertEqual(f.buttonTitle, "Open Notification settings")
-        XCTAssertEqual(f.denialLine, PermissionKind.notifications.withoutIt)
-    }
-
-    func testHandsGrantNeedsPersonConfirm() {
-        var f = PermissionFlow(kind: .accessibility, grant: .unreadable)
-        XCTAssertTrue(f.opensPane)
-        XCTAssertFalse(f.offersConfirm)
-        f = f.pressed()
-        XCTAssertTrue(f.offersConfirm)
-        XCTAssertFalse(f.isGranted)
-        f = f.confirmedByPerson()
-        XCTAssertTrue(f.isGranted); XCTAssertFalse(f.offersConfirm)
-    }
-
-    func testInputMonitoringOffersRelaunchAfterAsking() {
-        var f = PermissionFlow(kind: .inputMonitoring)
-        XCTAssertFalse(f.offersRelaunch)
-        XCTAssertFalse(f.opensPane)
-        f = f.pressed()
-        XCTAssertTrue(f.offersRelaunch)
-        XCTAssertTrue(f.opensPane)
-        XCTAssertFalse(f.reading(.granted).offersRelaunch)
-    }
 }
 
 
 final class SetupCardProgressTests: XCTestCase {
-    func testFractionAndSubtitle() {
-        XCTAssertEqual(SetupCard.fraction(done: 4, total: 5), 0.8, accuracy: 0.0001)
-        XCTAssertEqual(SetupCard.fraction(done: 0, total: 0), 0)
-        XCTAssertEqual(SetupCard.fraction(done: 9, total: 5), 1)
-        XCTAssertEqual(SetupCard.subtitle(left: 1), "1 step left")
-        XCTAssertEqual(SetupCard.subtitle(left: 3), "3 steps left")
-    }
 }

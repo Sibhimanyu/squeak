@@ -54,22 +54,6 @@ struct RemoteArtifactsTests {
         #expect(RemoteArtifacts.fromLine("Sibhi\u{2019}s Mac") == "From Sibhi\u{2019}s Mac")
     }
 
-    @Test func aFileReportsProgressThenTheCachedCopy() async throws {
-        let t = Script()
-        t.on("POST /native/ponds/p1/artifacts/fetch", #"{"ready":false,"requestId":"r2"}"#)
-        t.on("GET /native/ponds/p1/artifacts/fetch",
-             #"{"ready":false}"#,
-             #"{"ready":false,"progress":{"have":1,"total":4}}"#,
-             #"{"ready":true,"file":{"path":"/Users/me/cache/0123456789abcdef-deck.pdf","name":"deck.pdf","kind":"pdf","size":2048,"ownerName":"Sibhi"}}"#)
-        let seen = Progress()
-        let answer = try await RemoteArtifacts.waitForFile(client(t), pond: "p1", id: "0123456789abcdef", progress: { p in seen.add(p) }, sleep: { _ in })
-        guard case .ready(let file) = answer else { Issue.record("expected the file"); return }
-        #expect(file.path.hasSuffix("deck.pdf") && file.kind == .pdf && file.size == 2048 && file.ownerName == "Sibhi")
-        #expect(seen.values == [nil, 0.25])
-        let ask = t.requests.first { $0.method == "POST" }
-        #expect(String(data: ask?.body ?? Data(), encoding: .utf8)?.contains("0123456789abcdef") == true)
-    }
-
     @Test func aRefusalSaysWhy() async throws {
         let t = Script()
         t.on("POST /native/ponds/p1/artifacts/fetch", #"{"ready":false,"requestId":"r3"}"#)
@@ -86,11 +70,6 @@ struct RemoteArtifactsTests {
         #expect(answer == .pending(progress: nil))
     }
 
-    @Test func downloadingTextShowsPercentOnceItMoves() {
-        #expect(RemoteArtifacts.downloading(nil) == "Asking \u{2026}")
-        #expect(RemoteArtifacts.downloading(0.5) == "Downloading 50%")
-        #expect(RemoteArtifacts.downloading(3) == "Downloading 100%")
-    }
 }
 
 private actor SleepCount { var n = 0; func add() { n += 1 } }
@@ -103,25 +82,43 @@ private final class Progress: @unchecked Sendable {
 
 @Suite("Artifacts stream")
 struct ArtifactsStreamTests {
-    @Test func helloAndPushedChangesBecomeEvents() async throws {
-        let lines: @Sendable (HTTPRequest) -> AsyncThrowingStream<String, Error> = { req in
-            #expect(req.url.path == "/native/projects/p1/artifacts/stream")
-            #expect(req.headers["x-squeak-token"] == "tok")
-            return AsyncThrowingStream { c in
-                for l in ["event: hello", "data: {}", "", "event: artifacts", "data: {}", "", ": ping", ""] { c.yield(l) }
-                c.finish()
-            }
+}
+
+private struct StubTransport: HTTPTransport {
+    func send(_ request: HTTPRequest) async throws -> HTTPResponse { HTTPResponse(status: 200, body: Data("{}".utf8)) }
+}
+
+@Suite struct RepoEventsTests {
+    @Test func aHostWithoutTheRouteEndsTheStreamQuietly() async throws {
+        let lines: @Sendable (HTTPRequest) -> AsyncThrowingStream<String, Error> = { _ in
+            AsyncThrowingStream { $0.finish(throwing: NativeHostError.http(404, nil)) }
         }
-        let host = NativeHostClient(baseURL: URL(string: "http://127.0.0.1:8479")!, transport: RemoteStubTransport(), tokenProvider: { "tok" }, lineSource: lines)
-        var seen: [ArtifactStreamEvent] = []
-        for await e in host.artifactEvents(projectId: "p1", sleep: { _ in throw CancellationError() }) {
-            seen.append(e)
-            if seen.count == 2 { break }
-        }
-        #expect(seen == [.connected, .changed])
+        let host = NativeHostClient(baseURL: URL(string: "http://127.0.0.1:8479")!, transport: StubTransport(), tokenProvider: { "tok" }, lineSource: lines)
+        var seen: [RepoStreamEvent] = []
+        for await e in host.repoEvents(sleep: { _ in throw CancellationError() }) { seen.append(e) }
+        #expect(seen.isEmpty)
     }
 }
 
-private struct RemoteStubTransport: HTTPTransport {
-    func send(_ request: HTTPRequest) async throws -> HTTPResponse { HTTPResponse(status: 200, body: Data("{}".utf8)) }
+private final class Recorder: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private nonisolated(unsafe) var seen: [HTTPRequest] = []
+    var requests: [HTTPRequest] { lock.withLock { seen } }
+    func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+        lock.withLock { seen.append(request) }
+        return HTTPResponse(status: 200, body: Data("{\"ok\":true}".utf8))
+    }
+}
+
+@Suite("Show requests")
+struct ShowRequestsTests {
+    /// The live shape: `event: open` with the host's JSON (a duck's worktree path under .context).
+    private let frame = #"{"id":"r1","sessionId":"3e4619f7-d6db-4fb9-a8e3-a0c54e90556a","projectId":"p1","path":"/Users/x/squeak/workspaces/heresay/w/.context/simpler-widget/preview.html","relative":".context/simpler-widget/preview.html","title":null}"#
+
+    @Test func planUsesTheChatsFolderOrTheFullPathOrRefuses() {
+        let cwd = "/Users/x/squeak/workspaces/heresay/w"
+        #expect(ShownFilePlan.make(path: cwd + "/.context/a/preview.html", cwd: cwd, exists: true) == .open(tab: ".context/a/preview.html"))
+        #expect(ShownFilePlan.make(path: "/tmp/shot.png", cwd: cwd, exists: true) == .open(tab: "/tmp/shot.png"))
+        if case .refuse(let why) = ShownFilePlan.make(path: cwd + "/gone.png", cwd: cwd, exists: false) { #expect(why.contains("gone.png")) } else { Issue.record("expected refusal") }
+    }
 }

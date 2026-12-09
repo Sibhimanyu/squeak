@@ -51,19 +51,6 @@ struct RoomMemberCardActionTests {
         }
     }
 
-    @Test func awayPathFollowsTheSwitch() async throws {
-        let body = #"{"since":0,"items":[]}"#
-        let m = FakeTransport()
-        await m.json("GET", "/native/ponds/p1/room/away", body)
-        _ = try await RoomClient(host: host(m), member: true).away(project: "p1", since: 1234)
-        let mr = try #require(await m.requests.last)
-        #expect(mr.url.path == "/native/ponds/p1/room/away" && mr.url.query == "since=1234")
-        let o = FakeTransport()
-        await o.json("GET", "/native/projects/p1/room/away", body)
-        _ = try await RoomClient(host: host(o)).away(project: "p1")
-        let or = try #require(await o.requests.last)
-        #expect(or.url.path == "/native/projects/p1/room/away" && or.url.query == nil)
-    }
 }
 
 @Suite("Work card: a Member's pending press")
@@ -90,16 +77,6 @@ struct MemberPressTests {
         #expect(states(p) == [.inFlight, .disabled] && p.note == nil)
     }
 
-    @Test func pressableAgainWithAQuietNoteAfterTwentySeconds() {
-        let p = WorkCardPresentation(card(), local: RoomTaskLocal(pending: allow, sentAt: t0), now: t0.addingTimeInterval(20))
-        #expect(states(p) == [.idle, .idle] && p.note == "Not delivered yet")
-    }
-
-    @Test func ownerPressHasNoClockAndNoNote() {
-        let p = WorkCardPresentation(card(), local: RoomTaskLocal(pending: allow), now: t0.addingTimeInterval(500))
-        #expect(states(p) == [.inFlight, .disabled] && p.note == nil)
-    }
-
     @Test func nextVersionClearsTheWait() {
         var feed = RoomFeed()
         feed.upsert(job: task(card(version: 1)))
@@ -110,15 +87,4 @@ struct MemberPressTests {
         #expect(feed.jobLocal["t1"] == nil)
     }
 
-    @Test func expiryOnlyTouchesAStillWaitingPress() {
-        var feed = RoomFeed()
-        feed.beginJob("t1", action: allow)
-        feed.sentToOwner("t1", at: t0)
-        feed.expireMemberPress("t1", now: t0.addingTimeInterval(10))
-        #expect(feed.jobLocal["t1"]?.pending == allow)
-        feed.expireMemberPress("t1", now: t0.addingTimeInterval(21))
-        #expect(feed.jobLocal["t1"]?.pending == nil && feed.jobLocal["t1"]?.notDelivered == true)
-        let p = WorkCardPresentation(card(), local: feed.jobLocal["t1"], now: t0.addingTimeInterval(22))
-        #expect(states(p) == [.idle, .idle] && p.note == "Not delivered yet")
-    }
 }

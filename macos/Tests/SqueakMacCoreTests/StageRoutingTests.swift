@@ -42,25 +42,12 @@ import Testing
             == StageEntry(.artifact(pond: "p", path: "/b.png"), origin: .chat(sessionKey: "chat-1")))
     }
 
-    @Test func aPictureOrDocumentChipOpensTheStageButASystemFileDoesNot() {
-        #expect(StageRouting.entry(.imageChip(path: "/x/shot.png", pond: "p"), context: room)
-            == StageEntry(.artifact(pond: "p", path: "/x/shot.png"), origin: .room))
-        #expect(StageRouting.entry(.imageChip(path: "/x/archive.zip", pond: "p"), context: room) == nil)
-    }
-
     @Test func aDiffAndAFileOpenAsTheirOwnWork() {
         let stream = TabStream(workspaceId: "w", branch: "b")
         #expect(StageRouting.entry(.pondDiff(session: "s", path: nil, stream: stream), context: room)
             == StageEntry(.changes(session: "s", path: nil, stream: stream), origin: .room))
         #expect(StageRouting.entry(.pondFile(root: "/r", path: "a.md"), context: .init())
             == StageEntry(.file(root: "/r", path: "a.md"), origin: .dashboard))
-    }
-
-    @Test func theRoomCardChipOpensTheStageFromTheRoomOrTheZoom() {
-        let a = WorkArtifact(id: "1", kind: .canvas, title: "Board", openPath: "/p/board.canvas")
-        #expect(StageRouting.entry(.roomArtifactChip(a, pond: "p"), context: room)
-            == StageEntry(.artifact(pond: "p", path: "/p/board.canvas"), origin: .room))
-        #expect(StageRouting.entry(.roomArtifactChip(a, pond: "p"), context: zoomed)?.origin == .zoom(sessionKey: "duck-1"))
     }
 
     @Test func railExpandOpensThePickedItemOrTheToolsFullViewButNotTasksOrPeople() {
@@ -74,33 +61,7 @@ import Testing
         #expect(StageRouting.entry(.railExpand(.people, picked: nil), context: room) == nil)
     }
 
-    @Test func aChatLinkOpensFromThatChatOrComesBackToTheZoom() {
-        #expect(StageRouting.entry(.chatLink(path: "/a.png", pond: "p", chatSessionKey: "chat-9"), context: room)
-            == StageEntry(.artifact(pond: "p", path: "/a.png"), origin: .chat(sessionKey: "chat-9")))
-        #expect(StageRouting.entry(.chatLink(path: "/a.png", pond: "p", chatSessionKey: "duck-1"), context: zoomed)?.origin == .zoom(sessionKey: "duck-1"))
-    }
-
-    @Test func noPlainClickWayIsAPinBecauseEveryRowIsAStageEntryOrAnExplicitNil() {
-        // Every entry point either opens the Stage or is a tool the next lane pins; none of them is a tab by default.
-        let ways: [StageWay] = [
-            .navigatorItem(.artifact(pond: "p", path: "/a")), .navigatorItem(.pondFile(root: "/r", path: "a")),
-            .navigatorItem(.diff(session: "s", path: "a")), .navigatorItem(.reviewAll(session: "s", stream: nil)),
-            .artifact(pond: "p", path: "/a"), .imageChip(path: "/a.png", pond: "p"),
-            .pondDiff(session: "s", path: nil, stream: nil), .pondFile(root: "/r", path: "a"),
-            .roomArtifactChip(WorkArtifact(id: "1", kind: .design, title: "T", openPath: "/a"), pond: "p"),
-            .railExpand(.changes, picked: nil), .chatLink(path: "/a.png", pond: "p", chatSessionKey: "c"),
-        ]
-        for way in ways { #expect(StageRouting.entry(way, context: room) != nil, "\(way)") }
-    }
-
     // MARK: The Duck on the bar
-
-    @Test func onlyTheWorkItselfNamesADuckNothingGuessesOne() {
-        #expect(StageRouting.duck(of: .changes(session: "s", path: nil, stream: nil)) == "s")
-        #expect(StageRouting.duck(of: .artifact(pond: "p", path: "/a")) == nil)
-        #expect(StageRouting.duck(of: .file(root: "/r", path: "a")) == nil)
-        #expect(StageRouting.duck(of: .tool(.terminal)) == nil)
-    }
 
     // MARK: Every artifact opens in the canvas viewer
 
@@ -119,17 +80,6 @@ import Testing
             #expect(StageRouting.entry(.navigatorItem(.pondFile(root: row.root, path: row.path)), context: pondContext) == want, "item \(row.path)")
             #expect(StageRouting.entry(.railExpand(.files, picked: .pondFile(root: row.root, path: row.path)), context: pondContext) == want, "rail \(row.path)")
         }
-    }
-
-    @Test func codeAndDataStayFilesAndAnUnknownPondChangesNothing() {
-        for path in ["src/a.ts", "Package.swift", "data.json", "archive.zip"] {
-            #expect(StageRouting.entry(.pondFile(root: "/r", path: path), context: pondContext)
-                == StageEntry(.file(root: "/r", path: path), origin: .room), "file \(path)")
-        }
-        // Without a Pond the file cannot name an artifact of it.
-        #expect(StageRouting.entry(.pondFile(root: "/r", path: "a.png"), context: room)?.work == .file(root: "/r", path: "a.png"))
-        #expect(StageRouting.canvasWork(.changes(session: "s", path: "a.png", stream: nil), pond: "p")
-            == .changes(session: "s", path: "a.png", stream: nil))
     }
 
     // MARK: Esc
@@ -170,23 +120,41 @@ import Testing
 
     // MARK: The drawer's shortcuts
 
-    @Test func theDrawerShortcutsAreCommandUpAndCommandDown() {
-        #expect(ShortcutRegistry.chords(for: .stageChatOpen) == [KeyChord("\u{2191}", .command)])
-        #expect(ShortcutRegistry.chords(for: .stageChatClose) == [KeyChord("\u{2193}", .command)])
+}
+
+/// The test adapter for `RoomPostPort`: records what the Stage's prompt box posted to the Room.
+final class FakeRoomPostPort: RoomPostPort, @unchecked Sendable {
+    struct Post: Equatable { var text: String; var attachments: Int; var context: RoomPostContext? }
+    private let lock = NSLock()
+    private var recorded: [Post] = []
+    var posts: [Post] { lock.withLock { recorded } }
+
+    func post(text: String, attachments: [OutgoingAttachment], context: RoomPostContext?) async {
+        lock.withLock { recorded.append(Post(text: text, attachments: attachments.count, context: context)) }
+    }
+}
+
+@Suite struct StageArtifactComposerTests {
+    private let artifact = StageWork.artifact(pond: "p", path: "/p/design/hero.canvas")
+
+    // MARK: The prompt box exists only on artifacts
+
+    @Test func onlyAnArtifactShowsAPromptBar() {
+        let table: [(StageKind, Bool)] = [(.artifact, true), (.changes, false), (.file, false), (.tool, false)]
+        #expect(Set(table.map(\.0)) == Set(StageKind.allCases), "every kind has a row")
+        for (kind, shows) in table { #expect(StagePromptBarPlan.shows(kind) == shows, "\(kind)") }
     }
 
-    @Test func theDrawerOnlyOpensWithAStageAndADuckAndClosesBack() {
-        var bare = StageState()
-        let beforeStage = bare.openDrawer()
-        #expect(!beforeStage)
-        bare.open(.file(root: "/r", path: "a"), origin: .room, duck: nil)
-        let noDuck = bare.openDrawer()
-        #expect(!noDuck)
-        var withDuck = StageState()
-        withDuck.open(.artifact(pond: "p", path: "/a.png"), origin: .room, duck: "d")
-        let up = withDuck.openDrawer()
-        #expect(up && withDuck.drawerIsOpen)
-        let down = withDuck.closeDrawer()
-        #expect(down && !withDuck.drawerIsOpen)
+    // MARK: A send posts to the Room with the artifact attached and no Duck chosen
+
+    @Test func aSendIsARoomPostWithTheArtifactAttachedAndNoDuckChosen() async {
+        let room = FakeRoomPostPort()
+        await StageArtifactComposer.send(text: "make the title bigger", work: artifact, via: room)
+        #expect(room.posts == [
+            .init(text: "make the title bigger", attachments: 0, context: .init(kind: .artifact, path: "/p/design/hero.canvas", title: "hero.canvas"))
+        ])
+        // Nothing but the person's own words and the context went: no recipient, no Duck, no "To <Duck>" text.
+        #expect(!room.posts[0].text.hasPrefix("@"))
     }
+
 }

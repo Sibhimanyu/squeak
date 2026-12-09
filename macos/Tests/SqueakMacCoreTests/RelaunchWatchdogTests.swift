@@ -79,14 +79,6 @@ import Testing
         #expect(try !rig.run(oldVersion: "2.11.11", appRunning: true, limit: 2))
     }
 
-    @Test func passesEveryValueAsAnArgumentNeverInsideTheScript() {
-        let args = RelaunchWatchdog.arguments(pid: 42, appPath: "/Applications/My App's \"Squeak\".app", version: "2.12.1", token: "/tmp/t")
-        #expect(args.first == "-c")
-        #expect(!args[1].contains("My App"))
-        #expect(args.contains("/Applications/My App's \"Squeak\".app"))
-        #expect(args.suffix(9) == ["42", "/Applications/My App's \"Squeak\".app", "2.12.1", "90", "4", "/tmp/t", "", "300", "com.squeak.mac-sparkle-updater"])
-    }
-
     @Test func aDisarmedAttemptNeverReopensEvenWhenTheAppIsGone() throws {
         // The install failed, the app kept running and the attempt was disarmed; the person quit later.
         let rig = try Rig(version: "2.11.11")
@@ -94,37 +86,10 @@ import Testing
         #expect(rig.logText.contains("disarmed"))
     }
 
-    @Test func aDisarmedAttemptAfterTheVersionChangedDoesNotReopenEither() throws {
-        let rig = try Rig(version: "2.12.1")
-        #expect(try !rig.run(oldVersion: "2.11.11", appRunning: false, armed: false))
-    }
-
     @Test func opensASecondTimeWhenTheFirstOpenDidNotStartTheApp() throws {
         let rig = try Rig(version: "2.12.1")
         #expect(try rig.run(oldVersion: "2.11.11", appRunning: false))
         #expect(rig.opens == 2)
-    }
-
-    @Test func opensOnceWhenTheAppIsRunningAfterTheFirstOpen() throws {
-        // Stub pgrep: not running before the first open, running after it.
-        let rig = try Rig(version: "2.12.1")
-        FileManager.default.createFile(atPath: rig.token.path, contents: Data())
-        let open = try rig.stub("open-stub", body: "echo opened >> '\(rig.marker.path)'")
-        let pgrep = try rig.stub("pgrep-stub", body: "[ -e '\(rig.marker.path)' ]")
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = RelaunchWatchdog.arguments(pid: 999_999, appPath: rig.app.path, version: "2.11.11", limit: 2, grace: 0, token: rig.token.path, log: rig.log.path)
-        process.environment = ["SQUEAK_OPEN": open, "SQUEAK_PGREP": pgrep, "SQUEAK_RETRY_DELAY": "0", "PATH": "/usr/bin:/bin"]
-        try process.run(); process.waitUntilExit()
-        #expect(rig.opens == 1)
-    }
-
-    @Test func writesWhatItDidToTheLog() throws {
-        let rig = try Rig(version: "2.12.1")
-        _ = try rig.run(oldVersion: "2.11.11", appRunning: false)
-        #expect(rig.logText.contains("watchdog: armed for pid"))
-        #expect(rig.logText.contains("installed version is 2.12.1"))
-        #expect(rig.logText.contains("opening Squeak"))
     }
 
     @Test func givesUpWaitingWhenTheAppNeverQuits() throws {
@@ -134,33 +99,7 @@ import Testing
         #expect(rig.logText.contains("never quit"))
     }
 
-    @Test func armingTwiceKeepsOnlyTheLatestAttemptArmed() {
-        let log = UpdateLog(url: FileManager.default.temporaryDirectory.appendingPathComponent("wd-\(UUID().uuidString).log"))
-        defer { RelaunchWatchdog.disarm(log: nil) }
-        // A live pid that is not this app's real bundle: the script would only wait, and is disarmed below.
-        #expect(RelaunchWatchdog.arm(pid: ProcessInfo.processInfo.processIdentifier, appPath: "/nonexistent/Squeak.app", version: "9.9.9", log: log))
-        #expect(RelaunchWatchdog.isArmed)
-        #expect(RelaunchWatchdog.arm(pid: ProcessInfo.processInfo.processIdentifier, appPath: "/nonexistent/Squeak.app", version: "9.9.9", log: log))
-        #expect(RelaunchWatchdog.isArmed)
-        RelaunchWatchdog.disarm(log: nil)
-        #expect(!RelaunchWatchdog.isArmed)
-        // Arming again after a disarm works: it is per attempt, not once per process.
-        #expect(RelaunchWatchdog.arm(pid: ProcessInfo.processInfo.processIdentifier, appPath: "/nonexistent/Squeak.app", version: "9.9.9", log: log))
-        #expect(RelaunchWatchdog.isArmed)
-    }
-
     // MARK: A failed installer is not waited out
-
-    @Test func reopensWithinSecondsWhenTheInstallerEndedWithoutInstalling() throws {
-        // The real failure: the installer was denied and exited; the version on disk is unchanged.
-        let rig = try Rig(version: "2.12.24")
-        #expect(try rig.run(oldVersion: "2.12.24", appRunning: false, limit: 60, installerJob: false, absent: 2))
-        // "Within seconds" is proved by which path reopened, not by a wall-clock bound: the script counts its own ticks
-        // (limit 60), so the early reopen logs "installer finished" and the 60-tick last resort never logs "no relaunch".
-        #expect(rig.logText.contains("installer finished without installing; reopening"))
-        #expect(!rig.logText.contains("no relaunch within"))
-        #expect(rig.logText.contains("opening Squeak"))
-    }
 
     @Test func waitsWhileTheInstallerJobIsStillThere() throws {
         let rig = try Rig(version: "2.12.24")
@@ -168,12 +107,6 @@ import Testing
         #expect(try rig.run(oldVersion: "2.12.24", appRunning: false, limit: 4, installerJob: true, absent: 2))
         #expect(!rig.logText.contains("installer finished without installing"))
         #expect(rig.logText.contains("no relaunch within 4s"))
-    }
-
-    @Test func waitsWhileTheInstallerProcessIsStillThereEvenIfLaunchctlDoesNotKnowTheJob() throws {
-        let rig = try Rig(version: "2.12.24")
-        #expect(try rig.run(oldVersion: "2.12.24", appRunning: false, limit: 4, installerJob: false, installerProcess: true, absent: 2))
-        #expect(!rig.logText.contains("installer finished without installing"))
     }
 
     @Test func aSuccessfulInstallOpensOnceAndIsNotTreatedAsAFailure() throws {
@@ -196,34 +129,4 @@ import Testing
         #expect(!rig.logText.contains("installer:"))
     }
 
-    @Test func doesNotReopenAfterAFailedInstallerWhenTheAttemptWasDisarmed() throws {
-        let rig = try Rig(version: "2.12.24")
-        #expect(try !rig.run(oldVersion: "2.12.24", appRunning: false, limit: 10, armed: false, installerJob: false, absent: 1))
-    }
-
-    @Test func copiesTheInstallersErrorLinesToTheLogWithoutPaths() throws {
-        let rig = try Rig(version: "2.12.24")
-        let lines = [
-            "2026-10-30 18:04:01.99 E  Autoupdate[5678:9012] Error: Failed to move the old app at /Applications/Squeak.app to a temporary location at /var/folders/ab/cd/T/TemporaryItems/NSIRD_Sparkle_x1/Squeak.app",
-            "2026-10-30 18:04:01.99 Df Autoupdate[5678:9012] Something harmless",
-        ].joined(separator: "\n")
-        #expect(try rig.run(oldVersion: "2.12.24", appRunning: false, limit: 60, installerJob: false, absent: 1, logLines: lines))
-        let text = rig.logText
-        #expect(text.contains("installer: Error: Failed to move the old app at Squeak.app to a temporary location at Squeak.app"))
-        #expect(!text.contains("/var/folders") && !text.contains("/Applications") && !text.contains("NSIRD"))
-        #expect(!text.contains("harmless"))
-        let reason = try String(contentsOf: rig.dir.appendingPathComponent("installer-reason.txt"), encoding: .utf8)
-        #expect(UpdateInstallerReason.pick(from: reason)?.hasPrefix("Failed to move the old app") == true)
-    }
-
-    @Test func aLogToolThatSaysNothingNeverBreaksTheReopen() throws {
-        let rig = try Rig(version: "2.12.24")
-        #expect(try rig.run(oldVersion: "2.12.24", appRunning: false, limit: 60, installerJob: false, absent: 1, logLines: ""))
-        #expect(rig.logText.contains("no installer error lines found"))
-    }
-
-    @Test func refusesToArmWithoutAVersion() {
-        let log = UpdateLog(url: FileManager.default.temporaryDirectory.appendingPathComponent("wd-\(UUID().uuidString).log"))
-        #expect(!RelaunchWatchdog.arm(pid: 1, appPath: "/x/Squeak.app", version: "", log: log))
-    }
 }

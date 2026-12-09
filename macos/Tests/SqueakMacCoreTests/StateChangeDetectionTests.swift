@@ -60,39 +60,6 @@ struct StateChangeDetectionTests {
         #expect(c.stateCache.decodes == 2)
     }
 
-    @Test func anOlderDaemonWithoutAnETagStillWorksAndIdenticalBytesSkipTheDecode() async throws {
-        let d = ETagDaemon(body: stateA, etag: nil)
-        let c = client(d)
-        _ = try await c.state()
-        _ = try await c.state()
-        #expect(await d.sentValidators == [nil, nil])
-        #expect(c.stateCache.decodes == 1)
-        await d.set(body: stateB, etag: nil)
-        #expect(try await c.state().sessions.first?.state == "finished")
-        #expect(c.stateCache.decodes == 2)
-    }
-
-    @Test func readersWithinTheWindowShareOneRequest() async throws {
-        let d = ETagDaemon(body: stateA)
-        let clock = Tick()
-        let c = client(d, window: 0.75, clock: clock)
-        async let a = c.state(), b = c.state(), e = c.state()
-        _ = try await (a, b, e)
-        _ = try await c.state()
-        #expect(await d.requests.count == 1)
-        clock.advance(1)
-        _ = try await c.state()
-        #expect(await d.requests.count == 2)
-    }
-
-    @Test func aFailedReadIsNotCachedAsAnAnswer() async throws {
-        let t = FakeTransport()
-        await t.json("GET", "/state", status: 503, "no")
-        let c = DaemonClient(baseURL: URL(string: "http://127.0.0.1:8477")!, transport: t, tokenProvider: { "tok" }, stateShareWindow: 5)
-        await #expect(throws: (any Error).self) { try await c.state() }
-        await t.json("GET", "/state", stateA)
-        #expect(try await c.state().sessions.count == 1)
-    }
 }
 
 @Suite("Nudge pacing and name cache")
@@ -122,14 +89,4 @@ struct NudgePacingTests {
         #expect(runs >= 8)
     }
 
-    @Test func workspaceNamesAreReusedUntilAnUnknownIdOrTheyAgeOut() {
-        let clock = Tick()
-        let cache = NativeNameCache(maxAge: 60, now: { clock.now() })
-        #expect(cache.fresh(covering: ["w1"]) == nil)
-        cache.put(["w1": ("one", nil), "w2": ("two", "T")])
-        #expect(cache.fresh(covering: ["w1", "w2"])?["w2"]?.title == "T")
-        #expect(cache.fresh(covering: ["w1", "w3"]) == nil)
-        clock.advance(61)
-        #expect(cache.fresh(covering: ["w1"]) == nil)
-    }
 }

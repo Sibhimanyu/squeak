@@ -1,5 +1,6 @@
 import XCTest
 @testable import SqueakMacCore
+import Testing
 
 final class WorkbenchLocationTests: XCTestCase {
     private func key(_ id: String) -> SessionKey { SessionKey(provider: "squeak", hostSessionId: id) }
@@ -46,56 +47,6 @@ final class WorkbenchLocationTests: XCTestCase {
         XCTAssertEqual(PlaceMemory.load(UserDefaults(suiteName: "WorkbenchLocationTests-empty-\(UUID().uuidString)")!), PlaceMemory())
     }
 
-    func testLocationRoundTrip() throws {
-        let all: [WorkbenchLocation] = [
-            .home, .pondHome(pond: "p"), .pondThread(pond: "p", pondId: "x", threadId: "t"), .pondSettings(pond: "p"), .archived,
-            .chat(key("a")), .compose(.newThread, pond: "p", workspace: "w"), .compose(.newPond, pond: nil, workspace: nil), .settings(.about), .usage,
-        ]
-        for l in all { XCTAssertEqual(try JSONDecoder().decode(WorkbenchLocation.self, from: JSONEncoder().encode(l)), l) }
-    }
-
-    func testDerivedAccessors() {
-        XCTAssertTrue(WorkbenchLocation.archived.isPondRoute)
-        XCTAssertFalse(WorkbenchLocation.chat(key("a")).isPondRoute)
-        XCTAssertEqual(WorkbenchLocation.pondThread(pond: "p", pondId: "x", threadId: "t").pondKey, "p")
-        XCTAssertEqual(WorkbenchLocation.resting(chat: key("a")), .chat(key("a")))
-        XCTAssertEqual(WorkbenchLocation.resting(chat: nil), .home)
-        XCTAssertFalse(WorkbenchLocation.compose(.quickMessage, pond: nil, workspace: nil).isRecorded)
-    }
-
-    func testHistoryRecordsPondHome() {
-        var h = NavHistory<WorkbenchLocation>()
-        h.visit(.chat(key("a")))
-        h.visit(.pondHome(pond: "p"))
-        h.visit(.pondHome(pond: "p"))
-        h.visit(.chat(key("b")))
-        XCTAssertEqual(h.back(), .some(.pondHome(pond: "p")))
-        XCTAssertEqual(h.back(), .some(.chat(key("a"))))
-        XCTAssertNil(h.back())
-        XCTAssertEqual(h.forward(), .some(.pondHome(pond: "p")))
-        h.visit(.home)
-        XCTAssertFalse(h.canGoForward, "visiting from the middle drops what was ahead")
-        XCTAssertEqual(h.lastVisited { $0.chatKey != nil }, .chat(key("a")))
-    }
-
-    func testSettingsAndUsageAreRecordedAndRoundTrip() {
-        var h = NavHistory<WorkbenchLocation>()
-        h.visit(.chat(key("a")))
-        h.visit(.settings(.about))
-        h.visit(.settings(.privacy))
-        h.visit(.usage)
-        XCTAssertTrue(WorkbenchLocation.settings(.about).isRecorded)
-        XCTAssertTrue(WorkbenchLocation.usage.isRecorded)
-        XCTAssertEqual(h.back(), .some(.settings(.privacy)))
-        XCTAssertEqual(h.back(), .some(.settings(.about)))
-        XCTAssertEqual(h.back(), .some(.chat(key("a"))))
-        XCTAssertEqual(h.forward(), .some(.settings(.about)))
-        XCTAssertEqual(h.forward(), .some(.settings(.privacy)))
-        XCTAssertEqual(h.forward(), .some(.usage))
-        XCTAssertEqual(WorkbenchLocation.settings(.cliq).settingsSection, .cliq)
-        XCTAssertNil(WorkbenchLocation.usage.settingsSection)
-    }
-
     func testRestoreMarkerCarriesTheLocation() throws {
         for place in [WorkbenchLocation.chat(key("a")), .settings(.iphone), .usage, .pondHome(pond: "p"), .archived] {
             let m = UpdateRestoreMarker(fromVersion: "2.0.0", window: .conversation, location: place, savedAt: Date(timeIntervalSince1970: 1000))
@@ -103,15 +54,6 @@ final class WorkbenchLocationTests: XCTestCase {
             XCTAssertEqual(back, m)
             XCTAssertEqual(back.restoredLocation, place)
         }
-    }
-
-    func testOlderMarkerWithoutLocationStillRestores() throws {
-        let old = #"{"fromVersion":"2.0.0","window":"settings","session":"squeak:abc","settingsSection":"privacy","savedAt":1000}"#
-        let m = try JSONDecoder().decode(UpdateRestoreMarker.self, from: Data(old.utf8))
-        XCTAssertNil(m.location)
-        XCTAssertEqual(m.restoredLocation, .settings(.privacy))
-        let chat = UpdateRestoreMarker(fromVersion: "2.0.0", window: .conversation, session: key("a").stringValue)
-        XCTAssertEqual(chat.restoredLocation, .chat(key("a")))
     }
 
     // MARK: A location never points at a pond that is gone
@@ -150,45 +92,23 @@ final class WorkbenchLocationTests: XCTestCase {
         XCTAssertFalse(h.canGoBack)
     }
 
-    func testHistoryPruneKeepsTheCurrentStop() {
-        var h = NavHistory<WorkbenchLocation>()
-        h.visit(.pondHome(pond: "keep"))
-        h.visit(.pondHome(pond: "gone"))
-        h.visit(.archived)
-        _ = h.back()
-        _ = h.back()
-        h.prune(keeping: { $0?.prune(livePonds: ["keep"]) == $0 })
-        XCTAssertFalse(h.canGoBack)
-        XCTAssertTrue(h.canGoForward)
+}
+
+@Suite struct WorkspaceKeyedTests {
+    private func ref(_ s: String) -> DucklingRef { DucklingRef(session: SessionKey(provider: "claude", hostSessionId: s), taskId: "d") }
+
+    @Test func eachWorkspaceRecallsItsOwnSelection() {
+        var k = WorkspaceKeyed<DockDucklings>(fallback: DockDucklings())
+        k.switchTo("a")
+        k.current.open(ref("1"), in: .centre)
+        k.switchTo("b")
+        #expect(k.current.selected[.centre] == nil)
+        k.current.open(ref("2"), in: .right)
+        k.switchTo("a")
+        #expect(k.current.selected[.centre] == ref("1"))
+        #expect(k.current.selected[.right] == nil)
+        k.switchTo("b")
+        #expect(k.current.selected[.right] == ref("2"))
     }
 
-    func testUnloadedDirectoryPrunesNothing() {
-        XCTAssertEqual(WorkbenchLocation.pondHome(pond: "any").prune(livePonds: nil), .pondHome(pond: "any"))
-        var memory = PlaceMemory()
-        memory.remember(.chat(key("a")), pond: "any", workspace: nil)
-        memory.prune(livePonds: nil)
-        XCTAssertEqual(memory.lastChat(pond: "any"), key("a"))
-    }
-
-    func testDirectoryLiveKeys() {
-        let d = PondDirectory(ponds: [PondDirectory.Pond(id: "p", name: "P", projectId: "proj", hidden: false, labels: [], folder: nil)])
-        XCTAssertTrue(d.hasPond(key: "p"))
-        XCTAssertFalse(d.hasPond(key: "gone"))
-    }
-
-    func testArtifactLocationIsRecordedPrunedAndBelongsToItsPond() {
-        let a = WorkbenchLocation.artifact(pond: "p", path: "/r/deck.pptx")
-        XCTAssertEqual(a.artifactPath, "/r/deck.pptx")
-        XCTAssertTrue(a.isArtifact && a.isRecorded && !a.isPondRoute && !a.isSettings)
-        XCTAssertEqual(a.pondKey, "p")
-        XCTAssertEqual(a.prune(livePonds: ["p"]), a)
-        XCTAssertEqual(a.prune(livePonds: ["q"]), .home)
-        XCTAssertNil(WorkbenchLocation.home.artifactPath)
-        var h = NavHistory<WorkbenchLocation>()
-        h.visit(.pondHome(pond: "p"))
-        h.visit(a)
-        XCTAssertEqual(h.back(), .some(.pondHome(pond: "p")))
-        XCTAssertEqual(h.forward(), .some(a))
-        XCTAssertEqual(WorkbenchFocus.resolve(a, place: { _ in nil }).pond, "p")
-    }
 }

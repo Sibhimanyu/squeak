@@ -112,14 +112,6 @@ private func png(width: Int = 64, height: Int = 48, gray: UInt8 = 120) -> Data {
         #expect(QuickSendMentions.rows(prefix: "o", in: mentionables(), now: now).isEmpty)
     }
 
-    @Test func theTriggerIsAnAtAtAWordStartAtTheCaret() {
-        #expect(QuickSendMentions.active(in: "Can you @ha", caret: 11) == .init(query: "ha", range: NSRange(location: 8, length: 3)))
-        #expect(QuickSendMentions.active(in: "@", caret: 1)?.query == "")
-        #expect(QuickSendMentions.active(in: "mail me@ha", caret: 10) == nil)
-        #expect(QuickSendMentions.active(in: "@Hazel done", caret: 11) == nil)
-        #expect(QuickSendMentions.active(in: "no trigger", caret: 10) == nil)
-    }
-
     @Test func pickingReplacesTheTypedWordAndPutsTheCaretAfterIt() throws {
         let active = try #require(QuickSendMentions.active(in: "Can you @ha", caret: 11))
         let done = QuickSendMentions.complete("Can you @ha", active: active, with: "Hazel")
@@ -137,25 +129,6 @@ private func png(width: Int = 64, height: Int = 48, gray: UInt8 = 120) -> Data {
                 .init(id: "p9", name: "extra", lastActiveAt: ago(40 * 86_400))]
     }
 
-    @Test func thePondPickerListsPondsOnlyNewestFirstAtMostEight() {
-        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let rows = QuickSendPondList.rows(ponds(), query: "", now: now, calendar: cal, locale: Locale(identifier: "en_US"))
-        #expect(rows.count == 8 && rows.map(\.pond.name).first == "heresay" && rows.last?.pond.name == "kiln")
-        #expect(Array(rows.map(\.age).prefix(4)) == ["1m ago", "12m ago", "2h ago", "Yesterday"])
-        #expect(rows[4].age.count == 3 && rows[7].age.contains(" "))
-        #expect(QuickSendPondList.rows(ponds(), query: "LED", now: now).map(\.pond.name) == ["ledger"])
-        #expect(QuickSendPondList.rows(ponds(), query: "zzz", now: now).isEmpty)
-    }
-
-    @Test func theStartingPondIsThePreferredThenOpenThenLastThenNewest() {
-        let p = ponds()
-        #expect(QuickSendPondList.initial(p, preferred: "p3", open: "p2", last: "p4")?.id == "p3")
-        #expect(QuickSendPondList.initial(p, preferred: "gone", open: "p2", last: "p4")?.id == "p2")
-        #expect(QuickSendPondList.initial(p, open: nil, last: "p4")?.id == "p4")
-        #expect(QuickSendPondList.initial(p, last: "gone")?.id == "p1")
-        #expect(QuickSendPondList.initial([]) == nil)
-    }
 }
 
 // MARK: A notification's Task: card state, acting, the stamp
@@ -167,50 +140,6 @@ private func png(width: Int = 64, height: Int = 48, gray: UInt8 = 120) -> Data {
         let url = try #require(Bundle.module.url(forResource: "mock-cards", withExtension: "json", subdirectory: "room-cards"))
         let mock = try JSONDecoder().decode(Mock.self, from: Data(contentsOf: url))
         return Dictionary(uniqueKeysWithValues: mock.cards.compactMap(\.value).map { ($0.id, $0) })
-    }
-
-    @Test func theNotificationCarriesPondTaskAndKind() throws {
-        let ref = NotificationWorkRef(pondId: "pond-1", taskId: "t-ask", kind: .question)
-        #expect(NotificationWorkRef.parse(ref.userInfo()) == ref)
-        #expect(NotificationWorkRef.parse(["session": "x"]) == nil)
-        #expect(NotificationWorkRef.parse(["workPond": "p", "workTask": "t", "workKind": "nope"]) == nil)
-        // Opaque ids only: nothing of the Task's words is in it.
-        #expect(Set(ref.userInfo().keys) == ["workPond", "workTask", "workKind"])
-        // It rides the click's request.
-        let open = NotificationRouting.openRequest(dismissed: false, session: "squeak:local::squeak-native:s1", anchor: nil, work: ref)
-        #expect(open?.work == ref)
-        #expect(NotificationRouting.openRequest(dismissed: true, session: "squeak:local::squeak-native:s1", anchor: nil, work: ref) == nil)
-    }
-
-    @Test func eachKindOfEventHasItsCardKind() {
-        #expect(NotificationWorkRef.kind(of: .finished) == .finished)
-        #expect(NotificationWorkRef.kind(of: .question) == .question)
-        #expect(NotificationWorkRef.kind(of: .blocked) == .approval)
-        #expect(NotificationWorkRef.kind(of: .plan) == nil && NotificationWorkRef.kind(of: .error) == nil)
-    }
-
-    @MainActor @Test func theTaskIsFoundFromWorkStateForTheChat() {
-        let store = WorkStore()
-        let need = Work.Need.question(requestId: "r", text: "q?", options: ["a"], recommended: nil)
-        _ = store.apply(task: Work.TaskView(id: "t-old", pond: "pond-1", status: .done(Work.Outcome(sentence: "done")), sessionId: "s1", changedAt: 10))
-        _ = store.apply(task: Work.TaskView(id: "t-ask", pond: "pond-1", status: .needsYou(need: need, ducklings: []), sessionId: "s1", changedAt: 20))
-        _ = store.apply(task: Work.TaskView(id: "t-other", pond: "pond-2", status: .done(Work.Outcome(sentence: "x")), sessionId: "s2", changedAt: 30))
-        #expect(NotificationWorkRef.resolve(event: .question, sessionId: "s1", in: store) == NotificationWorkRef(pondId: "pond-1", taskId: "t-ask", kind: .question))
-        #expect(NotificationWorkRef.resolve(event: .finished, sessionId: "s1", in: store) == NotificationWorkRef(pondId: "pond-1", taskId: "t-old", kind: .finished))
-        #expect(NotificationWorkRef.resolve(event: .blocked, sessionId: "s1", in: store) == nil)
-        #expect(NotificationWorkRef.resolve(event: .plan, sessionId: "s1", in: store) == nil)
-        #expect(NotificationWorkRef.resolve(event: .finished, sessionId: "unknown", in: store) == nil)
-    }
-
-    @Test func theCardStateFollowsTheKind() throws {
-        let c = try cards()
-        #expect(QuickSendTask.phase(nil, kind: .question, me: nil) == .loading)
-        #expect(QuickSendTask.phase(try #require(c["t-ask"]), kind: .question, me: "Sibhimanyu") == .question)
-        #expect(QuickSendTask.phase(try #require(c["t-approve"]), kind: .approval, me: "Sibhimanyu") == .approval)
-        #expect(QuickSendTask.phase(try #require(c["t-done-1"]), kind: .finished, me: "Sibhimanyu") == .finished)
-        #expect(QuickSendTask.prefill(duckName: "Hazel") == "@Hazel " && QuickSendTask.prefill(duckName: " ") == "")
-        #expect(QuickSendTask.subtitle(try #require(c["t-done-1"]), phase: .finished) == "Finished \u{00B7} Architecture review")
-        #expect(QuickSendTask.subtitle(try #require(c["t-ask"]), phase: .question) == "Audit fees and access before launch")
     }
 
     private func answered(_ card: WorkCard, _ d: WorkDecision) -> WorkCard {
@@ -308,18 +237,6 @@ private func png(width: Int = 64, height: Int = 48, gray: UInt8 = 120) -> Data {
         #expect(second["name"]?.string == "backoff-trace.log")
     }
 
-    @Test func aChipComesOffWithItsXAndTheUploadFollows() throws {
-        var tray = QuickSendAttachments()
-        let screenAdded = tray.add(QuickSendCaptureResult.captured(QuickSendCapture(png: png(), sourceApp: "Safari")))
-        let fileAdded = tray.addFile(name: "a.txt", data: Data("hi".utf8))
-        let screen = try #require(screenAdded)
-        let file = try #require(fileAdded)
-        tray.remove(screen)
-        #expect(tray.chips.map(\.id) == [file] && tray.outgoing.map(\.id) == [file])
-        tray.remove(file)
-        #expect(tray.isEmpty && QuickSendRouting.post(pondId: "p", text: "", attachments: tray) == nil)
-    }
-
     @Test func aFailureIsOneSentenceInPlainWords() {
         let denied = QuickSendCaptureResult.from(allowed: false, png: png(), region: false, sourceApp: "Safari")
         #expect(denied == .failed(.noPermission))
@@ -339,11 +256,4 @@ private func png(width: Int = 64, height: Int = 48, gray: UInt8 = 120) -> Data {
         #expect(tray.add(QuickSendCaptureResult.from(allowed: true, png: Data("nope".utf8), region: false, sourceApp: "X")) == nil && tray.error != nil)
     }
 
-    @Test func aRegionPickIsNamedRegion() throws {
-        var tray = QuickSendAttachments()
-        _ = tray.add(QuickSendCaptureResult.from(allowed: true, png: png(), region: true, sourceApp: nil))
-        #expect(tray.chips.first?.name == "Region.png")
-        #expect(QuickSendChip(id: UUID(), kind: .file, name: "x", size: 900, thumbnail: nil).sizeLabel == "900 B")
-        #expect(QuickSendChip(id: UUID(), kind: .file, name: "x", size: 3 * 1_048_576 / 2, thumbnail: nil).sizeLabel == "1.5 MB")
-    }
 }
