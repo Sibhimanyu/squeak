@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- the host's JSON answers are untyped */
 // The first-minutes journey (docs/spec.md, People and remote, Proof): a new Pond, a Duck started and sent at once, an invitation,
 // and putting the Pond on GitHub, with no step landing anywhere but where it was asked. The host side is real: the session host,
 // its HTTP routes, a real folder and real git, a fake GitHub (the one door the tests replace). The cloud side is the relay double.
@@ -51,7 +50,14 @@ describe("a new Pond's first minutes", () => {
   let owner: RelayMac;
   let invitee: RelayMac;
   let stop: () => Promise<void>;
-  let call: (method: string, url: string, body?: unknown) => Promise<{ status: number; json: Record<string, any> }>;
+  let call: (
+    method: string,
+    url: string,
+    body?: unknown,
+  ) => Promise<{
+    status: number;
+    json: { session?: { id: string }; error?: string; project?: Record<string, unknown> };
+  }>;
   let store: NativeStore;
   const tmp: string[] = [];
   const gh = fakeGitHub();
@@ -137,7 +143,7 @@ describe("a new Pond's first minutes", () => {
       text: "Add a about page",
     });
     expect(made.status).toBe(201);
-    const row = store.getSession(made.json.session.id)!;
+    const row = store.getSession(made.json.session!.id)!;
     expect(row.cwd).toBe(folders.site);
     expect(told.get(folders.site)).toEqual(["Add a about page"]);
     expect(told.has(folders.other)).toBe(false);

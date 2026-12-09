@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- fake http request and response objects for the relay handler */
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -54,13 +53,14 @@ function relayFetch() {
     const u = new URL(url);
     calls.push(`${init.method ?? "GET"} ${u.pathname.replace("/server/squeak_relay", "")}`);
     if ([...failing].some((f) => u.pathname.endsWith(f))) return new Response("{}", { status: 503 });
-    const req: any = new EventEmitter();
-    req.method = init.method ?? "GET";
-    req.url = u.pathname + u.search;
-    req.headers = Object.fromEntries(Object.entries((init.headers ?? {}) as Record<string, string>));
+    const req = Object.assign(new EventEmitter(), {
+      method: init.method ?? "GET",
+      url: u.pathname + u.search,
+      headers: Object.fromEntries(Object.entries((init.headers ?? {}) as Record<string, string>)),
+    });
     let status = 0;
     let text = "";
-    const res: any = { writeHead: (s: number) => (status = s), end: (t?: string) => (text = t ?? "") };
+    const res = { writeHead: (s: number) => void (status = s), end: (t?: string) => void (text = t ?? "") };
     const done = handler(req, res);
     setImmediate(() => {
       if (typeof init.body === "string") req.emit("data", Buffer.from(init.body));

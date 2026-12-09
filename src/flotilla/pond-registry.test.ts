@@ -44,7 +44,21 @@ function service(dir: string, store: CloudStore | null = null) {
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "pond-registry-"));
 const pondsPath = (dir: string) => path.join(dir, "flotilla", "ponds.json");
 const snapshotPath = (dir: string) => path.join(dir, "flotilla", "snapshot.json");
-const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf8")) as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+interface StoredPondFile {
+  ponds: Record<
+    string,
+    {
+      keys?: Record<string, string>;
+      ownerKey?: string;
+      local?: boolean;
+      location?: unknown;
+      asOf?: number;
+      counts?: unknown;
+      [key: string]: unknown;
+    }
+  >;
+}
+const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf8")) as StoredPondFile;
 
 describe("ponds.json", () => {
   it("is not written until a pond exists, and a missing file reads as no ponds", async () => {
@@ -71,7 +85,7 @@ describe("ponds.json", () => {
     const made = s.ensureLocalPond({ name: "  Alpha ", projectId: "p1", gitRemote: "https://x/y" });
     const file = readJson(pondsPath(dir));
     expect(Object.keys(file)).toEqual(["ponds"]);
-    const stored = file.ponds[made.id];
+    const stored = file.ponds[made.id]!;
     expect(stored).toMatchObject({
       id: made.id,
       name: "Alpha",
@@ -85,7 +99,7 @@ describe("ponds.json", () => {
       threads: {},
       nonces: {},
     });
-    expect(Object.keys(stored.keys)).toEqual(["1"]);
+    expect(Object.keys(stored.keys!)).toEqual(["1"]);
     expect(stored.ownerKey).toBe(s.me.publicKey);
     expect((fs.statSync(pondsPath(dir)).mode & 0o777).toString(8)).toBe("600");
     expect(fs.readdirSync(path.join(dir, "flotilla")).filter((f) => f.endsWith(".tmp"))).toEqual([]);
@@ -95,7 +109,7 @@ describe("ponds.json", () => {
     const dir = tmp();
     const s = service(dir, memoryStore().store);
     const made = await s.createPond({ name: "Beta", projectId: "p2" });
-    const stored = readJson(pondsPath(dir)).ponds[made.id];
+    const stored = readJson(pondsPath(dir)).ponds[made.id]!;
     expect(stored.local).toBeUndefined();
     expect(stored.location).toEqual(LOCATION);
   });
@@ -222,7 +236,7 @@ describe("snapshot.json", () => {
     const made = await a.createPond({ name: "Beta", projectId: "p2" });
     const live = (await a.list())[0]!;
     expect(live.offline).toBeUndefined();
-    const snap = readJson(snapshotPath(dir)).ponds[made.id];
+    const snap = readJson(snapshotPath(dir)).ponds[made.id]!;
     expect(Object.keys(snap).sort()).toEqual(["asOf", "counts"]);
     expect(snap.counts).toMatchObject({ members: 1, threads: 0 });
     expect(typeof snap.asOf).toBe("number");

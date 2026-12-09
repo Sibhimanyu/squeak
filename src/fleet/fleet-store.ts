@@ -38,8 +38,7 @@ export interface RadarAnchor {
  * be tested against a throwaway database without standing up the bridge.
  */
 export class FleetStore {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private readonly db: any;
+  private readonly db: InstanceType<typeof Database>;
 
   constructor(dbPath: string) {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
