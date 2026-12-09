@@ -1150,9 +1150,7 @@ ${body}`;
       }
       store.outboxPosted(item.row.id, outcome.id);
       this.rememberPost(adapter, item.op, outcome.id);
-      store.recordDelivery(adapter.platform, item.msg, [
-        { part: 0, id: outcome.id, msg: item.want, at: this.now() },
-      ]);
+      store.recordDelivery(adapter.platform, item.msg, [{ part: 0, id: outcome.id, msg: item.want, at: this.now() }]);
       store.outboxDone(item.row.id);
     }
   }

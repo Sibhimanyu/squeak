@@ -23,7 +23,6 @@ export {
   type RelaySettings,
 } from "./handler-code.js";
 
-
 /**
  * Set keys in an env file in place, appending the ones it lacks. Every
  * other line — comments, keys this does not know — is kept as it was.

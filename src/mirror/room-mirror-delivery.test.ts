@@ -36,6 +36,7 @@ function rig() {
   let gate: Promise<void> | undefined;
   let offlineText: string | undefined;
   let refuseQuote = false;
+  let loseNextAnswer = false;
   let n = 0;
   const watchers = new Set<(c: Change) => void>();
   let work: WorkCard | null = null;
@@ -55,6 +56,10 @@ function rig() {
             quote: canonicalMessageId(fields.replyTo),
             at,
           });
+          if (loseNextAnswer) {
+            loseNextAnswer = false;
+            throw new BridgeError("Cliq did not answer in time", { answerLost: true });
+          }
           return { ok: true, rest: true, messageId: id };
         }
         const id = canonicalMessageId(fields.messageId);
@@ -83,10 +88,12 @@ function rig() {
             })),
           };
         }
-        return { ok: true, recent: [] };
+        return { ok: true };
+      },
+      async batch() {
+        throw new Error("not used here");
       },
     },
-    sleep: async () => {},
   });
   const mirror = new RoomMirror({
     room,
@@ -138,6 +145,9 @@ function rig() {
     },
     disableQuotes: () => {
       refuseQuote = true;
+    },
+    loseNextAnswer: () => {
+      loseNextAnswer = true;
     },
     failPart: (text: string) => {
       offlineText = text;
@@ -198,6 +208,19 @@ describe("outbound delivery in Cliq", () => {
     release();
     await t.mirror.idle();
     expect([...t.channel.values()].map((item) => item.text)).toEqual([text]);
+  });
+
+  it("a post whose answer was lost is not posted again: the delivery check finds it in the history and adopts its id", async () => {
+    const t = setup();
+    t.loseNextAnswer();
+    const post = t.put("it landed but nobody told us");
+    await t.mirror.idle();
+    expect(t.channel.size).toBe(1);
+    expect(t.store.externalIdOf("cliq", t.pond.id, post.id)).toBeNull();
+    t.reconcile();
+    await t.mirror.idle();
+    expect(t.channel.size).toBe(1);
+    expect(t.store.externalIdOf("cliq", t.pond.id, post.id)).toBe([...t.channel.keys()][0]);
   });
 
   it("reconciles a mapped stale post, a lost edit and a missing post without duplicating their peers", async () => {

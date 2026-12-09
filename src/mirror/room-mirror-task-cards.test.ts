@@ -34,34 +34,20 @@ class FakeAdapter implements MirrorAdapter {
   posts: MirrorMessage[] = [];
   edits: { id: string; msg: MirrorMessage }[] = [];
   n = 0;
-  /** The next post lands on the platform but the call throws (a relay answer that timed out). */
-  timeoutNext = false;
-  /** The next post lands but its answer is lost and the channel read-back cannot see it yet. */
+  /** The next post lands but its answer is lost. */
   answerLostNext = false;
-  /** `findPosted` cannot answer (the read-back failed too). */
-  lookupDown = false;
-  /** On an answer lost, the message really is in the channel. */
-  landed = false;
-  /** What the channel holds, for `findPosted`. */
+  /** What the channel holds. */
   channel: { id: string; sender: string; text: string }[] = [];
   async post(_target: string, msg: MirrorMessage) {
     this.posts.push(msg);
     const id = `ext${++this.n}`;
     if (this.answerLostNext) {
       this.answerLostNext = false;
-      if (this.landed) this.channel.push({ id, sender: msg.sender.name, text: msg.text });
+      this.channel.push({ id, sender: msg.sender.name, text: msg.text });
       throw new PostAnswerLost();
     }
     this.channel.push({ id, sender: msg.sender.name, text: msg.text });
-    if (this.timeoutNext) {
-      this.timeoutNext = false;
-      throw new Error("timed out waiting for Cliq");
-    }
     return id;
-  }
-  async findPosted(_t: string, msg: MirrorMessage) {
-    if (this.lookupDown) throw new Error("offline");
-    return this.channel.find((m) => m.sender === msg.sender.name && m.text === msg.text)?.id ?? null;
   }
   async edit(_t: string, id: string, msg: MirrorMessage) {
     this.edits.push({ id, msg });
@@ -272,48 +258,9 @@ describe("Task cards in the Room mirror", () => {
     expect(store.markTaskState("cliq", t.POND, "t1", "started")).toBe(false);
   });
 
-  it("a post that timed out after Cliq took it is found, not posted again: one message, the Done arrives as a Duck line", async () => {
-    const t = setup({ threadsOn: false });
-    t.adapter.timeoutNext = true;
-    runTask(t);
-    await t.mirror.idle();
-    expect(t.adapter.posts.filter((p) => p.text === "On it: Fix the footer cutoff")).toHaveLength(1);
-    expect(t.mstore.externalIdOf("cliq", t.POND, "task:t1")).toBe("ext1");
-    finish(t, false);
-    await t.mirror.idle();
-    expect(t.adapter.channel.map((m) => m.text)).toEqual([
-      "On it: Fix the footer cutoff",
-      expect.stringContaining("Footer fixed."),
-    ]);
-    expect(t.adapter.channel.every((m) => m.sender === "Pip")).toBe(true);
-    expect(t.adapter.edits).toHaveLength(0);
-  });
-
-  it("answer lost, read-back says it is not there: not posted, so it is retried and nothing is lost", async () => {
+  it("answer lost: taken as posted with no id, never posted again; the delivery check resolves it later", async () => {
     const t = setup({ threadsOn: false });
     t.adapter.answerLostNext = true;
-    runTask(t);
-    await t.mirror.idle();
-    // The first attempt posted nothing real (the fake counts it as a call); the retry posted it for real.
-    expect(t.adapter.channel.filter((m) => m.text === "On it: Fix the footer cutoff")).toHaveLength(1);
-    expect(t.mstore.externalIdOf("cliq", t.POND, "task:t1")).not.toBeNull();
-    expect(t.mstore.outboxCount()).toBe(0);
-  });
-
-  it("answer lost, read-back finds it: adopted, never posted again", async () => {
-    const t = setup({ threadsOn: false });
-    t.adapter.answerLostNext = true;
-    t.adapter.landed = true;
-    runTask(t);
-    await t.mirror.idle();
-    expect(t.adapter.posts.filter((p) => p.text === "On it: Fix the footer cutoff")).toHaveLength(1);
-    expect(t.mstore.externalIdOf("cliq", t.POND, "task:t1")).toBe("ext1");
-  });
-
-  it("answer lost and the read-back down too: taken as posted, no id, never posted again", async () => {
-    const t = setup({ threadsOn: false });
-    t.adapter.answerLostNext = true;
-    t.adapter.lookupDown = true;
     runTask(t);
     await t.mirror.idle();
     expect(t.adapter.posts.filter((p) => p.text === "On it: Fix the footer cutoff")).toHaveLength(1);

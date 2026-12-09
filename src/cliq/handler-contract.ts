@@ -75,7 +75,13 @@ let derived: Record<HandlerPiece, string> | null = null;
 /** The version every piece must carry: a hash of its template, the same on every Mac. */
 export function expectedVersions(): Record<HandlerPiece, string> {
   if (derived) return derived;
-  const sources: Record<HandlerPiece, string[]> = { message: [], incoming: [], participation: [], button: [], reply: [] };
+  const sources: Record<HandlerPiece, string[]> = {
+    message: [],
+    incoming: [],
+    participation: [],
+    button: [],
+    reply: [],
+  };
   for (const relay of CANON_RELAYS) {
     const own = rawHandlerBlocks(relay, {
       message: PLACEHOLDER_V,
@@ -89,7 +95,8 @@ export function expectedVersions(): Record<HandlerPiece, string> {
     sources.incoming.push(mirror.incoming);
     sources.participation.push(mirror.participation);
   }
-  const hash = (parts: string[]): string => createHash("sha256").update(parts.join("\u0000")).digest("hex").slice(0, 12);
+  const hash = (parts: string[]): string =>
+    createHash("sha256").update(parts.join("\u0000")).digest("hex").slice(0, 12);
   derived = {
     message: hash(sources.message),
     incoming: hash(sources.incoming),
@@ -101,7 +108,11 @@ export function expectedVersions(): Record<HandlerPiece, string> {
 }
 
 /** The three handlers' code with this Mac's relay filled in and each piece's own version inside it. */
-export function cliqHandlerBlocks(settings: RelaySettings): { message: string; squeakbutton: string; squeakreply: string } {
+export function cliqHandlerBlocks(settings: RelaySettings): {
+  message: string;
+  squeakbutton: string;
+  squeakreply: string;
+} {
   const v = expectedVersions();
   return rawHandlerBlocks(settings, { message: v.message, squeakbutton: v.button, squeakreply: v.reply });
 }
@@ -221,7 +232,8 @@ export class HandlerContract {
       if (value.heard && typeof value.heard === "object") {
         for (const piece of HANDLER_PIECES) {
           const entry = (value.heard as Record<string, unknown>)[piece] as Partial<HeardEntry> | undefined;
-          if (entry && typeof entry.v === "string" && typeof entry.at === "string") heard[piece] = { v: entry.v, at: entry.at };
+          if (entry && typeof entry.v === "string" && typeof entry.at === "string")
+            heard[piece] = { v: entry.v, at: entry.at };
         }
       }
     } catch {
@@ -261,6 +273,8 @@ export class HandlerContract {
 
   /** Records what a piece reported (`undefined`: its code predates versions, or the record carried none). */
   hear(piece: HandlerPiece, reported: string | undefined): void {
+    // The state before this record is the baseline: the first record after a start can itself be the change.
+    this.baseline();
     const heard = { ...this.load() };
     const v = reported ?? "unversioned";
     if (heard[piece]?.v !== v) {
@@ -287,6 +301,13 @@ export class HandlerContract {
   /** Looks at the file again (another process may have written it) and reports any change. Cheap: a stat. */
   refresh(): void {
     this.noticeChanges();
+  }
+
+  private baseline(): void {
+    if (this.lastCurrent) return;
+    const now: Partial<Record<HandlerPiece, boolean>> = {};
+    for (const piece of HANDLER_PIECES) now[piece] = this.isCurrent(piece);
+    this.lastCurrent = now;
   }
 
   private noticeChanges(): void {

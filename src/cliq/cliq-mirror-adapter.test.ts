@@ -40,7 +40,11 @@ function fakeBridge(answer: (op: BridgeOp, f: Record<string, string>) => BridgeR
       for (const o of ops) {
         const r = answer(o.op, o.fields);
         if (r instanceof Error) throw r;
-        items.push(r.ok ? { ok: true, ...(r.messageId ? { messageId: r.messageId } : {}) } : { ok: false, error: r.error ?? "refused" });
+        items.push(
+          r.ok
+            ? { ok: true, ...(r.messageId ? { messageId: r.messageId } : {}) }
+            : { ok: false, error: r.error ?? "refused" },
+        );
         if (!r.ok) break;
       }
       return { items };
@@ -262,7 +266,10 @@ describe("CliqMirrorAdapter direct bot post", () => {
   });
 
   it("falls back to the relay on an auth refusal", async () => {
-    const { a, bridge } = make(reply(403, "no") as unknown as typeof fetch, fakeBridge(() => restOk("7_7")));
+    const { a, bridge } = make(
+      reply(403, "no") as unknown as typeof fetch,
+      fakeBridge(() => restOk("7_7")),
+    );
     expect(await a.post(TARGET, duck)).toBe("7_7");
     expect(bridge.calls.some((c) => c.op === "send")).toBe(true);
   });
@@ -514,7 +521,15 @@ describe("CliqMirrorAdapter batch", () => {
   it("keeps a batch under the size bound: the posts that do not fit are left for the next one", async () => {
     const bridge = fakeBridge(() => restOk("1_1"));
     const big = (n: number): MirrorMessage => ({ ...duck, postId: `b${n}`, text: "x".repeat(3900) });
-    const out = await new CliqMirrorAdapter({ bridge }).batch.send(TARGET, [big(1), big(2), big(3), big(4), big(5), big(6), big(7)]);
+    const out = await new CliqMirrorAdapter({ bridge }).batch.send(TARGET, [
+      big(1),
+      big(2),
+      big(3),
+      big(4),
+      big(5),
+      big(6),
+      big(7),
+    ]);
     expect(out.length).toBeLessThan(7);
     expect(out.length).toBeGreaterThan(0);
   });

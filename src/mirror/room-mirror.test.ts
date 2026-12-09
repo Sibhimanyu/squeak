@@ -33,16 +33,18 @@ class FakeAdapter implements MirrorAdapter {
   posts: { target: string; msg: MirrorMessage }[] = [];
   edits: { id: string; msg: MirrorMessage }[] = [];
   nextId: string | null | undefined = undefined;
-  resolved: string | null = null;
   failEdit = false;
   /** Posts that throw before the next one is accepted (a network that is down). */
   failPosts = 0;
   gate: Promise<void> | null = null;
   n = 0;
-  constructor(
-    readonly capabilities: { edit: boolean; customSender: boolean; threads?: boolean },
-    private readonly withResolve = false,
-  ) {}
+  /** False: the platform's handler is out of date and nothing can be written. */
+  writable = true;
+  batch: MirrorAdapter["batch"];
+  constructor(readonly capabilities: { edit: boolean; customSender: boolean; threads?: boolean }) {}
+  ready() {
+    return this.writable;
+  }
   async post(target: string, msg: MirrorMessage) {
     if (this.gate) await this.gate;
     if (this.failPosts > 0) {
@@ -61,9 +63,6 @@ class FakeAdapter implements MirrorAdapter {
     if (this.failEdit) return false;
     this.edits.push({ id, msg });
     return true;
-  }
-  get resolveId() {
-    return this.withResolve ? async () => this.resolved : undefined;
   }
 }
 
@@ -157,6 +156,72 @@ function setup(opts: { adapter?: FakeAdapter; role?: Role | null; linked?: boole
   };
   return { store, project, other, mstore, room, adapter, mirror, stop, add, emit, cardOf, posted, db };
 }
+
+describe("RoomMirror outbound: a stale handler and batches", () => {
+  it("a stale handler pauses the lane and loses nothing; once it is current again everything goes out in order", async () => {
+    const t = setup();
+    t.adapter.writable = false;
+    t.emit(t.add({ text: "one" }));
+    t.emit(t.add({ text: "two" }));
+    await t.mirror.idle();
+    expect(t.adapter.posts).toHaveLength(0);
+    expect(t.mstore.outboxCount()).toBe(2);
+    t.adapter.writable = true;
+    t.mirror.resume("cliq");
+    await t.mirror.idle();
+    expect(t.adapter.posts.map((p) => p.msg.text)).toEqual(["one", "two"]);
+    expect(t.mstore.outboxCount()).toBe(0);
+  });
+
+  it("queued posts go out as one batch, in order, each with the id the platform gave it", async () => {
+    const a = new FakeAdapter({ edit: true, customSender: true });
+    const sent: string[][] = [];
+    a.batch = {
+      limit: 8,
+      accepts: () => true,
+      send: async (_t, msgs) => {
+        sent.push(msgs.map((m) => m.text));
+        return msgs.map((_m, i) => ({ id: `b${sent.length}_${i}` }));
+      },
+    };
+    const t = setup({ adapter: a });
+    a.writable = false;
+    const rows = ["one", "two", "three"].map((text) => t.add({ text }));
+    for (const r of rows) t.emit(r);
+    await t.mirror.idle();
+    a.writable = true;
+    t.mirror.resume("cliq");
+    await t.mirror.idle();
+    expect(sent).toEqual([["one", "two", "three"]]);
+    expect(rows.map((r) => t.mstore.externalIdOf("cliq", t.project.id, r.id))).toEqual(["b1_0", "b1_1", "b1_2"]);
+    expect(t.mstore.outboxCount()).toBe(0);
+  });
+
+  it("a batch refused at its third post: the first two are done, the third is dead-lettered, the rest go in the next batch", async () => {
+    const a = new FakeAdapter({ edit: true, customSender: true });
+    const sent: string[][] = [];
+    a.batch = {
+      limit: 8,
+      accepts: () => true,
+      send: async (_t, msgs) => {
+        sent.push(msgs.map((m) => m.text));
+        return [{ id: "x1" }, { id: "x2" }, { refused: "Cliq refused the post" }];
+      },
+    };
+    const t = setup({ adapter: a });
+    a.writable = false;
+    for (const text of ["one", "two", "three", "four"]) t.emit(t.add({ text }));
+    await t.mirror.idle();
+    a.writable = true;
+    t.mirror.resume("cliq");
+    await t.mirror.idle();
+    // The one post left is not worth a batch: it goes the ordinary way.
+    expect(sent).toEqual([["one", "two", "three", "four"]]);
+    expect(t.adapter.posts.map((p) => p.msg.text)).toEqual(["four"]);
+    expect(t.mstore.deadLetters("cliq", t.project.id).map((d) => d.reason)).toEqual(["Cliq refused the post"]);
+    expect(t.mstore.outboxCount()).toBe(0);
+  });
+});
 
 describe("RoomMirror outbound", () => {
   it("mirrors a room-level message and skips agents-level posts", async () => {
@@ -281,22 +346,8 @@ describe("RoomMirror outbound", () => {
     expect(t.adapter.posts.map((p) => p.msg.text)).toEqual(["**Pip**\none", "**Pip**\ntwo"]);
   });
 
-  it("resolves a missing id after posting, so the card edits", async () => {
-    const a = new FakeAdapter({ edit: true, customSender: true }, true);
-    a.nextId = null;
-    a.resolved = "found9";
-    const t = setup({ adapter: a });
-    const row = t.cardOf(t.add(), "one");
-    t.emit(row);
-    await t.mirror.idle();
-    expect(t.mstore.externalIdOf("cliq", t.project.id, row.id)).toBe("found9");
-    t.emit(t.cardOf(row, "two"), "post-updated");
-    await t.mirror.idle();
-    expect(a.edits.map((e) => e.id)).toEqual(["found9"]);
-  });
-
   it("posts a new line when the id was never found", async () => {
-    const a = new FakeAdapter({ edit: true, customSender: true }, true);
+    const a = new FakeAdapter({ edit: true, customSender: true });
     a.nextId = null;
     const t = setup({ adapter: a });
     const row = t.cardOf(t.add(), "one");

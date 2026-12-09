@@ -42,7 +42,10 @@ export async function runCliqProbe(deps: CliqProbeCliDeps): Promise<boolean> {
     deps.print("Squeak is not running here (no control token). Start it first.");
     return false;
   }
-  const call = async (method: "GET" | "POST", route: string): Promise<{ lines: string[]; done: boolean; pass: boolean | null }> => {
+  const call = async (
+    method: "GET" | "POST",
+    route: string,
+  ): Promise<{ lines: string[]; done: boolean; pass: boolean | null }> => {
     const response = await f(`http://127.0.0.1:${deps.port}${route}`, { method, headers: { "x-squeak-token": token } });
     if (!response.ok) throw new Error(`The daemon answered ${response.status}`);
     return (await response.json()) as { lines: string[]; done: boolean; pass: boolean | null };

@@ -273,7 +273,10 @@ describe("the channel hands records to the journal", () => {
   it("lets the handler contract hear every record before anything else handles it", async () => {
     const observe = vi.fn();
     const records: CliqInboxRecord[] = [
-      { ...room("x", { kind: "result", src: "incoming", v: "abababababab" }), room: undefined } as unknown as CliqInboxRecord,
+      {
+        ...room("x", { kind: "result", src: "incoming", v: "abababababab" }),
+        room: undefined,
+      } as unknown as CliqInboxRecord,
     ];
     const channel = new CliqChannel({
       contract: { observe },

@@ -115,7 +115,9 @@ export class CliqProbe {
     fs.writeFileSync(this.statePath(), JSON.stringify({ target: cliqTarget(made.uniqueName, made.chatId) }), {
       mode: 0o600,
     });
-    this.say(`Made the "${PROBE_CHANNEL_NAME}" channel${made.botAdded === false ? " (the bot was NOT added: add it in Cliq)" : ""}.`);
+    this.say(
+      `Made the "${PROBE_CHANNEL_NAME}" channel${made.botAdded === false ? " (the bot was NOT added: add it in Cliq)" : ""}.`,
+    );
     return { unique: made.uniqueName, chatId: made.chatId };
   }
 
@@ -129,7 +131,11 @@ export class CliqProbe {
     // 1. The contract.
     let incomingCurrent = false;
     for (const status of this.o.contract.view()) {
-      const state = status.current ? "current" : status.heard === null ? "never heard" : `STALE (reports ${status.heard})`;
+      const state = status.current
+        ? "current"
+        : status.heard === null
+          ? "never heard"
+          : `STALE (reports ${status.heard})`;
       this.say(`handler ${status.piece}: ${state}`);
       if (status.piece === "incoming") incomingCurrent = status.current;
     }
@@ -156,7 +162,11 @@ export class CliqProbe {
         { op: "send", fields: { ...common, text: `Squeak probe ${stamp}: post 1 of 3` } },
         {
           op: "send",
-          fields: { ...common, text: `Squeak probe ${stamp}: post 2 of 3. Tap the button.`, buttons: JSON.stringify(button) },
+          fields: {
+            ...common,
+            text: `Squeak probe ${stamp}: post 2 of 3. Tap the button.`,
+            buttons: JSON.stringify(button),
+          },
         },
         { op: "send", fields: { ...common, text: `Squeak probe ${stamp}: post 3 of 3` } },
       ],
@@ -184,13 +194,16 @@ export class CliqProbe {
       this.say("history: the card carries its button.");
     } else this.say("history: the card has NO button (Cliq dropped it, or does not report buttons in history).");
     // 5. The tap.
-    this.say(`Waiting up to ${Math.round((this.o.tapWaitMs ?? TAP_WAIT_MS) / 1000)} s for you to tap "Tap me" in the "${PROBE_CHANNEL_NAME}" channel in Cliq...`);
+    this.say(
+      `Waiting up to ${Math.round((this.o.tapWaitMs ?? TAP_WAIT_MS) / 1000)} s for you to tap "Tap me" in the "${PROBE_CHANNEL_NAME}" channel in Cliq...`,
+    );
     const deadline = this.now() + (this.o.tapWaitMs ?? TAP_WAIT_MS);
     while (this.tapped === null && this.now() < deadline) await new Promise((r) => setTimeout(r, 250));
     if (this.tapped === null) this.say("No tap came back in time.");
     else this.say(`the tap came back ${Math.round((this.tapped - began) / 100) / 10} s after the batch started.`);
     // The tap is the proof the button is there; the history only says whether Cliq reports buttons back.
-    if (this.tapped !== null && !buttonOk) this.say("(The tap worked, so the button is there; history just does not show it.)");
+    if (this.tapped !== null && !buttonOk)
+      this.say("(The tap worked, so the button is there; history just does not show it.)");
     this.finish(this.tapped !== null);
   }
 }

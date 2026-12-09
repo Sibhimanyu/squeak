@@ -247,7 +247,9 @@ describe("what a create and a repair learn", () => {
         ),
     );
     await h.setup.bind(h.ids.alpha!);
-    h.reply(() => new Response(JSON.stringify({ ok: true, v: CURRENT, bot_added: true, threads: true, threads_on: true })));
+    h.reply(
+      () => new Response(JSON.stringify({ ok: true, v: CURRENT, bot_added: true, threads: true, threads_on: true })),
+    );
     expect(await h.setup.repair(h.ids.alpha!)).toEqual({ ok: true, message: "Fixed." });
     expect(JSON.parse(h.calls.at(-1)!.box)).toMatchObject({ op: "repair", channel: "squeakalpha", chat: "CT_7" });
     const v = await h.setup.view();
@@ -290,7 +292,9 @@ describe("what a create and a repair learn", () => {
     h.reply(() => new Response(JSON.stringify({ ok: true, chat_id: "CT_8", unique_name: "squeakalpha" })));
     await h.setup.bind(h.ids.alpha!);
     const info = vi.spyOn(logger, "info");
-    h.reply(() => new Response(JSON.stringify({ ok: true, v: CURRENT, bot_added: true, threads_on: true, secretish: "x1" })));
+    h.reply(
+      () => new Response(JSON.stringify({ ok: true, v: CURRENT, bot_added: true, threads_on: true, secretish: "x1" })),
+    );
     await h.setup.repair(h.ids.alpha!);
     const call = info.mock.calls.find((c) => c[0] === "cliq mirror repair answer");
     expect(call?.[1]).toEqual({ keys: ["botAdded", "ok", "threadsOn", "v"], v: CURRENT });

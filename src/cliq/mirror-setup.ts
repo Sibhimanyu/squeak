@@ -596,7 +596,8 @@ export class CliqMirrorSetup implements MirrorSetupEvents {
       if (result.v !== expectedVersions().incoming)
         return {
           ok: false,
-          reason: "Cliq's handler is out of date; paste the Incoming Webhook handler again in Settings, then press Fix.",
+          reason:
+            "Cliq's handler is out of date; paste the Incoming Webhook handler again in Settings, then press Fix.",
         };
       if (result.botAdded === undefined) return { ok: false, reason: "Cliq's answer was missing bot_added." };
       if (result.threadsOn === undefined) return { ok: false, reason: "Cliq's answer was missing threads_on." };

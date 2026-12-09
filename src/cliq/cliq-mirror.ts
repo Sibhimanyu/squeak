@@ -797,7 +797,9 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
   // Only the host asks for the timer (`reconcile`): a test that starts a mirror never reads Cliq's history unasked.
   const stopReconcile = d.reconcile ? reconciler.start() : () => undefined;
   // The gate: stale handlers pause the lanes; a current one (told by the daemon, or seen on the file) lets them go, once.
-  const stopGate = d.contract ? gateOnContract(d.contract, parts.bridge, mirror, reconciler, d.reconcile === true) : () => undefined;
+  const stopGate = d.contract
+    ? gateOnContract(d.contract, parts.bridge, mirror, reconciler, d.reconcile === true)
+    : () => undefined;
   const stop = (): void => {
     stopGate();
     stopReconcile();

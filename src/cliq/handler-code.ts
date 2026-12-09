@@ -136,7 +136,6 @@ return {"type":"banner","text":"Sent to your Mac","status":"success"};`;
   return { message: messageHandler, squeakbutton: buttonFunction, squeakreply: formFunction };
 }
 
-
 /** What the Room mirror's two handlers need beyond the relay: the bot, the Cliq connection, the data centre's host. */
 export interface MirrorHandlerSettings {
   /** The bot's unique name (`/bots/<name>/message` in the webhook URL). */
@@ -146,7 +145,6 @@ export interface MirrorHandlerSettings {
   /** The data centre's Cliq host, e.g. `cliq.zoho.in`. */
   cliqHost: string;
 }
-
 
 /** The connection's default name, and the scopes it needs (the setup text tells the person both). */
 export const CLIQ_MIRROR_CONNECTION = "squeakmirror";
@@ -834,4 +832,3 @@ return Map();`;
 
   return { incoming, participation };
 }
-

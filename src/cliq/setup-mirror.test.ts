@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { expectedVersions } from "./handler-contract.js";
-import {
-  CLIQ_MIRROR_SCOPES,
-  cliqHandlerBlocks,
-  cliqMirrorHandlerBlocks,
-  cliqMirrorHandlerScripts,
-} from "./setup.js";
+import { CLIQ_MIRROR_SCOPES, cliqHandlerBlocks, cliqMirrorHandlerBlocks, cliqMirrorHandlerScripts } from "./setup.js";
 
 const V = expectedVersions();
 

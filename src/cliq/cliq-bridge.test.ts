@@ -77,10 +77,16 @@ describe("parseBridgeResult", () => {
       JSON.stringify({
         ok: true,
         v: 5,
-        results: [{ ok: true, message_id: "1_2" }, { ok: false, error: "Cliq refused the post" }],
+        results: [
+          { ok: true, message_id: "1_2" },
+          { ok: false, error: "Cliq refused the post" },
+        ],
       }),
     );
-    expect(r.results).toEqual([{ ok: true, messageId: "1_2" }, { ok: false, error: "Cliq refused the post" }]);
+    expect(r.results).toEqual([
+      { ok: true, messageId: "1_2" },
+      { ok: false, error: "Cliq refused the post" },
+    ]);
     expect(r.v).toBe("legacy-5");
   });
 
@@ -248,7 +254,13 @@ describe("CliqBridge.batch", () => {
     const transport: BridgeTransport = {
       execute: async (c) => (
         sent.push(c),
-        { ok: true, results: [{ ok: true, messageId: "1_1" }, { ok: true, messageId: "1_2" }] }
+        {
+          ok: true,
+          results: [
+            { ok: true, messageId: "1_1" },
+            { ok: true, messageId: "1_2" },
+          ],
+        }
       ),
     };
     const bridge = new CliqBridge({ secret: SECRET, transport });
