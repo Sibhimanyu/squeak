@@ -91,6 +91,15 @@ export function readerRows(d: FeedRuleDeps, rows: RoomPostRow[]): RoomPostRow[] 
   });
 }
 
+/**
+ * `RoomView.shows` without a view: does the live stream send this post? One rule for the Mac's push and for a mirror, which
+ * only has the feed rule's inputs. Exported so no second copy of it exists.
+ */
+export function feedShows(rule: FeedRuleDeps, row: RoomPostRow): boolean {
+  if (isSqueakLine(row) || rule.store.absorbedPostIds([row.id]).has(row.id)) return false;
+  return readerRows(rule, [row]).length > 0 || (!!row.threadOf && flag("roomPostThreads"));
+}
+
 export class RoomView {
   constructor(private readonly o: { store: NativeStore; room: Room; tasks: RoomTasks }) {}
 
@@ -136,7 +145,6 @@ export class RoomView {
    * plus the one thing the push adds: a post in a thread also goes out (the Mac keeps threads out of the main feed).
    */
   shows(row: RoomPostRow): boolean {
-    if (isSqueakLine(row) || this.o.store.absorbedPostIds([row.id]).has(row.id)) return false;
-    return readerRows(this.rule, [row]).length > 0 || (!!row.threadOf && flag("roomPostThreads"));
+    return feedShows(this.rule, row);
   }
 }

@@ -64,6 +64,21 @@ export class PostAnswerLost extends Error {
   }
 }
 
+/**
+ * Thrown by an adapter's `post` or `edit` when the platform refused this message for good (a 4xx, an empty body, threads
+ * off): retrying can never work. The core does not retry it or hold the lane for it: it moves the send to a dead letter
+ * with `reason` and sends the next one.
+ */
+export class PermanentRefusal extends Error {
+  constructor(
+    readonly reason: string,
+    message = `The platform refused the post for good: ${reason}`,
+  ) {
+    super(message);
+    this.name = "PermanentRefusal";
+  }
+}
+
 /** One chat platform. The core knows nothing else about it. */
 export interface MirrorAdapter {
   readonly platform: string;

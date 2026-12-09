@@ -38,7 +38,28 @@ export function taskResultText(card: WorkCard): string {
   } else if (card.outcomeText ?? card.outcome) {
     lines.push((card.outcomeText ?? card.outcome) as string);
   }
-  return lines.length ? lines.join("\n") : "Done.";
+  if (lines.length === 0) lines.push("Done.");
+  // What the Mac's card shows under the sentence: its chips (the PR, the report), the PR of the result, how it was routed.
+  const seen = new Set<string>();
+  for (const chip of card.outcomeView?.chips ?? []) {
+    if (!chip.target || seen.has(chip.target)) continue;
+    seen.add(chip.target);
+    lines.push(`${chip.label}: ${chip.target}`);
+  }
+  const pr = card.moment?.kind === "result" ? card.moment.pr : undefined;
+  if (pr && !seen.has(pr.url)) lines.push(`PR #${pr.number}: ${pr.url}`);
+  if (card.routing?.reason) lines.push(`Routed: ${card.routing.reason}`);
+  return lines.join("\n");
+}
+
+/** A later round of the same Task (a retry, a "changes" round): it starts again, in the Task's thread. */
+export function taskRestartText(card: WorkCard): string {
+  return `On it again: ${card.title}`;
+}
+
+/** The Task changed holder: the Room says "Handed to <Duck>". */
+export function taskHandoffText(card: WorkCard): string {
+  return `Handed to ${card.duck.name}`;
 }
 
 export function taskDoneLineText(card: WorkCard): string {

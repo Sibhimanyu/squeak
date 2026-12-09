@@ -28,6 +28,8 @@ export function asksPort(tasks: AskTasks, o: { ownerName?: () => string } = {}):
         kind: "question",
         text: need.text,
         options: need.options,
+        ...(need.recommended !== undefined ? { recommended: need.recommended } : {}),
+        ...(card.routing?.reason ? { routedBecause: card.routing.reason } : {}),
       };
     }
     if (need.kind === "approval") {
@@ -38,6 +40,7 @@ export function asksPort(tasks: AskTasks, o: { ownerName?: () => string } = {}):
         kind: "approval",
         text: need.why || "Asks to run a command.",
         options: [],
+        ...(card.routing?.reason ? { routedBecause: card.routing.reason } : {}),
         ...(need.command ? { command: need.command } : {}),
       };
     }
@@ -45,10 +48,14 @@ export function asksPort(tasks: AskTasks, o: { ownerName?: () => string } = {}):
   };
   return {
     live,
+    // The outcome is the card's own stamp (`moment.answered`), what the Mac draws, never the raw Task's `asked`.
     resolved: (taskId, requestId) => {
-      const asked = tasks.get(taskId)?.task.asked;
-      if (!asked || asked.requestId !== requestId) return null;
-      return { kind: asked.answered.kind as "answer" | "allow" | "deny", by: asked.answered.by.name };
+      const moment = tasks.cardOf(taskId)?.moment;
+      if (!moment || (moment.kind !== "question" && moment.kind !== "approval")) return null;
+      if (moment.requestId !== requestId || !moment.answered) return null;
+      const kind = moment.answered.kind;
+      if (kind !== "answer" && kind !== "allow" && kind !== "deny") return null;
+      return { kind, by: moment.answered.by.name };
     },
     pondOf: (taskId) => tasks.get(taskId)?.projectId ?? null,
     titleOf: (taskId) => tasks.get(taskId)?.task.title ?? null,

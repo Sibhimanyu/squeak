@@ -11,6 +11,15 @@ export interface MirrorThreadRow {
   threadChatId: string | null;
 }
 
+/** See `MirrorStore.taskPhase`. */
+export interface TaskPhase {
+  run: number;
+  status: string;
+  endedAt: number | null;
+  holder: string | null;
+  handoffs: number;
+}
+
 export interface MirrorBinding {
   pondId: string;
   platform: string;
@@ -162,6 +171,30 @@ export class MirrorStore {
         posted_id TEXT
       );
       CREATE INDEX IF NOT EXISTS mirror_outbox_lane ON mirror_outbox (platform, pond_id, id);
+
+      CREATE TABLE IF NOT EXISTS mirror_dead_letter (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        platform TEXT NOT NULL,
+        pond_id TEXT NOT NULL,
+        post_id TEXT NOT NULL,
+        op TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        msg TEXT NOT NULL,
+        queued_at INTEGER NOT NULL,
+        dead_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS mirror_task_phase (
+        platform TEXT NOT NULL,
+        pond_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        run INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL,
+        ended_at INTEGER,
+        holder TEXT,
+        handoffs INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (platform, pond_id, task_id)
+      );
     `);
     // A table made before `kind` existed: add it once. Its rows were chat lines.
     const cols = this.db
@@ -339,7 +372,58 @@ export class MirrorStore {
     return stmt.all(platform, pondId, taskId).map((r) => r.state);
   }
 
+  /**
+   * Where a Task is in its life on a binding: which round of work it is on (`run`, 1 for the first), the status last
+   * announced, when that round ended, who holds it and how many hand-offs were announced. Each new round (a re-run, a
+   * "changes" round: it left done or failed, or ended again) is a new `run`, so its Started/Done/Failed announce again.
+   */
+  taskPhase(platform: string, pondId: string, taskId: string): TaskPhase | null {
+    const row = this.db
+      .prepare(
+        `SELECT run, status, ended_at, holder, handoffs FROM mirror_task_phase
+         WHERE platform = ? AND pond_id = ? AND task_id = ?`,
+      )
+      .get(platform, pondId, taskId) as
+      | { run: number; status: string; ended_at: number | null; holder: string | null; handoffs: number }
+      | undefined;
+    return row
+      ? { run: row.run, status: row.status, endedAt: row.ended_at, holder: row.holder, handoffs: row.handoffs }
+      : null;
+  }
+
+  setTaskPhase(platform: string, pondId: string, taskId: string, p: TaskPhase): void {
+    this.db
+      .prepare(
+        `INSERT INTO mirror_task_phase (platform, pond_id, task_id, run, status, ended_at, holder, handoffs)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(platform, pond_id, task_id) DO UPDATE SET
+           run = excluded.run, status = excluded.status, ended_at = excluded.ended_at,
+           holder = excluded.holder, handoffs = excluded.handoffs`,
+      )
+      .run(platform, pondId, taskId, p.run, p.status, p.endedAt, p.holder, p.handoffs);
+  }
+
   // ---- the durable outbound queue --------------------------------------------------------------------------------
+
+  /** A send the platform refused for good: kept with its reason (never retried), out of the lane so the next one goes. */
+  outboxDead(row: OutboxRow, reason: string, now: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO mirror_dead_letter (platform, pond_id, post_id, op, reason, msg, queued_at, dead_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(row.platform, row.pondId, row.postId, row.op, reason.slice(0, 300), row.msg, row.queuedAt, now);
+    this.db.prepare(`DELETE FROM mirror_outbox WHERE id = ?`).run(row.id);
+    this.db.prepare(`DELETE FROM mirror_dead_letter WHERE dead_at < ?`).run(now - MIRROR_KEEP_DAYS * 86_400_000);
+  }
+
+  /** The dead letters of a lane, newest first (a status page, tests). */
+  deadLetters(platform: string, pondId: string): Array<{ postId: string; op: string; reason: string; msg: string }> {
+    const stmt = this.db.prepare(
+      `SELECT post_id, op, reason, msg FROM mirror_dead_letter WHERE platform = ? AND pond_id = ? ORDER BY id DESC`,
+    ) as unknown as { all(...a: unknown[]): Array<{ post_id: string; op: string; reason: string; msg: string }> };
+    return stmt.all(platform, pondId).map((r) => ({ postId: r.post_id, op: r.op, reason: r.reason, msg: r.msg }));
+  }
 
   /**
    * Queues a send. A send for the same post that is still waiting (not posted, not the one running) takes the newer

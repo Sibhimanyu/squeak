@@ -80,6 +80,19 @@ function fakeTasks(open: Open) {
                   },
           }
         : {}),
+      // The card's own stamp of who decided (`moment.answered`), what the Mac draws; the mirror reads it from here.
+      ...(row.asked
+        ? {
+            moment: {
+              kind: row.asked.kind,
+              requestId: row.asked.requestId,
+              text: "",
+              options: [],
+              freeText: true,
+              answered: row.asked.answered,
+            },
+          }
+        : {}),
     }) as unknown as WorkCard;
   const tasks = {
     get: (id: string) => (id === "t1" ? { task: row, projectId: POND } : null),
