@@ -442,7 +442,7 @@ if(op == "send")
 	{
 		result.put("message_id",sent.get("message_id"));
 	}
-	else if(cmd.get("replyTo") != null && (cmd.get("thread") != null || cmd.get("threadChat") != null))
+	else if(cmd.get("replyTo") != null)
 	{
 ${refuse("Cliq refused the quoted post", "\t\t")}
 	}

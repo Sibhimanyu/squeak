@@ -53,6 +53,13 @@ describe("target", () => {
 const restOk = (messageId = "1796693689711%2061526902127"): BridgeResult => ({ ok: true, rest: true, messageId });
 
 describe("CliqMirrorAdapter.post", () => {
+  it("still posts a quoted reply outside a thread when Cliq refuses the quote", async () => {
+    const bridge = fakeBridge((_op, f) => (f.replyTo ? new BridgeError("Cliq refused the quoted post") : restOk()));
+    const a = new CliqMirrorAdapter({ bridge });
+    const quoted: MirrorMessage = { ...duck, replyToExternalId: "1796693689711_1" };
+    expect(await a.post(TARGET, quoted)).toBe("1796693689711_61526902127");
+  });
+
   it("sends a Duck line through the REST post with the Duck's own name and picture, and returns Cliq's id", async () => {
     const bridge = fakeBridge(() => restOk());
     const a = new CliqMirrorAdapter({ bridge, defaultImage: "https://img/default.png" });

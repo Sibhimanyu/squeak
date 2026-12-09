@@ -287,7 +287,8 @@ export class CliqMirrorAdapter implements MirrorAdapter {
     } catch (error) {
       // Cliq's webhook took the command but the handler's answer never came: it ran, so it must not be sent again.
       if (error instanceof BridgeError && error.answerLost) throw new PostAnswerLost();
-      if (replyTo && thread && error instanceof BridgeError && /^Cliq refused the quoted post/.test(error.message)) {
+      // `reply_to` is not verified against live Cliq: a refused quote is sent again without it, never lost.
+      if (replyTo && error instanceof BridgeError && /^Cliq refused the quoted post/.test(error.message)) {
         const fallback = { ...msg };
         delete fallback.replyToExternalId;
         return this.postPart(target, fallback, text);
@@ -400,7 +401,8 @@ export class CliqMirrorAdapter implements MirrorAdapter {
     }
     if (status >= 500) return this.foundOrFallback(target, msg);
     const code = codeOf(answer);
-    if (msg.replyToExternalId && thread && code === "extra_param_found") {
+    // `reply_to` is not verified against live Cliq: any refusal of a quoted post is retried once without it.
+    if (msg.replyToExternalId && status >= 400 && status < 500 && ![401, 403, 404, 408, 429].includes(status)) {
       const fallback = { ...msg };
       delete fallback.replyToExternalId;
       return this.postDirect(target, fallback, text, bot);
