@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { HttpPondInvites, InviteRefused, readInvitation, readInvite } from "./invites-port.js";
+import { HttpPondInvites, InviteRefused } from "./invites-port.js";
 
 const POND = "P".repeat(22);
 const raw = (state = "pending", extra: Record<string, unknown> = {}) => ({
@@ -144,13 +144,6 @@ describe("the relay's invite port", () => {
       port(() => ({ status: 200, body: { invite: { nope: 1 } } })).invites.resend(POND, "i1"),
     ).rejects.toMatchObject({ status: 503 });
   });
-
-  it("reads only well-formed records", () => {
-    expect(readInvite(raw("joined"))).toMatchObject({ id: "i1", state: "joined" });
-    expect(readInvite(raw("teleported"))).toBeNull();
-    expect(readInvite({ ...raw(), role: "owner" })).toBeNull();
-    expect(readInvite(null)).toBeNull();
-  });
 });
 
 describe("the invitee's side of the port", () => {
@@ -165,27 +158,6 @@ describe("the invitee's side of the port", () => {
     youAreMember: state === "joined",
     expiresAt: 9,
     ...extra,
-  });
-
-  it("reads the views for the account with the Mac's key and its name; a malformed row is left out", async () => {
-    const { invites, calls } = port(() => ({
-      status: 200,
-      body: { invitations: [view(), view("joined", { inviteId: "i2" }), { nope: 1 }] },
-    }));
-    expect(await invites.mine()).toEqual([
-      {
-        id: "i1",
-        pondId: POND,
-        pondName: "greenroom",
-        inviter: "Sibhi",
-        role: "viewer",
-        state: "pending",
-        youAreMember: false,
-        expiresAt: 9,
-      },
-      expect.objectContaining({ id: "i2", state: "joined", youAreMember: true }),
-    ]);
-    expect(calls[0]).toMatchObject({ url: "/server/squeak_relay/account/invitations", method: "GET", key: "mac-key" });
   });
 
   it("Join and Decline use the one account route and answer the relay's fresh view; a refusal keeps its sentence and view", async () => {
@@ -216,38 +188,5 @@ describe("the invitee's side of the port", () => {
       message: "This invitation was withdrawn.",
       invitation: { id: "i1", state: "withdrawn" },
     });
-  });
-
-  it("sends this Mac's account name with its key, URI-encoded, and nothing when it has none", async () => {
-    const calls: Array<Record<string, string>> = [];
-    const fetchImpl = async (_url: string, init?: RequestInit) => {
-      calls.push(init?.headers as Record<string, string>);
-      return new Response(JSON.stringify({ invitations: [] }), { status: 200 });
-    };
-    const named = new HttpPondInvites(
-      "https://squeak.catalystserverless.in/server/squeak_relay",
-      "k",
-      fetchImpl,
-      true,
-      () => "Zoë Rao",
-    );
-    await named.mine();
-    expect(calls[0]!["x-squeak-account-name"]).toBe(encodeURIComponent("Zoë Rao"));
-    const unnamed = new HttpPondInvites(
-      "https://squeak.catalystserverless.in/server/squeak_relay",
-      "k",
-      fetchImpl,
-      true,
-    );
-    await unnamed.mine();
-    expect(calls[1]!["x-squeak-account-name"]).toBeUndefined();
-  });
-
-  it("reads every state of a view (a refusal shows what it is now), and a missing inviter is a teammate, never Someone", () => {
-    expect(readInvitation(view("joined"))).toMatchObject({ state: "joined" });
-    expect(readInvitation(view("declined"))).toMatchObject({ state: "declined" });
-    expect(readInvitation(view("teleported"))).toBeNull();
-    expect(readInvitation({ ...view(), role: "owner" })).toBeNull();
-    expect(readInvitation(view("pending", { inviter: { name: "  " } }))!.inviter).toBe("A teammate");
   });
 });

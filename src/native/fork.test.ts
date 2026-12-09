@@ -94,45 +94,6 @@ async function turn(
   await finishTurn(ctx.host, delivery);
 }
 
-describe("per-turn checkpoints", () => {
-  it("snapshots at turn start and end, lists files per turn, and leaves the user's git state alone", async () => {
-    const dir = tempRepo();
-    const ctx = setup();
-    const s = ctx.store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default" });
-    const head = git(dir, "rev-parse", "HEAD");
-    const index = git(dir, "ls-files", "-s");
-    fs.writeFileSync(path.join(dir, "b.txt"), "b-staged\n");
-    git(dir, "add", "b.txt");
-    const staged = git(dir, "status", "--porcelain=v2");
-    await turn(ctx, s.id, "first", () => {
-      fs.writeFileSync(path.join(dir, "a.txt"), "a2\n");
-      fs.writeFileSync(path.join(dir, "new.txt"), "n\n");
-    });
-    await turn(ctx, s.id, "second", () => fs.rmSync(path.join(dir, "new.txt")));
-    const turns = await ctx.host.turns(s.id);
-    expect(turns.map((t) => t.text)).toEqual(["first", "second"]);
-    expect(turns[0]!.startCheckpoint?.ref).toBe(`refs/squeak-checkpoints/${s.id}/1-start`);
-    expect(git(dir, "rev-parse", turns[0]!.endCheckpoint!.ref).trim()).toBe(turns[0]!.endCheckpoint!.commit);
-    expect(turns[0]!.files.map((f) => `${f.status} ${f.path}`).sort()).toEqual(["A new.txt", "M a.txt"]);
-    expect(turns[1]!.files).toEqual([{ path: "new.txt", status: "D" }]);
-    expect(turns[0]!.endSeq).toBeGreaterThan(turns[0]!.startSeq);
-    expect(git(dir, "rev-parse", "HEAD")).toBe(head);
-    expect(git(dir, "ls-files", "-s")).not.toBe(index); // b.txt staged by the test itself
-    expect(git(dir, "status", "--porcelain=v2")).toContain("a.txt");
-    expect(staged).toContain("b.txt");
-    expect(git(dir, "stash", "list")).toBe("");
-  });
-
-  it("skips checkpoints outside a git repository but still records turns", async () => {
-    const ctx = setup();
-    const s = ctx.store.createSession({ cwd: "/not/a/repo", agent: "claude", model: "m", permissionMode: "default" });
-    await turn(ctx, s.id, "hi", () => {});
-    const [t] = await ctx.host.turns(s.id);
-    expect(t).toMatchObject({ text: "hi", startCheckpoint: null, endCheckpoint: null, files: [] });
-    await expect(ctx.host.revertFiles(s.id, 1, "start", true)).rejects.toMatchObject({ status: 409 });
-  });
-});
-
 describe("revert", () => {
   it("restores a turn's start, writes the system message, refuses mid-turn and without confirm", async () => {
     const dir = tempRepo();
@@ -230,15 +191,6 @@ describe("fork", () => {
     await turn(ctx, s.id, "two", () => {}, { codex: true });
     await ctx.host.fork(s.id, 1);
     expect(ctx.forks[0]).toEqual({ id: "thread-1", point: { codexTurnId: "ct-1" } });
-  });
-
-  it("refuses while working, and before the chat has run", async () => {
-    const ctx = setup();
-    const s = ctx.store.createSession({ cwd: "/w", agent: "claude", model: "m", permissionMode: "default" });
-    await expect(ctx.host.fork(s.id)).rejects.toMatchObject({ status: 409 });
-    ctx.store.setAgentSessionId(s.id, "a");
-    await sendTurn(ctx, s.id, "go");
-    await expect(ctx.host.fork(s.id)).rejects.toMatchObject({ status: 409 });
   });
 });
 

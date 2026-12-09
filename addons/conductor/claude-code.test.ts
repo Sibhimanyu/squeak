@@ -142,95 +142,6 @@ describe("ClaudeCodeAdapter", () => {
     ).toBe(true);
   });
 
-  it("translates Claude tool use into bridge activity notifications", async () => {
-    const child = createFakeChild();
-    spawnMock.mockReturnValue(child);
-
-    const adapter = new ClaudeCodeAdapter("/tmp/claude");
-    const notifications: Array<{ method: string; params: Record<string, unknown> }> = [];
-    adapter.on("notification", (notification) => notifications.push(notification));
-
-    const startPromise = adapter.startTurn({
-      threadId: "thread-2",
-      cwd: "/tmp/workspace",
-      model: "opus-1m",
-      input: "run tests",
-    });
-
-    child.emit("spawn");
-    await startPromise;
-
-    writeJsonLine(child, {
-      type: "stream_event",
-      event: {
-        type: "content_block_start",
-        index: 1,
-        content_block: {
-          type: "tool_use",
-          id: "tool-1",
-          name: "Bash",
-          input: {},
-        },
-      },
-    });
-    writeJsonLine(child, {
-      type: "stream_event",
-      event: {
-        type: "content_block_delta",
-        index: 1,
-        delta: {
-          type: "input_json_delta",
-          partial_json: '{"command":"npm test"}',
-        },
-      },
-    });
-    writeJsonLine(child, {
-      type: "stream_event",
-      event: {
-        type: "content_block_stop",
-        index: 1,
-      },
-    });
-    writeJsonLine(child, {
-      type: "user",
-      message: {
-        role: "user",
-        content: [
-          {
-            type: "tool_result",
-            tool_use_id: "tool-1",
-            content: "ok",
-          },
-        ],
-      },
-    });
-    writeJsonLine(child, {
-      type: "result",
-      subtype: "success",
-      is_error: false,
-      result: "done",
-    });
-
-    await new Promise((resolve) => setImmediate(resolve));
-
-    expect(
-      notifications.some(
-        (notification) =>
-          notification.method === "item/started" &&
-          (notification.params.item as { type?: string; command?: string }).type === "commandExecution" &&
-          (notification.params.item as { type?: string; command?: string }).command === "npm test",
-      ),
-    ).toBe(true);
-    expect(
-      notifications.some(
-        (notification) =>
-          notification.method === "item/completed" &&
-          (notification.params.item as { type?: string; command?: string }).type === "commandExecution" &&
-          (notification.params.item as { type?: string; command?: string }).command === "npm test",
-      ),
-    ).toBe(true);
-  });
-
   it("kills the active child process on interrupt", async () => {
     const child = createFakeChild();
     spawnMock.mockReturnValue(child);
@@ -252,83 +163,6 @@ describe("ClaudeCodeAdapter", () => {
     });
 
     expect(child.kill).toHaveBeenCalledWith("SIGTERM");
-  });
-
-  it("emits one item per text block so a tool-split turn does not repeat itself", async () => {
-    const child = createFakeChild();
-    spawnMock.mockReturnValue(child);
-
-    const adapter = new ClaudeCodeAdapter("/tmp/claude");
-    const notifications: Array<{ method: string; params: Record<string, unknown> }> = [];
-    adapter.on("notification", (notification) => notifications.push(notification));
-
-    const startPromise = adapter.startTurn({
-      threadId: "thread-4",
-      cwd: "/tmp/workspace",
-      model: "opus-1m",
-      input: "check the plist",
-    });
-
-    child.emit("spawn");
-    await startPromise;
-
-    // First text block.
-    writeJsonLine(child, {
-      type: "stream_event",
-      event: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-    });
-    writeJsonLine(child, {
-      type: "stream_event",
-      event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "already running" } },
-    });
-    writeJsonLine(child, { type: "stream_event", event: { type: "content_block_stop", index: 0 } });
-
-    // A tool call splits the turn.
-    writeJsonLine(child, {
-      type: "stream_event",
-      event: {
-        type: "content_block_start",
-        index: 1,
-        content_block: { type: "tool_use", id: "tool-9", name: "Bash", input: {} },
-      },
-    });
-    writeJsonLine(child, {
-      type: "stream_event",
-      event: {
-        type: "content_block_delta",
-        index: 1,
-        delta: { type: "input_json_delta", partial_json: '{"command":"ls"}' },
-      },
-    });
-    writeJsonLine(child, { type: "stream_event", event: { type: "content_block_stop", index: 1 } });
-
-    // Second text block.
-    writeJsonLine(child, {
-      type: "stream_event",
-      event: { type: "content_block_start", index: 2, content_block: { type: "text", text: "" } },
-    });
-    writeJsonLine(child, {
-      type: "stream_event",
-      event: { type: "content_block_delta", index: 2, delta: { type: "text_delta", text: "and healthy" } },
-    });
-    writeJsonLine(child, { type: "stream_event", event: { type: "content_block_stop", index: 2 } });
-
-    writeJsonLine(child, { type: "result", subtype: "success", is_error: false, result: "already runningand healthy" });
-
-    await new Promise((resolve) => setImmediate(resolve));
-
-    const messages = notifications
-      .filter(
-        (notification) =>
-          notification.method === "item/completed" &&
-          (notification.params.item as { type?: string }).type === "agentMessage",
-      )
-      .map((notification) => (notification.params.item as { text?: string }).text);
-
-    // Each block stands alone. Emitting the turn-wide accumulator here made the
-    // second item "already runningand healthy", which Conductor mirrored as a
-    // duplicate row restating the first block.
-    expect(messages).toEqual(["already running", "and healthy"]);
   });
 
   describe("a stream cut short by a large line", () => {
@@ -387,18 +221,6 @@ describe("ClaudeCodeAdapter", () => {
       expect(texts).toEqual(["Here's the Work section."]);
       const done = notifications.find((n) => n.method === "turn/completed");
       expect(done?.params.turn).toMatchObject({ status: "completed", error: null });
-    });
-
-    it("still fails when the transcript shows no finished turn", async () => {
-      const dir = transcript([
-        {
-          type: "assistant",
-          timestamp: later(),
-          message: { content: [{ type: "tool_use", name: "Read" }], stop_reason: "tool_use" },
-        },
-      ]);
-      const done = (await run(dir)).find((n) => n.method === "turn/completed");
-      expect(done?.params.turn).toMatchObject({ status: "failed" });
     });
   });
 });

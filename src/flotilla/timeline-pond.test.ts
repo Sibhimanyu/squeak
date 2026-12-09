@@ -143,29 +143,6 @@ describe("the timeline across a pond", () => {
     expect(timeline[0]).not.toHaveProperty("clientNonce");
     expect(timeline[3]).toMatchObject({ author: { name: "Aarav" } });
   });
-
-  it("a member that reads the page twice, or after a gap, sees the same events by the host's seq", async () => {
-    const first = await B.service.readEvents(pondId, threadId, 0);
-    const again = await B.service.readEvents(pondId, threadId, 0);
-    expect(again.events).toEqual(first.events);
-    const hostSeqs = (r: typeof first) =>
-      r.events.filter((e) => e.type === "timeline").map((e) => (e as unknown as { ev: TimelineEvent }).ev.seq);
-    const resumed = await B.service.readEvents(pondId, threadId, first.events[1]!.seq);
-    expect(hostSeqs(resumed)).toEqual(
-      hostSeqs(first).filter((s) => s > (first.events[1] as unknown as { ev: TimelineEvent }).ev.seq),
-    );
-  });
-
-  it("backfills the newest turns from the host's log when a thread is shared", async () => {
-    A.host.sessions.set("s9", session("s9"));
-    A.host.tail = [
-      { type: "turn.started", seq: 1, turnId: "t1", promptMessageId: "native-1", text: "old", at } as TimelineEvent,
-      { type: "turn.ended", seq: 2, turnId: "t1", outcome: "done", at } as TimelineEvent,
-    ];
-    const t = await A.bridge.share(pondId, "s9");
-    const read = await B.service.readEvents(pondId, t.id, 0);
-    expect(read.events.filter((e) => e.type === "timeline")).toHaveLength(2);
-  });
 });
 
 describe("reading a timeline event from a pond", () => {

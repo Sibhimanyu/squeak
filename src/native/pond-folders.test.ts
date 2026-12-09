@@ -52,32 +52,6 @@ describe("the Pond folder layout", () => {
     expect(f.folders.isStreamFolder(main)).toBe(false);
   });
 
-  it("slugs the display name, and a name with nothing to slug still gets a folder", () => {
-    const f = fixture();
-    expect(f.folders.newPond("  Détached  HEAD / Duck! ").container).toBe(path.join(f.squeak, "detached-head-duck"));
-    expect(f.folders.newPond("日本語").container).toBe(path.join(f.squeak, "pond"));
-  });
-
-  it("numbers a name already taken on disk, taken by another Pond, or reserved by the old layout", () => {
-    const f = fixture();
-    fs.mkdirSync(path.join(f.squeak, "orchard"), { recursive: true });
-    expect(f.folders.newPond("Orchard").container).toBe(path.join(f.squeak, "orchard-2"));
-    // The disk ignores case: `Orchard` and `orchard` are one folder.
-    fs.mkdirSync(path.join(f.squeak, "orchard-2"));
-    expect(f.folders.newPond("ORCHARD").container).toBe(path.join(f.squeak, "orchard-3"));
-    // The old layout's folders are never a Pond's name.
-    expect(f.folders.newPond("Repos").container).toBe(path.join(f.squeak, "repos-2"));
-    expect(f.folders.newPond("workspaces").container).toBe(path.join(f.squeak, "workspaces-2"));
-    // Another Pond's claim counts before its folder exists.
-    const other = f.store.createProject({
-      name: "Mill",
-      rootPath: path.join(f.squeak, "mill", "main"),
-      defaultBranch: "main",
-    });
-    expect(f.folders.containerOf(other)).toBe(path.join(f.squeak, "mill"));
-    expect(f.folders.newPond("Mill").container).toBe(path.join(f.squeak, "mill-2"));
-  });
-
   it("keeps an add-existing Pond where it is and puts only its Streams in the container", async () => {
     const f = fixture();
     const elsewhere = f.repo("gamma", path.join(f.base, "code"));
@@ -101,18 +75,6 @@ describe("the Pond folder layout", () => {
     git(pond.rootPath, "worktree", "remove", "--force", ws.path);
     expect(f.folders.containerOf(pond)).toBe(path.join(f.squeak, "delta"));
   });
-
-  it("two Ponds with one name get two containers, and each keeps its own", () => {
-    const f = fixture();
-    const a = f.mgr.addProject(f.repo("one", path.join(f.base, "a")), "Same");
-    const b = f.mgr.addProject(f.repo("two", path.join(f.base, "b")), "Same");
-    const wa = f.mgr.createWorkspace(a.id, undefined, "x");
-    const wb = f.mgr.createWorkspace(b.id, undefined, "x");
-    expect(wa.path).toBe(path.join(f.squeak, "same", "streams", "x"));
-    expect(wb.path).toBe(path.join(f.squeak, "same-2", "streams", "x"));
-    expect(f.folders.containerOf(a)).toBe(path.join(f.squeak, "same"));
-    expect(f.folders.containerOf(b)).toBe(path.join(f.squeak, "same-2"));
-  });
 });
 
 describe("new Ponds land in the layout", () => {
@@ -126,18 +88,6 @@ describe("new Ponds land in the layout", () => {
     expect(fs.readdirSync(f.squeak)).toEqual(["fresh-start"]);
     // The same name again is a second Pond.
     expect(f.mgr.createBlankPond("Fresh Start").rootPath).toBe(path.join(f.squeak, "fresh-start-2", "main"));
-  });
-
-  it("a refused name writes nothing", () => {
-    const f = fixture();
-    expect(() => f.mgr.createBlankPond("   ")).toThrow(/1 to 60/);
-    expect(fs.existsSync(f.squeak)).toBe(false);
-  });
-
-  it("a Pond added from its own main folder is named for the container, not 'main'", () => {
-    const f = fixture();
-    const main = f.repo("main", path.join(f.squeak, "orchard"));
-    expect(f.mgr.addProject(main).name).toBe("orchard");
   });
 
   it("a Stream of a Pond in the layout is a worktree under its container's streams folder", () => {

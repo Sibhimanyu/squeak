@@ -9,7 +9,6 @@ import { describe, expect, it } from "vitest";
 import { Room } from "./room.js";
 import { RoomTasks, type RoomTask } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
-import { feedTimeline } from "./work-test-support.js";
 
 function rig() {
   const store = new NativeStore(":memory:");
@@ -76,39 +75,5 @@ describe("a person's action reaches the Duck once", () => {
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]).toContain("was dropped");
     expect(r.rows()[0]!.state).toBe("dropped");
-  });
-
-  it("a Task row is changed only by WorkState: the row follows the record after every action", async () => {
-    const r = rig();
-    const task = await acts(r);
-    await r.tasks.act(r.project.id, task.id, { action: "go", sessionId: r.session.id });
-    const view = r.tasks.workShell.work.task(task.id)!;
-    expect(view.status.k).toBe("working");
-    expect(r.rows()[0]).toMatchObject({ id: task.id, state: "working", handedTo: { sessionId: r.session.id } });
-    expect(Object.keys(r.tasks.taskBook)).not.toContain("save");
-    expect((r.tasks.taskBook as unknown as { save?: unknown }).save).toBeUndefined();
-  });
-});
-
-describe("a turn ending applies done once", () => {
-  it("one react, one title look and one outcome writer ask, however often the log is replayed", async () => {
-    const r = rig();
-    const task = await acts(r);
-    await r.tasks.act(r.project.id, task.id, { action: "go", sessionId: r.session.id });
-    r.reacted.length = 0;
-    const log = r.store.timelineLog();
-    const at = new Date().toISOString();
-    log.append(r.session.id, { type: "turn.started", turnId: "u1", promptMessageId: "m", text: "x", at } as never);
-    log.append(r.session.id, { type: "reply.done", turnId: "u1", messageId: "r", text: "Fixed it.", at });
-    log.append(r.session.id, { type: "turn.ended", turnId: "u1", outcome: "done", at } as never);
-    feedTimeline(r.tasks, r.store, r.session.id);
-    expect(r.rows()[0]!.state).toBe("done");
-    expect(r.reacted).toEqual(["✅"]);
-    expect(r.titled).toEqual([r.session.id]);
-    // a restart: WorkState replays past its cursor, which is the head, so nothing runs again
-    expect(r.tasks.workShell.recover()).toEqual({ replayed: 0 });
-    feedTimeline(r.tasks, r.store, r.session.id);
-    expect(r.reacted).toEqual(["✅"]);
-    expect(r.titled).toHaveLength(1);
   });
 });

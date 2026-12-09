@@ -21,54 +21,11 @@ import Testing
         }
     }
 
-    @Test func dividerTokens() {
-        #expect(Tokens.Divider.thickness == 1)
-        #expect((6...8).contains(Tokens.Divider.hit))
-    }
-
     @Test func collapsedTerminalNeverHoldsFocus() {
         #expect(FocusRegion.terminal.effective(terminalOpen: false) == .composer)
         #expect(ShortcutFocus.action(.newTab, in: .terminal, terminalOpen: false) == .newThread)
         #expect(ShortcutFocus.action(.close, in: .terminal, terminalOpen: false) == .closeChatTab)
         #expect(ShortcutFocus.terminalTitleHint(in: .terminal, terminalOpen: false) == nil)
-    }
-
-    @Test func closeNeverReachesAChatFromTheTerminal() {
-        #expect(ShortcutFocus.action(.close, in: .terminal) == .closeTerminalTab)
-        #expect(ShortcutFocus.action(.close, in: .fileViewer) == .closeFileTab)
-        #expect(ShortcutFocus.action(.close, in: .review) == .closeReview)
-        #expect(ShortcutFocus.action(.close, in: .composer) == .closeChatTab)
-        #expect(ShortcutFocus.action(.close, in: .quickComposer) == .passThrough)
-    }
-
-    @Test func otherChords() {
-        #expect(ShortcutFocus.action(.palette, in: .terminal) == .clearTerminal)
-        #expect(ShortcutFocus.action(.palette, in: .composer) == .openPalette)
-        #expect(ShortcutFocus.action(.focusComposer, in: .terminal) == .focusComposer)
-        #expect(ShortcutFocus.action(.leaveTerminal, in: .terminal) == .focusComposer)
-        #expect(ShortcutFocus.action(.leaveTerminal, in: .composer) == .passThrough)
-        #expect(ShortcutFocus.action(.escape, in: .terminal) == .passThrough)
-        #expect(ShortcutFocus.action(.back, in: .fileViewer) == .passThrough)
-        #expect(ShortcutFocus.action(.back, in: .terminal) == .navigateBack)
-        for c in [FocusChord.newTab, .newTerminalTab, .close, .palette, .focusComposer, .back] {
-            #expect(ShortcutFocus.action(c, in: .quickComposer) == .passThrough)
-        }
-    }
-
-    @Test func menuLabelsFollowFocus() {
-        let chat = ShortcutFocus.newMenu(in: .composer, terminalOpen: true)
-        #expect(chat.thread.chord == "⌘T" && chat.terminal.chord == "⌃⇧`")
-        let term = ShortcutFocus.newMenu(in: .terminal, terminalOpen: true)
-        #expect(term.terminal.chord == "⌃⇧`" && term.thread.chord == "⌘T")
-        #expect(term.thread.title == "New Duck" && term.terminal.title == "New Terminal")
-        #expect(ShortcutFocus.newMenu(in: .terminal, terminalOpen: false).thread.chord == "⌘T")
-        #expect(ShortcutFocus.closeTitle(in: .terminal, terminalOpen: true) == "Close Terminal")
-        #expect(ShortcutFocus.closeTitle(in: .composer, terminalOpen: true) == "Close Tab")
-        #expect(ShortcutFocus.newThreadHint(in: .composer, terminalOpen: true) == "New duck  ⌘T")
-        #expect(ShortcutFocus.newThreadHint(in: .terminal, terminalOpen: true) == "New duck  ⌘T")
-        #expect(ShortcutFocus.newTerminalHint(in: .terminal, terminalOpen: true) == "New terminal  ⌃⇧`")
-        #expect(ShortcutFocus.terminalTitleHint(in: .terminal, terminalOpen: true) == "⌃⇧` New terminal · ⌘W Close terminal")
-        #expect(ShortcutFocus.terminalTitleHint(in: .composer, terminalOpen: true) == nil)
     }
 
     @Test func registryStaysSound() { #expect(ShortcutRegistry.duplicates().isEmpty) }

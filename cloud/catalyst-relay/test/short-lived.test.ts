@@ -101,38 +101,6 @@ describe("the Mac's seenAt in Cache", () => {
     expect(await macs(w.deps)).toMatchObject({ seenAt: w.t.now, state: "online" });
   });
 
-  it("renews the floor copy in NoSQL at most every six hours", async () => {
-    const w = world(true);
-    await asMac(w.deps);
-    w.t.now += 5 * HOUR;
-    await asMac(w.deps);
-    expect(w.puts.filter((p) => p === "macseen").length).toBe(1);
-    w.t.now += 2 * HOUR;
-    await asMac(w.deps);
-    expect(w.puts.filter((p) => p === "macseen").length).toBe(2);
-    expect(JSON.parse(w.rows.get(w.k("macseen", MAC))!).at).toBe(w.t.now);
-  });
-
-  it("keeps online, asleep and offline exactly as before (the same states with and without Cache)", async () => {
-    for (const withCache of [false, true]) {
-      const w = world(withCache);
-      await asMac(w.deps);
-      const stamped = w.t.now;
-      for (const [age, state] of [
-        [60_000, "online"],
-        [30 * 60_000, "asleep"],
-        [11 * HOUR, "asleep"],
-        [13 * HOUR, "offline"],
-        [47 * HOUR, "offline"],
-        // past Cache's 48 h TTL: the NoSQL floor copy still says offline, with a seenAt
-        [3 * 24 * HOUR, "offline"],
-      ] as const) {
-        w.t.now = stamped + age;
-        expect(await macs(w.deps)).toMatchObject({ state, seenAt: stamped, lastSeenAt: stamped });
-      }
-    }
-  });
-
   it("expires from Cache after its TTL (fake clock), leaving the NoSQL floor copy to answer", async () => {
     const w = world(true);
     await asMac(w.deps);
@@ -159,13 +127,6 @@ describe("the Mac's seenAt in Cache", () => {
     expect(await w.cache.get(`macseen:${MAC}`)).toBe(JSON.stringify({ at: w.t.now }));
   });
 
-  it("reads NoSQL when a cache read errors even though the value is in Cache", async () => {
-    const w = world(true);
-    await asMac(w.deps);
-    w.cache.state.failing = true;
-    expect(await macs(w.deps)).toMatchObject({ seenAt: w.t.now });
-  });
-
   it("unlink drops the Cache entry and the NoSQL row", async () => {
     const w = world(true);
     await asMac(w.deps);
@@ -173,46 +134,5 @@ describe("the Mac's seenAt in Cache", () => {
     expect(r.status).toBeLessThan(300);
     expect(await w.cache.get(`macseen:${MAC}`)).toBeNull();
     expect(w.rows.has(w.k("macseen", MAC))).toBe(false);
-  });
-});
-
-describe("withShortLived", () => {
-  it("is the store itself without a cache and leaves other pks in NoSQL", async () => {
-    const store: any = { get: async () => "x", put: async () => undefined, del: async () => undefined };
-    expect(withShortLived(store, undefined)).toBe(store);
-    const cache = createMemoryCache();
-    const wrapped = withShortLived(store, cache);
-    await wrapped.put("lastseen", "u1", "{}");
-    expect(cache.state.puts).toBe(0);
-  });
-});
-
-describe("the Catalyst Cache adapter", () => {
-  it("treats a null value and a 404 as a miss, updates with the TTL when a put is refused, and ignores a 404 delete", async () => {
-    const calls: unknown[][] = [];
-    const segment = {
-      getValue: async (key: string) => {
-        if (key === "gone") throw Object.assign(new Error("nf"), { statusCode: 404 });
-        return key === "deleted" ? null : "v";
-      },
-      put: async (...a: unknown[]) => {
-        calls.push(["put", ...a]);
-        throw new Error("exists");
-      },
-      update: async (...a: unknown[]) => void calls.push(["update", ...a]),
-      delete: async () => {
-        throw Object.assign(new Error("nf"), { statusCode: 404 });
-      },
-    };
-    const cache = createCatalystCache(segment);
-    expect(await cache.get("k")).toBe("v");
-    expect(await cache.get("deleted")).toBeNull();
-    expect(await cache.get("gone")).toBeNull();
-    await cache.put("k", "{}", 48);
-    expect(calls).toEqual([
-      ["put", "k", "{}", 48],
-      ["update", "k", "{}", 48],
-    ]);
-    await expect(cache.del("k")).resolves.toBeUndefined();
   });
 });

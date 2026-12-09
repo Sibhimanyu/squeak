@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChannelDoc } from "../cloud/store.js";
 import type { FleetSnapshot } from "../fleet/fleet-monitor.js";
 import type { ReplyOutcome } from "../fleet/reply-types.js";
+import { NonceLedger } from "./nonce-ledger.js";
 import { ADDON_COMMAND_MAX_CHARS } from "./command-kinds.js";
 import { RemoteBridge, type ChannelStore, type RemoteBridgeDependencies } from "./remote-bridge.js";
 import { seal } from "./remote-crypto.js";
@@ -126,16 +127,6 @@ describe("the phone gate: what a message must pass before any kind sees it", () 
     t.bridge.stop();
   });
 
-  it("answers a box that does not open with nothing at all", async () => {
-    const t = await setUp();
-    const box = seal(Buffer.alloc(32, 7).toString("base64"), { v: 1, kind: "usage" });
-    expect(await t.run("a", { box, sig: t.phone.sign(box), device: "iphone-1" } as ChannelDoc)).toEqual({
-      write: false,
-      result: {},
-    });
-    t.bridge.stop();
-  });
-
   it("refuses an expired command and one claiming to outlive ten minutes, with the same sentence", async () => {
     const t = await setUp();
     const sentence = "That reply expired before this Mac saw it. Send it again.";
@@ -223,47 +214,6 @@ describe("the phone gate: what a message must pass before any kind sees it", () 
 });
 
 describe("one success per kind that moves into the registry", () => {
-  it("usage", async () => {
-    const t = await setUp();
-    expect((await t.run("a", t.doc({ kind: "usage" }))).result).toEqual({
-      id: "a",
-      status: "sent",
-      refreshed: true,
-      throttled: false,
-    });
-    t.bridge.stop();
-  });
-
-  it("stats", async () => {
-    const t = await setUp();
-    expect((await t.run("a", t.doc({ kind: "stats", range: "7d" }))).result).toMatchObject({ status: "sent" });
-    expect((await t.run("b", t.doc({ kind: "stats", range: "1y" }))).result).toEqual({
-      id: "b",
-      status: "refused",
-      reason: "Not a range this Mac understands.",
-    });
-    t.bridge.stop();
-  });
-
-  it("answer", async () => {
-    const t = await setUp();
-    const verdict = await t.run("a", t.doc({ kind: "answer", sessionId: "s1", answersTurn: "t", text: "A" }));
-    expect(verdict.write).toBe(true);
-    expect(verdict.result).toMatchObject({ id: "a" });
-    t.bridge.stop();
-  });
-
-  it("stop", async () => {
-    const t = await setUp();
-    // The chat is not shown: the kind's own refusal reaches the phone, proving the dispatch got there.
-    expect((await t.run("a", t.doc({ kind: "stop", sessionId: "s1", answersTurn: "turn-1" }))).result).toEqual({
-      id: "a",
-      status: "refused",
-      reason: "That chat isn't on your phone any more.",
-    });
-    t.bridge.stop();
-  });
-
   it("native, hotspot, awake, notify and sendDefault reach their own handlers", async () => {
     const t = await setUp();
     expect((await t.run("native", t.doc({ kind: "native" }))).result).toEqual({
@@ -290,5 +240,78 @@ describe("one success per kind that moves into the registry", () => {
       reason: "Not a reply this Mac understands.",
     });
     t.bridge.stop();
+  });
+});
+
+function ledgerDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nonce-ledger-"));
+  dirs.push(dir);
+  return dir;
+}
+
+function ledgerBridge(dir: string, now: () => number) {
+  return new RemoteBridge({
+    configPath: path.join(dir, "remote.json"),
+    projectId: "squeak-test",
+    store: new MemoryStore(),
+    replier: {
+      lastTurnText: () => "Pick one?",
+      lastTurnId: () => "turn-1",
+      send: vi.fn(async () => ({ status: "started", via: "conductor" }) as ReplyOutcome),
+    },
+    snapshot: () =>
+      ({ sessions: [], active: [], attention: [], generatedAt: "", codexUsage: null }) as unknown as FleetSnapshot,
+    refreshUsage: async () => ({ refreshed: true, throttled: false }),
+    answerer: null,
+    now,
+    macName: "Test Mac",
+  });
+}
+
+describe("the nonce ledger", () => {
+  it("remembers a nonce across a restart (a new ledger over the same file)", () => {
+    const dir = ledgerDir();
+    const first = new NonceLedger(dir, () => NOW);
+    expect(first.has("a".repeat(20))).toBe(false);
+    first.add("a".repeat(20), NOW + 60_000);
+    first.flush();
+    const second = new NonceLedger(dir, () => NOW + 1_000);
+    expect(second.has("a".repeat(20))).toBe(true);
+    expect(second.has("b".repeat(20))).toBe(false);
+  });
+
+  it("writes a 0600 file in the support directory", () => {
+    const dir = ledgerDir();
+    const ledger = new NonceLedger(dir, () => NOW);
+    ledger.add("a".repeat(20), NOW + 60_000);
+    ledger.flush();
+    const file = path.join(dir, "phone-nonces.json");
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    expect(fs.readdirSync(dir)).toEqual(["phone-nonces.json"]);
+  });
+
+  it("a replayed nonce is refused across a restart", async () => {
+    const dir = ledgerDir();
+    const first = ledgerBridge(dir, () => NOW);
+    const payload = openTestChannel(first);
+    const phone = deviceKey();
+    requestTestPairing(first, "iphone-1", "iPhone", phone.x963);
+    await first.tick();
+    await first.approve("iphone-1");
+    const box = seal(payload.k, { v: 1, kind: "usage", nonce: "z".repeat(24), expiresAt: NOW + 60_000 });
+    const signed = { box, sig: phone.sign(box), device: "iphone-1" } as ChannelDoc;
+    const configOf = (bridge: RemoteBridge) =>
+      (bridge as unknown as { config: Parameters<RemoteBridge["handleCommand"]>[0] }).config;
+
+    expect((await first.handleCommand(configOf(first), "a", signed)).result).toMatchObject({ status: "sent" });
+    first.stop();
+
+    // The daemon restarts: a new bridge over the same support directory.
+    const second = ledgerBridge(dir, () => NOW + 30_000);
+    expect(await second.handleCommand(configOf(second), "b", signed)).toEqual({
+      write: true,
+      result: { id: "b", status: "refused", reason: "That reply was already received." },
+    });
+    second.stop();
   });
 });

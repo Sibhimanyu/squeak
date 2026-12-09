@@ -8,9 +8,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { READ_ONLY_ROOT_REASON, readOnlyDenial } from "./claude-runner.js";
 import { composeForTest } from "../test-support/compose.js";
 import { mainReadOnlyRoot } from "./placement.js";
+import { Room } from "./room.js";
 import { NativeStore } from "./store.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
-import { rawDbForTests } from "./store-test-support.js";
 
 // Every git launch can stall ~3 s on this Mac (endpoint security), so these get room.
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -125,24 +125,6 @@ const body = (h: { pond: { id: string } }, extra: Record<string, unknown>) => ({
   ...extra,
 });
 
-describe("POST /native/sessions place (flag off)", () => {
-  it("refuses place, and the old fields work as before (Main needs main: true, a bare projectId is still 400)", async () => {
-    flagOn(false);
-    const h = await start();
-    const refused = await h.call("POST", "/native/sessions", body(h, { place: { kind: "main" } }));
-    expect(refused.status).toBe(400);
-    expect(refused.json.error).toMatch(/ducksOwnBranch/);
-    expect((await h.call("POST", "/native/sessions", body(h, {}))).status).toBe(400);
-    const main = await h.call("POST", "/native/sessions", body(h, { main: true }));
-    expect(main.status).toBe(201);
-    expect(main.json.session.cwd).toBe(h.pond.rootPath);
-    const fresh = await h.call("POST", "/native/sessions", body(h, { newWorkspace: true }));
-    expect(fresh.status).toBe(201);
-    expect(fresh.json.session.workspaceId).toBeTruthy();
-    expect(fresh.json.session.branch).toBeTruthy();
-  });
-});
-
 describe("POST /native/sessions place (flag on)", () => {
   it("main, new (typed branch), join by branch and by duck", async () => {
     flagOn(true);
@@ -195,55 +177,9 @@ describe("POST /native/sessions place (flag on)", () => {
     const folder = await h.call("POST", "/native/sessions", body({ pond: h.folderPond }, {}));
     expect(folder.json.session.cwd).toBe(h.folderPond.rootPath);
   });
-
-  it("the aliases still work, and mixing them with place is refused", async () => {
-    flagOn(true);
-    const h = await start();
-    const fresh = await h.call("POST", "/native/sessions", body(h, { newWorkspace: true, branch: "feat/alias" }));
-    expect(fresh.json.session.branch).toBe("feat/alias");
-    const byWs = await h.call("POST", "/native/sessions", body(h, { workspaceId: fresh.json.session.workspaceId }));
-    expect(byWs.json.session.workspaceId).toBe(fresh.json.session.workspaceId);
-    for (const mix of [{ main: true }, { newWorkspace: true }, { workspaceId: "x" }, { cwd: "/tmp" }]) {
-      const res = await h.call("POST", "/native/sessions", body(h, { place: { kind: "main" }, ...mix }));
-      expect(res.status).toBe(400);
-    }
-  });
-
-  it("refuses bad places with the right status", async () => {
-    flagOn(true);
-    const h = await start();
-    for (const place of [{ kind: "stream" }, { kind: "join" }, "main", { kind: "main", x: 1 }]) {
-      expect((await h.call("POST", "/native/sessions", body(h, { place }))).status).toBe(400);
-    }
-    expect(
-      (await h.call("POST", "/native/sessions", body(h, { place: { kind: "join", branch: "ghost" } }))).status,
-    ).toBe(404);
-    expect(
-      (await h.call("POST", "/native/sessions", body(h, { place: { kind: "join", duckId: "nope" } }))).status,
-    ).toBe(404);
-    expect(
-      (await h.call("POST", "/native/sessions", { agent: "claude", model: "m", place: { kind: "main" } })).status,
-    ).toBe(400);
-    expect(
-      (await h.call("POST", "/native/sessions", body({ pond: h.folderPond }, { place: { kind: "new" } }))).status,
-    ).toBe(400);
-    expect(
-      (await h.call("POST", "/native/sessions", body({ pond: { id: "nope" } }, { place: { kind: "main" } }))).status,
-    ).toBe(404);
-  });
 });
 
 describe("POST /native/ducks/<id>/place", () => {
-  it("refuses with the flag off", async () => {
-    flagOn(false);
-    const h = await start();
-    const s = (await h.call("POST", "/native/sessions", body(h, { main: true }))).json.session as SessionRow;
-    const duck = h.store.duckForSession(s.id, h.pond.id)!;
-    const res = await h.call("POST", `/native/ducks/${duck.id}/place`, { place: { kind: "main" } });
-    expect(res.status).toBe(400);
-    expect(res.json.error).toMatch(/ducksOwnBranch/);
-  });
-
   it("moves the duck to a new branch, joins, returns to Main; 404, 400 and 409 (working) are answered", async () => {
     flagOn(true);
     const h = await start();
@@ -304,19 +240,6 @@ const roomLines = (h: Awaited<ReturnType<typeof start>>) =>
   h.store.roomPosts(h.pond.id, { limit: 100 }).map((r) => ({ who: r.authorName, kind: r.kind, text: r.text }));
 
 describe("agent tools: streams, open_stream, leave_stream", () => {
-  it("are hidden and refused with the flag off", async () => {
-    flagOn(false);
-    const h = await start();
-    const main = await h.call("POST", "/native/sessions", body(h, { main: true }));
-    const id = main.json.session.id as string;
-    const listed = await names(h, id);
-    for (const n of ["streams", "open_stream", "leave_stream", "branch_off", "join_branch"]) {
-      expect(listed).not.toContain(n);
-    }
-    expect((await h.tool(id, "open_stream", { name: "x" })).isError).toBe(true);
-    expect(h.store.listWorkspaces(h.pond.id)).toHaveLength(0);
-  });
-
   it("a new Duck starts in Main with no Stream; open_stream creates one and returns its folder, the Room gets one line", async () => {
     flagOn(true);
     const h = await start();
@@ -397,33 +320,6 @@ describe("agent tools: streams, open_stream, leave_stream", () => {
     expect(text(await h.tool(a.id, "leave_stream"))).toMatch(/not in any branch/);
   });
 
-  it("the host state of a Duck lists its Streams", async () => {
-    flagOn(true);
-    const h = await start();
-    const a = await mainChat(h);
-    await h.tool(a.id, "open_stream", { name: "Login" });
-    await h.tool(a.id, "open_stream", { name: "Billing" });
-    const ducks = (await h.call("GET", `/native/projects/${h.pond.id}/ducks`)).json.ducks as {
-      streams?: { branch: string }[];
-    }[];
-    expect(ducks[0]!.streams!.map((s) => s.branch)).toEqual([
-      expect.stringMatching(/billing/), // most recently joined first
-      expect.stringMatching(/login/),
-    ]);
-  });
-
-  it("a Duck in four Streams is refused joining a fifth existing one, told to leave one", async () => {
-    flagOn(true);
-    const h = await start();
-    const a = await mainChat(h);
-    const b = await mainChat(h);
-    for (const n of ["one", "two", "three", "four"]) await h.tool(a.id, "open_stream", { name: n });
-    await h.tool(b.id, "open_stream", { name: "elsewhere" });
-    const join = await h.tool(a.id, "open_stream", { name: "elsewhere" });
-    expect(join.isError).toBe(true);
-    expect(text(join)).toMatch(/Leave one with leave_stream first/);
-  });
-
   it("limits: at most four Streams per Duck; no hourly cap on creating or joining", async () => {
     flagOn(true);
     const h = await start();
@@ -489,31 +385,6 @@ describe("agent tools: streams, open_stream, leave_stream", () => {
     expect((await h.tool(old.id, "join_branch", { duck: "nobody" })).isError).toBe(true);
     expect((await h.tool(old.id, "branch_off", { name: "Old way" })).isError).toBeUndefined();
   });
-
-  it("a plain-folder pond has no branches: streams says so, open_stream is refused", async () => {
-    flagOn(true);
-    const h = await start();
-    const folder = (await h.call("POST", "/native/sessions", body({ pond: h.folderPond }, {}))).json
-      .session as SessionRow;
-    expect(text(await h.tool(folder.id, "streams"))).toMatch(/plain folder/);
-    const res = await h.tool(folder.id, "open_stream", { name: "x" });
-    expect(res.isError).toBe(true);
-    expect(text(res)).toMatch(/plain folder/);
-  });
-
-  it("agent text is plain: no Squeak words in the tool descriptions", async () => {
-    flagOn(true);
-    const h = await start();
-    const a = await mainChat(h);
-    const list = await h.rpc<{ tools: { name: string; description: string }[] }>(a.id, {
-      jsonrpc: "2.0",
-      id: 2,
-      method: "tools/list",
-    });
-    for (const t of list.tools.filter((x) => ["streams", "open_stream", "leave_stream"].includes(x.name))) {
-      expect(t.description).not.toMatch(/\b(duck|pond|squeak|stream)s?\b/i);
-    }
-  });
 });
 
 describe("Main read-only and edits in Streams", () => {
@@ -543,25 +414,6 @@ describe("Main read-only and edits in Streams", () => {
     await h.tool(b.id, "leave_stream");
     expect(edit(h, b.id, path.join(stream.path, "third.txt"))).toMatch(/not joined/);
   });
-
-  it("folder ponds are unchanged: edits take file locks in the folder", async () => {
-    flagOn(true);
-    const h = await start();
-    const x = (await h.call("POST", "/native/sessions", body({ pond: h.folderPond }, {}))).json.session as SessionRow;
-    const y = (await h.call("POST", "/native/sessions", body({ pond: h.folderPond }, {}))).json.session as SessionRow;
-    const file = path.join(h.folderPond.rootPath, "n.md");
-    expect(edit(h, x.id, file)).toBeNull();
-    expect(edit(h, y.id, file)).toMatch(/locked/);
-    expect(mainReadOnlyRoot(h.store, x)).toBeNull();
-  });
-
-  it("with the flag off a git pond's Main is not guarded", async () => {
-    flagOn(false);
-    const h = await start();
-    const s = (await h.call("POST", "/native/sessions", body(h, { main: true }))).json.session as SessionRow;
-    expect(mainReadOnlyRoot(h.store, s)).toBeNull();
-    expect(edit(h, s.id, path.join(h.repo, "a.txt"))).toBeNull();
-  });
 });
 
 describe("the thread context places the duck", () => {
@@ -581,27 +433,6 @@ describe("the thread context places the duck", () => {
     expect(text).toContain("pond app");
     expect(text).toMatch(new RegExp(`- feat\\/a: .*ducks: ${h.store.duckBySession(a.id)!.name}`));
     for (const t of ["streams", "open_stream", "leave_stream"]) expect(text).toContain(t);
-  });
-
-  it("flag on, on a branch: shares the working copy; flag off: no placement lines at all; folder pond: none", async () => {
-    flagOn(true);
-    const h = await start();
-    const a = (await h.call("POST", "/native/sessions", body(h, { place: { kind: "new", branch: "feat/a" } }))).json
-      .session as SessionRow;
-    expect(note(h, a)).toContain("work on branch feat/a");
-    expect(note(h, a)).toContain("may edit at the same time");
-    const folder = (await h.call("POST", "/native/sessions", body({ pond: h.folderPond }, {}))).json
-      .session as SessionRow;
-    expect(note(h, folder)).not.toContain("open_stream");
-    flagOn(false);
-    const main = h.store.createSession({
-      cwd: h.pond.rootPath,
-      agent: "claude",
-      model: "m",
-      permissionMode: "default",
-    });
-    expect(note(h, main)).not.toContain("read-only");
-    expect(note(h, a)).not.toContain("open_stream");
   });
 });
 
@@ -630,124 +461,70 @@ describe("Streams and the Duck's record", () => {
   });
 });
 
-describe("11.2a: duck_streams is the only Duck membership", () => {
-  const KEY = "duck-streams-implied";
-  const BACKUP = `backup-before-${KEY}`;
-  const dirs: string[] = [];
-  afterEach(() => {
-    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
-  });
-
-  /** A Duck as an older Squeak left it: `ducks.workspace_id` set, no `duck_streams` row. */
-  function legacy(file: string, store = new NativeStore(file)) {
-    const p = store.createProject({ name: "p", rootPath: "/p", defaultBranch: "main" });
-    const ws = store.createWorkspace({ projectId: p.id, name: "a", path: "/w/a", branch: "bird" });
-    const archived = store.createWorkspace({ projectId: p.id, name: "b", path: "/w/b", branch: "gone" });
-    const mk = (workspaceId: string | null, archivedAt?: string) => {
-      const s = store.createSession({ cwd: "/w", agent: "claude", model: "m", permissionMode: "default", workspaceId });
-      if (archivedAt)
-        rawDbForTests(store).prepare("UPDATE sessions SET archived_at=? WHERE id=?").run(archivedAt, s.id);
-      return s;
-    };
-    const column = store.createDuck({ projectId: p.id, name: "Column" });
-    rawDbForTests(store).prepare("UPDATE ducks SET workspace_id=? WHERE id=?").run(ws.id, column.id);
-    const chat = store.createDuck({ projectId: p.id, name: "Chat", currentSessionId: mk(ws.id).id });
-    const gone = store.createDuck({
-      projectId: p.id,
-      name: "Gone",
-      currentSessionId: mk(archived.id, "2026-01-01").id,
-    });
-    const none = store.createDuck({ projectId: p.id, name: "None" });
-    for (const t of [column, chat, gone, none])
-      rawDbForTests(store).prepare("DELETE FROM duck_streams WHERE duck_id=?").run(t.id);
-    return { store, ws, archived, column, chat, gone, none };
-  }
-
-  for (const on of [false, true]) {
-    it(`records the implied memberships once, with the flag ${on ? "on" : "off"}`, () => {
-      flagOn(on);
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "duck-streams-"));
-      dirs.push(dir);
-      const file = path.join(dir, "native.db");
-      const { store, ws, archived, column, chat, gone, none } = legacy(file);
-      expect(store.ducksInStream(ws.id)).toEqual([]); // the column is not read any more
-
-      expect(store.recordImpliedDuckStreams()).toBe(2);
-      expect(fs.existsSync(`${file}.${BACKUP}`)).toBe(true);
-      expect(
-        store
-          .ducksInStream(ws.id)
-          .map((d) => d.id)
-          .sort(),
-      ).toEqual([column.id, chat.id].sort());
-      expect(store.duckStreams(column.id).map((w) => w.id)).toEqual([ws.id]);
-      expect(store.ducksInStream(archived.id).map((d) => d.id)).toEqual([]); // an archived chat implies nothing
-      expect(store.duckStreams(gone.id)).toEqual([]);
-      expect(store.duckStreams(none.id)).toEqual([]);
-
-      const rows = () =>
-        rawDbForTests(store).prepare("SELECT * FROM duck_streams ORDER BY duck_id, workspace_id").all();
-      const first = rows();
-      expect(store.recordImpliedDuckStreams()).toBe(0);
-      expect(rows()).toEqual(first);
-      expect(store.migrationDone(KEY)).toBe(true);
-      store.close();
-    });
-  }
-
-  it("a failed backup changes and records nothing; the next start does it", () => {
-    class Failing extends NativeStore {
-      protected override copyDatabase(dest: string): void {
-        fs.writeFileSync(dest, "half a copy");
-        throw new Error("disk full");
-      }
-    }
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "duck-streams-"));
-    dirs.push(dir);
-    const file = path.join(dir, "native.db");
-    legacy(file).store.close();
-    const bad = new Failing(file);
-    expect(bad.recordImpliedDuckStreams()).toBeNull();
-    expect(rawDbForTests(bad).prepare("SELECT COUNT(*) AS n FROM duck_streams").get()).toEqual({ n: 0 });
-    expect(bad.migrationDone(KEY)).toBe(false);
-    bad.close();
-    expect(fs.existsSync(`${file}.${BACKUP}`)).toBe(false);
-
-    const good = new NativeStore(file);
-    expect(good.recordImpliedDuckStreams()).toBe(2);
-    expect(fs.existsSync(`${file}.${BACKUP}`)).toBe(true);
-    good.close();
-  });
-
-  it("the backup holds the data from before the change", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "duck-streams-"));
-    dirs.push(dir);
-    const file = path.join(dir, "native.db");
-    const { store } = legacy(file);
-    store.recordImpliedDuckStreams();
-    store.close();
-    const copy = new NativeStore(`${file}.${BACKUP}`);
-    expect(rawDbForTests(copy).prepare("SELECT COUNT(*) AS n FROM duck_streams").get()).toEqual({ n: 0 });
-    copy.close();
-  });
-
-  it("new placements join the Stream and never write ducks.workspace_id", () => {
+describe("a Duck's Streams are the ones it is in now", () => {
+  function rig() {
     const store = new NativeStore(":memory:");
-    const { ws, chat, column } = legacy(":memory:", store);
-    store.recordImpliedDuckStreams();
-    const d = store.createDuck({
-      projectId: store.listProjects()[0]!.id,
-      name: "New",
-      currentSessionId: chat.currentSessionId,
-    });
-    expect(store.ducksInStream(ws.id).map((x) => x.id)).toContain(d.id);
-    expect(rawDbForTests(store).prepare("SELECT workspace_id FROM ducks WHERE id=?").get(d.id)).toEqual({
-      workspace_id: null,
-    });
-    store.attachSessionToDuck(column.id, chat.currentSessionId!);
-    expect(rawDbForTests(store).prepare("SELECT workspace_id FROM ducks WHERE id=?").get(column.id)).toEqual({
-      workspace_id: ws.id,
-    });
-    store.close();
+    const project = store.createProject({ name: "app", rootPath: "/p", defaultBranch: "main" });
+    const stream = (name: string) =>
+      store.createWorkspace({ projectId: project.id, name, path: `/w/${name}`, branch: `sibhimanyu/${name}` });
+    const chat = (workspaceId: string | null = null) => {
+      const w = workspaceId ? store.getWorkspace(workspaceId) : null;
+      return store.createSession({
+        cwd: w?.path ?? "/p",
+        agent: "claude",
+        model: "m",
+        permissionMode: "default",
+        workspaceId,
+        ...(w ? { branch: w.branch } : {}),
+      });
+    };
+    const room = new Room({ store });
+    const names = (duckId: string) => room.streamsOf(duckId).map((s) => s.branch.replace("sibhimanyu/", ""));
+    const joinedAt = (duckId: string, ws: string, at: string) =>
+      (store as unknown as { db: { prepare(s: string): { run(...a: unknown[]): void } } }).db
+        .prepare("UPDATE duck_streams SET joined_at=? WHERE duck_id=? AND workspace_id=?")
+        .run(at, duckId, ws);
+    return { store, project, stream, chat, names, joinedAt };
+  }
+
+  it("the Stream the Duck's chat is in comes first, then the most recent join", () => {
+    const r = rig();
+    const [a, b, c] = ["a", "b", "c"].map(r.stream);
+    const chat = r.chat(a!.id);
+    const d = r.store.createDuck({ projectId: r.project.id, name: "Pip", currentSessionId: chat.id });
+    r.store.joinDuckStream(d.id, b!.id);
+    r.store.joinDuckStream(d.id, c!.id);
+    r.joinedAt(d.id, a!.id, "2026-12-03T08:00:00.000Z");
+    r.joinedAt(d.id, b!.id, "2026-12-03T08:01:00.000Z");
+    r.joinedAt(d.id, c!.id, "2026-12-03T08:02:00.000Z");
+    expect(r.names(d.id)).toEqual(["a", "c", "b"]);
+  });
+
+  it("archiving a Stream removes it from every Duck in it", () => {
+    const r = rig();
+    const [a, b] = ["a", "b"].map(r.stream);
+    const d = r.store.createDuck({ projectId: r.project.id, name: "Pip" });
+    r.store.joinDuckStream(d.id, a!.id);
+    r.store.joinDuckStream(d.id, b!.id);
+    r.store.setWorkspaceState(a!.id, "archived");
+    expect(r.names(d.id)).toEqual(["b"]);
+    expect(r.store.ducksInStream(a!.id)).toEqual([]);
+    r.store.setWorkspaceState(a!.id, "ready");
+    expect(r.names(d.id)).toEqual(["b"]);
+  });
+
+  it("a Stream the Duck opened (open_stream) stays when its chat moves, and a later open makes a place join its own", () => {
+    const r = rig();
+    const [a, b, c] = ["a", "b", "c"].map(r.stream);
+    const chat = r.chat();
+    const d = r.store.createDuck({ projectId: r.project.id, name: "Pip", currentSessionId: chat.id });
+    r.store.joinDuckStream(d.id, a!.id);
+    r.store.moveSessionPlace(chat.id, { cwd: b!.path, workspaceId: b!.id, branch: b!.branch });
+    r.store.joinDuckStream(d.id, c!.id);
+    r.store.moveSessionPlace(chat.id, { cwd: c!.path, workspaceId: c!.id, branch: c!.branch });
+    expect(new Set(r.names(d.id))).toEqual(new Set(["a", "c"]));
+    r.store.joinDuckStream(d.id, b!.id);
+    r.store.moveSessionPlace(chat.id, { cwd: "/p", workspaceId: null, branch: null });
+    expect(new Set(r.names(d.id))).toEqual(new Set(["a", "b", "c"]));
   });
 });

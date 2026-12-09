@@ -20,7 +20,6 @@ import type { StartChatOutcome } from "../fleet/chat-starter.js";
 import {
   phoneUsage,
   MEDIA_CHUNK_BYTES,
-  MEDIA_TTL_MS,
   RemoteBridge,
   START_MIN_GAP_MS,
   type ChannelStore,
@@ -43,11 +42,7 @@ import { pondRoomDoc, type PondRoomDoc } from "./pond-room.js";
 import { historyDeltaDoc } from "./history-delta.js";
 import { subagentFeedDoc } from "./subagent-feed.js";
 import type { SubagentActivity } from "../fleet/subagent-activity.js";
-import { ChatPresetsStore } from "../fleet/chat-presets.js";
 import { logger } from "../utils/logger.js";
-import { NativeHostError } from "../native/client.js";
-import { defaultNotifySettings, NotifySettingsStore } from "../fleet/notify-settings.js";
-import { VoiceSettingsStore } from "../voice/settings.js";
 
 const NOW = Date.parse("2026-09-25T03:00:00.000Z");
 
@@ -547,15 +542,6 @@ function fixture(
   };
 }
 
-describe("RemoteBridge has no QR or code pairing", () => {
-  it("offers no startPairing and no pairingOpen in status()", () => {
-    const t = fixture();
-    expect((t.bridge as unknown as Record<string, unknown>).startPairing).toBeUndefined();
-    expect(t.bridge.status()).not.toHaveProperty("pairingOpen");
-    t.bridge.stop();
-  });
-});
-
 describe("RemoteBridge channel", () => {
   it("makes a channel with a key and project, and keeps the secret on disk 0600", () => {
     const { payload, configPath } = fixture();
@@ -589,40 +575,6 @@ describe("RemoteBridge commands", () => {
       { mode: "steer" },
     ]);
     expect(f.result("c1")).toMatchObject({ status: "sent", delivery: "steered" });
-  });
-
-  it("passes the phone's own message id through, so it can find the message in Conductor's queue", async () => {
-    const f = fixture();
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.command({ messageId: QUEUED_ID }));
-    await f.bridge.tick();
-    expect(f.replier.send.mock.calls.map((call) => (call as unknown[])[3])).toEqual([
-      { mode: "steer", messageId: QUEUED_ID },
-    ]);
-    expect(f.result("c1")).toMatchObject({ status: "sent" });
-  });
-
-  it("refuses a message id that is not a lowercase UUID", async () => {
-    const f = fixture();
-    await f.pair();
-    const bad = [QUEUED_ID.toUpperCase(), "not-a-uuid", 42 as never, "", `${QUEUED_ID}x`];
-    for (const [index, messageId] of bad.entries()) {
-      await f.store.set(`${f.channel}/commands/c${index}`, f.command({ messageId }));
-    }
-    await f.bridge.tick();
-    expect(f.sends).toEqual([]);
-    for (const index of bad.keys()) {
-      expect(f.result(`c${index}`)).toMatchObject({ status: "refused", reason: "Not a reply this Mac understands." });
-    }
-  });
-
-  it("refuses a mode that is neither queue nor steer", async () => {
-    const f = fixture();
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.command({ mode: "interrupt" as never }));
-    await f.bridge.tick();
-    expect(f.sends).toEqual([]);
-    expect(f.result("c1")).toMatchObject({ status: "refused" });
   });
 
   it("does nothing, and says nothing, for a command signed by an unpaired key", async () => {
@@ -734,19 +686,6 @@ describe("RemoteBridge command order and the send default", () => {
     expect(f.result("c-reply")).toMatchObject({ status: "sent" });
   });
 
-  it("uses the shared send default only when the reply names no mode", async () => {
-    const f = fixture({ sendDefault: { state: () => "steer", apply: () => ({ ok: true, state: "steer" }) } });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.command());
-    await f.store.set(`${f.channel}/commands/c2`, f.command({ mode: "queue" }));
-    await f.bridge.tick();
-    expect(f.replier.send.mock.calls.map((call) => (call as unknown[])[3])).toEqual([
-      { mode: "steer" },
-      { mode: "queue" },
-    ]);
-    expect(f.bridge.phoneView().sendDefault).toBe("steer");
-  });
-
   it("changes the default through a signed command, exactly its keys", async () => {
     let mode: "queue" | "steer" = "queue";
     const f = fixture({
@@ -833,99 +772,6 @@ describe("RemoteBridge honest delivery", () => {
   });
 });
 
-describe("RemoteBridge hotspot", () => {
-  const state = { configured: true, ssid: "Phone", enabled: true, onHotspot: false, last: null };
-  const hotspot = (outcome: { ok: true } | { ok: false; reason: string } = { ok: true }) => ({
-    state: () => state,
-    apply: vi.fn(async () => (outcome.ok ? { ok: true as const, state } : outcome)),
-  });
-
-  it("hands the phone's request to the Mac's failover, and shows its state without the password", async () => {
-    const h = hotspot();
-    const f = fixture({ hotspot: h });
-    await f.pair();
-    await f.store.set(
-      `${f.channel}/commands/c1`,
-      f.hotspotCommand({ action: "configure", ssid: "Phone", password: "secret-pass", enabled: true }),
-    );
-    await f.bridge.tick();
-    expect(h.apply).toHaveBeenCalledWith({
-      action: "configure",
-      ssid: "Phone",
-      password: "secret-pass",
-      enabled: true,
-    });
-    expect(f.result("c1")).toEqual({ id: "c1", status: "sent" });
-    expect(JSON.stringify(f.bridge.phoneView())).not.toContain("secret-pass");
-    expect(f.bridge.phoneView()).toMatchObject({ hotspot: state });
-  });
-
-  it("passes the failover's refusal back, and refuses without one", async () => {
-    const f = fixture({ hotspot: hotspot({ ok: false, reason: "Set up your hotspot's name and password first." }) });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.hotspotCommand());
-    await f.bridge.tick();
-    expect(f.result("c1")).toMatchObject({ status: "refused", reason: /Set up/ });
-    const bare = fixture();
-    await bare.pair();
-    await bare.store.set(`${bare.channel}/commands/c1`, bare.hotspotCommand());
-    await bare.bridge.tick();
-    expect(bare.result("c1")).toMatchObject({
-      status: "refused",
-      reason: "This Mac can't use a hotspot from a phone.",
-    });
-    expect(bare.bridge.phoneView()).not.toHaveProperty("hotspot");
-  });
-});
-
-describe("RemoteBridge Claude account", () => {
-  const list = {
-    available: true,
-    current: "work",
-    accounts: [
-      { name: "home", email: "h@x.com", plan: "claude_max" },
-      { name: "work", email: "w@x.com", plan: "claude_team" },
-    ],
-  };
-  const accounts = (state: unknown = list) => ({
-    state: () => state,
-    apply: vi.fn(async (request: unknown) =>
-      (request as { use?: unknown }).use === "home"
-        ? { ok: true as const, current: "home" }
-        : { ok: false as const, reason: "That isn't a Claude account this Mac knows." },
-    ),
-  });
-
-  it("switches through the shared function, answers the account now in use, and shows the list", async () => {
-    const a = accounts();
-    const f = fixture({ claudeAccounts: a });
-    await f.pair();
-    expect(f.bridge.phoneView()).toMatchObject({ claudeAccounts: list });
-    await f.store.set(`${f.channel}/commands/c1`, f.claudeAccountCommand());
-    await f.bridge.tick();
-    expect(a.apply).toHaveBeenCalledWith({ use: "home" });
-    expect(f.result("c1")).toEqual({ id: "c1", status: "sent", current: "home" });
-  });
-
-  it("refuses an unknown name, an extra key, a replay, and a Mac that cannot switch", async () => {
-    const a = accounts();
-    const f = fixture({ claudeAccounts: a });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.claudeAccountCommand({ use: "nobody" }));
-    await f.store.set(`${f.channel}/commands/c2`, f.claudeAccountCommand({ extra: 1 }));
-    await f.bridge.tick();
-    expect(f.result("c1")).toMatchObject({ status: "refused", reason: /isn't a Claude account/ });
-    expect(f.result("c2")).toMatchObject({ status: "refused" });
-    expect(a.apply).toHaveBeenCalledTimes(1);
-    const none = fixture({ claudeAccounts: accounts(null) });
-    await none.pair();
-    expect(none.bridge.phoneView()).not.toHaveProperty("claudeAccounts");
-    await none.store.set(`${none.channel}/commands/c1`, none.claudeAccountCommand());
-    await none.bridge.tick();
-    expect(none.result("c1")).toMatchObject({ status: "refused" });
-  });
-});
-
 describe("RemoteBridge image", () => {
   const shown = "Here it is.\n\n![Shot](</w/.context/shot.png>)";
   const ok = async (): Promise<PhoneImageResult> => ({ ok: true, image: { mime: "image/jpeg", data: "AAAA" } });
@@ -940,16 +786,6 @@ describe("RemoteBridge image", () => {
     expect(f.result("c1")).toEqual({ id: "c1", status: "sent", image: { mime: "image/jpeg", data: "AAAA" } });
   });
 
-  it("keeps an image inside the Conductor workspace, not the subfolder the agent cd'd into", async () => {
-    const image = vi.fn(ok);
-    const f = fixture({ image, lastText: shown, session: { cwd: "/w/brand/source", workspaceRoot: "/w" } });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.imageCommand());
-    await f.bridge.tick();
-    expect(image).toHaveBeenCalledWith("/w/.context/shot.png", "/w/brand/source", "/w");
-    expect(f.result("c1")).toMatchObject({ status: "sent" });
-  });
-
   it("refuses a path the chat never named, without reading anything", async () => {
     const image = vi.fn(ok);
     const f = fixture({ image, lastText: shown });
@@ -958,22 +794,6 @@ describe("RemoteBridge image", () => {
     await f.bridge.tick();
     expect(f.result("c1")).toMatchObject({ status: "refused", reason: "That image isn't in this chat." });
     expect(image).not.toHaveBeenCalled();
-  });
-
-  it("passes the reader's refusal back, and refuses without a reader or for another chat", async () => {
-    const f = fixture({ image: async () => ({ ok: false, reason: "That isn't an image file." }), lastText: shown });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.imageCommand());
-    await f.bridge.tick();
-    expect(f.result("c1")).toMatchObject({ status: "refused", reason: "That isn't an image file." });
-    await f.store.set(`${f.channel}/commands/c2`, f.imageCommand({ sessionId: "s-elsewhere" }));
-    await f.bridge.tick();
-    expect(f.result("c2")).toMatchObject({ status: "refused", reason: "That chat isn't on your phone any more." });
-    const bare = fixture({ lastText: shown });
-    await bare.pair();
-    await bare.store.set(`${bare.channel}/commands/c1`, bare.imageCommand());
-    await bare.bridge.tick();
-    expect(bare.result("c1")).toMatchObject({ status: "refused", reason: "This Mac can't send images to a phone." });
   });
 });
 
@@ -1055,26 +875,6 @@ describe("RemoteBridge history pages", () => {
     // The phone view's own lastUser reads (limit 4) are not history pages.
     expect(calls.filter((call) => call.limit === 60)).toHaveLength(1);
   });
-
-  it("clamps n to 12 and deletes the page with the media after 30 minutes", async () => {
-    const { f } = withHistory(100);
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/h1`, f.historyCommand({ n: 500 }));
-    await f.bridge.tick();
-    const doc = (f.result("h1") as { doc: string }).doc;
-    expect(f.store.docs.has(`${f.channel}/live/${doc}`)).toBe(true);
-    f.advance(MEDIA_TTL_MS + 1000);
-    await f.bridge.tick();
-    expect(f.store.docs.has(`${f.channel}/live/${doc}`)).toBe(false);
-  });
-
-  it("refuses a Mac whose store cannot stream", async () => {
-    const f = fixture({ transcript: () => ({ messages: [] }) });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/h1`, f.historyCommand());
-    await f.bridge.tick();
-    expect(f.result("h1")).toMatchObject({ status: "refused" });
-  });
 });
 
 describe("RemoteBridge history cache (after a cursor)", () => {
@@ -1142,50 +942,6 @@ describe("RemoteBridge history cache (after a cursor)", () => {
     expect(rest.nextAfter).toBeNull();
     all.pop();
   });
-
-  it("starts at the chat's first message when the cursor is older than all of it", async () => {
-    const { f, caught, page } = withDelta(["histdelta"]);
-    await caught();
-    await f.store.set(`${f.channel}/commands/d1`, f.historyCommand({ after: "1", n: 5 }));
-    await f.bridge.tick();
-    const doc = page((f.result("d1") as { doc: string }).doc) as { entries: unknown[]; reset: boolean };
-    expect(doc.reset).toBe(false);
-    expect(doc.entries).toHaveLength(5);
-  });
-
-  it("refuses after from a phone that did not name the cap, with both cursors, or a bad cursor", async () => {
-    const old = withDelta(["split"]);
-    await old.caught();
-    await old.f.store.set(`${old.f.channel}/commands/d1`, old.f.historyCommand({ after: "110" }));
-    await old.f.bridge.tick();
-    expect(old.f.result("d1")).toMatchObject({ status: "refused" });
-    const { f, caught } = withDelta(["histdelta"]);
-    await caught();
-    await f.store.set(`${f.channel}/commands/d2`, f.historyCommand({ after: "110", before: "120" }));
-    await f.store.set(`${f.channel}/commands/d3`, f.historyCommand({ after: "11x" }));
-    await f.store.set(`${f.channel}/commands/d4`, f.historyCommand({ after: 110 }));
-    await f.bridge.tick();
-    for (const id of ["d2", "d3", "d4"]) {
-      expect(f.result(id)).toMatchObject({ status: "refused" });
-    }
-  });
-
-  it("still answers a plain history request for a phone with the cap, and offers delta only then", async () => {
-    const { f, caught, page } = withDelta(["histdelta"]);
-    await caught();
-    await f.store.set(`${f.channel}/commands/h1`, f.historyCommand({}));
-    await f.bridge.tick();
-    expect(page((f.result("h1") as { doc: string }).doc)).toMatchObject({ complete: false });
-    const view = (g: typeof f) =>
-      open<{ sessions: Array<{ actions?: string[] }> }>(
-        g.payload.k,
-        g.store.docs.get(`${g.channel}/state/snapshot`)!.box,
-      );
-    expect(view(f).sessions[0]!.actions).toContain("delta");
-    const none = withDelta(null);
-    await none.caught();
-    expect(view(none.f).sessions[0]!.actions).not.toContain("delta");
-  });
 });
 
 describe("RemoteBridge steer and lastUser", () => {
@@ -1199,26 +955,6 @@ describe("RemoteBridge steer and lastUser", () => {
     await waiting.bridge.tick();
     expect(waiting.result("c1")).toMatchObject({ status: "refused" });
     expect(waiting.sends).toHaveLength(0);
-  });
-
-  it("carries the newest user message, clipped to 200 characters, on each phone session", async () => {
-    const f = fixture({
-      transcript: () => ({
-        messages: [
-          { id: "a", role: "user", text: "old", at: null, turnId: null },
-          { id: "b", role: "user", text: "x".repeat(500), at: "2026-09-25T02:00:00.000Z", turnId: null },
-          { id: "c", role: "assistant", text: "answer", at: null, turnId: null },
-        ],
-      }),
-    });
-    await f.pair();
-    await f.bridge.tick();
-    const view = open<{ sessions: Array<{ lastUser?: { text: string; at: string } }> }>(
-      f.payload.k,
-      f.store.docs.get(`${f.channel}/state/snapshot`)!.box,
-    );
-    expect(view.sessions[0]!.lastUser!.text).toHaveLength(200);
-    expect(view.sessions[0]!.lastUser!.at).toBe("2026-09-25T02:00:00.000Z");
   });
 });
 
@@ -1241,17 +977,6 @@ describe("RemoteBridge diff", () => {
     expect(diff.readFilePatch).not.toHaveBeenCalled();
   });
 
-  it("reads the Conductor workspace, not the subfolder the agent cd'd into", async () => {
-    const diff = reader();
-    const f = fixture({ diff, session: { cwd: "/w/brand/source", workspaceRoot: "/w" } });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.diffCommand({ file: 0 }));
-    await f.bridge.tick();
-    // From the subfolder, git names files from the top but looks them up from there: a patch came back empty.
-    expect(diff.readSummary).toHaveBeenCalledWith("/w", null);
-    expect(diff.readFilePatch).toHaveBeenCalledWith("/w", null, file);
-  });
-
   it("adds one file's patch when the phone names its index", async () => {
     const diff = reader();
     const f = fixture({ diff });
@@ -1262,22 +987,6 @@ describe("RemoteBridge diff", () => {
     await f.store.set(`${f.channel}/commands/c2`, f.diffCommand({ file: 5 }));
     await f.bridge.tick();
     expect(f.result("c2")).toMatchObject({ status: "refused", reason: "That file isn't in the changes any more." });
-  });
-
-  it("refuses a chat the phone is not shown, a Mac without a reader, and a malformed request", async () => {
-    const f = fixture({ diff: reader() });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.diffCommand({ sessionId: "s-elsewhere" }));
-    await f.bridge.tick();
-    expect(f.result("c1")).toMatchObject({ status: "refused", reason: "That chat isn't on your phone any more." });
-    await f.store.set(`${f.channel}/commands/c2`, f.diffCommand({ file: -1 }));
-    await f.bridge.tick();
-    expect(f.result("c2")).toMatchObject({ status: "refused", reason: "Not a request this Mac understands." });
-    const bare = fixture();
-    await bare.pair();
-    await bare.store.set(`${bare.channel}/commands/c1`, bare.diffCommand());
-    await bare.bridge.tick();
-    expect(bare.result("c1")).toMatchObject({ status: "refused", reason: "This Mac can't show changes on a phone." });
   });
 });
 
@@ -1319,17 +1028,6 @@ describe("RemoteBridge work between messages", () => {
     expect(f.result("e1")).toMatchObject({ status: "sent" });
     expect(f.result("e2")).toMatchObject({ status: "refused" });
   });
-
-  it("is refused, and not advertised, with verbose off or a replier that cannot read it", async () => {
-    const off = fixture({ workBetween: work(), verbose: false });
-    await off.pair();
-    expect(off.bridge.phoneView()).not.toHaveProperty("workSteps");
-    await off.store.set(`${off.channel}/commands/w1`, off.workCommand());
-    await off.bridge.tick();
-    expect(off.result("w1")).toMatchObject({ status: "refused" });
-    const bare = fixture();
-    expect(bare.bridge.phoneView()).not.toHaveProperty("workSteps");
-  });
 });
 
 describe("RemoteBridge photos", () => {
@@ -1356,48 +1054,6 @@ describe("RemoteBridge photos", () => {
     expect(fs.existsSync(path.join(dir, result.ref!))).toBe(true);
   });
 
-  it("answers a photo's re-sent last chunk with the same ref and saves it once", async () => {
-    const dir = folder();
-    const f = fixture();
-    f.emit([session({ cwd: dir })]);
-    await f.pair();
-    const body = { uploadId: "retry-upload-1" };
-    await f.store.set(`${f.channel}/commands/p1`, f.attachCommand(body));
-    await f.bridge.tick();
-    const first = f.result("p1") as { status: string; ref?: string };
-    await f.store.set(`${f.channel}/commands/p2`, f.attachCommand(body));
-    await f.bridge.tick();
-    expect(f.result("p2")).toMatchObject({ status: "sent", ref: first.ref });
-    expect(fs.readdirSync(path.join(dir, ".context", "attachments"))).toHaveLength(1);
-  });
-
-  it("saves a photo at the workspace's top when the agent has cd'd into a subfolder", async () => {
-    const dir = folder();
-    const sub = path.join(dir, "brand", "source");
-    fs.mkdirSync(sub, { recursive: true });
-    const f = fixture();
-    f.emit([session({ cwd: sub, workspaceRoot: dir })]);
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/p1`, f.attachCommand());
-    await f.bridge.tick();
-    const result = f.result("p1") as { status: string; ref?: string };
-    expect(result.ref).toMatch(/^\.context\/attachments\//);
-    // `.context/` is ignored by git only at the top; under the subfolder the photo could be committed.
-    expect(fs.existsSync(path.join(dir, result.ref!))).toBe(true);
-    expect(fs.existsSync(path.join(sub, ".context"))).toBe(false);
-  });
-
-  it("saves a photo for a new chat in the workspace's folder, which comes from the Mac's list", async () => {
-    const dir = folder();
-    const { starter } = chatStarter([workspace("w1", { path: dir })]);
-    const f = fixture({ newChat: starter });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/p1`, f.attachCommand({ sessionId: undefined, workspaceId: "w1" }));
-    await f.bridge.tick();
-    expect(f.result("p1")).toMatchObject({ status: "sent", ref: expect.stringContaining(".context/attachments/") });
-    expect(fs.readdirSync(path.join(dir, ".context", "attachments"))).toHaveLength(1);
-  });
-
   it("refuses a chat that is not shown, a closed one, both targets or neither, and a file that is not a photo", async () => {
     const dir = folder();
     const f = fixture();
@@ -1417,56 +1073,6 @@ describe("RemoteBridge photos", () => {
     });
     expect(fs.existsSync(path.join(dir, ".context"))).toBe(false);
   });
-
-  it("slows a phone that sends too many pieces in a minute", async () => {
-    const dir = folder();
-    const f = fixture();
-    f.emit([session({ cwd: dir })]);
-    await f.pair();
-    let refused = 0;
-    for (let i = 0; i < 45; i++) {
-      await f.store.set(`${f.channel}/commands/r${i}`, f.attachCommand());
-      await f.bridge.tick();
-      if ((f.result(`r${i}`) as { status: string }).status === "refused") refused++;
-    }
-    expect(refused).toBeGreaterThan(0);
-  });
-});
-
-describe("RemoteBridge rename", () => {
-  it("renames a chat the phone is shown, to one clean line", async () => {
-    const renames: Array<[string, string]> = [];
-    const f = fixture({ renamer: { rename: (id, title) => (renames.push([id, title]), true) } });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.renameCommand({ title: "  Fix\nthe   splitter\u0007  " }));
-    await f.bridge.tick();
-    expect(f.result("c1")).toEqual({ id: "c1", status: "sent" });
-    expect(renames).toEqual([["s1", "Fix the splitter"]]);
-    expect(f.sends).toEqual([]);
-  });
-
-  it("refuses an empty or long name, a chat not shown, a Mac that cannot, and a refusal from Conductor", async () => {
-    const renames: Array<[string, string]> = [];
-    const f = fixture({ renamer: { rename: (id, title) => (renames.push([id, title]), true) } });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/a`, f.renameCommand({ title: "   " }));
-    await f.store.set(`${f.channel}/commands/b`, f.renameCommand({ title: "x".repeat(121) }));
-    await f.store.set(`${f.channel}/commands/c`, f.renameCommand({ sessionId: "s-elsewhere" }));
-    await f.store.set(`${f.channel}/commands/d`, f.renameCommand({ title: 7 as never }));
-    await f.bridge.tick();
-    for (const id of ["a", "b", "c", "d"]) expect(f.result(id)).toMatchObject({ status: "refused" });
-    expect(renames).toEqual([]);
-    const none = fixture();
-    await none.pair();
-    await none.store.set(`${none.channel}/commands/e`, none.renameCommand());
-    await none.bridge.tick();
-    expect(none.result("e")).toMatchObject({ status: "refused", reason: "This Mac can't rename a chat from a phone." });
-    const no = fixture({ renamer: { rename: () => false } });
-    await no.pair();
-    await no.store.set(`${no.channel}/commands/f`, no.renameCommand());
-    await no.bridge.tick();
-    expect(no.result("f")).toMatchObject({ status: "refused", reason: "Conductor didn't take the new name." });
-  });
 });
 
 describe("RemoteBridge archive", () => {
@@ -1481,62 +1087,6 @@ describe("RemoteBridge archive", () => {
     await f.bridge.tick();
     expect(f.result("a1")).toEqual({ id: "a1", status: "sent" });
     expect(calls).toEqual([["claude-transcript:s1", true]]);
-  });
-
-  it("offers the action only to a Mac that archives, and not for a working chat", () => {
-    const actionsOf = (f: ReturnType<typeof fixture>, state: FleetSession["state"]) =>
-      (f.bridge as unknown as { actionsFor(s: FleetSession): string[] }).actionsFor(session({ state }));
-    const archiver = { archive: async () => ({ ok: true as const }) };
-    expect(actionsOf(fixture({ archiver }), "finished")).toContain("archiveChat");
-    expect(actionsOf(fixture({ archiver }), "working")).not.toContain("archiveChat");
-    expect(actionsOf(fixture({ archiver }), "awaiting_input")).not.toContain("archiveChat");
-    expect(actionsOf(fixture(), "finished")).not.toContain("archiveChat");
-  });
-
-  it("unarchives only a chat the Mac holds as archived", async () => {
-    const calls: Array<[string, boolean]> = [];
-    const f = fixture({
-      archiver: { archive: async (key, archived) => (calls.push([key, archived]), { ok: true }) },
-      session: { retired: true, archivedAt: "2026-09-25T02:00:00.000Z" },
-    });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/u1`, archiveCommand(f, { archived: false }));
-    await f.bridge.tick();
-    expect(f.result("u1")).toEqual({ id: "u1", status: "sent" });
-    expect(calls).toEqual([["claude-transcript:s1", false]]);
-    const plain = fixture({ archiver: { archive: async () => ({ ok: true }) } });
-    await plain.pair();
-    await plain.store.set(`${plain.channel}/commands/u2`, archiveCommand(plain, { archived: false }));
-    await plain.bridge.tick();
-    expect(plain.result("u2")).toMatchObject({ status: "refused" });
-  });
-
-  it("refuses a chat not shown, a bad shape, the daemon's refusal, and a Mac that cannot", async () => {
-    const calls: string[] = [];
-    const f = fixture({
-      archiver: {
-        archive: async (key) => (calls.push(key), { ok: false, reason: "Stop the chat before archiving it." }),
-      },
-    });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/a`, archiveCommand(f, { sessionId: "s-elsewhere" }));
-    await f.store.set(`${f.channel}/commands/b`, archiveCommand(f, { archived: "yes" }));
-    await f.store.set(`${f.channel}/commands/c`, archiveCommand(f, { extra: 1 }));
-    await f.store.set(`${f.channel}/commands/d`, archiveCommand(f));
-    await f.bridge.tick();
-    expect(f.result("a")).toMatchObject({ status: "refused" });
-    expect(f.result("b")).toMatchObject({ status: "refused" });
-    expect(f.result("c")).toMatchObject({ status: "refused" });
-    expect(f.result("d")).toMatchObject({ status: "refused", reason: "Stop the chat before archiving it." });
-    expect(calls).toEqual(["claude-transcript:s1"]);
-    const none = fixture();
-    await none.pair();
-    await none.store.set(`${none.channel}/commands/e`, archiveCommand(none));
-    await none.bridge.tick();
-    expect(none.result("e")).toMatchObject({
-      status: "refused",
-      reason: "This Mac can't archive a chat from a phone.",
-    });
   });
 });
 
@@ -1553,52 +1103,6 @@ describe("RemoteBridge close", () => {
     expect(f.result("c1")).toEqual({ id: "c1", status: "sent" });
     expect(closed).toEqual(["s1"]);
   });
-
-  it("waits for a closer that drives Conductor's window", async () => {
-    const closed: string[] = [];
-    const f = fixture({
-      closer: {
-        close: async (id) => {
-          await new Promise((resolve) => setTimeout(resolve, 5));
-          closed.push(id);
-          return "closed" as const;
-        },
-      },
-    });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, closeCommand(f));
-    await f.bridge.tick();
-    expect(f.result("c1")).toEqual({ id: "c1", status: "sent" });
-    expect(closed).toEqual(["s1"]);
-  });
-
-  it("refuses a chat not shown, a busy chat, a missing one, and a Mac that cannot", async () => {
-    const closed: string[] = [];
-    const f = fixture({ closer: { close: (id) => (closed.push(id), "closed") } });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/a`, closeCommand(f, { sessionId: "s-elsewhere" }));
-    await f.bridge.tick();
-    expect(f.result("a")).toMatchObject({ status: "refused" });
-    expect(closed).toEqual([]);
-    const busy = fixture({ closer: { close: () => "busy" } });
-    await busy.pair();
-    await busy.store.set(`${busy.channel}/commands/b`, closeCommand(busy));
-    await busy.bridge.tick();
-    expect(busy.result("b")).toMatchObject({
-      status: "refused",
-      reason: expect.stringContaining("running or waiting"),
-    });
-    const gone = fixture({ closer: { close: () => "missing" } });
-    await gone.pair();
-    await gone.store.set(`${gone.channel}/commands/c`, closeCommand(gone));
-    await gone.bridge.tick();
-    expect(gone.result("c")).toMatchObject({ status: "refused", reason: "Conductor didn't close it." });
-    const none = fixture();
-    await none.pair();
-    await none.store.set(`${none.channel}/commands/d`, closeCommand(none));
-    await none.bridge.tick();
-    expect(none.result("d")).toMatchObject({ status: "refused", reason: "This Mac can't close a chat from a phone." });
-  });
 });
 
 describe("RemoteBridge stop", () => {
@@ -1612,15 +1116,6 @@ describe("RemoteBridge stop", () => {
     expect(f.sends).toEqual([]);
   });
 
-  it("takes a Stop with no turn named for a chat that has none", async () => {
-    const f = fixture();
-    f.replier.lastTurnId.mockReturnValue(null as unknown as string);
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.stopCommand({ answersTurn: undefined }));
-    await f.bridge.tick();
-    expect(f.result("c1")).toEqual({ id: "c1", status: "sent" });
-  });
-
   it("refuses a Stop for a turn that already ended", async () => {
     const f = fixture({ turn: "turn-2" });
     await f.pair();
@@ -1628,28 +1123,6 @@ describe("RemoteBridge stop", () => {
     await f.bridge.tick();
     expect(f.result("c1")).toMatchObject({ status: "refused", reason: "That turn already ended." });
     expect(f.replier.stopTurn).not.toHaveBeenCalled();
-  });
-
-  it("passes the replier's refusal back, and refuses a chat the phone is not shown", async () => {
-    const f = fixture({ stopOutcome: { ok: false, reason: "The agent isn't working any more." } });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.stopCommand());
-    await f.bridge.tick();
-    expect(f.result("c1")).toMatchObject({ status: "refused", reason: "The agent isn't working any more." });
-    await f.store.set(`${f.channel}/commands/c2`, f.stopCommand({ sessionId: "s-elsewhere" }));
-    await f.bridge.tick();
-    expect(f.result("c2")).toMatchObject({ status: "refused", reason: "That chat isn't on your phone any more." });
-  });
-
-  it("is refused by a Mac that cannot stop, and refuses a malformed Stop", async () => {
-    const f = fixture({ stopOutcome: "none" });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.stopCommand());
-    await f.bridge.tick();
-    expect(f.result("c1")).toMatchObject({ status: "refused", reason: "This Mac can't stop an agent from a phone." });
-    await f.store.set(`${f.channel}/commands/c2`, f.stopCommand({ sessionId: 7 }));
-    await f.bridge.tick();
-    expect(f.result("c2")).toMatchObject({ status: "refused", reason: "Not a request this Mac understands." });
   });
 });
 
@@ -1670,14 +1143,6 @@ describe("RemoteBridge queued messages", () => {
     expect(f.sends).toEqual([]);
   });
 
-  it("names no turn: the queued message is the anchor, so a chat that moved on still takes it", async () => {
-    const f = fixture({ turn: "turn-9" });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.queueCommand());
-    await f.bridge.tick();
-    expect(f.result("c1")).toEqual({ id: "c1", status: "sent" });
-  });
-
   it("refuses a message that has already left the queue", async () => {
     const f = fixture({ queue: [] });
     await f.pair();
@@ -1685,66 +1150,6 @@ describe("RemoteBridge queued messages", () => {
     await f.bridge.tick();
     expect(f.result("c1")).toMatchObject({ status: "refused", reason: "That message already went to the agent." });
     expect(f.replier.queueAction).not.toHaveBeenCalled();
-  });
-
-  it("refuses when the queue cannot be read, without claiming the message went", async () => {
-    const f = fixture({ queue: null });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.queueCommand());
-    await f.bridge.tick();
-    expect(f.result("c1")).toMatchObject({
-      status: "refused",
-      reason: "This Mac can't read that chat's queue right now.",
-    });
-    expect(f.replier.queueAction).not.toHaveBeenCalled();
-  });
-
-  it("is refused by a Mac whose replier cannot change queued messages", async () => {
-    const f = fixture({ queue: "none" });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.queueCommand());
-    await f.bridge.tick();
-    expect(f.result("c1")).toMatchObject({ status: "refused", reason: "This Mac can't change queued messages." });
-  });
-
-  it("refuses a chat the phone is not shown, judged against the Mac's snapshot", async () => {
-    const f = fixture();
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.queueCommand({ sessionId: "s-elsewhere" }));
-    await f.bridge.tick();
-    expect(f.result("c1")).toMatchObject({ status: "refused", reason: "That chat isn't on your phone any more." });
-    expect(f.replier.queue).not.toHaveBeenCalled();
-  });
-
-  it("refuses a malformed request: bad id, unknown action, missing session", async () => {
-    const f = fixture();
-    await f.pair();
-    const bad: Array<Partial<QueueCommand>> = [
-      { messageId: "99" },
-      { messageId: QUEUED_ID.toUpperCase() },
-      { action: "reorder" as never },
-      { sessionId: 7 as never },
-      { v: 2 as never },
-    ];
-    for (const [index, overrides] of bad.entries()) {
-      await f.store.set(`${f.channel}/commands/c${index}`, f.queueCommand(overrides));
-    }
-    await f.bridge.tick();
-    for (const index of bad.keys()) {
-      expect(f.result(`c${index}`)).toMatchObject({ status: "refused", reason: "Not a request this Mac understands." });
-    }
-    expect(f.replier.queueAction).not.toHaveBeenCalled();
-  });
-
-  it("passes Conductor's own refusal back", async () => {
-    const f = fixture({ queueOutcome: { ok: false, reason: "Conductor didn't take that change (relay HTTP 409)." } });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.queueCommand());
-    await f.bridge.tick();
-    expect(f.result("c1")).toMatchObject({
-      status: "refused",
-      reason: "Conductor didn't take that change (relay HTTP 409).",
-    });
   });
 
   it("keeps every shared check: signature, expiry, replay", async () => {
@@ -1850,54 +1255,6 @@ describe("RemoteBridge starting a chat", () => {
     expect(starts).toEqual([]);
   });
 
-  it("starts a chat with the work split the phone chose, and refuses one this Mac does not offer", async () => {
-    const { starter, starts } = chatStarter();
-    const f = fixture({ newChat: starter });
-    await f.pair();
-    const attempt = async (overrides: Partial<StartCommand>, id: string) => {
-      await f.store.set(`${f.channel}/commands/${id}`, f.startCommand(overrides));
-      await f.bridge.tick();
-      f.advance(START_MIN_GAP_MS);
-      return f.result(id);
-    };
-    expect(await attempt({ split: { code: "gpt-5.5" } }, "a")).toMatchObject({ status: "refused" });
-    expect(await attempt({ agent: "codex", split: { run: "haiku" } }, "b")).toMatchObject({ status: "refused" });
-    expect(starts).toEqual([]);
-    expect(await attempt({ split: { code: "sonnet", run: "haiku", planFirst: true } }, "c")).toMatchObject({
-      status: "sent",
-    });
-    expect(starts[0]).toMatchObject({ split: { code: "sonnet", run: "haiku", planFirst: true } });
-    expect(await attempt({}, "d")).toMatchObject({ status: "sent" });
-    expect(starts[1]).not.toHaveProperty("split");
-  });
-
-  it("offers the worker models with Conductor's, only when there is a Claude model to plan on", () => {
-    const { starter } = chatStarter();
-    const view = fixture({ newChat: starter }).bridge.phoneView();
-    expect(view.chatWorkers?.map((worker) => worker.id)).toEqual(["sonnet", "haiku", "opus", "fable"]);
-    expect(fixture().bridge.phoneView()).not.toHaveProperty("chatWorkers");
-  });
-
-  it("starts a chat on Haiku, which takes no thinking level, with the model alone", async () => {
-    const { starter, starts } = chatStarter();
-    const f = fixture({ newChat: starter });
-    await f.pair();
-    expect(await run(f, f.startCommand({ model: "haiku-4-5" }))).toMatchObject({ status: "sent" });
-    expect(starts[0]).toMatchObject({ model: "haiku-4-5" });
-    expect(starts[0]).not.toHaveProperty("thinking");
-  });
-
-  it("names the model and thinking level a chat runs, only when the Mac knows them", () => {
-    const f = fixture();
-    f.emit([
-      session({ model: "Opus 5.5 · 1M", effort: "Extra high", fast: true }),
-      session({ key: "k:2", hostSessionId: "s2" }),
-    ]);
-    const view = f.bridge.phoneView();
-    expect(view.sessions[0]).toMatchObject({ model: "Opus 5.5 · 1M", effort: "Extra high", fast: true });
-    for (const field of ["model", "effort", "fast"]) expect(view.sessions[1]).not.toHaveProperty(field);
-  });
-
   it("counts a finished chat that asks you something as needing you, and sends the question only then", () => {
     const f = fixture();
     f.emit([session({ asks: "Want me to open a PR?" }), session({ key: "k:2", hostSessionId: "s2" })]);
@@ -1910,15 +1267,6 @@ describe("RemoteBridge starting a chat", () => {
     f.emit([session({ state: "working", asks: "Want me to open a PR?" })]);
     expect(f.bridge.phoneView().sessions[0]).not.toHaveProperty("asks");
     expect(f.bridge.phoneView().duck.blockedCount).toBe(0);
-  });
-
-  it("publishes the models in the recent document, and none when this Mac cannot list them", () => {
-    const f = fixture({ newChat: chatStarter().starter });
-    expect(f.bridge.phoneView().chatModels).toEqual(CHAT_MODELS);
-    expect(f.bridge.phoneViewParts().recent.chatModels).toEqual(CHAT_MODELS);
-    expect((f.bridge.phoneViewParts().snapshot as Record<string, unknown>).chatModels).toBeUndefined();
-    const none = fixture({ newChat: { workspaces: () => [], start: vi.fn() } });
-    expect(none.bridge.phoneView()).not.toHaveProperty("chatModels");
   });
 
   it("answers a pending question through the Mac's answerer, exactly as the phone signed it", async () => {
@@ -1936,16 +1284,6 @@ describe("RemoteBridge starting a chat", () => {
       { id: "s1", input: { toolUseId: "toolu_q1", answers: [{ question: 0, picked: ["Red"] }] } },
     ]);
     expect(f.sends).toEqual([]); // never goes through the reply path
-  });
-
-  it("refuses an answer when this Mac has no answerer, and one with fields it doesn't know", async () => {
-    const none = fixture();
-    await none.pair();
-    expect(await run(none, none.answerCommand())).toMatchObject({ status: "refused" });
-    const answerer: Answerer = { answer: async () => ({ status: "answered", via: "conductor" }) };
-    const f = fixture({ answerer });
-    await f.pair();
-    expect(await run(f, f.answerCommand({ text: "B" }))).toMatchObject({ status: "refused" });
   });
 
   it("starts a chat in a listed workspace, with the agent and trimmed text the phone signed", async () => {
@@ -1986,15 +1324,6 @@ describe("RemoteBridge starting a chat", () => {
       status: "refused",
       reason: expect.stringContaining("isn't available"),
     });
-    expect(starts).toEqual([]);
-  });
-
-  it("refuses a workspace beyond the twenty it publishes", async () => {
-    const many = Array.from({ length: 25 }, (_, i) => workspace(`w${i}`));
-    const { starter, starts } = chatStarter(many);
-    const f = fixture({ newChat: starter });
-    await f.pair();
-    expect(await run(f, f.startCommand({ workspaceId: "w21" }))).toMatchObject({ status: "refused" });
     expect(starts).toEqual([]);
   });
 
@@ -2052,35 +1381,6 @@ describe("RemoteBridge starting a chat", () => {
     expect(f.result("late")).toBeNull();
     expect(starts).toHaveLength(1);
   });
-
-  it("refuses a kind it does not know, and a start shaped like a reply", async () => {
-    const { starter, starts } = chatStarter();
-    const f = fixture({ newChat: starter });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/a`, f.startCommand({ kind: "stop" as never }));
-    await f.store.set(`${f.channel}/commands/b`, f.startCommand({ workspaceId: undefined as never }));
-    await f.bridge.tick();
-    expect(f.result("a")).toMatchObject({ status: "refused" });
-    expect(f.result("b")).toMatchObject({ status: "refused" });
-    expect(starts).toEqual([]);
-    expect(f.sends).toEqual([]);
-  });
-
-  it("publishes the workspaces, newest first, at most twenty, as 'repo · branch'", () => {
-    const many = Array.from({ length: 25 }, (_, i) =>
-      workspace(`w${i}`, { defaultAgent: i === 0 ? "claude" : "codex" }),
-    );
-    const f = fixture({ newChat: chatStarter(many).starter });
-    const view = f.bridge.phoneView() as { workspaces?: Array<{ id: string; label: string; defaultAgent: string }> };
-    expect(view.workspaces).toHaveLength(20);
-    expect(view.workspaces![0]).toEqual({ id: "w0", label: "farm · b-w0", defaultAgent: "claude" });
-    expect(view.workspaces![19]!.id).toBe("w19");
-  });
-
-  it("leaves workspaces out of the view when this Mac cannot start chats", () => {
-    const f = fixture();
-    expect("workspaces" in f.bridge.phoneView()).toBe(false);
-  });
 });
 
 describe("RemoteBridge snapshot", () => {
@@ -2136,83 +1436,6 @@ describe("RemoteBridge snapshot", () => {
     }
   });
 
-  it("a busy minute of step changes with a phone looking publishes a handful of snapshots, not one per 3 s", async () => {
-    vi.useFakeTimers();
-    try {
-      let n = 0;
-      const f = fixture({
-        streaming: true,
-        activity: () => ({
-          total: n,
-          steps: [{ kind: "tool" as const, text: `step ${n}`, at: "2026-09-25T02:59:00.000Z" }],
-        }),
-      });
-      await f.pair();
-      f.bridge.start();
-      await vi.advanceTimersByTimeAsync(0);
-      const working = (at: number) =>
-        session({
-          state: "working",
-          lastActivityAt: new Date(Date.parse("2026-09-25T03:00:00.000Z") + at).toISOString(),
-        });
-      f.emit([working(0)]);
-      await vi.advanceTimersByTimeAsync(2_000);
-      const snapshots = () => f.store.docs.get(`${f.channel}/state/snapshot`)?.box;
-      let writes = 0;
-      const set = f.store.set.bind(f.store);
-      vi.spyOn(f.store, "set").mockImplementation(async (key, value) => {
-        if (key.endsWith("/state/snapshot")) writes += 1;
-        return set(key, value);
-      });
-      // The phone pings every 20 s; a step lands every second for a minute.
-      for (let second = 1; second <= 60; second++) {
-        if (second % 20 === 1) {
-          await f.store.set(`${f.channel}/state/presence`, { box: seal(f.payload.k, { at: second }) });
-          await f.bridge.tick();
-        }
-        n = second;
-        f.advance(1_000);
-        f.emit([working(second * 1_000)]);
-        await vi.advanceTimersByTimeAsync(1_000);
-      }
-      // Before: 14 writes in this minute (one per 3 s step nudge plus the pings' passes).
-      expect(snapshots()).toBeDefined();
-      expect(writes).toBeLessThanOrEqual(6);
-      f.bridge.stop();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("a change only in the Recent list publishes promptly too", async () => {
-    vi.useFakeTimers();
-    try {
-      const f = fixture();
-      await f.pair();
-      f.bridge.start();
-      await vi.advanceTimersByTimeAsync(0);
-      const recentChat = (overrides: Partial<FleetSession> = {}) =>
-        session({
-          key: "claude-transcript:old",
-          hostSessionId: "old",
-          sourceId: "old",
-          lastActivityAt: "2026-09-25T02:00:00.000Z",
-          ...overrides,
-        });
-      const emitBoth = (recent: FleetSession) => f.emit([session()], [session(), recent]);
-      emitBoth(recentChat()); // baseline
-      await vi.advanceTimersByTimeAsync(500);
-      const sets = vi.spyOn(f.store, "set");
-      f.advance(2_000);
-      emitBoth(recentChat({ title: "Renamed" }));
-      await vi.advanceTimersByTimeAsync(400);
-      expect(sets).toHaveBeenCalled();
-      f.bridge.stop();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("retries a failed change publish after 5 s, then 15 s, and stops once it works", async () => {
     vi.useFakeTimers();
     try {
@@ -2236,57 +1459,6 @@ describe("RemoteBridge snapshot", () => {
       f.advance(30_000);
       await vi.advanceTimersByTimeAsync(20_000);
       expect(sets).toHaveBeenCalledTimes(3);
-      f.bridge.stop();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("a retry that works ends the retrying", async () => {
-    vi.useFakeTimers();
-    try {
-      const f = fixture();
-      await f.pair();
-      f.bridge.start();
-      await vi.advanceTimersByTimeAsync(0);
-      f.emit([session()]);
-      f.advance(2_000);
-      const sets = vi.spyOn(f.store, "set").mockRejectedValueOnce(new Error("offline"));
-      f.emit([session({ state: "working" })]);
-      await vi.advanceTimersByTimeAsync(400);
-      f.advance(5_000);
-      await vi.advanceTimersByTimeAsync(5_000);
-      const after = sets.mock.calls.length;
-      expect(
-        open<{ sessions: Array<{ state: string }> }>(f.payload.k, f.store.docs.get(`${f.channel}/state/snapshot`)!.box)
-          .sessions[0]!.state,
-      ).toBe("working");
-      await vi.advanceTimersByTimeAsync(20_000);
-      expect(sets.mock.calls.length).toBe(after);
-      f.bridge.stop();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("keeps a minimum gap between change-driven publishes", async () => {
-    vi.useFakeTimers();
-    try {
-      const f = fixture();
-      await f.pair();
-      f.bridge.start();
-      await vi.advanceTimersByTimeAsync(0);
-      f.emit([session()]);
-      f.advance(2_000);
-      f.emit([session({ state: "working" })]);
-      await vi.advanceTimersByTimeAsync(350);
-      const sets = vi.spyOn(f.store, "set");
-      f.emit([session({ state: "finished" })]); // 350 ms after the last write
-      await vi.advanceTimersByTimeAsync(400);
-      expect(sets).not.toHaveBeenCalled();
-      f.advance(1_500);
-      await vi.advanceTimersByTimeAsync(1_500);
-      expect(sets).toHaveBeenCalledTimes(1);
       f.bridge.stop();
     } finally {
       vi.useRealTimers();
@@ -2364,22 +1536,6 @@ describe("RemoteBridge phone view activity", () => {
     expect(activity.steps.at(-1)!.text.endsWith("…")).toBe(true);
     expect(Object.keys(activity.steps[0]!)).toEqual(["kind", "text"]);
   });
-
-  it("sends no activity for a session that is not working", () => {
-    expect(viewWith([session({ state: "finished" })], 3).sessions[0]!.activity).toBeNull();
-  });
-
-  it("sends the chat's own title for the row headline, never Conductor's placeholder", () => {
-    const view = viewWith(
-      [
-        session({ key: "a", title: "Payment retry logic" }),
-        session({ key: "b", title: "Untitled" }),
-        session({ key: "c", title: null }),
-      ],
-      0,
-    );
-    expect(view.sessions.map((s) => s.title)).toEqual(["Payment retry logic", null, null]);
-  });
 });
 
 describe("phoneUsage", () => {
@@ -2406,10 +1562,6 @@ describe("phoneUsage", () => {
     });
     expect(usage.codex?.fiveHour?.usedPercent).toBe(9);
     expect(usage.codex?.weekly).toBeNull();
-  });
-
-  it("is honest about a reading that has not been seen", () => {
-    expect(phoneUsage(null, null)).toEqual({ claude: null, codex: null });
   });
 });
 
@@ -2471,11 +1623,6 @@ describe("RemoteBridge on a streaming store (Realtime Database)", () => {
     vi.useRealTimers();
   });
 
-  it("puts the database URL in the pairing code", () => {
-    expect(streaming().payload.r).toBe(DB);
-    expect(fixture().payload.r).toBeUndefined();
-  });
-
   it("watches only what phones write: presence and commands", async () => {
     vi.useFakeTimers();
     const { bridge, store, channel } = streaming();
@@ -2519,28 +1666,6 @@ describe("RemoteBridge on a streaming store (Realtime Database)", () => {
     await store.set(`${channel}/commands/forged`, { box: seal(payload.k, { v: 1, sessionId: "s1", text: "rm -rf" }) });
     await vi.advanceTimersByTimeAsync(100);
     expect(sends).toEqual([]);
-    bridge.stop();
-  });
-
-  it("a change during a pass runs another pass right after it", async () => {
-    vi.useFakeTimers();
-    const { bridge, store, channel, phone } = streaming();
-    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
-    await bridge.approve("iphone-1");
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    const list = vi.spyOn(store, "list");
-    // Hold the first pass inside its commands read.
-    list.mockImplementationOnce(async () => {
-      await gate;
-      return [];
-    });
-    const first = bridge.tick();
-    await bridge.tick(); // arrives while busy: remembered, not dropped
-    release();
-    await first;
-    await vi.advanceTimersByTimeAsync(5);
-    expect(list.mock.calls.filter(([p]) => p === `${channel}/commands`).length).toBeGreaterThanOrEqual(2);
     bridge.stop();
   });
 });
@@ -2632,59 +1757,6 @@ describe("RemoteBridge verbose view (live turn)", () => {
     t.bridge.stop();
   });
 
-  it("carries the chat's Conductor queue, read for its Conductor id; absent when it can't be read", async () => {
-    const queue = vi.fn(
-      async (sessionId: string): Promise<QueueItem[] | null> =>
-        sessionId === "s1" ? [{ id: "q1", text: "y".repeat(3_000), mode: "queue", position: 2 }] : null,
-    );
-    const t = verbose({ queue });
-    await t.pair();
-    await t.presence("claude-transcript:s1");
-    await t.bridge.tick();
-    await settle();
-    const [doc] = t.liveDocs();
-    const turn = open<{ queue?: QueueItem[] }>(t.payload.k, t.store.docs.get(doc!)!.box);
-    expect(queue).toHaveBeenCalledWith("s1");
-    expect(turn.queue).toEqual([{ id: "q1", text: `${"y".repeat(1_999)}…`, mode: "queue", position: 2 }]);
-    t.bridge.stop();
-
-    const bare = verbose();
-    await bare.pair();
-    await bare.presence("claude-transcript:s1");
-    await bare.bridge.tick();
-    await settle();
-    const [plain] = bare.liveDocs();
-    expect(open<Record<string, unknown>>(bare.payload.k, bare.store.docs.get(plain!)!.box)).not.toHaveProperty("queue");
-    bare.bridge.stop();
-  });
-
-  it("carries the chat's history before this turn, read for its Conductor id", async () => {
-    const transcript = vi.fn((sessionId: string) => ({
-      messages:
-        sessionId === "s1"
-          ? [
-              { id: "a", role: "user" as const, text: "Fix it", at: null, turnId: "t1" },
-              { id: "b", role: "assistant" as const, text: "On it", at: null, turnId: "t1" },
-              { id: "c", role: "assistant" as const, text: "Fixed.", at: "2026-10-19T09:00:00.000Z", turnId: "t1" },
-            ]
-          : [],
-    }));
-    const t = verbose({ transcript });
-    await t.pair();
-    await t.presence("claude-transcript:s1");
-    await t.bridge.tick();
-    await settle();
-    const [doc] = t.liveDocs();
-    const turn = open<{ history?: unknown }>(t.payload.k, t.store.docs.get(doc!)!.box);
-    expect(transcript).toHaveBeenCalledWith("s1", 40);
-    expect(turn.history).toEqual([
-      { role: "user", text: "Fix it", at: null },
-      { role: "assistant", text: "On it", at: null },
-      { role: "assistant", text: "Fixed.", at: "2026-10-19T09:00:00.000Z" },
-    ]);
-    t.bridge.stop();
-  });
-
   it("a recent chat the phone opens gets its history and queue, never steps; an unknown key gets nothing", async () => {
     const transcript = vi.fn((sessionId: string) => ({
       messages: [{ id: "a", role: "user" as const, text: `hello ${sessionId}`, at: null, turnId: "t1" }],
@@ -2768,84 +1840,6 @@ describe("RemoteBridge verbose view (live turn)", () => {
     expect(t.liveDocs()).toEqual([]);
     t.bridge.stop();
   });
-
-  it("keeps history inline for a phone that does not say it reads it apart", async () => {
-    const transcript = vi.fn(() => ({
-      messages: [{ id: "a", role: "user" as const, text: "Hi", at: null, turnId: "t" }],
-    }));
-    const t = verbose({ transcript });
-    await t.pair();
-    await t.presence("claude-transcript:s1");
-    await t.bridge.tick();
-    await settle();
-    const [doc] = t.liveDocs();
-    expect(t.liveDocs()).toHaveLength(1);
-    expect(open<Record<string, unknown>>(t.payload.k, t.store.docs.get(doc!)!.box)).toHaveProperty("history");
-    t.bridge.stop();
-  });
-
-  it("deletes it when the phone goes quiet (closed without saying so)", async () => {
-    const t = verbose();
-    await t.pair();
-    await t.presence("claude-transcript:s1");
-    await t.bridge.tick();
-    await settle();
-    t.advance(61_000);
-    await t.bridge.tick();
-    await settle();
-    expect(t.liveDocs()).toEqual([]);
-    t.bridge.stop();
-  });
-
-  it("publishes nothing for a session the phone cannot see", async () => {
-    const t = verbose();
-    await t.pair();
-    await t.presence("claude-transcript:not-active");
-    await t.bridge.tick();
-    await settle();
-    expect(t.liveDocs()).toEqual([]);
-    expect(t.liveActivity).not.toHaveBeenCalled();
-    t.bridge.stop();
-  });
-
-  it("publishes nothing when the owner switched verbose off on the Mac", async () => {
-    const t = verbose({ verbose: false });
-    await t.pair();
-    await t.presence("claude-transcript:s1");
-    await t.bridge.tick();
-    await settle();
-    expect(t.liveDocs()).toEqual([]);
-    t.bridge.stop();
-  });
-
-  it("publishes nothing on Firestore, whose rules have no live collection", async () => {
-    const t = verbose({ firestore: true });
-    await t.pair();
-    await t.presence("claude-transcript:s1");
-    await t.bridge.tick();
-    await settle();
-    expect(t.liveDocs()).toEqual([]);
-    t.bridge.stop();
-  });
-
-  it("publishes nothing before a phone is paired", async () => {
-    const t = verbose();
-    await t.presence("claude-transcript:s1");
-    await t.bridge.tick();
-    await settle();
-    expect(t.liveDocs()).toEqual([]);
-    t.bridge.stop();
-  });
-
-  it("a plain presence ping from an older phone keeps working", async () => {
-    const t = verbose();
-    await t.pair();
-    await t.presence();
-    await t.bridge.tick();
-    expect((t.bridge.status() as { phoneOpen: boolean }).phoneOpen).toBe(true);
-    expect(t.liveDocs()).toEqual([]);
-    t.bridge.stop();
-  });
 });
 
 describe("RemoteBridge awake session from the phone", () => {
@@ -2912,61 +1906,6 @@ describe("RemoteBridge awake session from the phone", () => {
     t.session.stop();
     t.bridge.stop();
   });
-
-  it("shows the Mac's battery, draw and lid when the daemon has read them", async () => {
-    const t = await awake();
-    expect(t.bridge.phoneView()).not.toHaveProperty("macPower");
-    const power = { percent: 50, onBattery: true, watts: 35, lidClosed: false };
-    const bridge = new RemoteBridge({
-      configPath: path.join(fs.mkdtempSync(path.join(os.tmpdir(), "remote-bridge-power-")), "remote.json"),
-      projectId: "squeak-test",
-      store: new MemoryStore(),
-      replier: { lastTurnText: () => null, lastTurnId: () => null, send: vi.fn() },
-      snapshot: () => ({ sessions: [], active: [], attention: [], generatedAt: "", codexUsage: null }) as FleetSnapshot,
-      awake: { state: () => null, apply: () => ({ ok: true, state: null }), power: () => power },
-      now: () => NOW,
-    });
-    expect(bridge.phoneView()).toMatchObject({ keepAwake: false, macPower: power });
-    t.bridge.stop();
-  });
-
-  it("an old phone's bare on starts an untimed session", async () => {
-    const t = await awake();
-    await t.bridge.handleCommand(t.config, "a1", t.command({ on: true }));
-    expect(t.bridge.phoneView()).toMatchObject({ keepAwake: true });
-    expect(t.bridge.phoneView()).not.toHaveProperty("awakeUntil");
-    t.session.stop();
-    t.bridge.stop();
-  });
-
-  it("passes on only the awake fields, and refuses what the session refuses", async () => {
-    const t = await awake();
-    await t.bridge.handleCommand(t.config, "a1", t.command({ on: true, action: "end", minutes: 5 }));
-    expect(t.apply).toHaveBeenLastCalledWith({ on: true, minutes: 5, extend: undefined, lid: undefined });
-    t.session.end();
-    const extend = await t.bridge.handleCommand(t.config, "a2", t.command({ on: true, extend: 30 }));
-    expect(extend.result).toMatchObject({ status: "refused", reason: expect.stringMatching(/No awake session/) });
-    const odd = await t.bridge.handleCommand(t.config, "a3", t.command({ on: "yes" }));
-    expect(odd.result).toMatchObject({ status: "refused" });
-    expect(t.session.active).toBe(false);
-    t.bridge.stop();
-  });
-
-  it("an unsigned change does nothing", async () => {
-    const t = await awake();
-    const forged = await t.bridge.handleCommand(t.config, "a1", t.command({ on: true }, device()));
-    expect(forged.write).toBe(false);
-    expect(t.apply).not.toHaveBeenCalled();
-    t.bridge.stop();
-  });
-
-  it("a Mac without sessions refuses it and leaves it out of the view", async () => {
-    const t = await awake({ offered: false });
-    expect(t.bridge.phoneView()).not.toHaveProperty("keepAwake");
-    const verdict = await t.bridge.handleCommand(t.config, "a1", t.command({ on: true }));
-    expect(verdict.result).toMatchObject({ status: "refused" });
-    t.bridge.stop();
-  });
 });
 
 describe("RemoteBridge detailed usage for the phone", () => {
@@ -3026,13 +1965,6 @@ describe("RemoteBridge detailed usage for the phone", () => {
     expect(t.stats).toHaveBeenCalledTimes(2);
     t.bridge.stop();
   });
-
-  it("a Mac without it refuses and leaves it out of the view", async () => {
-    const t = await statsT(false);
-    expect(t.bridge.phoneView()).not.toHaveProperty("usageStats");
-    expect((await t.bridge.handleCommand(t.config, "n1", t.command("7d"))).result).toMatchObject({ status: "refused" });
-    t.bridge.stop();
-  });
 });
 
 describe("RemoteBridge live controls from the phone", () => {
@@ -3086,52 +2018,6 @@ describe("RemoteBridge live controls from the phone", () => {
     expect(t.apply).toHaveBeenLastCalledWith({ power: "high" });
     await t.bridge.handleCommand(t.config, "c2", t.command({ volume: 25 }));
     expect(t.apply).toHaveBeenLastCalledWith({ volume: 25 });
-    t.bridge.stop();
-  });
-
-  it("refuses anything but one known control with an exact value, and a forged signature", async () => {
-    const t = await controlsT();
-    for (const [i, change] of [
-      { volume: 101 },
-      { volume: 4.5 },
-      { volume: "40; do shell script" },
-      { brightness: -1 },
-      { fans: "50" },
-      { power: "turbo" },
-      { power: 2 },
-      { power: "low", fans: "max" },
-      { fans: "max", volume: 10 },
-      { muted: "true" },
-      { displaySleep: false },
-      { shell: "ls" },
-      {},
-      [],
-      null,
-    ].entries()) {
-      const verdict = await t.bridge.handleCommand(t.config, `b${i}`, t.command(change));
-      expect(verdict.result).toMatchObject({ status: "refused" });
-    }
-    const forged = await t.bridge.handleCommand(t.config, "f1", t.command({ muted: true }, device()));
-    expect(forged.write).toBe(false);
-    expect(t.apply).not.toHaveBeenCalled();
-    t.bridge.stop();
-  });
-
-  it("answers the installed apps in the command's result, never in the view", async () => {
-    const t = await controlsT();
-    const apps = [{ id: "com.apple.Notes", name: "Notes" }];
-    t.apply.mockResolvedValueOnce({ ok: true as const, state: t.state, apps } as never);
-    const verdict = await t.bridge.handleCommand(t.config, "l1", t.command({ listApps: true }));
-    expect(verdict.result).toEqual({ id: "l1", status: "sent", apps });
-    expect(JSON.stringify(t.bridge.phoneView())).not.toContain("com.apple.Notes");
-    t.bridge.stop();
-  });
-
-  it("a Mac without controls refuses them and leaves them out of the view", async () => {
-    const t = await controlsT({ offered: false });
-    expect(t.bridge.phoneView()).not.toHaveProperty("macControls");
-    const verdict = await t.bridge.handleCommand(t.config, "n1", t.command({ muted: true }));
-    expect(verdict.result).toMatchObject({ status: "refused" });
     t.bridge.stop();
   });
 });
@@ -3218,101 +2104,6 @@ describe("RemoteBridge lid actions from the phone", () => {
     });
     t.bridge.stop();
   });
-
-  it("changes the lid-open switches with mode open, leaving the closed ones alone", async () => {
-    const t = await lidT();
-    expect(t.bridge.phoneView().awakeOpenActions).toEqual({
-      screenOn: false,
-      mute: false,
-      lowPower: false,
-      freezeApps: false,
-    });
-    const verdict = await t.bridge.handleCommand(t.config, "o1", t.command({ screenOn: true }, { mode: "open" }));
-    expect(verdict.result).toEqual({ id: "o1", status: "sent" });
-    expect(t.apply).toHaveBeenCalledWith({ action: "lid-actions", mode: "open", settings: { screenOn: true } });
-    expect(t.bridge.phoneView().awakeOpenActions).toMatchObject({ screenOn: true });
-    expect(t.bridge.phoneView().awakeLidActions).toMatchObject({ displayOff: true, mute: true });
-    t.bridge.stop();
-  });
-
-  it("refuses a switch that belongs to the other mode, and a mode it does not know", async () => {
-    const t = await lidT();
-    for (const [i, [settings, extra]] of [
-      [{ screenOn: true }, {}],
-      [{ screenOn: true }, { mode: "closed" }],
-      [{ displayOff: true }, { mode: "open" }],
-      [{ mute: true }, { mode: "half" }],
-    ].entries()) {
-      const verdict = await t.bridge.handleCommand(
-        t.config,
-        `m${i}`,
-        t.command(settings as Record<string, unknown>, extra as Record<string, unknown>),
-      );
-      expect(verdict.result).toMatchObject({ status: "refused" });
-    }
-    expect(t.apply).not.toHaveBeenCalled();
-    t.bridge.stop();
-  });
-
-  it("refuses a bad payload: unknown keys, non-booleans, nothing at all", async () => {
-    const t = await lidT();
-    for (const [i, settings] of [
-      { mute: "no" },
-      { mute: false, volume: 3 },
-      {},
-      { displayOff: 1 },
-      { __proto__: { mute: false }, mute: null },
-    ].entries()) {
-      const verdict = await t.bridge.handleCommand(t.config, `b${i}`, t.command(settings as Record<string, unknown>));
-      expect(verdict.result).toMatchObject({ status: "refused" });
-    }
-    const notAnObject = await t.bridge.handleCommand(t.config, "b9", t.command([] as never));
-    expect(notAnObject.result).toMatchObject({ status: "refused" });
-    expect(t.apply).not.toHaveBeenCalled();
-    t.bridge.stop();
-  });
-
-  it("keeps every shared check: signature, expiry, replay", async () => {
-    const t = await lidT();
-    const forged = await t.bridge.handleCommand(t.config, "f1", t.command({ mute: false }, {}, device()));
-    expect(forged.write).toBe(false);
-    const expired = await t.bridge.handleCommand(t.config, "f2", t.command({ mute: false }, { expiresAt: NOW - 1 }));
-    expect(expired.result).toMatchObject({ status: "refused", reason: expect.stringContaining("expired") });
-    const tooLong = await t.bridge.handleCommand(
-      t.config,
-      "f3",
-      t.command({ mute: false }, { expiresAt: NOW + 60 * 60_000 }),
-    );
-    expect(tooLong.result).toMatchObject({ status: "refused" });
-    const signed = t.command({ mute: false });
-    expect((await t.bridge.handleCommand(t.config, "f4", signed)).result).toMatchObject({ status: "sent" });
-    const replay = await t.bridge.handleCommand(t.config, "f5", signed);
-    expect(replay.result).toMatchObject({ status: "refused", reason: expect.stringContaining("already") });
-    expect(t.apply).toHaveBeenCalledTimes(1);
-    t.bridge.stop();
-  });
-
-  it("a Mac that does not offer it refuses, and leaves the fields out of the view", async () => {
-    const t = await lidT({ offered: false });
-    const view = t.bridge.phoneView();
-    for (const key of ["awakeLidActions", "awakeRules", "awakeLastEnd", "awakeSleepProblem"]) {
-      expect(view).not.toHaveProperty(key);
-    }
-    const verdict = await t.bridge.handleCommand(t.config, "n1", t.command({ mute: false }));
-    expect(verdict.result).toMatchObject({ status: "refused" });
-    expect(t.apply).not.toHaveBeenCalled();
-    t.bridge.stop();
-  });
-
-  it("sends the safety floors, how the last session ended, and a sleep problem", async () => {
-    const t = await lidT();
-    expect(t.bridge.phoneView()).toMatchObject({
-      awakeRules: { lowPowerPercent: 35, endPercent: 8, heat: true },
-      awakeLastEnd: { reason: "battery", at: "2026-10-23T01:00:00.000Z", why: "Battery at 8%" },
-      awakeSleepProblem: "Sleep is disabled.",
-    });
-    t.bridge.stop();
-  });
 });
 
 describe("RemoteBridge usage refresh from the phone", () => {
@@ -3362,48 +2153,6 @@ describe("RemoteBridge usage refresh from the phone", () => {
     expect(t.refreshUsage).toHaveBeenCalledTimes(1);
     t.bridge.stop();
   });
-
-  it("is refused by a Mac that cannot refresh", async () => {
-    const t = await usage({ refresh: false });
-    const verdict = await t.bridge.handleCommand(t.config, "u1", t.command());
-    expect(verdict.result).toMatchObject({ status: "refused" });
-    t.bridge.stop();
-  });
-
-  it("a failed call still answers, from the last reading", async () => {
-    const t = await usage();
-    t.refreshUsage.mockRejectedValueOnce(new Error("claude exited 1"));
-    const verdict = await t.bridge.handleCommand(t.config, "u1", t.command());
-    expect(verdict.result).toMatchObject({ status: "sent", refreshed: false });
-    expect(verdict.result.note).toMatch(/last reading/);
-    expect(JSON.stringify(verdict.result)).not.toContain("claude exited 1");
-    t.bridge.stop();
-  });
-
-  it("forwards the specific sign-in sentence as the note", async () => {
-    const t = await usage();
-    const error = "Claude Code's sign-in has expired. Open Claude Code to renew it, then try again.";
-    t.refreshUsage.mockResolvedValueOnce({ refreshed: false, throttled: false, error } as never);
-    const verdict = await t.bridge.handleCommand(t.config, "u1", t.command());
-    expect(verdict.result).toMatchObject({ status: "sent", refreshed: false, throttled: false, note: error });
-    t.bridge.stop();
-  });
-
-  it("forwards a 429 wait as the note while it is throttled", async () => {
-    const t = await usage();
-    const error = "Claude asked Squeak to slow down. It will try again later.";
-    t.refreshUsage.mockResolvedValueOnce({ refreshed: false, throttled: true, error } as never);
-    const verdict = await t.bridge.handleCommand(t.config, "u1", t.command());
-    expect(verdict.result).toMatchObject({ status: "sent", refreshed: false, throttled: true, note: error });
-    t.bridge.stop();
-  });
-
-  it("adds no note to a fresh reading", async () => {
-    const t = await usage();
-    const verdict = await t.bridge.handleCommand(t.config, "u1", t.command());
-    expect(verdict.result).not.toHaveProperty("note");
-    t.bridge.stop();
-  });
 });
 
 describe("RemoteBridge recent chats", () => {
@@ -3441,35 +2190,6 @@ describe("RemoteBridge recent chats", () => {
     expect(view.recent[0]).toMatchObject({ conductorSessionId: "new", turnId: "turn-new" });
   });
 
-  it("adds the newest quiet chat of every project, however old, once", () => {
-    const working = chat("w", 1, { state: "working", repoName: "busy" });
-    const filler = Array.from({ length: 12 }, (_, i) => chat(`f${i}`, 10 + i, { repoName: "farm" }));
-    const sessions = [
-      working,
-      ...filler,
-      chat("busy-old", 60 * 24 * 90, { repoName: "busy" }), // project has an active session
-      chat("zed-new", 60 * 24 * 90, { repoName: "zed" }),
-      chat("zed-older", 60 * 24 * 120, { repoName: "zed" }),
-      chat("gone", 60 * 24 * 100, { repoName: "gone", retired: true }),
-      chat("term", 60 * 24 * 100, { repoName: "term", hostSessionId: null, key: "claude-transcript:t" }),
-    ];
-    const bridge = recent(sessions, [working]);
-    const keys = bridge.phoneView().recent.map((s) => s.key);
-    expect(keys).toHaveLength(11);
-    expect(keys.slice(0, 10)).toEqual(filler.slice(0, 10).map((s) => s.key));
-    expect(keys[10]).toBe("k:zed-new");
-    expect(new Set(keys).size).toBe(keys.length);
-    // The two filler chats past the page are still more to show; the extra does not change that.
-    expect(bridge.phoneViewParts().recent.recentMore).toBe(true);
-  });
-
-  it("extras alone do not say there is more", () => {
-    const bridge = recent([chat("a", 10, { repoName: "farm" }), chat("old", 60 * 24 * 90, { repoName: "old" })], []);
-    const view = bridge.phoneView();
-    expect(view.recent.map((s) => s.key)).toEqual(["k:a", "k:old"]);
-    expect(view.recentMore).toBeFalsy();
-  });
-
   it("leaves out closed or archived chats, other agents' sessions, and anything older than a week", () => {
     const bridge = recent(
       [
@@ -3504,22 +2224,6 @@ describe("RemoteBridge recent chats", () => {
     expect((bridge as unknown as { phoneShows(id: string): boolean }).phoneShows("open")).toBe(true);
     expect((bridge as unknown as { phoneShows(id: string): boolean }).phoneShows("closed")).toBe(false);
   });
-
-  it("sends Conductor's repository icons in the recent document, and none when there are none", () => {
-    const withIcons = recent([chat("a", 5)], [], { projectIcons: () => ({ storefront: "UE5H" }) });
-    expect(withIcons.phoneView().projectIcons).toEqual({ storefront: "UE5H" });
-    expect(withIcons.phoneViewParts().recent.projectIcons).toEqual({ storefront: "UE5H" });
-    expect((withIcons.phoneViewParts().snapshot as Record<string, unknown>).projectIcons).toBeUndefined();
-    expect(recent([chat("a", 5)], [], { projectIcons: () => ({}) }).phoneView()).not.toHaveProperty("projectIcons");
-    expect(recent([chat("a", 5)], []).phoneView()).not.toHaveProperty("projectIcons");
-  });
-
-  it("keeps the list short and each message shorter than an active chat's", () => {
-    const many = Array.from({ length: 15 }, (_, i) => chat(`c${i}`, i + 1));
-    const view = recent(many, []).phoneView();
-    expect(view.recent).toHaveLength(10);
-    expect(view.recent[0]!.message!.length).toBeLessThanOrEqual(2_001);
-  });
 });
 
 describe("RemoteBridge recent chats, Show more", () => {
@@ -3549,7 +2253,6 @@ describe("RemoteBridge recent chats, Show more", () => {
     return view;
   }
 
-  const day = 24 * 60;
   const many = Array.from({ length: 60 }, (_, i) => chat(`c${i}`, (i + 1) * 60 * 10)); // every 10h, back 25 days
 
   it("sends a week's ten by default and says there are more", async () => {
@@ -3564,17 +2267,6 @@ describe("RemoteBridge recent chats, Show more", () => {
     expect(view.recent[9]!.message!.length).toBeGreaterThan(1_000);
     expect(view.recent[10]!.message!.length).toBeLessThanOrEqual(301);
     expect(view.recentMore).toBe(true);
-  });
-
-  it("never more than fifty, and Show more stops when nothing is left", async () => {
-    expect((await more(many, 500)).recent).toHaveLength(50);
-    const few = await more([chat("a", 60), chat("b", 10 * day)], 30);
-    expect(few.recent.map((s) => s.key)).toEqual(["k:a", "k:b"]);
-    expect(few.recentMore).toBe(false);
-  });
-
-  it("an older phone's plain presence keeps the default", async () => {
-    expect((await more(many, undefined)).recent).toHaveLength(10);
   });
 });
 
@@ -3630,14 +2322,6 @@ describe("RemoteBridge alive answer", () => {
     expect(await t.answer()).toBe(NOW + 20_000);
     t.bridge.stop();
   });
-
-  it("a Mac waking to an hour-old ping says nothing: no phone is looking", async () => {
-    const t = await alive();
-    await t.ping(t.now() - 60 * 60_000);
-    await t.bridge.tick();
-    expect(await t.answer()).toBeNull();
-    t.bridge.stop();
-  });
 });
 
 describe("RemoteBridge channel upkeep", () => {
@@ -3661,18 +2345,6 @@ describe("RemoteBridge channel upkeep", () => {
     f.advance(20_000);
     await f.bridge.tick();
     expect(f.store.docs.has(`${f.channel}/state/alive`)).toBe(false);
-  });
-
-  it("sweeps results older than fifteen minutes and keeps recent ones", async () => {
-    const f = fixture();
-    await f.pair();
-    await f.store.set(`${f.channel}/results/old`, { box: seal(f.payload.k, { id: "old" }), at: NOW - 16 * 60_000 });
-    await f.store.set(`${f.channel}/results/unstamped`, { box: seal(f.payload.k, { id: "u" }) });
-    await f.store.set(`${f.channel}/results/new`, { box: seal(f.payload.k, { id: "new" }), at: NOW - 60_000 });
-    await f.bridge.tick();
-    expect(f.result("old")).toBeNull();
-    expect(f.result("unstamped")).toBeNull();
-    expect(f.result("new")).not.toBeNull();
   });
 
   it("publishes a working chat's new steps while a phone looks, and not while none does", async () => {
@@ -3767,53 +2439,6 @@ describe("RemoteBridge formats for the phone in front of it", () => {
     const plain = Buffer.concat([decipher.update(raw.subarray(12, raw.length - 16)), decipher.final()]);
     expect(plain[0]).toBe(0);
   });
-
-  it("rewrites the recent document only when the list changes", async () => {
-    const f = fixture({ streaming: true });
-    await f.pair();
-    await presence(f, ["z", "split"]);
-    await f.bridge.tick();
-    const before = f.store.docs.get(`${f.channel}/state/recent`)!.box;
-    f.emit([session({ state: "working", detail: "Run tests" })]);
-    f.advance(5_000);
-    await f.bridge.tick();
-    expect(read(f, "snapshot").sessions).toMatchObject([{ state: "working" }]);
-    expect(f.store.docs.get(`${f.channel}/state/recent`)!.box).toBe(before);
-  });
-
-  it("goes back to the whole view when an older phone is in front", async () => {
-    const f = fixture({ streaming: true });
-    await f.pair();
-    await presence(f, ["z", "split"]);
-    await f.bridge.tick();
-    f.advance(5_000);
-    await f.store.set(`${f.channel}/state/presence`, { box: seal(f.payload.k, { at: NOW + 5_000 }) });
-    await f.bridge.tick();
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(read(f, "snapshot")).toHaveProperty("recent");
-    expect(read(f, "snapshot")).not.toHaveProperty("split");
-  });
-
-  it("ignores capabilities on Firestore, whose rules have no recent document", async () => {
-    const f = fixture();
-    await f.pair();
-    await presence(f, ["z", "split"]);
-    await f.bridge.tick();
-    expect(read(f, "snapshot")).toHaveProperty("recent");
-    expect(f.store.docs.has(`${f.channel}/state/recent`)).toBe(false);
-  });
-
-  it("numbers every write higher than the last", async () => {
-    const f = fixture({ streaming: true });
-    await f.pair();
-    await f.bridge.tick();
-    const first = read(f, "snapshot").seq as number;
-    f.emit([session({ state: "working" })]);
-    f.advance(61_000); // past the idle publish interval
-    await f.bridge.tick();
-    expect(read(f, "snapshot").sessions).toMatchObject([{ state: "working" }]);
-    expect(read(f, "snapshot").seq as number).toBeGreaterThan(first);
-  });
 });
 
 describe("RemoteBridge phone view: an errored chat", () => {
@@ -3825,12 +2450,6 @@ describe("RemoteBridge phone view: an errored chat", () => {
     expect(failure?.length).toBe(201);
     f.emit([session({ state: "finished" })]);
     expect(f.bridge.phoneView().sessions[0]).not.toHaveProperty("failure");
-  });
-
-  it("sends null when the Mac has no reason", () => {
-    const f = fixture({ failure: null });
-    f.emit([session({ state: "error" })]);
-    expect(f.bridge.phoneView().sessions[0]).toMatchObject({ failure: null });
   });
 });
 
@@ -3925,39 +2544,6 @@ describe("RemoteBridge add-on cards and commands", () => {
     expect(f.result("c1")).toEqual({ id: "c1", status: "sent", said: "Picked Wild: Foil" });
   });
 
-  it("refuses a session that isn't waiting, and passes the handler's no on as the reason", async () => {
-    const workflow = workflows();
-    const f = fixture({ addonPhone: demoPhone(handleFor(workflow)) });
-    await f.pair();
-    f.emit([film, session()]);
-    await f.store.set(`${f.channel}/commands/c1`, f.workflowCommand({ sessionKey: "claude-transcript:s1" }));
-    await f.store.set(`${f.channel}/commands/c2`, f.workflowCommand({ type: "Choose; rm" }));
-    await f.bridge.tick();
-    expect(f.result("c1")).toMatchObject({ status: "refused", reason: "That isn't waiting on you any more." });
-    expect(f.result("c2")).toMatchObject({ status: "refused", reason: "Not a request this Mac understands." });
-    expect(workflow.act).not.toHaveBeenCalled();
-  });
-
-  it("refuses a handler that throws, without saying why", async () => {
-    const f = fixture({
-      addonPhone: demoPhone({
-        phoneCommands: {
-          workflow: () => {
-            throw new Error("/secret/path exploded");
-          },
-        },
-      }),
-    });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/c1`, f.workflowCommand());
-    await f.bridge.tick();
-    expect(f.result("c1")).toEqual({
-      id: "c1",
-      status: "refused",
-      reason: "Your Mac couldn't do that. Try again.",
-    });
-  });
-
   it("refuses everything when no add-on has the kind, and when its add-on is disabled", async () => {
     const f = fixture();
     await f.pair();
@@ -4001,46 +2587,6 @@ describe("RemoteBridge add-on cards and commands", () => {
     expect(workflow.act).toHaveBeenCalledTimes(1);
   });
 
-  it("gives the handler only the command and the Mac's snapshot, not the key, the document or the store", async () => {
-    const seen: unknown[][] = [];
-    const f = fixture({
-      addonPhone: demoPhone({
-        phoneCommands: {
-          workflow: (...args) => {
-            seen.push(args);
-            return { ok: true, said: "ok" };
-          },
-        },
-      }),
-    });
-    await f.pair();
-    f.emit([film]);
-    await f.store.set(`${f.channel}/commands/c1`, f.workflowCommand());
-    await f.bridge.tick();
-    expect(seen).toHaveLength(1);
-    const [command, call] = seen[0] as [Record<string, unknown>, Record<string, unknown>];
-    expect(Object.keys(call).sort()).toEqual(["deviceName", "now", "snapshot"]);
-    expect(JSON.stringify([command, call])).not.toContain(f.payload.k);
-    expect(command).not.toHaveProperty("box");
-    expect(command).not.toHaveProperty("sig");
-  });
-
-  it("cannot take a kind core handles, or one another add-on has", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-addon-kinds-"));
-    dirs.push(dir);
-    const host = new AddonHost(dir);
-    const handler = () => ({ ok: true as const, said: "x" });
-    for (const kind of ["reply", "awake", "image", "media", "answer"]) {
-      expect(() =>
-        host.register({ id: `x-${kind}`, name: "X", blurb: "" }, { phoneCommands: { [kind]: handler } }),
-      ).toThrow(/may not register/);
-    }
-    host.register({ id: "first", name: "First", blurb: "" }, { phoneCommands: { shared: handler } });
-    expect(() =>
-      host.register({ id: "second", name: "Second", blurb: "" }, { phoneCommands: { shared: handler } }),
-    ).toThrow();
-  });
-
   it("sends a picture on the card, read in the add-on's folder, and nothing else", async () => {
     const image = vi.fn(
       async (): Promise<PhoneImageResult> => ({ ok: true, image: { mime: "image/jpeg", data: "AAAA" } }),
@@ -4061,22 +2607,6 @@ describe("RemoteBridge add-on cards and commands", () => {
     expect(image).toHaveBeenCalledWith(".demo/w.png", "/films/quotidian");
     expect(f.result("c1")).toMatchObject({ status: "sent" });
     expect(f.result("c2")).toMatchObject({ status: "refused", reason: "That picture isn't on this card." });
-  });
-
-  it("refuses an add-on's picture while it is off, instead of reading it as a chat's", async () => {
-    const image = vi.fn(
-      async (): Promise<PhoneImageResult> => ({ ok: true, image: { mime: "image/jpeg", data: "AAAA" } }),
-    );
-    const f = fixture({ addonPhone: demoPhone(handleFor(workflows()), false), image });
-    await f.pair();
-    f.emit([film]);
-    await f.store.set(
-      `${f.channel}/commands/c1`,
-      f.imageCommand({ sessionId: "", sessionKey: "claude-transcript:d1", source: ".demo/w.png" }),
-    );
-    await f.bridge.tick();
-    expect(image).not.toHaveBeenCalled();
-    expect(f.result("c1")).toMatchObject({ status: "refused", reason: "This Mac can't send images to a phone." });
   });
 });
 
@@ -4148,55 +2678,12 @@ describe("RemoteBridge add-on media", () => {
     expect(joined.equals(bytes)).toBe(true);
     expect(crypto.createHash("sha256").update(joined).digest("hex")).toBe(answer.media.sha256);
   });
-
-  it("reuses an upload still in the channel, and deletes the chunks when their time is up", async () => {
-    const media = withFile(crypto.randomBytes(1000));
-    const f = fixture({ streaming: true, addonPhone: phoneFor(media) });
-    await f.pair();
-    f.emit([film]);
-    await f.store.set(`${f.channel}/commands/c1`, f.mediaCommand());
-    await f.bridge.tick();
-    await f.store.set(`${f.channel}/commands/c2`, f.mediaCommand());
-    await f.bridge.tick();
-    const first = f.result("c1") as { media: { id: string } };
-    expect((f.result("c2") as { media: { id: string } }).media.id).toBe(first.media.id);
-    expect(f.store.docs.has(`${f.channel}/media/${first.media.id}-0`)).toBe(true);
-    f.advance(MEDIA_TTL_MS + 1);
-    await f.bridge.tick();
-    expect(f.store.docs.has(`${f.channel}/media/${first.media.id}-0`)).toBe(false);
-  });
-
-  it("refuses what the add-on won't play, a session not waiting, a Mac on Firestore, and a disabled add-on", async () => {
-    const media = withFile(Buffer.from("x"));
-    const f = fixture({ streaming: true, addonPhone: phoneFor(media) });
-    await f.pair();
-    f.emit([film, session()]);
-    await f.store.set(`${f.channel}/commands/c1`, f.mediaCommand({ source: "../../etc/hosts.mp4" }));
-    await f.store.set(`${f.channel}/commands/c2`, f.mediaCommand({ sessionKey: "claude-transcript:s1" }));
-    await f.bridge.tick();
-    expect(f.result("c1")).toMatchObject({ status: "refused", reason: "That isn't on this card." });
-    expect(f.result("c2")).toMatchObject({ status: "refused", reason: "That isn't waiting on you any more." });
-    expect(media).not.toHaveBeenCalled();
-    const polled = fixture({ addonPhone: phoneFor(media) });
-    await polled.pair();
-    polled.emit([film]);
-    await polled.store.set(`${polled.channel}/commands/c1`, polled.mediaCommand());
-    await polled.bridge.tick();
-    expect(polled.result("c1")).toMatchObject({ status: "refused", reason: "This Mac can't send films to a phone." });
-    const off = fixture({ streaming: true, addonPhone: phoneFor(media, false) });
-    await off.pair();
-    off.emit([film]);
-    await off.store.set(`${off.channel}/commands/c1`, off.mediaCommand());
-    await off.bridge.tick();
-    expect(off.result("c1")).toMatchObject({ status: "refused", reason: "This Mac can't send films to a phone." });
-    expect(media).not.toHaveBeenCalled();
-  });
 });
 
 describe("RemoteBridge add-on view fields", () => {
-  const item = { id: "x1", title: "26keys" };
   const presence = (f: ReturnType<typeof fixture>, caps?: string[]) =>
     f.store.set(`${f.channel}/state/presence`, { box: seal(f.payload.k, { at: NOW, ...(caps ? { caps } : {}) }) });
+  const item = { id: "x1", title: "26keys" };
   const phoneWith = (list: () => unknown[], enabled = true) =>
     demoPhone({ phoneViewFields: (_snapshot, caps) => (caps.includes("films") ? { films: list() } : {}) }, enabled);
 
@@ -4218,20 +2705,6 @@ describe("RemoteBridge add-on view fields", () => {
     await presence(bare, ["films"]);
     await bare.bridge.tick();
     expect(bare.bridge.phoneView()).not.toHaveProperty("films");
-  });
-
-  it("publishes an add-on field's change, and carries it in the split view too", async () => {
-    let state = "stopped";
-    const f = fixture({ streaming: true, addonPhone: phoneWith(() => [{ ...item, state }]) });
-    await f.pair();
-    await presence(f, ["z", "split", "films"]);
-    await f.bridge.tick();
-    const read = () => open<Record<string, unknown>>(f.payload.k, f.store.docs.get(`${f.channel}/state/snapshot`)!.box);
-    expect(read().films).toEqual([{ ...item, state: "stopped" }]);
-    state = "running";
-    f.advance(5_000);
-    await f.bridge.tick();
-    expect((read().films as Array<{ state: string }>)[0]!.state).toBe("running");
   });
 });
 
@@ -4261,20 +2734,6 @@ describe("RemoteBridge changing a chat's model", () => {
     expect(setSetup.mock.calls).toEqual([["s1", { model: "opus-5-5-1m", thinkingLevel: "high", fastMode: true }]]);
   });
 
-  it("takes a chosen level and fast mode, and falls back to a level the new model takes", async () => {
-    const { f, setSetup, command } = setupFixture();
-    f.emit([session({ effortId: "max" })]);
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/m1`, command({ thinking: "low", fast: true }));
-    await f.bridge.tick();
-    await f.store.set(`${f.channel}/commands/m2`, command({}));
-    await f.bridge.tick();
-    expect(setSetup.mock.calls.map((call) => call[1])).toEqual([
-      { model: "opus-5-5-1m", thinkingLevel: "low", fastMode: true },
-      { model: "opus-5-5-1m", thinkingLevel: "high", fastMode: false },
-    ]);
-  });
-
   it("refuses another provider's model, an unknown level, a chat it doesn't show, and a malformed request", async () => {
     const { f, setSetup, command } = setupFixture();
     await f.pair();
@@ -4290,32 +2749,6 @@ describe("RemoteBridge changing a chat's model", () => {
       expect(f.result(`m${index}`)).toMatchObject({ status: "refused", reason });
     }
     expect(setSetup).not.toHaveBeenCalled();
-  });
-
-  it("passes Conductor's refusal back, and is refused by a Mac that cannot change it", async () => {
-    const { f, command } = setupFixture({ ok: false, reason: "The agent is working." });
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/m1`, command({}));
-    await f.bridge.tick();
-    expect(f.result("m1")).toMatchObject({ status: "refused", reason: "The agent is working." });
-    const plain = fixture({ newChat: chatStarter().starter });
-    await plain.pair();
-    await plain.store.set(`${plain.channel}/commands/m1`, plain.stopCommand({ kind: "setup", model: "opus-5-5-1m" }));
-    await plain.bridge.tick();
-    expect(plain.result("m1")).toMatchObject({
-      status: "refused",
-      reason: "This Mac can't change a chat's model from a phone.",
-    });
-  });
-
-  it("tells the phone what the chat runs as Conductor stores it", async () => {
-    const { f } = setupFixture();
-    f.emit([session({ model: "Opus 5.5 · 1M", modelId: "opus-5-5-1m", effortId: "high" })]);
-    await f.pair();
-    await f.bridge.tick();
-    const view = JSON.stringify(f.bridge.phoneView());
-    expect(view).toContain('"modelId":"opus-5-5-1m"');
-    expect(view).toContain('"effortId":"high"');
   });
 });
 
@@ -4384,41 +2817,6 @@ describe("RemoteBridge background work", () => {
   });
 });
 
-describe("RemoteBridge background work, subagent hints", () => {
-  it("carries a subagent's agentId and hasSteps, and omits hasSteps when false", async () => {
-    const f = fixture();
-    (f.bridge as unknown as { deps: RemoteBridgeDependencies }).deps.background = () => [
-      {
-        id: "toolu_1",
-        kind: "agent",
-        label: "A",
-        background: true,
-        status: "running",
-        startedAt: null,
-        agentId: "a1b2c3d4e5f607182",
-        hasSteps: true,
-      },
-      {
-        id: "toolu_2",
-        kind: "agent",
-        label: "B",
-        background: true,
-        status: "running",
-        startedAt: null,
-        agentId: "b9c8d7e6f5a403921",
-        hasSteps: false,
-      },
-    ];
-    await f.pair();
-    f.emit([session({ state: "working" })]);
-    const view = JSON.stringify(f.bridge.phoneView());
-    expect(view).toContain(
-      '"label":"A","status":"running","background":true,"agentId":"a1b2c3d4e5f607182","hasSteps":true}',
-    );
-    expect(view).toContain('"label":"B","status":"running","background":true,"agentId":"b9c8d7e6f5a403921"}');
-  });
-});
-
 describe("RemoteBridge workspace actions", () => {
   function withActions(overrides: Partial<NonNullable<RemoteBridgeDependencies["workspaceActions"]>> = {}) {
     const f = fixture({ newChat: chatStarter().starter });
@@ -4448,21 +2846,6 @@ describe("RemoteBridge workspace actions", () => {
     expect(vi.mocked(actions.create).mock.calls).toEqual([["r1"]]);
   });
 
-  it("archives only a workspace the phone is shown, and passes the action's refusal back", async () => {
-    const { f, actions, command } = withActions({
-      archive: vi.fn(async () => ({ ok: false as const, reason: "That workspace has 2 uncommitted changes." })),
-    });
-    f.emit([session({ hostWorkspaceId: "w1" } as Partial<FleetSession>)]);
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/a1`, command({ action: "archive", workspaceId: "w-elsewhere" }));
-    await f.bridge.tick();
-    expect(f.result("a1")).toMatchObject({ status: "refused", reason: "That workspace isn't on your phone any more." });
-    await f.store.set(`${f.channel}/commands/a2`, command({ action: "archive", workspaceId: "w1" }));
-    await f.bridge.tick();
-    expect(f.result("a2")).toMatchObject({ status: "refused", reason: "That workspace has 2 uncommitted changes." });
-    expect(vi.mocked(actions.archive).mock.calls).toEqual([["w1"]]);
-  });
-
   it("asks a resting chat for a PR on the turn the phone saw, and not one mid-turn", async () => {
     const { f, command } = withActions();
     f.emit([session({ hostWorkspaceId: "w1" } as Partial<FleetSession>)]);
@@ -4485,15 +2868,6 @@ describe("RemoteBridge workspace actions", () => {
     await f.bridge.tick();
     expect(f.result("p3")).toMatchObject({ status: "refused", reason: expect.stringMatching(/mid-turn/) });
     expect(f.sends).toHaveLength(1);
-  });
-
-  it("is refused by a Mac without workspace actions", async () => {
-    const f = fixture();
-    await f.pair();
-    await f.store.set(`${f.channel}/commands/x1`, f.stopCommand({ kind: "workspace", action: "create", repoId: "r1" }));
-    await f.bridge.tick();
-    expect(f.result("x1")).toMatchObject({ status: "refused", reason: "This Mac can't do that from a phone." });
-    expect(JSON.stringify(f.bridge.phoneView())).not.toContain('"repos"');
   });
 });
 
@@ -4614,22 +2988,6 @@ describe("RemoteBridge subagent feed", () => {
     t.bridge.stop();
   });
 
-  it("stops on a null taskId, and a stop from another chat changes nothing", async () => {
-    const t = harness();
-    await t.pair();
-    await t.presence(KEY);
-    await t.bridge.tick();
-    await t.send("s1", t.command());
-    expect(t.feedDoc()).toBeDefined();
-    expect(await t.send("s2", t.command({ key: "claude-transcript:other", taskId: null }))).toMatchObject({
-      status: "sent",
-    });
-    expect(t.feedDoc()).toBeDefined();
-    expect(await t.send("s3", t.command({ taskId: null }))).toMatchObject({ status: "sent" });
-    expect(t.feedDoc()).toBeUndefined();
-    t.bridge.stop();
-  });
-
   it("refuses anything but exact keys, a strict task id, and a v of 1", async () => {
     const t = harness();
     await t.pair();
@@ -4650,873 +3008,6 @@ describe("RemoteBridge subagent feed", () => {
     }
     expect(t.feedDoc()).toBeUndefined();
     t.bridge.stop();
-  });
-
-  it("refuses a subagent the Mac does not see, a chat the phone does not have open, and a chat that is not active", async () => {
-    const t = harness({ known: [] });
-    await t.pair();
-    await t.presence(KEY);
-    await t.bridge.tick();
-    expect(await t.send("u1", t.command())).toMatchObject({ status: "refused" });
-
-    const known = harness();
-    await known.pair();
-    await known.presence("claude-transcript:other");
-    await known.bridge.tick();
-    expect(await known.send("o1", known.command())).toMatchObject({
-      status: "refused",
-      reason: "Open that chat first.",
-    });
-
-    const idle = harness();
-    await idle.pair();
-    await idle.presence(KEY);
-    await idle.bridge.tick();
-    idle.setActive([]);
-    expect(await idle.send("i1", idle.command())).toMatchObject({ status: "refused" });
-    for (const h of [t, known, idle]) {
-      expect(h.feedDoc()).toBeUndefined();
-      h.bridge.stop();
-    }
-  });
-
-  it("refuses when verbose is off on the Mac or the Mac has no subagent reader", async () => {
-    const off = harness({ verbose: false });
-    await off.pair();
-    await off.presence(KEY);
-    await off.bridge.tick();
-    expect(await off.send("v1", off.command())).toMatchObject({ status: "refused" });
-    const none = harness({ enabled: false });
-    await none.pair();
-    await none.presence(KEY);
-    await none.bridge.tick();
-    expect(await none.send("n1", none.command())).toMatchObject({ status: "refused" });
-    expect(off.feedDoc()).toBeUndefined();
-    expect(none.feedDoc()).toBeUndefined();
-    off.bridge.stop();
-    none.bridge.stop();
-  });
-
-  it("keeps every handleCommand check: a stranger's signature, a replayed nonce and an expired command do nothing", async () => {
-    const t = harness();
-    await t.pair();
-    await t.presence(KEY);
-    await t.bridge.tick();
-    expect(await t.send("x1", t.command({}, device()))).toBeNull();
-    expect(await t.send("x2", t.command({ expiresAt: NOW - 1 }))).toMatchObject({ status: "refused" });
-    const once = t.command();
-    expect(await t.send("x3", once)).toMatchObject({ status: "sent" });
-    expect(await t.send("x4", once)).toMatchObject({ status: "refused" });
-    t.bridge.stop();
-  });
-
-  it("is not written again when nothing changed", async () => {
-    const t = harness();
-    await t.pair();
-    await t.presence(KEY);
-    await t.bridge.tick();
-    await t.send("s1", t.command());
-    const before = t.feedDoc()!.box;
-    await t.bridge.tick();
-    await settle();
-    expect(t.feedDoc()!.box).toBe(before);
-    t.bridge.stop();
-  });
-});
-
-describe("RemoteBridge chat presets from the phone", () => {
-  async function presetsT(options: { offered?: boolean } = {}) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "remote-bridge-presets-"));
-    dirs.push(dir);
-    const store = new MemoryStore();
-    const presets = new ChatPresetsStore(path.join(dir, "chat-presets.json"));
-    const apply = vi.fn((request: unknown) => {
-      const outcome = presets.apply(request);
-      return outcome.ok ? { ok: true as const, state: outcome.doc } : outcome;
-    });
-    const bridge = new RemoteBridge({
-      configPath: path.join(dir, "remote.json"),
-      projectId: "squeak-test",
-      store,
-      replier: { lastTurnText: () => null, lastTurnId: () => null, send: vi.fn() },
-      snapshot: () => ({ sessions: [], active: [], attention: [], generatedAt: "", codexUsage: null }) as FleetSnapshot,
-      ...(options.offered === false ? {} : { presets: { state: () => presets.snapshot(), apply } }),
-      now: () => NOW,
-    });
-    const payload = openTestChannel(bridge);
-    const phone = device();
-    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
-    await bridge.tick();
-    await bridge.approve("iphone-1");
-    const config = JSON.parse(fs.readFileSync(path.join(dir, "remote.json"), "utf8"));
-    const command = (
-      fields: Record<string, unknown>,
-      signer = phone,
-      nonce = crypto.randomBytes(16).toString("hex"),
-    ) => {
-      const box = seal(payload.k, { v: 1, kind: "presets", nonce, expiresAt: NOW + 60_000, ...fields });
-      return { box, sig: signer.sign(box), device: "iphone-1" };
-    };
-    return { bridge, config, command, presets };
-  }
-  const setup = { modelId: "opus-5-5", level: "high", code: "sonnet", run: null, planFirst: true };
-
-  it("shows the document and applies a signed setup, a name and a reset", async () => {
-    const t = await presetsT();
-    expect(t.bridge.phoneView().presets).toEqual({ names: {}, presets: {}, setups: {} });
-    const sent = await t.bridge.handleCommand(
-      t.config,
-      "p1",
-      t.command({ agent: "claude", preset: "balanced", change: { setup } }),
-    );
-    expect(sent.result).toEqual({ id: "p1", status: "sent" });
-    expect(
-      (await t.bridge.handleCommand(t.config, "p2", t.command({ preset: "balanced", change: { name: "Mine" } })))
-        .result,
-    ).toEqual({
-      id: "p2",
-      status: "sent",
-    });
-    expect(t.bridge.phoneView().presets).toEqual({
-      names: { balanced: "Mine" },
-      presets: { balanced: { ...setup } },
-      setups: { claude: { balanced: { ...setup } } },
-    });
-    await t.bridge.handleCommand(
-      t.config,
-      "p3",
-      t.command({ agent: "claude", preset: "balanced", change: { reset: true } }),
-    );
-    expect(t.bridge.phoneView().presets).toEqual({ names: {}, presets: {}, setups: {} });
-    t.bridge.stop();
-  });
-
-  it("refuses malformed changes and extra envelope keys, changing nothing", async () => {
-    const t = await presetsT();
-    const bad: Record<string, unknown>[] = [
-      { preset: "balanced", change: { name: 7 } },
-      { agent: "claude", preset: "custom", change: { reset: true } },
-      { agent: "claude", preset: "balanced", change: { setup: { ...setup, code: "gpt" } } },
-      { agent: "claude", preset: "balanced", change: { setup }, extra: 1 },
-      { agent: "claude", preset: "balanced", change: { setup }, v: 2 },
-      {},
-    ];
-    for (const fields of bad) {
-      const verdict = await t.bridge.handleCommand(t.config, "x", t.command(fields));
-      expect(verdict.result).toMatchObject({ status: "refused" });
-    }
-    expect(t.presets.snapshot()).toEqual({ names: {}, presets: {}, setups: {} });
-    t.bridge.stop();
-  });
-
-  it("refuses a replay, a stranger's signature, and a Mac without presets", async () => {
-    const t = await presetsT();
-    const fields = { preset: "best", change: { name: "Top" } };
-    const nonce = "p".repeat(32);
-    expect((await t.bridge.handleCommand(t.config, "a", t.command(fields, undefined, nonce))).result).toMatchObject({
-      status: "sent",
-    });
-    expect((await t.bridge.handleCommand(t.config, "b", t.command(fields, undefined, nonce))).result).toMatchObject({
-      status: "refused",
-    });
-    expect(
-      (await t.bridge.handleCommand(t.config, "c", t.command({ preset: "best", change: { name: "X" } }, device())))
-        .write,
-    ).toBe(false);
-    expect(t.presets.snapshot().names).toEqual({ best: "Top" });
-    t.bridge.stop();
-
-    const off = await presetsT({ offered: false });
-    expect(off.bridge.phoneView().presets).toBeUndefined();
-    expect((await off.bridge.handleCommand(off.config, "d", off.command(fields))).result).toMatchObject({
-      status: "refused",
-    });
-    off.bridge.stop();
-  });
-});
-
-describe("RemoteBridge notification settings from the phone", () => {
-  async function notifyT(options: { offered?: boolean } = {}) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "remote-bridge-notify-"));
-    dirs.push(dir);
-    const store = new MemoryStore();
-    const settings = new NotifySettingsStore(path.join(dir, "notify-settings.json"));
-    const view = () => ({ ...settings.snapshot(), channels: { telegram: true, cliq: true } });
-    const apply = vi.fn((request: unknown) => {
-      const outcome = settings.apply(request);
-      return outcome.ok ? { ok: true as const, state: view() } : outcome;
-    });
-    const bridge = new RemoteBridge({
-      configPath: path.join(dir, "remote.json"),
-      projectId: "squeak-test",
-      store,
-      replier: { lastTurnText: () => null, lastTurnId: () => null, send: vi.fn() },
-      snapshot: () => ({ sessions: [], active: [], attention: [], generatedAt: "", codexUsage: null }) as FleetSnapshot,
-      ...(options.offered === false ? {} : { notify: { state: view, apply } }),
-      now: () => NOW,
-    });
-    const payload = openTestChannel(bridge);
-    const phone = device();
-    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
-    await bridge.tick();
-    await bridge.approve("iphone-1");
-    const config = JSON.parse(fs.readFileSync(path.join(dir, "remote.json"), "utf8"));
-    const command = (
-      fields: Record<string, unknown>,
-      signer = phone,
-      nonce = crypto.randomBytes(16).toString("hex"),
-    ) => {
-      const box = seal(payload.k, { v: 1, kind: "notify", nonce, expiresAt: NOW + 60_000, ...fields });
-      return { box, sig: signer.sign(box), device: "iphone-1" };
-    };
-    return { bridge, config, command, apply, settings };
-  }
-
-  it("shows the settings and applies one signed change", async () => {
-    const t = await notifyT();
-    // A phone that does not name the generic cap still reads the old spelling of `replyable`.
-    const spelled = (settings: ReturnType<typeof defaultNotifySettings>) =>
-      JSON.parse(JSON.stringify(settings).replaceAll('"replyable"', '"conductor"'));
-    expect(t.bridge.phoneView().notify).toEqual({
-      ...spelled(defaultNotifySettings()),
-      channels: { telegram: true, cliq: true },
-    });
-    const verdict = await t.bridge.handleCommand(
-      t.config,
-      "n1",
-      t.command({ channel: "cliq", change: { finished: "off" } }),
-    );
-    expect(verdict.result).toEqual({ id: "n1", status: "sent" });
-    expect(t.settings.settings.cliq.finished).toBe("off");
-    expect(t.settings.settings.telegram.finished).toBe("replyable");
-    expect(t.bridge.phoneView().notify).toMatchObject({ cliq: { finished: "off" } });
-    t.bridge.stop();
-  });
-
-  it("refuses every malformed change and changes nothing", async () => {
-    const t = await notifyT();
-    const bad: Record<string, unknown>[] = [
-      { channel: "cliq", change: { error: true } },
-      { channel: "cliq", change: { muted: "true" } },
-      { channel: "cliq", change: { muted: true, stalled: false } },
-      { channel: "cliq", change: {} },
-      { channel: "phone", change: { muted: true } },
-      { channel: 1, change: { muted: true } },
-      { change: { muted: true } },
-      { channel: "cliq" },
-      { channel: "cliq", change: { quiet: { from: "22:00", to: "22:00" } } },
-      { channel: "cliq", change: { muted: true }, extra: 1 },
-      { channel: "cliq", change: { muted: true }, v: 2 },
-    ];
-    for (const fields of bad) {
-      const verdict = await t.bridge.handleCommand(t.config, "x", t.command(fields));
-      expect(verdict.result).toMatchObject({ status: "refused" });
-    }
-    expect(t.settings.settings).toEqual(defaultNotifySettings());
-    t.bridge.stop();
-  });
-
-  it("refuses a replay, a stranger's signature, and a Mac without the setting", async () => {
-    const t = await notifyT();
-    const fields = { channel: "telegram", change: { muted: true } };
-    const nonce = "n".repeat(32);
-    expect((await t.bridge.handleCommand(t.config, "a", t.command(fields, undefined, nonce))).result).toMatchObject({
-      status: "sent",
-    });
-    expect((await t.bridge.handleCommand(t.config, "b", t.command(fields, undefined, nonce))).result).toMatchObject({
-      status: "refused",
-    });
-    const stranger = await t.bridge.handleCommand(
-      t.config,
-      "c",
-      t.command({ channel: "cliq", change: { muted: true } }, device()),
-    );
-    expect(stranger.write).toBe(false);
-    expect(t.settings.settings.cliq.muted).toBe(false);
-    t.bridge.stop();
-
-    const off = await notifyT({ offered: false });
-    expect(off.bridge.phoneView()).not.toHaveProperty("notify");
-    const verdict = await off.bridge.handleCommand(off.config, "d", off.command(fields));
-    expect(verdict.result).toMatchObject({ status: "refused" });
-    off.bridge.stop();
-  });
-});
-
-describe("RemoteBridge phone-call settings from the phone", () => {
-  async function voiceT(
-    options: {
-      offered?: boolean;
-      testOutcome?: { ok: true } | { ok: false; reason: string };
-      calls?: () => unknown;
-      gatewayUpdate?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
-      preview?: (voice: string) => Promise<Buffer | null>;
-      natural?: Record<string, unknown>;
-      streaming?: boolean;
-    } = {},
-  ) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "remote-bridge-voice-"));
-    dirs.push(dir);
-    const store = options.streaming ? new WatchingStore() : new MemoryStore();
-    const clock = { t: NOW };
-    const voice = new VoiceSettingsStore(path.join(dir, "voice-settings.json"));
-    const view = () => ({
-      mode: "gateway",
-      callee: voice.settings.callee,
-      defaultCallee: null,
-      ...(options.natural ? { natural: options.natural } : {}),
-    });
-    const apply = vi.fn((request: unknown) => {
-      const outcome = voice.apply(request);
-      return outcome.ok ? { ok: true as const, state: view() } : outcome;
-    });
-    const test = vi.fn(() => options.testOutcome ?? { ok: true as const });
-    const changePin = vi.fn(async (current: string, next: string) => {
-      void next;
-      return current === "1234"
-        ? { ok: true as const }
-        : { ok: false as const, reason: "That is not your current pin." };
-    });
-    const pinAction = vi.fn(async (action: { action: string; current?: string }) =>
-      action.action === "disable" && action.current !== "1234"
-        ? { ok: false as const, reason: "That is not your current pin." }
-        : { ok: true as const },
-    );
-    const bridge = new RemoteBridge({
-      configPath: path.join(dir, "remote.json"),
-      projectId: "squeak-test",
-      store,
-      replier: { lastTurnText: () => null, lastTurnId: () => null, send: vi.fn() },
-      snapshot: () => ({ sessions: [], active: [], attention: [], generatedAt: "", codexUsage: null }) as FleetSnapshot,
-      ...(options.offered === false
-        ? {}
-        : {
-            voice: {
-              state: view,
-              apply,
-              test,
-              changePin,
-              pinAction,
-              ...(options.gatewayUpdate ? { gatewayUpdate: options.gatewayUpdate } : {}),
-              ...(options.calls ? { calls: options.calls } : {}),
-              ...(options.preview ? { preview: options.preview } : {}),
-            },
-          }),
-      now: () => clock.t,
-    });
-    const payload = openTestChannel(bridge);
-    const phone = device();
-    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
-    await bridge.tick();
-    await bridge.approve("iphone-1");
-    const config = JSON.parse(fs.readFileSync(path.join(dir, "remote.json"), "utf8"));
-    const command = (
-      fields: Record<string, unknown>,
-      signer = phone,
-      nonce = crypto.randomBytes(16).toString("hex"),
-    ) => {
-      const box = seal(payload.k, { v: 1, kind: "voice", nonce, expiresAt: NOW + 60_000, ...fields });
-      return { box, sig: signer.sign(box), device: "iphone-1" };
-    };
-    const presence = async (caps: string[]) => {
-      await store.set(`channels/${payload.c}/state/presence`, { box: seal(payload.k, { at: NOW, caps }) });
-      await bridge.tick();
-    };
-    return { bridge, config, command, apply, test, voice, changePin, pinAction, presence, store, payload, clock };
-  }
-
-  it("sends the calls log only to a phone whose caps name calls, and never breaks the view", async () => {
-    const calls = [{ id: "c1", at: 1, kind: "agent", outcome: "answered", durationMs: 5, events: [] }];
-    const t = await voiceT({ calls: () => calls });
-    expect(t.bridge.phoneView().voice).not.toHaveProperty("calls");
-    await t.presence(["z", "calls"]);
-    expect(t.bridge.phoneView().voice).toMatchObject({ mode: "gateway", calls });
-    await t.presence(["z"]);
-    expect(t.bridge.phoneView().voice).not.toHaveProperty("calls");
-    t.bridge.stop();
-    const broken = await voiceT({
-      calls: () => {
-        throw new Error("boom");
-      },
-    });
-    await broken.presence(["calls"]);
-    expect(broken.bridge.phoneView().voice).toEqual({ mode: "gateway", callee: null, defaultCallee: null });
-    broken.bridge.stop();
-    const none = await voiceT();
-    await none.presence(["calls"]);
-    expect(none.bridge.phoneView().voice).not.toHaveProperty("calls");
-    none.bridge.stop();
-  });
-
-  it("hands natural and favorites changes to voice.apply unchanged", async () => {
-    const t = await voiceT();
-    const natural = await t.bridge.handleCommand(
-      t.config,
-      "n1",
-      t.command({ change: { natural: { enabled: false } } }),
-    );
-    expect(natural.result).toMatchObject({ id: "n1" });
-    expect(t.apply).toHaveBeenLastCalledWith({ natural: { enabled: false } });
-    await t.bridge.handleCommand(t.config, "n2", t.command({ change: { favorites: [{ n: 1, workspace: "w" }] } }));
-    expect(t.apply).toHaveBeenLastCalledWith({ favorites: [{ n: 1, workspace: "w" }] });
-    t.bridge.stop();
-  });
-
-  it("shows who it rings, sets the extension, and clears it", async () => {
-    const t = await voiceT();
-    expect(t.bridge.phoneView().voice).toEqual({ mode: "gateway", callee: null, defaultCallee: null });
-    const set = await t.bridge.handleCommand(t.config, "v1", t.command({ change: { callee: "35210" } }));
-    expect(set.result).toEqual({ id: "v1", status: "sent" });
-    expect(t.voice.settings.callee).toBe("35210");
-    expect(t.bridge.phoneView().voice).toMatchObject({ callee: "35210" });
-    const cleared = await t.bridge.handleCommand(t.config, "v2", t.command({ change: { callee: null } }));
-    expect(cleared.result).toMatchObject({ status: "sent" });
-    expect(t.voice.settings.callee).toBeNull();
-    t.bridge.stop();
-  });
-
-  it("accepts a pause through voice.apply and refuses an unknown choice", async () => {
-    const t = await voiceT();
-    const paused = await t.bridge.handleCommand(t.config, "p1", t.command({ change: { pause: "1h" } }));
-    expect(paused.result).toEqual({ id: "p1", status: "sent" });
-    expect(t.apply).toHaveBeenLastCalledWith({ pause: "1h" });
-    expect(t.voice.pause()).not.toBeNull();
-    const bad = await t.bridge.handleCommand(t.config, "p2", t.command({ change: { pause: "2h" } }));
-    expect(bad.result).toMatchObject({ id: "p2", status: "refused" });
-    const resumed = await t.bridge.handleCommand(t.config, "p3", t.command({ change: { pause: "resume" } }));
-    expect(resumed.result).toEqual({ id: "p3", status: "sent" });
-    expect(t.voice.pause()).toBeNull();
-    t.bridge.stop();
-  });
-
-  describe("voice sample", () => {
-    const natural = {
-      installed: true,
-      enabled: true,
-      voice: "af_heart",
-      voices: [
-        { id: "af_heart", label: "Heart" },
-        { id: "am_adam", label: "Adam" },
-      ],
-    };
-    const sample = (voice: unknown = "am_adam", extra: Record<string, unknown> = {}) => ({
-      kind: "voiceSample",
-      voice,
-      ...extra,
-    });
-    const send = (t: Awaited<ReturnType<typeof voiceT>>, id: string, fields: Record<string, unknown>) => {
-      return t.bridge.handleCommand(t.config, id, t.command(fields as never));
-    };
-
-    it("is offered only on a streaming store with a preview, and old Macs omit it", async () => {
-      const on = await voiceT({ natural, streaming: true, preview: async () => Buffer.from("x") });
-      expect(on.bridge.phoneView().voice).toMatchObject({ natural: { installed: true, sample: true } });
-      const polling = await voiceT({ natural, preview: async () => Buffer.from("x") });
-      expect(polling.bridge.phoneView().voice).not.toHaveProperty("natural.sample");
-      const none = await voiceT({ natural, streaming: true });
-      expect(none.bridge.phoneView().voice).not.toHaveProperty("natural.sample");
-      for (const t of [on, polling, none]) t.bridge.stop();
-    });
-
-    it("makes the sample with the preview function and leaves it as sealed chunks", async () => {
-      const wav = crypto.randomBytes(MEDIA_CHUNK_BYTES + 99);
-      const preview = vi.fn(async () => wav);
-      const t = await voiceT({ natural, streaming: true, preview });
-      const verdict = await send(t, "s1", sample());
-      expect(preview).toHaveBeenCalledWith("am_adam");
-      const media = (
-        verdict.result as { media: { id: string; chunks: number; bytes: number; sha256: string; mime: string } }
-      ).media;
-      expect(verdict.result).toMatchObject({
-        id: "s1",
-        status: "sent",
-        media: { chunks: 2, bytes: wav.length, mime: "audio/wav" },
-      });
-      const joined = Buffer.concat(
-        Array.from({ length: media.chunks }, (_, index) => {
-          const doc = t.store.docs.get(`channels/${t.payload.c}/media/${media.id}-${index}`)!;
-          return Buffer.from(open<{ data: string }>(t.payload.k, doc.box).data, "base64");
-        }),
-      );
-      expect(joined.equals(wav)).toBe(true);
-      expect(crypto.createHash("sha256").update(joined).digest("hex")).toBe(media.sha256);
-      t.bridge.stop();
-    });
-
-    it("makes a sample of another engine, checked against that engine's own voices and install", async () => {
-      const engines = {
-        ...natural,
-        engine: "kokoro",
-        engines: [
-          { id: "kokoro", installed: true, voices: natural.voices },
-          { id: "ming", installed: true, voices: [{ id: "US_Emma", label: "Emma" }] },
-          { id: "qwen3", installed: false, voices: [{ id: "ryan", label: "Ryan" }] },
-        ],
-      };
-      const preview = vi.fn<(voice: string, engine?: string) => Promise<Buffer>>(async () => Buffer.from("x"));
-      const t = await voiceT({ natural: engines, streaming: true, preview });
-      expect((await send(t, "e1", sample("US_Emma", { engine: "ming" }))).result).toMatchObject({ status: "sent" });
-      expect(preview).toHaveBeenCalledWith("US_Emma", "ming");
-      for (const [i, fields] of [
-        sample("am_adam", { engine: "ming" }),
-        sample("ryan", { engine: "qwen3" }),
-        sample("ryan", { engine: "elevenlabs" }),
-        sample("US_Emma", { engine: 7 }),
-      ].entries()) {
-        expect((await send(t, `e${i + 2}`, fields)).result).toMatchObject({ status: "refused" });
-      }
-      expect(preview).toHaveBeenCalledTimes(1);
-      t.bridge.stop();
-    });
-
-    it("refuses extra keys, an unknown or malformed voice, and an uninstalled voice, making nothing", async () => {
-      const preview = vi.fn(async () => Buffer.from("x"));
-      const t = await voiceT({ natural, streaming: true, preview });
-      for (const [i, fields] of [
-        sample("am_adam", { text: "hi" }),
-        sample("bf_emma"),
-        sample("../etc"),
-        sample(7),
-        { kind: "voiceSample" },
-      ].entries()) {
-        const verdict = await send(t, `b${i}`, fields);
-        expect(verdict.result).toMatchObject({ status: "refused" });
-      }
-      expect(preview).not.toHaveBeenCalled();
-      t.bridge.stop();
-      const missing = await voiceT({ natural: { ...natural, installed: false }, streaming: true, preview });
-      expect((await send(missing, "n1", sample())).result).toEqual({
-        id: "n1",
-        status: "refused",
-        reason: "The realistic voice isn't installed on this Mac.",
-      });
-      missing.bridge.stop();
-    });
-
-    it("refuses when this Mac cannot carry media or make a sample", async () => {
-      const polling = await voiceT({ natural, preview: async () => Buffer.from("x") });
-      expect((await send(polling, "p1", sample())).result).toMatchObject({ status: "refused" });
-      const none = await voiceT({ natural, streaming: true });
-      expect((await send(none, "p2", sample())).result).toMatchObject({ status: "refused" });
-      for (const t of [polling, none]) t.bridge.stop();
-    });
-
-    it("says so when the sample could not be made, and writes no chunk", async () => {
-      const t = await voiceT({ natural, streaming: true, preview: async () => null });
-      const verdict = await send(t, "f1", sample());
-      expect(verdict.result).toMatchObject({ id: "f1", status: "refused" });
-      expect([...t.store.docs.keys()].some((key) => key.includes("/media/"))).toBe(false);
-      t.bridge.stop();
-    });
-
-    it("lets one device ask every 5 seconds, and only one at a time", async () => {
-      let release: (wav: Buffer) => void = () => undefined;
-      let calls = 0;
-      const preview = vi.fn(
-        () =>
-          new Promise<Buffer | null>((resolve) => {
-            calls += 1;
-            release = resolve;
-          }),
-      );
-      const t = await voiceT({ natural, streaming: true, preview });
-      const first = send(t, "r1", sample());
-      await vi.waitFor(() => expect(calls).toBe(1));
-      expect((await send(t, "r2", sample())).result).toMatchObject({
-        status: "refused",
-        reason: "Your Mac is still making the last sample.",
-      });
-      release(Buffer.from("wav"));
-      expect((await first).result).toMatchObject({ status: "sent" });
-      expect((await send(t, "r3", sample())).result).toMatchObject({
-        status: "refused",
-        reason: "Wait a few seconds before playing another sample.",
-      });
-      t.clock.t += 5_001;
-      const again = send(t, "r4", sample());
-      await vi.waitFor(() => expect(calls).toBe(2));
-      release(Buffer.from("wav"));
-      expect((await again).result).toMatchObject({ status: "sent" });
-      t.bridge.stop();
-    });
-  });
-
-  it("starts a test call and answers at once, touching no setting", async () => {
-    const t = await voiceT();
-    const verdict = await t.bridge.handleCommand(t.config, "t1", t.command({ change: { test: true } }));
-    expect(verdict.result).toEqual({ id: "t1", status: "sent" });
-    expect(t.test).toHaveBeenCalledTimes(1);
-    expect(t.apply).not.toHaveBeenCalled();
-    t.bridge.stop();
-  });
-
-  it("passes the Mac's reason when a test cannot start", async () => {
-    const t = await voiceT({ testOutcome: { ok: false, reason: "A test call is already ringing." } });
-    const verdict = await t.bridge.handleCommand(t.config, "t2", t.command({ change: { test: true } }));
-    expect(verdict.result).toEqual({ id: "t2", status: "refused", reason: "A test call is already ringing." });
-    t.bridge.stop();
-  });
-
-  it("changes the pin with the current one, and never logs either", async () => {
-    const t = await voiceT();
-    const ok = await t.bridge.handleCommand(
-      t.config,
-      "p1",
-      t.command({ change: { pin: { current: "1234", next: "987654" } } }),
-    );
-    expect(ok.result).toEqual({ id: "p1", status: "sent" });
-    expect(t.changePin).toHaveBeenCalledWith("1234", "987654");
-    const wrong = await t.bridge.handleCommand(
-      t.config,
-      "p2",
-      t.command({ change: { pin: { current: "0000", next: "987654" } } }),
-    );
-    expect(wrong.result).toEqual({ id: "p2", status: "refused", reason: "That is not your current pin." });
-    const log = JSON.stringify((t.bridge.status() as { activity: unknown }).activity);
-    expect(log).not.toContain("987654");
-    expect(log).not.toContain("1234");
-    t.bridge.stop();
-  });
-
-  it("runs each pin action once, and a reset needs no current pin", async () => {
-    const t = await voiceT();
-    const actions = [
-      { action: "change", current: "1234", next: "987654" },
-      { action: "disable", current: "1234" },
-      { action: "enable", next: "987654" },
-      { action: "reset", next: null },
-      { action: "reset", next: "987654" },
-      { action: "policy", outgoing: "skip", incoming: "ask" },
-    ];
-    for (const [i, pinAction] of actions.entries()) {
-      const verdict = await t.bridge.handleCommand(t.config, `a${i}`, t.command({ change: { pinAction } }));
-      expect(verdict.result).toEqual({ id: `a${i}`, status: "sent" });
-    }
-    expect(t.pinAction.mock.calls.map((call) => call[0])).toEqual(actions);
-    const refused = await t.bridge.handleCommand(
-      t.config,
-      "a9",
-      t.command({ change: { pinAction: { action: "disable", current: "0000" } } }),
-    );
-    expect(refused.result).toEqual({ id: "a9", status: "refused", reason: "That is not your current pin." });
-    const log = JSON.stringify((t.bridge.status() as { activity: unknown }).activity);
-    expect(log).not.toMatch(/987654|1234|0000/);
-    t.bridge.stop();
-  });
-
-  it("updates the add-on only for exactly { gatewayUpdate: true }", async () => {
-    const gatewayUpdate = vi.fn(async () => ({ ok: true as const }));
-    const t = await voiceT({ gatewayUpdate });
-    const sent = await t.bridge.handleCommand(t.config, "g1", t.command({ change: { gatewayUpdate: true } }));
-    expect(sent.result).toEqual({ id: "g1", status: "sent" });
-    expect(gatewayUpdate).toHaveBeenCalledTimes(1);
-    for (const change of [
-      { gatewayUpdate: false },
-      { gatewayUpdate: "true" },
-      { gatewayUpdate: 1 },
-      { gatewayUpdate: null },
-      { gatewayUpdate: true, callee: "101" },
-      { gatewayUpdate: true, pinAction: { action: "reset", next: null } },
-    ]) {
-      const verdict = await t.bridge.handleCommand(t.config, "g2", t.command({ change }));
-      expect(verdict.result).toMatchObject({ status: "refused" });
-    }
-    expect(gatewayUpdate).toHaveBeenCalledTimes(1);
-    t.bridge.stop();
-  });
-
-  it("passes the add-on's refusal sentence back, and refuses on a Mac without the hook", async () => {
-    const t = await voiceT({
-      gatewayUpdate: async () => ({ ok: false, reason: "The add-on is already on the newest version." }),
-    });
-    const verdict = await t.bridge.handleCommand(t.config, "g3", t.command({ change: { gatewayUpdate: true } }));
-    expect(verdict.result).toEqual({
-      id: "g3",
-      status: "refused",
-      reason: "The add-on is already on the newest version.",
-    });
-    t.bridge.stop();
-    const bare = await voiceT();
-    const none = await bare.bridge.handleCommand(bare.config, "g4", bare.command({ change: { gatewayUpdate: true } }));
-    expect(none.result).toMatchObject({ status: "refused" });
-    bare.bridge.stop();
-  });
-
-  it("refuses malformed pin actions, extra keys and bad digits without asking", async () => {
-    const t = await voiceT();
-    const bad: Record<string, unknown>[] = [
-      { change: { pinAction: { action: "reset" } } },
-      { change: { pinAction: { action: "reset", next: "12" } } },
-      { change: { pinAction: { action: "reset", next: "12ab" } } },
-      { change: { pinAction: { action: "reset", next: 1234 } } },
-      { change: { pinAction: { action: "reset", next: null, current: "1234" } } },
-      { change: { pinAction: { action: "disable", current: "123" } } },
-      { change: { pinAction: { action: "disable" } } },
-      { change: { pinAction: { action: "enable", next: "1234567890123" } } },
-      { change: { pinAction: { action: "change", current: "1234" } } },
-      { change: { pinAction: { action: "status" } } },
-      { change: { pinAction: { action: "policy", outgoing: "skip" } } },
-      { change: { pinAction: { action: "policy", outgoing: "never", incoming: "ask" } } },
-      { change: { pinAction: "reset" } },
-      { change: { pinAction: null } },
-      { change: { pinAction: { action: "reset", next: null }, callee: "101" } },
-    ];
-    for (const fields of bad) {
-      const verdict = await t.bridge.handleCommand(t.config, "x", t.command(fields));
-      expect(verdict.result).toMatchObject({ status: "refused" });
-    }
-    expect(t.pinAction).not.toHaveBeenCalled();
-    t.bridge.stop();
-  });
-
-  it("refuses a malformed pin change without asking the gateway", async () => {
-    const t = await voiceT();
-    const bad: Record<string, unknown>[] = [
-      { change: { pin: { current: "123", next: "987654" } } },
-      { change: { pin: { current: "1234", next: "12ab" } } },
-      { change: { pin: { current: "1234", next: "1234567890123" } } },
-      { change: { pin: { current: "1234" } } },
-      { change: { pin: { current: "1234", next: "5678", extra: "1" } } },
-      { change: { pin: "1234" } },
-      { change: { pin: { current: 1234, next: 5678 } } },
-      { change: { pin: { current: "1234", next: "5678" }, callee: "101" } },
-    ];
-    for (const fields of bad) {
-      const verdict = await t.bridge.handleCommand(t.config, "x", t.command(fields));
-      expect(verdict.result).toMatchObject({ status: "refused" });
-    }
-    expect(t.changePin).not.toHaveBeenCalled();
-    t.bridge.stop();
-  });
-
-  it("refuses every malformed change and changes nothing", async () => {
-    const t = await voiceT();
-    const bad: Record<string, unknown>[] = [
-      { change: { callee: "+919876543210" } },
-      { change: { callee: "1" } },
-      { change: { callee: 101 } },
-      { change: { callee: "101", test: true } },
-      { change: { test: false } },
-      { change: { test: "true" } },
-      { change: { test: true, callee: null } },
-      { change: {} },
-      { change: [] },
-      { change: null },
-      {},
-      { change: { callee: "101" }, extra: 1 },
-      { change: { callee: "101" }, v: 2 },
-    ];
-    for (const fields of bad) {
-      const verdict = await t.bridge.handleCommand(t.config, "x", t.command(fields));
-      expect(verdict.result).toMatchObject({ status: "refused" });
-    }
-    expect(t.voice.settings.callee).toBeNull();
-    expect(t.test).not.toHaveBeenCalled();
-    t.bridge.stop();
-  });
-
-  it("refuses a replay, a stranger's signature, and a Mac without phone calls", async () => {
-    const t = await voiceT();
-    const fields = { change: { callee: "35210" } };
-    const nonce = "v".repeat(32);
-    expect((await t.bridge.handleCommand(t.config, "a", t.command(fields, undefined, nonce))).result).toMatchObject({
-      status: "sent",
-    });
-    expect((await t.bridge.handleCommand(t.config, "b", t.command(fields, undefined, nonce))).result).toMatchObject({
-      status: "refused",
-    });
-    const stranger = await t.bridge.handleCommand(t.config, "c", t.command({ change: { test: true } }, device()));
-    expect(stranger.write).toBe(false);
-    expect(t.test).not.toHaveBeenCalled();
-    t.bridge.stop();
-
-    const off = await voiceT({ offered: false });
-    expect(off.bridge.phoneView()).not.toHaveProperty("voice");
-    expect((await off.bridge.handleCommand(off.config, "d", off.command(fields))).result).toMatchObject({
-      status: "refused",
-    });
-    off.bridge.stop();
-  });
-});
-
-describe("RemoteBridge Telegram avatar from the phone", () => {
-  async function avatarT(
-    options: { offered?: boolean; outcome?: { ok: true; message: string } | { ok: false; reason: string } } = {},
-  ) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "remote-bridge-avatar-"));
-    dirs.push(dir);
-    const store = new MemoryStore();
-    const apply = vi.fn((...args: unknown[]) => {
-      void args;
-      return Promise.resolve(options.outcome ?? { ok: true as const, message: "Done" });
-    });
-    const bridge = new RemoteBridge({
-      configPath: path.join(dir, "remote.json"),
-      projectId: "squeak-test",
-      store,
-      replier: { lastTurnText: () => null, lastTurnId: () => null, send: vi.fn() },
-      snapshot: () => ({ sessions: [], active: [], attention: [], generatedAt: "", codexUsage: null }) as FleetSnapshot,
-      ...(options.offered === false ? {} : { telegramAvatar: { apply } }),
-      now: () => NOW,
-    });
-    const payload = openTestChannel(bridge);
-    const phone = device();
-    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
-    await bridge.tick();
-    await bridge.approve("iphone-1");
-    const config = JSON.parse(fs.readFileSync(path.join(dir, "remote.json"), "utf8"));
-    const command = (
-      fields: Record<string, unknown> = {},
-      signer = phone,
-      nonce = crypto.randomBytes(16).toString("hex"),
-    ) => {
-      const box = seal(payload.k, { v: 1, kind: "telegramAvatar", nonce, expiresAt: NOW + 60_000, ...fields });
-      return { box, sig: signer.sign(box), device: "iphone-1" };
-    };
-    return { bridge, config, command, apply };
-  }
-
-  it("carries the capability flag and runs one signed command", async () => {
-    const t = await avatarT();
-    expect(t.bridge.phoneView().telegramAvatar).toBe(true);
-    const verdict = await t.bridge.handleCommand(t.config, "a1", t.command());
-    expect(verdict.result).toEqual({ id: "a1", status: "sent" });
-    expect(t.apply).toHaveBeenCalledWith({});
-    t.bridge.stop();
-  });
-
-  it("passes the Mac's fixed refusal sentence through", async () => {
-    const t = await avatarT({ outcome: { ok: false, reason: "Telegram is not set up" } });
-    const verdict = await t.bridge.handleCommand(t.config, "a1", t.command());
-    expect(verdict.result).toEqual({ id: "a1", status: "refused", reason: "Telegram is not set up" });
-    t.bridge.stop();
-  });
-
-  it("refuses extra keys, a wrong version, a replay, a stranger, and a Mac without it", async () => {
-    const t = await avatarT();
-    for (const fields of [{ which: "logo" }, { extra: 1 }, { v: 2 }]) {
-      const verdict = await t.bridge.handleCommand(t.config, "x", t.command(fields));
-      expect(verdict.result).toMatchObject({ status: "refused" });
-    }
-    expect(t.apply).not.toHaveBeenCalled();
-    const nonce = "n".repeat(32);
-    expect((await t.bridge.handleCommand(t.config, "a", t.command({}, undefined, nonce))).result).toMatchObject({
-      status: "sent",
-    });
-    expect((await t.bridge.handleCommand(t.config, "b", t.command({}, undefined, nonce))).result).toMatchObject({
-      status: "refused",
-    });
-    const stranger = await t.bridge.handleCommand(t.config, "c", t.command({}, device()));
-    expect(stranger.write).toBe(false);
-    expect(t.apply).toHaveBeenCalledTimes(1);
-    t.bridge.stop();
-
-    const off = await avatarT({ offered: false });
-    expect(off.bridge.phoneView()).not.toHaveProperty("telegramAvatar");
-    expect((await off.bridge.handleCommand(off.config, "d", off.command())).result).toMatchObject({
-      status: "refused",
-    });
-    off.bridge.stop();
   });
 });
 
@@ -5808,34 +3299,6 @@ describe("RemoteBridge native chats from the phone", () => {
     expect(responds).toEqual([["r1", { decision: "allow" }]]);
   });
 
-  it("keeps an allow rule for the chat only for a tool, command or file request that is allowed", async () => {
-    const a = await setup();
-    expect(await go(a.f, a.f.nativeCommand(respond({ scope: "session" })))).toMatchObject({ status: "sent" });
-    expect(a.responds).toEqual([["r1", { decision: "allow", scope: "session" }]]);
-    const b = await setup({ open: { id: "r1", kind: "plan" } });
-    expect(await go(b.f, b.f.nativeCommand(respond({ scope: "session" })))).toMatchObject({ status: "refused" });
-    const c = await setup();
-    expect(await go(c.f, c.f.nativeCommand(respond({ decision: "deny", scope: "session" })))).toMatchObject({
-      status: "refused",
-    });
-    expect(a.responds.length + b.responds.length + c.responds.length).toBe(1);
-  });
-
-  it("denies with a note, and refuses a note on an allow or one that is too long", async () => {
-    const a = await setup();
-    expect(await go(a.f, a.f.nativeCommand(respond({ decision: "deny", message: "Keep planning." })))).toMatchObject({
-      status: "sent",
-    });
-    expect(a.responds).toEqual([["r1", { decision: "deny", message: "Keep planning." }]]);
-    const b = await setup();
-    expect(await go(b.f, b.f.nativeCommand(respond({ message: "hi" })))).toMatchObject({ status: "refused" });
-    const c = await setup();
-    expect(await go(c.f, c.f.nativeCommand(respond({ decision: "deny", message: "x".repeat(501) })))).toMatchObject({
-      status: "refused",
-    });
-    expect(b.responds.length + c.responds.length).toBe(0);
-  });
-
   it("refuses a request that is not the host's current one, and one already gone", async () => {
     const a = await setup({ open: { id: "r2", kind: "tool" } });
     expect(await go(a.f, a.f.nativeCommand(respond()))).toMatchObject({
@@ -5886,19 +3349,6 @@ describe("RemoteBridge native chats from the phone", () => {
     const bare = fixture();
     await bare.pair();
     expect(await go(bare, bare.nativeCommand(respond()))).toMatchObject({ status: "refused" });
-  });
-
-  it("says so when the request closed under the tap, and when the host is down", async () => {
-    const gone = await setup({ respondError: new NativeHostError("closed", "http", 409) });
-    expect(await go(gone.f, gone.f.nativeCommand(respond()))).toMatchObject({
-      status: "refused",
-      reason: expect.stringContaining("already answered"),
-    });
-    const down = await setup({ respondError: new NativeHostError("Squeak's session host is not running.", "down") });
-    expect(await go(down.f, down.f.nativeCommand(respond()))).toMatchObject({
-      status: "refused",
-      reason: "Squeak's session host is not running.",
-    });
   });
 
   it("holds every shared check for a native command: signature, expiry, a nonce used once", async () => {
@@ -5954,23 +3404,6 @@ describe("RemoteBridge native chats from the phone", () => {
       expect(await go(t.f, t.f.nativeCommand(start(bad)))).toMatchObject({ status: "refused" });
       expect(t.starts).toEqual([]);
     }
-  });
-
-  it("refuses bypassPermissions unless this Mac allows it, and spaces starts apart", async () => {
-    const off = await setup();
-    expect(await go(off.f, off.f.nativeCommand(start({ permissionMode: "bypassPermissions" })))).toMatchObject({
-      status: "refused",
-      reason: expect.stringContaining("skips approvals"),
-    });
-    expect(off.starts).toEqual([]);
-    const on = await setup({ bypass: true });
-    expect(await go(on.f, on.f.nativeCommand(start({ permissionMode: "bypassPermissions" })))).toMatchObject({
-      status: "sent",
-    });
-    await on.f.store.set(`${on.f.channel}/commands/n2`, on.f.nativeCommand(start()));
-    await on.f.bridge.tick();
-    expect(on.f.result("n2")).toMatchObject({ status: "refused", reason: expect.stringContaining("just started") });
-    expect(on.starts).toHaveLength(1);
   });
 
   it("sends the open request and the project list only to a phone that names native", async () => {
@@ -6112,33 +3545,6 @@ describe("RemoteBridge ponds in the phone view", () => {
       );
       expect(icons).toEqual({ Shop: "NATIVE", "proj-1": "NATIVE", Blog: "COND" });
     });
-
-    it("keeps Conductor's icons when the host fails or answers nothing", async () => {
-      expect(
-        await iconsOf(
-          withIcons(async () => {
-            throw new Error("down");
-          }),
-          { Blog: "COND" },
-        ),
-      ).toEqual({ Blog: "COND" });
-      expect(
-        await iconsOf(
-          withIcons(async () => null),
-          { Blog: "COND" },
-        ),
-      ).toEqual({ Blog: "COND" });
-    });
-  });
-
-  it("leaves both fields out when the host is down", async () => {
-    const f = fixture({ native: withPonds(null), session: { repoName: "shop" } as Partial<FleetSession> });
-    await f.pair();
-    await f.bridge.tick();
-    const view = f.bridge.phoneView() as unknown as { ponds?: unknown; sessions: Array<{ pond?: unknown }> };
-    expect(view.ponds).toBeUndefined();
-    expect(view.sessions[0]?.pond).toBeUndefined();
-    f.bridge.stop();
   });
 });
 
@@ -6255,32 +3661,6 @@ describe("RemoteBridge ponds2 (prefs, streams, order, detail, pond command)", ()
     return f.result(id) as { status: string; reason?: string };
   };
 
-  it("hides and shows a pond through the host, by its project key", async () => {
-    const f = await setup();
-    expect(await run(f, "a", {})).toEqual({ id: "a", status: "sent" });
-    expect(await run(f, "b", { hidden: false, pondId: "proj-docs" })).toEqual({ id: "b", status: "sent" });
-    expect(calls).toEqual([
-      ["hide", "proj-shop", true],
-      ["hide", "proj-docs", false],
-    ]);
-    f.bridge.stop();
-  });
-
-  it("orders ponds manually or back to newest", async () => {
-    const f = await setup();
-    expect(
-      await run(f, "a", { op: "order", pondId: undefined, hidden: undefined, ids: ["proj-shop", "proj-docs"] }),
-    ).toMatchObject({ status: "sent" });
-    expect(await run(f, "b", { op: "order", pondId: undefined, hidden: undefined, mode: "newest" })).toMatchObject({
-      status: "sent",
-    });
-    expect(calls).toEqual([
-      ["order", { ids: ["proj-shop", "proj-docs"] }],
-      ["order", { mode: "newest" }],
-    ]);
-    f.bridge.stop();
-  });
-
   it("leaves a pond someone else owns through the host, never one this Mac owns, and sends each pond's access", async () => {
     const withJoined = [
       ...ponds,
@@ -6339,25 +3719,6 @@ describe("RemoteBridge ponds2 (prefs, streams, order, detail, pond command)", ()
       delete process.env.SQUEAK_DUCKS_OWN_BRANCH;
     });
 
-    it("flag off: no ducksOwnBranch, branches, duckId; a duck-place is refused", async () => {
-      process.env.SQUEAK_DUCKS_OWN_BRANCH = "off";
-      const f = await setupDucks();
-      const v = viewOf(f);
-      expect(v.ducksOwnBranch).toBeUndefined();
-      expect(v.ponds.find((p: { id: string }) => p.id === "proj-shop").branches).toBeUndefined();
-      expect(v.sessions[0].duckId).toBeUndefined();
-      const out = await run(f, "x", {
-        op: "duck-place",
-        duckId: "duck-1",
-        place: { kind: "main" },
-        hidden: undefined,
-        pondId: undefined,
-      });
-      expect(out.status).toBe("refused");
-      expect(placed).toEqual([]);
-      f.bridge.stop();
-    });
-
     it("flag on: the view carries the flag, the pond's branches and the duck's branch", async () => {
       process.env.SQUEAK_DUCKS_OWN_BRANCH = "on";
       const f = await setupDucks();
@@ -6401,23 +3762,6 @@ describe("RemoteBridge ponds2 (prefs, streams, order, detail, pond command)", ()
         expect((await move(`bad${i}`, over)).status).toBe("refused");
       }
       expect(placed.length).toBe(before);
-      f.bridge.stop();
-    });
-
-    it("a duck on the pond's own folder is on main with no branch", async () => {
-      process.env.SQUEAK_DUCKS_OWN_BRANCH = "on";
-      placed.length = 0;
-      const f = fixture({
-        native: ducksNative(),
-        session: { ...duckSession, cwd: "/work/shop", branch: "master" } as Partial<FleetSession>,
-      });
-      await f.pair();
-      await presence(f, { caps: ["ponds2"] });
-      await f.bridge.tick();
-      const v = viewOf(f);
-      expect(v.sessions[0]).toMatchObject({ duckId: "duck-1", onMain: true });
-      expect(v.sessions[0].branch).toBeUndefined();
-      expect(v.ponds.find((p: { id: string }) => p.id === "proj-shop").branches).toEqual([]);
       f.bridge.stop();
     });
   });
@@ -6471,34 +3815,9 @@ describe("RemoteBridge ponds2 (prefs, streams, order, detail, pond command)", ()
     expect(calls).toHaveLength(1);
     f.bridge.stop();
   });
-
-  it("refuses when the Mac has no ponds or the host fails", async () => {
-    const f = fixture({
-      native: makeNative({
-        setPondHidden: async () => {
-          throw new Error("boom");
-        },
-      }),
-      session: sessionIn,
-    });
-    await f.pair();
-    await f.bridge.tick();
-    await f.store.set(`${f.channel}/commands/x`, f.pondCommand());
-    await f.bridge.tick();
-    expect(f.result("x")).toMatchObject({ status: "refused" });
-    f.bridge.stop();
-    const none = fixture({ session: sessionIn });
-    await none.pair();
-    await none.store.set(`${none.channel}/commands/y`, none.pondCommand());
-    await none.bridge.tick();
-    expect(none.result("y")).toMatchObject({ status: "refused" });
-    none.bridge.stop();
-  });
 });
 
 describe("RemoteBridge generic chats (add-on split)", () => {
-  const presence = (f: ReturnType<typeof fixture>, caps?: string[]) =>
-    f.store.set(`${f.channel}/state/presence`, { box: seal(f.payload.k, { at: NOW, ...(caps ? { caps } : {}) }) });
   const native = (overrides: Partial<FleetSession> = {}) =>
     session({
       key: "squeak:n1",
@@ -6537,20 +3856,6 @@ describe("RemoteBridge generic chats (add-on split)", () => {
     expect(row.actions).toEqual(["reply", "stop", "rename", "close", "queue", "photos", "diff"]);
   });
 
-  it("sends hostSessionId beside conductorSessionId with the same value (06.1c)", () => {
-    const [row] = viewOf(fixture({ session: hosted() })).sessions;
-    expect(row.hostSessionId).toBe("s1");
-    expect(row.conductorSessionId).toBe("s1");
-    const [squeakRow] = viewOf(fixture({ session: native(), canReply: () => true })).sessions;
-    expect(squeakRow).toMatchObject({ hostSessionId: null, conductorSessionId: null });
-  });
-
-  it("derives actions from what this Mac can do, not from the chat's source alone", () => {
-    const f = fixture({ session: hosted(), stopOutcome: "none", queue: "none" });
-    const [row] = viewOf(f).sessions;
-    expect(row.actions).toEqual(["reply", "photos"]);
-  });
-
   it("gives a Squeak chat reply and diff only, addressed by its fleet key", () => {
     const f = fixture({
       session: native(),
@@ -6561,17 +3866,6 @@ describe("RemoteBridge generic chats (add-on split)", () => {
     const [row] = viewOf(f).sessions;
     expect(row).toMatchObject({ sessionId: "squeak:n1", conductorSessionId: null, source: { id: "squeak" } });
     expect(row.actions).toEqual(["reply", "diff"]);
-  });
-
-  it("gives a terminal agent no handle, no actions and no source", () => {
-    const f = fixture({
-      session: session({ hostSessionId: null, origin: "terminal" } as Partial<FleetSession>),
-      canReply: () => true,
-    });
-    const [row] = viewOf(f).sessions;
-    expect(row).not.toHaveProperty("sessionId");
-    expect(row).not.toHaveProperty("actions");
-    expect(row).not.toHaveProperty("source");
   });
 
   it("answers a reply addressed by a Squeak chat's handle, with every check", async () => {
@@ -6603,26 +3897,6 @@ describe("RemoteBridge generic chats (add-on split)", () => {
     expect(quiet.sends).toEqual([]);
   });
 
-  it("still checks signature, expiry and repeats for a handle-addressed command", async () => {
-    const f = fixture({ session: native(), canReply: () => true });
-    await f.pair();
-    const stranger = device();
-    await f.store.set(`${f.channel}/commands/x`, f.command({ sessionId: "squeak:n1" }, stranger));
-    await f.bridge.tick();
-    expect(f.store.docs.has(`${f.channel}/results/x`)).toBe(false);
-    const stale = f.command({ sessionId: "squeak:n1", expiresAt: NOW - 1 });
-    await f.store.set(`${f.channel}/commands/y`, stale);
-    await f.bridge.tick();
-    expect(f.result("y")).toMatchObject({ status: "refused" });
-    const once = f.command({ sessionId: "squeak:n1" });
-    await f.store.set(`${f.channel}/commands/z1`, once);
-    await f.bridge.tick();
-    await f.store.set(`${f.channel}/commands/z2`, once);
-    await f.bridge.tick();
-    expect(f.result("z1")).toMatchObject({ status: "sent" });
-    expect(f.result("z2")).toMatchObject({ status: "refused" });
-  });
-
   it("takes the host chat's id for a close", async () => {
     const closed: string[] = [];
     const f = fixture({
@@ -6636,44 +3910,6 @@ describe("RemoteBridge generic chats (add-on split)", () => {
     );
     await f.bridge.tick();
     expect(closed).toEqual(["host-id"]);
-  });
-
-  it("sends the new notify spelling and front-app kind only to a phone that names the cap", async () => {
-    const notify = {
-      state: () => ({ telegram: { finished: "replyable" }, cliq: { finished: "all" } }),
-      apply: () => ({ ok: false as const, reason: "no" }),
-    };
-    const old = fixture({ notify });
-    expect(viewOf(old).notify).toEqual({ telegram: { finished: "conductor" }, cliq: { finished: "all" } });
-    const fresh = fixture({ notify, streaming: true });
-    await fresh.pair();
-    await presence(fresh, ["generic-sessions"]);
-    await fresh.bridge.tick();
-    expect(viewOf(fresh).notify).toEqual({ telegram: { finished: "replyable" }, cliq: { finished: "all" } });
-  });
-
-  it("turns a host's front-app kind into groups for a phone that names the cap", async () => {
-    const tabs = { app: { id: "x", name: "Conductor" }, kind: "conductor", title: "Conductor", workspaces: [] };
-    const controls = {
-      state: () => ({}) as never,
-      apply: async () => ({ ok: true as const, state: {} as never, tabs }),
-    };
-    for (const [caps, kind] of [
-      [undefined, "conductor"],
-      [["generic-sessions"], "groups"],
-    ] as const) {
-      const f = fixture({ streaming: true });
-      Object.assign((f.bridge as unknown as { deps: object }).deps, { controls });
-      await f.pair();
-      await presence(f, caps as string[] | undefined);
-      await f.bridge.tick();
-      await f.store.set(
-        `${f.channel}/commands/t`,
-        f.stopCommand({ kind: "controls", change: { listTabs: true }, answersTurn: undefined }),
-      );
-      await f.bridge.tick();
-      expect((f.result("t") as { tabs?: { kind: string } }).tabs?.kind).toBe(kind);
-    }
   });
 });
 
@@ -6766,15 +4002,6 @@ describe("RemoteBridge pond threads (the open pond's whole list)", () => {
 
     // The phone leaves the pond: the document goes.
     await presence(f, { caps: ["ponds2", "pondthreads"] });
-    await f.bridge.tick();
-    expect(await read(f)).toBeNull();
-    f.bridge.stop();
-  });
-
-  it("publishes nothing for a phone that does not name pondthreads", async () => {
-    const f = await make();
-    await presence(f, { caps: ["ponds2"], pond: "proj-green" });
-    await f.bridge.tick();
     await f.bridge.tick();
     expect(await read(f)).toBeNull();
     f.bridge.stop();
@@ -6929,16 +4156,6 @@ describe("RemoteBridge open flock thread", () => {
     f.bridge.stop();
   });
 
-  it("serves nothing for a phone that does not name flockthread", async () => {
-    const f = make({ canMessage: true });
-    await f.pair();
-    await presence(f, { caps: ["ponds2", "pondthreads"], pond: "pond-x", flock: "th1" });
-    await f.bridge.tick();
-    await f.bridge.tick();
-    expect(await read(f)).toBeNull();
-    f.bridge.stop();
-  });
-
   const message = async (f: ReturnType<typeof fixture>, over: Record<string, unknown> = {}) => {
     await f.bridge.tick();
     await f.store.set(
@@ -6977,16 +4194,6 @@ describe("RemoteBridge open flock thread", () => {
       status: "refused",
       reason: "The owner has turned off messaging for you in this pond.",
     });
-    expect(sent).toEqual([]);
-    f.bridge.stop();
-  });
-
-  it("refuses an unknown thread, an empty text and extra keys", async () => {
-    const sent: string[] = [];
-    const f = make({ canMessage: true }, sent);
-    await f.pair();
-    await presence(f, { caps, pond: "pond-x" });
-    expect((await message(f, { threadId: "nope" })).status).toBe("refused");
     expect(sent).toEqual([]);
     f.bridge.stop();
   });

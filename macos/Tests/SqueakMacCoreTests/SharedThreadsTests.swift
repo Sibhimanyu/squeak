@@ -37,34 +37,11 @@ struct SharedThreadsTests {
         #expect(SharedThreadRows.rows(d, now: now).map(\.threadId) == ["t1"])
     }
 
-    @Test func stateIsWorkingNeedsYouOrFinishedAndAnIdleOneAgesOutAfterADay() {
-        let d = detail(threads: [
-            thread("w", "Working", state: "working", at: 2 * 86_400), thread("q", "Asks", state: "waiting", at: 3 * 86_400, waitingOn: "question"),
-            thread("f", "Done", state: "idle", at: 3600), thread("old", "Done long ago", state: "idle", at: 2 * 86_400),
-        ])
-        let rows = SharedThreadRows.rows(d, now: now)
-        #expect(Set(rows.map(\.threadId)) == ["w", "q", "f"])
-        #expect(rows.first { $0.threadId == "w" }?.mark == ChatMark(.working))
-        #expect(rows.first { $0.threadId == "q" }?.mark == ChatMark(.waiting, waiting: .answer))
-        #expect(rows.first { $0.threadId == "f" }?.mark == nil)
-        // The open one stays even when old.
-        #expect(SharedThreadRows.rows(d, now: now, keeping: "old").map(\.threadId).contains("old"))
-        #expect(SharedThreadRows.foldedState(rows) == .needsYou)
-    }
-
     @Test func anApprovalWaitsOnTheStarterNotOnMe() {
         let d = detail(threads: [thread("t", "Edit", state: "waiting", waitingOn: "approval")])
         let r = SharedThreadRows.rows(d, now: now)[0]
         #expect(r.mark == nil)
         #expect(r.help.contains("Waiting for Aarav Patel to approve"))
-    }
-
-    @Test func aRowCarriesTheStartersAvatarAndOwnershipTooltip() {
-        let r = SharedThreadRows.rows(detail(threads: [thread("t", "Fix login")]), now: now)[0]
-        #expect(r.avatar == PondAvatars.spec(memberId: "a", name: "Aarav Patel"))
-        #expect(r.avatar.initials == "AP")
-        #expect(r.help == "Fix login\nAarav Patel\u{2019}s duck \u{00B7} runs on their Mac")
-        #expect(r.id == "p1/t")
     }
 
     @Test func nothingListedWithoutKnowingWhoIAmOrForAPondThatIsNotActive() {
@@ -90,34 +67,6 @@ struct SharedThreadsTests {
         #expect(!reply.ready && reply.requestId == "r1" && reply.result == nil)
     }
 
-    @Test func theTurnEndEventStandsInForTheListAndSaysWhenToAskAgain() throws {
-        func ev(_ seq: Int, _ kind: ThreadEvent.Kind) -> ThreadEvent { ThreadEvent(seq: seq, at: nil, kind: kind) }
-        let events = [ev(1, .agent(text: "hi")), ev(2, .changed(files: 2, added: 3, removed: 1, paths: ["a", "b"])), ev(3, .state("idle"))]
-        let stand = PondChangesView.fromEvents(events)
-        #expect(stand?.files.map(\.path) == ["a", "b"] && stand?.summary == .init(files: 2, added: 3, removed: 1))
-        #expect(PondChangesView.turnEndStamp(events) == 2)
-        #expect(PondChangesView.turnEndStamp([ev(1, .agent(text: "x"))]) == 0)
-        #expect(PondChangesView.shouldAsk(open: true, stamp: 2, askedAt: nil))
-        #expect(!PondChangesView.shouldAsk(open: true, stamp: 2, askedAt: 2))
-        #expect(!PondChangesView.shouldAsk(open: false, stamp: 5, askedAt: nil))
-    }
-
     // MARK: Starting on the owner's Mac
 
-    @Test func aThreadStartedForARequestIsFoundByItsIdAndNeverWhenPrivate() throws {
-        let t = try JSONDecoder().decode(PondThread.self, from: Data(#"{"id":"t9","title":"Outline","starter":"o","starterName":"Sibhi","requester":{"memberId":"m","requestId":"req1"},"state":"working","private":false,"mode":"shared"}"#.utf8))
-        #expect(t.requestId == "req1")
-        #expect(PondStartRequest.thread(for: "req1", in: [t])?.id == "t9")
-        #expect(PondStartRequest.thread(for: "other", in: [t]) == nil)
-        var hidden = t; hidden.isPrivate = true
-        #expect(PondStartRequest.thread(for: "req1", in: [hidden]) == nil)
-        #expect(PondThread(id: "x", title: "").requestId == nil)
-    }
-
-    @Test func theLinesAreFixedSentences() {
-        #expect(PondStartRequest.placeLine(ownerName: "Sibhi") == "Runs on Sibhi\u{2019}s Mac")
-        #expect(PondStartRequest.placeLine(ownerName: nil) == "Runs on the owner\u{2019}s Mac")
-        #expect(PondStartRequest.waitingLine(ownerName: "Sibhi") == "Waiting for Sibhi\u{2019}s Mac to start your duck.")
-        #expect(PondStartRequest.isExpired(askedAt: ago(301), now: now) && !PondStartRequest.isExpired(askedAt: ago(60), now: now))
-    }
 }

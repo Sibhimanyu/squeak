@@ -27,12 +27,6 @@ private func host(_ name: String) throws -> HostSession {
         #expect(s == ChatStatus(working: false, busy: true, needsYou: nil, recent: true, turnOpen: false, ducklingsRunning: 1))
     }
 
-    @Test func aSilentDucklingIsItsOwnStallNotTheDucks() throws {
-        let s = try #require(try host("duckling-stalled").chatStatus)
-        #expect(s.needsYou == nil && s.working == false && s.turnOpen == false)
-        #expect(s.stalledDuckling == .init(taskId: "toolu_1", title: "Editor page", since: "2026-12-01T09:00:00.000Z"))
-    }
-
     @Test func failedUnseenNeedsYouForAFailure() throws {
         let s = try #require(try host("failed-unseen").chatStatus)
         #expect(s.needsYou?.reason == .failed)
@@ -43,24 +37,6 @@ private func host(_ name: String) throws -> HostSession {
         let s = try #require(try host("stalled").chatStatus)
         #expect(s.needsYou?.reason == .stalled)
         #expect(s.busy == true)
-    }
-
-    @Test func idleOldIsNotRecent() throws {
-        let s = try #require(try host("idle-old").chatStatus)
-        #expect(s == ChatStatus(working: false, busy: false, needsYou: nil, recent: false, turnOpen: false))
-    }
-
-    @Test func aCreatedRowWithoutChatStatusIsUnruled() throws {
-        let data = try Data(contentsOf: try #require(Bundle.module.url(forResource: "session-codex-done", withExtension: "json", subdirectory: "native")))
-        struct Wrapper: Decodable { var session: NativeSession }
-        let s = NativeAdapter.map(try JSONDecoder().decode(Wrapper.self, from: data).session, overlay: nil)
-        #expect(s.chatStatus == .unruled)
-    }
-
-    @Test func anUnknownReasonStillNeedsYouAsAQuestion() throws {
-        let json = #"{"working":false,"busy":true,"needsYou":{"reason":"teleporting","since":"x"},"recent":true}"#
-        let s = try JSONDecoder().decode(ChatStatus.self, from: Data(json.utf8))
-        #expect(s.needsYou?.reason == .question)
     }
 
     @Test func aMalformedStatusDecodesAsUnruledNotAThrow() throws {

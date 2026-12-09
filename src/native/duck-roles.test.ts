@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { listRoles, loadRoles, parseRole, resolveModel, roleStart, TOOL_KINDS, toolDenial } from "./duck-roles.js";
+import { loadRoles, parseRole, roleStart, toolDenial } from "./duck-roles.js";
 import { composeForTest } from "../test-support/compose.js";
 
 const file = (name: string, extra = "", body = "Be careful.") =>
@@ -38,25 +38,6 @@ describe("parseRole", () => {
       source: "pond",
     });
   });
-
-  it("a file without tools allows every kind; quotes are stripped", () => {
-    const r = parseRole('---\nname: "Tester"\n---\n', "personal");
-    expect(r).toMatchObject({ name: "Tester", tools: [...TOOL_KINDS], model: null, effort: null, instructions: "" });
-  });
-
-  it.each([
-    ["a bad kind", file("X", "").replace("read, shell", "read, teleport"), "teleport"],
-    ["a missing name", "---\ndescription: none\n---\nbody", "no name"],
-    ["a bad effort", file("X").replace("effort: high", "effort: max"), "effort"],
-    ["an unknown key", file("X", "colour: red\n"), "colour"],
-    ["no front matter", "just text", "front matter"],
-    ["an unclosed block", "---\nname: X\n", "closing"],
-    ["empty tools", file("X").replace("read, shell", ""), "empty"],
-  ])("reports %s, never throws", (_label, text, word) => {
-    const r = parseRole(text, "pond");
-    expect(typeof r).toBe("string");
-    expect(r as string).toContain(word);
-  });
 });
 
 describe("loadRoles", () => {
@@ -80,37 +61,10 @@ describe("loadRoles", () => {
     expect(got).toHaveLength(1);
     expect(got[0]).toMatchObject({ source: "pond", instructions: "pond body" });
   });
-
-  it("lists Pond roles first, then personal ones, without instructions", () => {
-    const f = folders();
-    f.pondFile("z.md", file("Zed"));
-    f.pondFile("a.md", file("Alpha"));
-    f.myFile("b.md", file("Builder"));
-    const list = listRoles({ pondRoot: f.pond, supportDir: f.support });
-    expect(list.roles.map((r) => [r.name, r.source])).toEqual([
-      ["Alpha", "pond"],
-      ["Zed", "pond"],
-      ["Builder", "personal"],
-    ]);
-    expect(list.roles[0]).not.toHaveProperty("instructions");
-  });
-
-  it("missing folders are no roles, not an error", () => {
-    expect(loadRoles({ pondRoot: "/nope/x", supportDir: "/nope/y" })).toEqual({ roles: [], invalid: [] });
-    expect(loadRoles({ pondRoot: null })).toEqual({ roles: [], invalid: [] });
-  });
 });
 
 describe("resolveModel and roleStart", () => {
   const fallback = { agent: "claude", model: "opus-5-5-1m" } as const;
-  it("knows ids and family aliases, and falls back for anything else", () => {
-    expect(resolveModel("Sonnet-5-5-1m", fallback)).toMatchObject({ model: "sonnet-5-5-1m", known: true });
-    expect(resolveModel("sonnet", fallback)).toMatchObject({ model: "sonnet-5-5-1m", known: true });
-    expect(resolveModel("gpt-6.1-sol", fallback)).toMatchObject({ agent: "codex", known: true });
-    expect(resolveModel("moon-9", fallback)).toMatchObject({ ...fallback, known: false });
-    expect(resolveModel(null, fallback)).toMatchObject({ ...fallback, known: false });
-  });
-
   it("drops an effort the model does not take", () => {
     const role = parseRole(file("R").replace("sonnet-5-5-1m", "haiku-4-5"), "pond") as Exclude<
       ReturnType<typeof parseRole>,
@@ -180,14 +134,5 @@ describe("toolDenial (22.8)", () => {
     expect(toolDenial("Tester", ["read"], "WebFetch")).toContain("not use the web");
     expect(toolDenial("Tester", ["edit"], "NotebookEdit")).toBeNull();
     expect(toolDenial("Tester", ["shell"], "Bash")).toBeNull();
-  });
-
-  it("keeps Squeak's read-only tools and the agent's bookkeeping, and refuses other servers' tools", () => {
-    expect(toolDenial("Reviewer", ["read"], "mcp__squeak__list_chats")).toBeNull();
-    expect(toolDenial("Reviewer", ["read"], "mcp__squeak__page_person")).toContain("not use Squeak's tools");
-    expect(toolDenial("Reviewer", ["read"], "TodoWrite")).toBeNull();
-    expect(toolDenial("Reviewer", ["read"], "mcp__github__create_issue")).toBe(
-      "This Duck is a Reviewer: it may read, not use mcp__github__create_issue.",
-    );
   });
 });

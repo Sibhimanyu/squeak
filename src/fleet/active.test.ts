@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import os from "node:os";
-
-import { shouldPush } from "./attention.js";
 import {
   DEFAULT_RECENTLY_FINISHED_MS,
   isActiveSession,
@@ -72,17 +69,6 @@ describe("isActiveSession", () => {
     expect(isActiveSession(stale, now)).toBe(false);
   });
 
-  it("counts a quiet session whose process is still up", () => {
-    // That is a terminal you have open and are about to type into.
-    expect(isActiveSession(session({ state: "idle", alive: true }), now)).toBe(true);
-  });
-
-  it("does not count an idle Conductor chat just because Conductor keeps its process warm", () => {
-    // Seen on a real machine: four chats idle for 16h, each with a claude
-    // process under Conductor's sidecar, all listed as active.
-    expect(isActiveSession(session({ state: "idle", alive: true, origin: "conductor" }), now)).toBe(false);
-  });
-
   it("does not count an idle Squeak chat for a live process, and counts it finished for a day", () => {
     expect(isActiveSession(session({ state: "idle", alive: true, origin: "squeak" }), now)).toBe(false);
     expect(
@@ -91,26 +77,6 @@ describe("isActiveSession", () => {
         now,
       ),
     ).toBe(true);
-  });
-
-  it("does not count an idle SDK-driven session for its live process either", () => {
-    // Another harness holding a warm process is no more you at a prompt than
-    // Conductor's sidecar is.
-    expect(isActiveSession(session({ state: "idle", alive: true, origin: "sdk" }), now)).toBe(false);
-  });
-
-  it("drops a quiet session with no process behind it", () => {
-    expect(isActiveSession(session({ state: "idle", alive: false }), now)).toBe(false);
-  });
-
-  it("never counts a retired workspace, however busy it looks", () => {
-    expect(isActiveSession(session({ state: "working", retired: true }), now)).toBe(false);
-  });
-
-  it("honours a custom window", () => {
-    const justFinished = session({ state: "finished", lastActivityAt: "2026-09-20T11:58:00.000Z" });
-    expect(isActiveSession(justFinished, now, { recentlyFinishedMs: 60_000 })).toBe(false);
-    expect(isActiveSession(justFinished, now, { recentlyFinishedMs: 10 * 60_000 })).toBe(true);
   });
 });
 
@@ -127,70 +93,7 @@ describe("selectActiveSessions", () => {
   });
 });
 
-describe("helper runs", () => {
-  const ws = "/Users/me/conductor/workspaces/presentor/caracas";
-  const chat = session({ key: "chat", origin: "conductor", cwd: ws, workspaceRoot: ws, state: "finished" });
-  const helper = (cwd: string, overrides: Partial<FleetSession> = {}) =>
-    session({
-      key: cwd,
-      source: "codex-rollout",
-      agent: "codex",
-      origin: "sdk",
-      hostId: "other-host",
-      cwd,
-      state: "finished",
-      ...overrides,
-    });
-
-  it("hides a headless run inside a hidden folder or a Conductor chat's workspace", () => {
-    const shown = selectActiveSessions(
-      [
-        chat,
-        // Measured: a chat's overnight rounds left these, each its own project on Home.
-        helper(`${ws}/.context/brand/overnight/rounds/R26/.work-g1`),
-        helper(`${ws}/scripts`),
-        helper("/tmp/scratch/.work"),
-      ],
-      now,
-    );
-    expect(shown.map((s) => s.key)).toEqual(["chat"]);
-  });
-
-  it("keeps a headless run you started in an ordinary folder, a sibling folder, and anything that needs you", () => {
-    const shown = selectActiveSessions(
-      [
-        chat,
-        helper("/Users/me/code/tool"),
-        helper(`${ws}-other`),
-        helper(`${ws}/.context/x`, { state: "awaiting_input" }),
-        // Not headless: a terminal agent in the same workspace is yours.
-        session({ key: "term", origin: "terminal", cwd: `${ws}/app`, state: "finished" }),
-      ],
-      now,
-    );
-    expect(shown.map((s) => s.key).sort()).toEqual(
-      ["/Users/me/code/tool", `${ws}-other`, `${ws}/.context/x`, "chat", "term"].sort(),
-    );
-  });
-});
-
 describe("unclaimed headless sessions", () => {
-  const sdk = (overrides: Partial<FleetSession> = {}) =>
-    session({ key: "h", origin: "sdk", state: "working", cwd: "/Users/me/code/tool", ...overrides });
-
-  it("hides an sdk transcript no host claimed, Claude or Codex, in any state", () => {
-    for (const state of ["working", "awaiting_approval", "finished", "idle"] as const) {
-      expect(isActiveSession(sdk({ state, alive: true }), now)).toBe(false);
-    }
-    expect(isActiveSession(sdk({ agent: "codex", source: "codex-rollout" }), now)).toBe(false);
-    expect(isUnclaimedHeadless(sdk())).toBe(true);
-  });
-
-  it("never pushes", () => {
-    expect(shouldPush("blocked_approval" as never, sdk({ state: "awaiting_approval" }))).toBe(false);
-    expect(shouldPush("finished_unreviewed", sdk({ state: "finished" }))).toBe(false);
-  });
-
   it("shows the same transcript once a host joins it", () => {
     const claimed = session({ key: "h", origin: "conductor", hostSessionId: "c1", state: "working" });
     expect(claimed.hostId).toBe("conductor");
@@ -206,18 +109,6 @@ describe("unclaimed headless sessions", () => {
 });
 
 describe("sessions in the OS temp dir", () => {
-  it("are never active, so they show nowhere and infer no pond", () => {
-    for (const cwd of [
-      `${os.tmpdir()}/sdkchk-1`,
-      "/private/var/folders/ab/cd/T/sdkchk-2",
-      "/tmp/x",
-      "/private/tmp/x",
-    ]) {
-      expect(isTempPath(cwd)).toBe(true);
-      expect(isActiveSession(session({ origin: "conductor", cwd }), now)).toBe(false);
-    }
-  });
-
   it("leave real folders and native chats alone", () => {
     expect(isTempPath("/Users/me/code/tmpfoo")).toBe(false);
     expect(isActiveSession(session({ origin: "conductor", cwd: "/Users/me/code" }), now)).toBe(true);

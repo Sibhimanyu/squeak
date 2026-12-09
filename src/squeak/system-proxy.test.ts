@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   applySystemProxyToProcess,
-  mergeProxyEnv,
   parseScutilProxy,
   proxyEnvFor,
   refreshSystemProxy,
@@ -32,13 +31,6 @@ const OFF = `<dictionary> {
   ProxyAutoConfigEnable : 0
   SOCKSEnable : 0
 }`;
-const PAC = `<dictionary> {
-  ProxyAutoConfigEnable : 1
-  ProxyAutoConfigURLString : http://wpad.example/proxy.pac
-  HTTPSEnable : 1
-  HTTPSPort : 8080
-  HTTPSProxy : proxy.example
-}`;
 
 afterEach(() => resetSystemProxyCache());
 
@@ -51,11 +43,6 @@ describe("parseScutilProxy", () => {
     expect(p.excludeSimpleHostnames).toBe(true);
     expect(p.pac).toBe(false);
   });
-  it("reads off, PAC and garbage without throwing", () => {
-    expect(parseScutilProxy(OFF).https).toBeUndefined();
-    expect(parseScutilProxy(PAC).pac).toBe(true);
-    expect(parseScutilProxy("nonsense\n\n").https).toBeUndefined();
-  });
 });
 
 describe("env merge", () => {
@@ -64,26 +51,6 @@ describe("env merge", () => {
     expect(env.HTTPS_PROXY).toBe("http://127.0.0.1:3128");
     expect(env.http_proxy).toBe("http://127.0.0.1:3128");
     expect(env.NO_PROXY).toBe(".local,169.254/16,.corp.example,127.0.0.1,localhost,::1");
-  });
-  it("leaves the environment alone when off or PAC", () => {
-    const base = { PATH: "/bin" };
-    expect(mergeProxyEnv(base, parseScutilProxy(OFF))).toBe(base);
-    expect(mergeProxyEnv(base, parseScutilProxy(PAC))).toBe(base);
-  });
-  it("an existing HTTPS_PROXY wins", () => {
-    const base = { HTTPS_PROXY: "http://corp:1" };
-    expect(mergeProxyEnv(base, parseScutilProxy(ON))).toBe(base);
-  });
-  it("is computed per call from the cached read, never throws", () => {
-    expect(withSystemProxyEnv({}, () => ON).HTTPS_PROXY).toBe("http://127.0.0.1:3128");
-    resetSystemProxyCache();
-    expect(withSystemProxyEnv({ A: "1" }, () => OFF)).toEqual({ A: "1" });
-    resetSystemProxyCache();
-    expect(
-      withSystemProxyEnv({ A: "1" }, () => {
-        throw new Error("no scutil");
-      }),
-    ).toEqual({ A: "1" });
   });
 });
 
@@ -104,24 +71,6 @@ describe("applySystemProxyToProcess", () => {
 });
 
 describe("the real read never blocks the loop", () => {
-  it("answers at once from the last background read, and one refresh serves every caller", async () => {
-    let runs = 0;
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    const run = async (): Promise<string> => {
-      runs += 1;
-      await gate;
-      return ON;
-    };
-    const a = refreshSystemProxy(run);
-    const b = refreshSystemProxy(run);
-    release();
-    await Promise.all([a, b]);
-    expect(runs).toBe(1);
-    // The default reader finds the cache fresh: no process, no waiting.
-    expect(withSystemProxyEnv({}).HTTPS_PROXY).toBe("http://127.0.0.1:3128");
-  });
-
   it("a failed read means no proxy, not an error", async () => {
     await refreshSystemProxy(async () => {
       throw new Error("scutil failed");

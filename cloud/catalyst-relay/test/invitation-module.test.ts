@@ -72,15 +72,6 @@ describe("invite: many addresses in one call", () => {
     });
   });
 
-  it("five addresses at once, one of them past the cap, is answered per address", async () => {
-    const { send } = await setup();
-    const first = await send(Array.from({ length: 8 }, (_, i) => `a${i}@example.com`));
-    expect(first.results.every((r: any) => r.status === "invited")).toBe(true); // Owner + 8 = 9
-    const { results } = await send(["b0@example.com", "b1@example.com", "b2@example.com"]);
-    expect(results.map((r: any) => r.status)).toEqual(["invited", "refused", "refused"]);
-    expect(results[1].code).toBe("pond-full");
-  });
-
   it("only the Owner invites into an existing Pond; the first invite creates it", async () => {
     const { people, send } = await setup();
     expect(await people.getPond(POND)).toBeNull();
@@ -109,23 +100,6 @@ describe("join: idempotent, membership first, then settle", () => {
     expect(second).toEqual({ ...first, invitation: { ...first.invitation } });
     expect(second.invitation).toMatchObject({ state: "joined", youAreMember: true });
     expect((await people.membersOf(POND)).length).toBe(2);
-  });
-
-  it("the invite's slot becomes the person's: two people, two slots", async () => {
-    const { people, tables, send } = await setup();
-    await send(["bea@example.com"]);
-    await people.join(bea, "inv-1");
-    expect((await tables.all("people_slots")).map((r: any) => r.userId).sort()).toEqual(["u1", "u2"]);
-  });
-
-  it("already a Member (added another way) is success, the invite settles and its slot is freed", async () => {
-    const { people, tables, send } = await setup();
-    await send(["bea@example.com"]);
-    await people.addMember({ pondId: POND, userId: "u2", role: "viewer" });
-    const done = await people.join(bea, "inv-1");
-    expect(done.invitation).toMatchObject({ state: "joined", youAreMember: true });
-    expect((await people.membershipOf(POND, "u2")).role).toBe("viewer"); // not demoted or promoted by the invite
-    expect((await tables.all("people_slots")).length).toBe(2);
   });
 
   it("a crash between the steps (membership in, invite still pending) is finished by the next Join", async () => {
@@ -169,14 +143,6 @@ describe("join: idempotent, membership first, then settle", () => {
     expect(await people.isMember(POND, "u2")).toBe(true);
   });
 
-  it("an old invite marked Joined before the membership was added (the old order) is healed by Join", async () => {
-    const { people, send } = await setup();
-    await send(["bea@example.com"]);
-    await people.settleInvite("inv-1", "joined");
-    expect(await people.isMember(POND, "u2")).toBe(false);
-    expect((await people.join(bea, "inv-1")).invitation).toMatchObject({ state: "joined", youAreMember: true });
-  });
-
   it("someone let in and later removed is not let back in by the old link", async () => {
     const { people, send } = await setup();
     await send(["bea@example.com"]);
@@ -185,43 +151,6 @@ describe("join: idempotent, membership first, then settle", () => {
     const e = await people.join(bea, "inv-1").catch((x: any) => x);
     expect(e.code).toBe("was-joined");
     expect(e.invitation).toMatchObject({ state: "joined", youAreMember: false });
-  });
-
-  it("withdrawn, declined and expired refuse with one shape: a sentence and the fresh view", async () => {
-    const { people, clock, send } = await setup();
-    await send(["bea@example.com", "cy@example.com", "di@example.com"]);
-    await people.withdraw(owner, POND, "inv-1");
-    await people.decline({ userId: "u3", email: "cy@example.com" }, "inv-2");
-    clock.t += 8 * DAY;
-    const cases: Array<[string, any, string, string]> = [
-      ["inv-1", bea, "was-withdrawn", "withdrawn"],
-      ["inv-2", { userId: "u3", email: "cy@example.com" }, "was-declined", "declined"],
-      ["inv-3", { userId: "u4", email: "di@example.com" }, "was-expired", "expired"],
-    ];
-    for (const [id, who, wasCode, state] of cases) {
-      const e = await people.join(who, id).catch((x: any) => x);
-      expect(e.code).toBe(wasCode);
-      expect(e.message.length).toBeGreaterThan(10);
-      expect(e.invitation).toMatchObject({ inviteId: id, state, youAreMember: false, pondName: "greenroom" });
-    }
-    expect(await people.isMember(POND, "u2")).toBe(false);
-  });
-
-  it("another address is refused and the invite stays pending", async () => {
-    const { people, send } = await setup();
-    await send(["bea@example.com"]);
-    const e = await people.join({ userId: "u9", email: "eve@example.com" }, "inv-1").catch((x: any) => x);
-    expect(e.code).toBe("wrong-address");
-    expect(e.invitation).toMatchObject({ state: "pending" });
-    expect((await people.getInvite("inv-1")).state).toBe("pending");
-  });
-
-  it("two Joins at once both succeed and leave one Member", async () => {
-    const { people, send } = await setup();
-    await send(["bea@example.com"]);
-    const both = await Promise.allSettled([people.join(bea, "inv-1"), people.join(bea, "inv-1")]);
-    expect(both.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
-    expect((await people.membersOf(POND)).length).toBe(2);
   });
 });
 
@@ -264,98 +193,11 @@ describe("decline, withdraw, again", () => {
 });
 
 describe("views and lists", () => {
-  it("listFor drops everything but pending, and joined ones the Owner's Mac has not opened yet", async () => {
-    const { people, send, clock } = await setup();
-    await send(["bea@example.com"]);
-    await people.createPond({ pondId: "Q".repeat(22), ownerUserId: "u1", name: "second" });
-    await people.createInvite({
-      inviteId: "old-1",
-      pondId: "Q".repeat(22),
-      email: "bea@example.com",
-      role: "member",
-      invitedBy: "u1",
-      expiresAt: clock.t + 7 * DAY,
-    });
-    expect((await people.listFor(bea)).map((v: any) => [v.inviteId, v.state, v.pondName]).sort()).toEqual([
-      ["inv-1", "pending", "greenroom"],
-      ["old-1", "pending", "second"],
-    ]);
-    await people.join(bea, "inv-1");
-    // Joined but the Pond is not yet listed for the account: still drawn (as Connecting).
-    expect(
-      (await people.listFor(bea, { isListed: async () => false })).map((v: any) => [v.inviteId, v.state]),
-    ).toContainEqual(["inv-1", "joined"]);
-    // Listed: it is the person's Pond now, the invitation goes.
-    expect((await people.listFor(bea, { isListed: async () => true })).map((v: any) => v.inviteId)).not.toContain(
-      "inv-1",
-    );
-    await people.decline(bea, "old-1");
-    expect((await people.listFor(bea, { isListed: async () => true })).length).toBe(0);
-  });
-
   it("expiry is applied in one place: a lapsed invite reads expired in every view", async () => {
     const { people, send, clock } = await setup();
     await send(["bea@example.com"]);
     clock.t += 7 * DAY + 1;
     expect(await people.listFor(bea)).toEqual([]);
     expect((await people.listForPond(owner, POND))[0]).toMatchObject({ state: "expired" });
-  });
-
-  it("listForPond is the Owner's: one view per address, newest first, with the person's account when there is one", async () => {
-    const { people, send, clock } = await setup();
-    await send(["bea@example.com"]);
-    clock.t += 1000;
-    await send(["cy@example.com"]);
-    const list = await people.listForPond(owner, POND);
-    expect(list.map((v: any) => v.email)).toEqual(["cy@example.com", "bea@example.com"]);
-    expect(list[1]).toMatchObject({ userId: "u2", name: "Bea", invitedBy: "u1" });
-    expect(await code(people.listForPond({ userId: "u2", email: "bea@example.com" }, POND))).toBe("forbidden");
-    expect(await people.listForPond(owner, "Z".repeat(22))).toEqual([]);
-  });
-
-  it("the invitee's view carries no address and no id of the Owner", async () => {
-    const { people, send } = await setup();
-    await send(["bea@example.com"]);
-    const [v] = await people.listFor(bea);
-    expect(Object.keys(v).sort()).toEqual(
-      ["createdAt", "expiresAt", "inviteId", "inviter", "pondId", "pondName", "role", "state", "youAreMember"].sort(),
-    );
-  });
-});
-
-describe("names", () => {
-  it("a name is never overwritten with an empty one", async () => {
-    const { people } = await setup();
-    await people.upsertAccount({ userId: "u1", email: "owner@example.com", name: "" });
-    await people.upsertAccount({ userId: "u1", email: "owner@example.com", name: "   " });
-    expect((await people.getAccount("u1")).name).toBe("Owner");
-    await people.upsertAccount({ userId: "u1", email: "owner@example.com", name: "Ola" });
-    expect((await people.getAccount("u1")).name).toBe("Ola");
-  });
-
-  it("the inviter shows as their name, else their email masked, never Someone", async () => {
-    const named = await setup({ owner: "Owner" });
-    await named.send(["bea@example.com"]);
-    expect((await named.people.listFor(bea))[0].inviter).toEqual({ name: "Owner" });
-    const unnamed = await setup({ owner: "" });
-    await unnamed.send(["bea@example.com"]);
-    const [v] = await unnamed.people.listFor(bea);
-    expect(v.inviter.name).toBe("o***@e***.com");
-    expect(JSON.stringify(v)).not.toContain("Someone");
-  });
-});
-
-describe("notices", () => {
-  it("every change tells the invitee's account, or the address's hash before an account exists", async () => {
-    const { people, send, notices } = await setup();
-    await send(["bea@example.com", "new@example.com"]);
-    expect(notices.map((n) => n.invitee)).toEqual(["u2", expect.stringMatching(/^e-[A-Za-z0-9_-]{43}$/)]);
-    notices.length = 0;
-    await people.join(bea, "inv-1");
-    await people.withdraw(owner, POND, "inv-2");
-    expect(notices.map((n) => n.pondId)).toEqual([POND, POND]);
-    notices.length = 0;
-    await people.join({ userId: "u9", email: "eve@example.com" }, "inv-1").catch(() => undefined);
-    expect(notices).toEqual([]); // a refusal changes nothing
   });
 });

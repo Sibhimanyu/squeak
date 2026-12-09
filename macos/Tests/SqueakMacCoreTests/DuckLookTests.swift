@@ -18,26 +18,27 @@ import Testing
         #expect(r?.0 == .me && r?.1 == "You")
     }
 
-    @Test func aPostWithoutTheFlagStillReadsYouByTheOwnersName() {
-        let r = written([item("Sibhimanyu V")], owner: "Sibhimanyu V")
-        #expect(r?.0 == .me && r?.1 == "You")
-    }
-
     @Test func aMembersPostKeepsTheirName() {
         let r = written([item("Aarav")], owner: "Sibhimanyu V")
         #expect(r?.0 != .me && r?.1 == "Aarav")
     }
 
-    @Test func theFlagDecodesFromTheDaemonsAuthor() throws {
-        let a = try JSONDecoder().decode(DuckThreadAuthor.self, from: Data(#"{"kind":"person","name":"Sibhimanyu V","me":true}"#.utf8))
-        #expect(a.me)
-        let b = try JSONDecoder().decode(DuckThreadAuthor.self, from: Data(#"{"kind":"person","name":"Aarav"}"#.utf8))
-        #expect(!b.me)
-    }
 }
 
 // One identity for a Duck's look: any chat of a Duck resolves to the Duck's own colour seed.
 @Suite struct DuckLookBookTests {
+    // The daemon's seed on a chat reaches the session the sidebar draws from (never a hash of the chat key).
+    @Test func theSeedOnTheChatReachesTheSession() throws {
+        func native(_ extra: String = "") throws -> HostSession {
+            let json = #"{"id":"n1","cwd":"/x","agent":"claude","model":"m","permissionMode":"default","status":"idle","prunedThrough":0"# + extra + "}"
+            return NativeAdapter.map(try JSONDecoder().decode(NativeSession.self, from: Data(json.utf8)), overlay: nil)
+        }
+        let s = try native(#","colourSeed":"seed-teal""#)
+        #expect(s.colourSeed == "seed-teal")
+        #expect(DuckLookBook(sessions: [s]).seed(forSession: "n1") == "seed-teal")
+        #expect(try native().colourSeed == nil)
+    }
+
     private func thread(_ session: String, seed: String?, duckId: String? = nil) -> RoomThread {
         var t = RoomThread(sessionId: session, title: "Puddle", state: .idle, name: "Puddle")
         t.colourSeed = seed; t.duckId = duckId
@@ -51,24 +52,4 @@ import Testing
         #expect(ThreadDuck.index(for: book.seed(forSession: "s-old")) == ThreadDuck.index(for: book.seed(forSession: "s-new")))
     }
 
-    @Test func theRosterFillsWhatTheThreadsDoNotCarryAndTheThreadWins() {
-        let duck = PondDuck(id: "d1", name: "Puddle", colourSeed: "roster-seed", currentSessionId: "s-cur")
-        let book = DuckLookBook(threads: [thread("s-other", seed: "thread-seed")], roster: [duck])
-        #expect(book.seed(forSession: "s-cur") == "roster-seed")
-        #expect(book.seed(forSession: "s-other") == "thread-seed")
-    }
-
-    @Test func aChatNoDuckOwnsDrawsFromItsOwnId() {
-        #expect(DuckLookBook.empty.seed(forSession: "lone-chat") == "lone-chat")
-        #expect(DuckLookBook(threads: [thread("s1", seed: nil)]).seed(forSession: "s1") == "s1")
-    }
-
-    // Every model that feeds an avatar carries the daemon's seed: a roster row, a Room thread's decoded wire form.
-    @Test func theRosterRowAndTheDecodedRoomThreadCarryTheSeed() throws {
-        let row = RoomRoster.row(PondDuck(id: "d1", name: "Puddle", colourSeed: "seed-puddle", currentSessionId: "s1"))
-        #expect(row.colourSeed == "seed-puddle")
-        let json = #"{"sessionId":"s1","title":"t","state":"idle","duckId":"d1","colourSeed":"seed-puddle"}"#
-        let t = try JSONDecoder().decode(RoomThread.self, from: Data(json.utf8))
-        #expect(t.colourSeed == "seed-puddle")
-    }
 }

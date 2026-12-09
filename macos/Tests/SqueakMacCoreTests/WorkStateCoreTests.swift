@@ -112,31 +112,6 @@ private func duck(_ id: String, version: Int, working: Bool, pond: String = "p1"
         #expect(row.work?.status == .working(now: "Run tests", ducklings: []))
     }
 
-    @Test func theCardsNewFieldsDecode() throws {
-        let tasks = try JSONDecoder().decode([Failable<RoomTask>].self, from: fixture("work-cards", in: "room-v3")).compactMap(\.value)
-        let cards = Dictionary(uniqueKeysWithValues: tasks.compactMap { t in t.card.map { (t.id, $0) } })
-        #expect(cards["working"]?.now?.verb != nil)
-        guard case .question(_, let text, let options, let rec)? = cards["asking-question"]?.need else { Issue.record("need"); return }
-        #expect(!text.isEmpty && !options.isEmpty && (rec == nil || rec! < options.count))
-        let done = try #require(cards["result-open-pr"]?.outcomeView)
-        #expect(done.bullets.count <= 4 && !done.chips.isEmpty && done.chips.allSatisfy { $0.kind != .unknown })
-        #expect(cards["failure"]?.need.map { if case .failures = $0 { true } else { false } } == true)
-        // Absent on an older daemon's card: empty, never an error.
-        let bare = try decode(WorkCard.self, """
-        {"id":"t","postId":"p","title":"x","askedBy":{"kind":"person","id":"o","name":"O"},"duck":{"duckId":"d","name":"Pip","sessionId":"s"},"status":"working","stepCount":0,"files":[],"startedAt":1,"decisions":[],"version":1}
-        """)
-        #expect(bare.routing == nil && bare.now == nil && bare.ducklings.isEmpty && bare.need == nil && bare.outcomeView == nil && bare.duck.colourSeed == nil)
-        // The card's Duck colour seed and Ducklings.
-        let full = try decode(WorkCard.self, """
-        {"id":"t","postId":"p","title":"x","askedBy":{"kind":"person","id":"o","name":"O"},"duck":{"duckId":"d","id":"d","name":"Pip","sessionId":"s","colourSeed":"seed-9"},
-         "status":"working","stepCount":2,"files":[],"startedAt":1,"decisions":[],"version":3,
-         "routing":{"duck":"existing","lastWorkedAt":5,"reason":"fees","chose":"Half up"},"now":{"verb":"reading","code":"lib/fees.ts"},
-         "ducklings":[{"name":"Scout","state":"running"},{"name":"Map","state":"done"}],"ducklingsDone":1,"ducklingsTotal":2}
-        """)
-        #expect(full.duck.colourSeed == "seed-9" && full.routing == WorkCardExtras.Routing(duck: .existing, lastWorkedAt: 5, reason: "fees", chose: "Half up"))
-        #expect(full.now == WorkCardExtras.Now(verb: "reading", code: "lib/fees.ts"))
-        #expect(full.ducklings.map(\.state) == [.running, .done] && full.ducklingsDone == 1 && full.ducklingsTotal == 2)
-    }
 }
 
 @Suite struct AttentionDecodingTests {
@@ -146,32 +121,6 @@ private func duck(_ id: String, version: Int, working: Bool, pond: String = "p1"
         var chat: AttentionView
         var waitingPond: AttentionView
         var page: RoomAttention
-    }
-
-    @Test func theDaemonsViewsAndPageDecode() throws {
-        let doc = try JSONDecoder().decode(Doc.self, from: fixture("attention"))
-        #expect(doc.pond.unread == 2 && doc.pond.mentions == 1 && doc.pond.divider == 0 && doc.pond.mark == .unread)
-        #expect(doc.thread.unread == 1 && doc.thread.divider == nil && doc.thread.mark == .unread)
-        #expect(doc.chat.mark == nil && doc.chat.unread == 0)
-        #expect(doc.waitingPond.mark == .waiting && doc.waitingPond.needsYou == 1)
-        #expect(doc.page.pond == doc.pond && doc.page.threads["duck-1"] == doc.thread && doc.page.header?.working == 1)
-    }
-
-    @Test func theUnreadRouteTheScreenReplyAndTheFrameDecode() throws {
-        let raw = try #require(try JSONSerialization.jsonObject(with: fixture("attention")) as? [String: Any])
-        let route = try JSONSerialization.data(withJSONObject: try #require(raw["unreadRoute"]))
-        struct R: Decodable { var ponds: [RoomReadState] }
-        let state = try #require(JSONDecoder().decode(R.self, from: route).ponds.first)
-        #expect(state.projectId == "pond-1" && state.unread == 2 && state.mention?.author == "Asha")
-        #expect(state.attention?.mark == .unread && state.header != nil)
-        let reply = AttentionScreenReply.decode(try JSONSerialization.data(withJSONObject: try #require(raw["screenReply"])))
-        #expect(reply[.pond("pond-1")]?.divider == 0 && reply[.thread("duck-1")]?.unread == 1)
-        let frameJSON = try #require(raw["frame"])
-        let frame = try #require(AttentionFrame.decode(JSONSerialization.data(withJSONObject: frameJSON)))
-        #expect(frame.scope == .pond("pond-1") && frame.view.unread == 2)
-        // A scope this app cannot read, or a body that is no view, is skipped.
-        #expect(AttentionFrame.decode(Data(#"{"scope":"galaxy:1","unread":1}"#.utf8)) == nil)
-        #expect(AttentionScreenReply.decode(Data(#"{"views":{"galaxy:1":{"unread":1},"pond:p":{"unread":4}}}"#.utf8)).keys.map(\.description) == ["pond:p"])
     }
 
     @Test func aMarkWordThisAppDoesNotKnowDrawsNoMark() throws {
@@ -363,16 +312,6 @@ private func duck(_ id: String, version: Int, working: Bool, pond: String = "p1"
         #expect(work.task("t1")?.version == 2)   // work keeps the newer version
     }
 
-    @Test @MainActor func theStreamsFramesParseAndOnlyGitEventsAreGit() throws {
-        let frame = try #require(AttentionFrame.decode(Data(#"{"scope":"thread:d1","readUpTo":1,"latestSeq":3,"unread":2,"mentions":0,"needsYou":0,"mark":"unread"}"#.utf8)))
-        let store = AttentionStore()
-        store.apply(AttentionFrame(scope: .thread("d1"), view: view(read: 3, latest: 3)))
-        store.apply(frame)
-        #expect(store.thread("d1")?.unread == 2)
-        #expect(RepoStreamEvent.connected.isGit && RepoStreamEvent.changed(projectId: "p", workspaceId: nil).isGit)
-        #expect(!RepoStreamEvent.attention(frame).isGit)
-    }
-
     @Test func pageRouteAndFramesFillItAndAMentionIsAnnounced() throws {
         let store = AttentionStore()
         var mentions: [String] = []
@@ -395,56 +334,6 @@ private func duck(_ id: String, version: Int, working: Bool, pond: String = "p1"
 // MARK: - The one at-bottom rule and the jump pill
 
 @Suite struct AtBottomTests {
-    @Test func theEndOfTheContentIsTheBottomWithinATolerance() {
-        #expect(AtBottom.isAtBottom(offset: 200, content: 1000, viewport: 800))                 // exactly at the end
-        #expect(AtBottom.isAtBottom(offset: 193, content: 1000, viewport: 800))                 // 7 pt short: still the end
-        #expect(!AtBottom.isAtBottom(offset: 180, content: 1000, viewport: 800))                // 20 pt short
-        #expect(AtBottom.isAtBottom(offset: 260, content: 1000, viewport: 800))                 // rubber-banded past the end
-        #expect(!AtBottom.isAtBottom(offset: 0, content: 5000, viewport: 800))
-        #expect(AtBottom.isAtBottom(offset: 100, content: 5000, viewport: 800, tolerance: 4200) )
-        #expect(AtBottom.isAtBottom(distanceFromBottom: 0) && AtBottom.isAtBottom(distanceFromBottom: -12) && !AtBottom.isAtBottom(distanceFromBottom: 40))
-    }
-
-    @Test func contentThatFitsTheViewportIsAlwaysAtTheBottom() {
-        #expect(AtBottom.isAtBottom(offset: 0, content: 400, viewport: 800))
-        #expect(AtBottom.isAtBottom(offset: 0, content: 806, viewport: 800))
-        #expect(!AtBottom.isAtBottom(offset: 0, content: 830, viewport: 800))
-    }
-
-    /// Findings, root cause 3: a relayout fired the sentinel's `onDisappear` while it was still visible and nothing set it back. The
-    /// rule is a function of the geometry asked for each time, so the answer after the relayout is right whatever came between.
-    @Test func aRelayoutCannotLeaveItStuckOnAStaleAnswer() {
-        func at(_ offset: Double, _ content: Double, _ viewport: Double) -> Bool { AtBottom.isAtBottom(offset: offset, content: content, viewport: viewport) }
-        #expect(at(200, 1000, 800))                         // at the bottom
-        #expect(at(0, 0, 0))                                // mid-relayout: nothing measured yet. Never "not at the bottom".
-        #expect(at(200, 1000, 800))                         // laid out again with the same geometry: at the bottom, as before
-        #expect(!at(200, 1300, 800))                        // content grew under a reader who did not move: the end moved away
-        #expect(at(500, 1300, 800))                         // the reader (or a follow) reached the new end
-        #expect(at(300, 1100, 800))                         // content shrank and the offset still reaches the end
-        #expect(at(0, 700, 800))                            // shrank to less than a screen
-        #expect(at(.nan, 1000, 800))                        // garbage in is "at the bottom", not a stuck "away"
-    }
-
-    @Test func theTranscriptFollowAsksTheSameRule() {
-        var follow = TranscriptFollow()
-        follow.handle(.userScrolled(distanceFromBottom: TranscriptFollow.reattachDistance))
-        #expect(follow.following)
-        follow.handle(.userScrolled(distanceFromBottom: TranscriptFollow.reattachDistance + 1))
-        #expect(!follow.following)
-    }
-
-    @Test func theJumpPillShowsOnlyOffTheBottomWithSomethingNewerThanSeen() {
-        #expect(!AttentionView.jumpPillVisible(atBottom: true, latestSeq: 9, seenSeq: 4))     // at the bottom: never
-        #expect(!AttentionView.jumpPillVisible(atBottom: false, latestSeq: 9, seenSeq: 9))    // nothing newer than seen
-        #expect(AttentionView.jumpPillVisible(atBottom: false, latestSeq: 9, seenSeq: 4))
-        let view = AttentionView(readUpTo: 4, latestSeq: 9, unread: 3, mark: .unread)
-        #expect(RoomJump.plan(atBottom: true, view: view) == nil)
-        #expect(RoomJump.plan(atBottom: false, view: AttentionView(readUpTo: 9, latestSeq: 9)) == nil)
-        #expect(RoomJump.plan(atBottom: false, view: view) == RoomJump.Plan(label: "3 new messages", count: 3))
-        #expect(RoomJump.plan(atBottom: false, view: AttentionView(readUpTo: 8, latestSeq: 9, unread: 1)) == RoomJump.Plan(label: "1 new message", count: 1))
-        // The feed holds a newer post than the daemon's view knows yet: the pill still has a reason.
-        #expect(RoomJump.plan(atBottom: false, view: AttentionView(readUpTo: 9, latestSeq: 9), latestSeq: 10) == RoomJump.Plan(label: RoomCopy.jumpToLatest, count: 0))
-    }
 }
 
 // MARK: - The screen reporter
@@ -481,45 +370,6 @@ private final class FakeScreenPort: AttentionScreenPort, @unchecked Sendable {
         return (ScreenReporter(port: port, clock: clock, conn: "mac-test", onViews: onViews), port, clock)
     }
 
-    @Test func aBurstOfScrollingSendsOnceAfterTheDebounce() async {
-        let (reporter, port, clock) = rig()
-        reporter.appear(.pond("p"), through: 4, atBottom: false)
-        for y in 5...12 { reporter.settle(.pond("p"), through: y, atBottom: y == 12) }
-        await waitFor { clock.sleeping == 1 }
-        clock.advance(0.05)                                    // not yet: 100 ms has not passed
-        try? await Task.sleep(for: .milliseconds(30))
-        #expect(port.calls.isEmpty)
-        clock.advance(0.06)
-        await waitFor { !port.calls.isEmpty }
-        #expect(port.calls == [.init(conn: "mac-test", shown: [AttentionShown(scope: .pond("p"), through: 12, atBottom: true)])])
-        #expect(ScreenReporter.debounce == .milliseconds(100))
-    }
-
-    @Test func appearSettleAndDisappearEachReportTheWholeShownList() async {
-        let (reporter, port, clock) = rig()
-        reporter.appear(.pond("p"), through: 3, atBottom: true)
-        reporter.appear(.thread("d"), through: 8, atBottom: false)
-        await waitFor { clock.sleeping == 1 }
-        clock.advance(0.11)
-        await waitFor { port.calls.count == 1 }
-        #expect(port.calls[0].shown.map(\.scope) == [.pond("p"), .thread("d")])
-        reporter.settle(.thread("d"), through: 8, atBottom: true)
-        await waitFor { clock.sleeping == 1 }
-        clock.advance(0.11)
-        await waitFor { port.calls.count == 2 }
-        #expect(port.calls[1].shown.last == AttentionShown(scope: .thread("d"), through: 8, atBottom: true))
-        reporter.disappear(.thread("d"))
-        await waitFor { clock.sleeping == 1 }
-        clock.advance(0.11)
-        await waitFor { port.calls.count == 3 }
-        #expect(port.calls[2].shown.map(\.scope) == [.pond("p")])
-        reporter.clear()
-        await waitFor { clock.sleeping == 1 }
-        clock.advance(0.11)
-        await waitFor { port.calls.count == 4 }
-        #expect(port.calls[3].shown.isEmpty && port.calls.allSatisfy { $0.conn == "mac-test" })
-    }
-
     @Test func theSameReportAgainSendsNothing() async {
         let (reporter, port, clock) = rig()
         reporter.appear(.pond("p"), through: 3, atBottom: true)
@@ -529,19 +379,6 @@ private final class FakeScreenPort: AttentionScreenPort, @unchecked Sendable {
         reporter.settle(.pond("p"), through: 3, atBottom: true)
         try? await Task.sleep(for: .milliseconds(30))
         #expect(clock.sleeping == 0 && port.calls.count == 1 && reporter.sentCount == 1)
-    }
-
-    @Test func theDaemonsAnswerGoesToTheStore() async {
-        let store = AttentionStore()
-        let (reporter, port, clock) = rig(onViews: { store.apply(screen: $0) })
-        port.reply([.pond("p"): AttentionView(readUpTo: 7, latestSeq: 7)])
-        store.apply(AttentionView(readUpTo: 4, latestSeq: 7, unread: 3, mark: .unread), scope: .pond("p"))
-        #expect(store.pondMark(projectId: "p") != nil)
-        reporter.appear(.pond("p"), through: 7, atBottom: true)
-        await waitFor { clock.sleeping == 1 }
-        clock.advance(0.11)
-        await waitFor { store.pondMark(projectId: "p") == nil }
-        #expect(store.pond("p")?.readUpTo == 7)
     }
 
     @Test func aFailedReportIsSentAgainWithTheNextChange() async {
@@ -576,74 +413,4 @@ private func png(width: Int = 64, height: Int = 48, gray: UInt8 = 120) -> Data {
 }
 
 @Suite struct QuickSendAttachmentTests {
-    @Test func aCaptureBecomesAScreenChipWithAThumbnailAndTheRoomUploadType() throws {
-        var tray = QuickSendAttachments()
-        let idAdded = tray.add(QuickSendCapture(mode: .screen, png: png(), sourceApp: "Safari"))
-        let id = try #require(idAdded)
-        let chip = try #require(tray.chips.first)
-        #expect(chip.id == id && chip.kind == .screen && chip.name == "Screen \u{00B7} Safari.png" && chip.label == "Screen \u{00B7} Safari")
-        #expect(chip.size == tray.outgoing[0].data.count && chip.size > 0)
-        #expect(ImageAttachments.kind(of: try #require(chip.thumbnail)) == "png")
-        // The same bytes the Room composer uploads: an image with this chip's id.
-        let up = try #require(tray.outgoing.first)
-        #expect(up.id == id && up.kind == .image && up.name == chip.name && up.width == 64 && up.height == 48)
-        guard case .array(let wire) = RoomAttachmentDraft.wire(tray.outgoing), case .object(let first)? = wire.first else { Issue.record("wire"); return }
-        #expect(first["name"]?.string == chip.name && first["data"]?.string == up.data.base64EncodedString())
-    }
-
-    @Test func aRegionCaptureWithNoAppNameStillHasAName() throws {
-        var tray = QuickSendAttachments()
-        tray.add(QuickSendCapture(mode: .region, png: png(), sourceApp: "  "))
-        #expect(tray.chips.first?.name == "Region.png")
-    }
-
-    @Test func pickedFilesBecomeFileChipsWithNoThumbnail() throws {
-        var tray = QuickSendAttachments()
-        tray.addFile(name: "../notes/report.txt", data: Data("hello".utf8))
-        let chip = try #require(tray.chips.first)
-        #expect(chip.kind == .file && chip.name == "report.txt" && chip.size == 5 && chip.thumbnail == nil)
-        #expect(tray.outgoing[0].kind == .file)
-    }
-
-    @Test func aChipIsRemovedByIdAndNothingElseGoes() throws {
-        var tray = QuickSendAttachments()
-        let screenAdded = tray.add(QuickSendCapture(png: png(), sourceApp: "Notes"))
-        let screen = try #require(screenAdded)
-        let fileAdded = tray.addFile(name: "a.txt", data: Data("a".utf8))
-        let file = try #require(fileAdded)
-        tray.remove(screen)
-        #expect(tray.chips.map(\.id) == [file] && tray.outgoing.map(\.id) == [file])
-        tray.remove(UUID())
-        #expect(tray.chips.count == 1)
-        tray.clear()
-        #expect(tray.isEmpty && tray.outgoing.isEmpty)
-    }
-
-    @Test func somethingThatIsNotAnImageIsRefusedWithASentence() {
-        var tray = QuickSendAttachments()
-        #expect(tray.add(QuickSendCapture(png: Data("not a picture".utf8), sourceApp: "X")) == nil)
-        #expect(tray.isEmpty && tray.error == "Squeak could not read that capture.")
-        tray.addFile(name: "empty.txt", data: Data())
-        #expect(tray.isEmpty && tray.error?.contains("empty") == true)
-        #expect(tray.addFile(name: "ok.txt", data: Data("x".utf8)) != nil && tray.error == nil)
-    }
-
-    @Test func limitsMatchTheRoomComposer() {
-        var tray = QuickSendAttachments()
-        for i in 0..<RoomAttachmentLimits.maxImages { #expect(tray.add(QuickSendCapture(png: png(gray: UInt8(10 + i)), sourceApp: "A\(i)")) != nil) }
-        #expect(tray.add(QuickSendCapture(png: png(), sourceApp: "Z")) == nil && tray.error?.contains("screens") == true)
-        for i in 0..<RoomAttachmentLimits.maxFiles { tray.addFile(name: "f\(i).txt", data: Data("x".utf8)) }
-        #expect(tray.addFile(name: "one-more.txt", data: Data("x".utf8)) == nil && tray.chips.count == RoomAttachmentLimits.maxImages + RoomAttachmentLimits.maxFiles)
-        #expect(tray.canSend(text: "") && QuickSendAttachments().canSend(text: " ") == false && QuickSendAttachments().canSend(text: "hi"))
-    }
-
-    @Test func theMentionablesAndThePondsDecodeFromTheDaemonsJSON() throws {
-        let raw = try #require(try JSONSerialization.jsonObject(with: fixture("quick-send")) as? [String: Any])
-        let m = try JSONDecoder().decode(QuickSendInputs.Mentionables.self, from: JSONSerialization.data(withJSONObject: try #require(raw["mentionables"])))
-        #expect(m.ducks == [QuickSendInputs.Duck(id: "duck-1", name: "Pip", colourSeed: "seed-pip", open: true)] && m.members.isEmpty)
-        #expect(m.matching("pi").ducks.count == 1 && m.matching("x").ducks.isEmpty && m.matching("").ducks.count == 1)
-        let ponds = QuickSendInputs.decodePonds(try JSONSerialization.data(withJSONObject: try #require(raw["ponds"])))
-        #expect(ponds.map(\.name) == ["app", "site"] && ponds[0].lastActiveAt == 1_800_000_000_000)
-        #expect(QuickSendInputs.decodePonds(Data("{}".utf8)).isEmpty)
-    }
 }

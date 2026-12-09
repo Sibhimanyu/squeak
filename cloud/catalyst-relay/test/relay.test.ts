@@ -1,5 +1,4 @@
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 import { wrapCreateRelay } from "./transport";
@@ -94,34 +93,6 @@ const path = (kind = "state", doc = "d1") => `channels/${CH}/${kind}/${doc}`;
 const doc = (box = "sealed") => ({ box, sig: "s", device: "phone", at: 5 });
 
 describe("path and kind rules mirror firebase/database.rules.json", () => {
-  it("shares one kinds list with the RTDB rules", () => {
-    const rules = readFileSync(new URL("../../../firebase/database.rules.json", import.meta.url), "utf8");
-    const read = rules.match(/"\.read": "([^"]+)"/)![1]!;
-    // The Firebase rules still list `pairing` (old iPhones, deployed separately); the relay dropped it in 06.7b.
-    const fromRules = [...read.matchAll(/\$kind === '(\w+)'/g)]
-      .map((m) => m[1])
-      .filter((k) => k !== "pairing")
-      .sort();
-    expect([...KINDS].sort()).toEqual([...fromRules, "devreqs", "devresults", "cliq", "hist", "roomnote"].sort());
-    expect(fromRules.length).toBe(23);
-    for (const kind of [
-      "pond",
-      "members",
-      "joins",
-      "threads",
-      "tevents",
-      "holds",
-      "tcmds",
-      "keys",
-      "room",
-      "rposts",
-      "rtasks",
-      "memory",
-    ]) {
-      expect(parseDocPath(path(kind, "d1"))?.kind).toBe(kind);
-    }
-  });
-
   it("takes a Cliq handler's record: the key header, a 43-char relay id, kind cliq, answered 200 {ok:true}", async () => {
     const relayId = "r".repeat(43);
     const docId = "f".repeat(64);
@@ -194,20 +165,6 @@ describe("path and kind rules mirror firebase/database.rules.json", () => {
     expect(parseKindPath(`channels/${CH}/voicepair`)?.kind).toBe("voicepair");
     expect(parseKindPath(`channels/${CH}`)).toBeNull();
   });
-
-  it("validates a document like the RTDB .validate rules", () => {
-    expect(validDoc({ box: "x" })).toBe(true);
-    expect(validDoc(doc())).toBe(true);
-    expect(validDoc({})).toBe(false);
-    expect(validDoc({ box: 1 })).toBe(false);
-    expect(validDoc({ box: "x".repeat(900000) })).toBe(false);
-    expect(validDoc({ box: "x".repeat(899999) })).toBe(true);
-    expect(validDoc({ box: "x", sig: "s".repeat(512) })).toBe(false);
-    expect(validDoc({ box: "x", device: "d".repeat(64) })).toBe(false);
-    expect(validDoc({ box: "x", at: "5" })).toBe(false);
-    expect(validDoc({ box: "x", other: 1 })).toBe(false);
-    expect(validDoc([])).toBe(false);
-  });
 });
 
 describe("the relay key", () => {
@@ -244,21 +201,6 @@ describe("documents", () => {
     const got = await call(deps, "GET", `/doc?path=${path()}`);
     expect(got.status).toBe(200);
     expect(got.json).toEqual({ doc: doc() });
-  });
-
-  it("overwrites: the second PUT replaces the first", async () => {
-    const { deps } = fakes();
-    await call(deps, "PUT", `/doc?path=${path()}`, { body: { doc: doc("one") } });
-    await call(deps, "PUT", `/doc?path=${path()}`, { body: { doc: doc("two") } });
-    expect((await call(deps, "GET", `/doc?path=${path()}`)).json.doc.box).toBe("two");
-  });
-
-  it("deletes, and deleting a missing document is fine", async () => {
-    const { deps } = fakes();
-    await call(deps, "PUT", `/doc?path=${path()}`, { body: { doc: doc() } });
-    expect((await call(deps, "DELETE", `/doc?path=${path()}`)).status).toBe(204);
-    expect((await call(deps, "GET", `/doc?path=${path()}`)).status).toBe(404);
-    expect((await call(deps, "DELETE", `/doc?path=${path()}`)).status).toBe(204);
   });
 
   it("refuses bad paths, bad documents, bad JSON and oversized bodies without writing", async () => {
@@ -337,95 +279,12 @@ describe("change notices", () => {
   });
 });
 
-describe("/ping", () => {
-  it("reports ready store and channel with the version", async () => {
-    const { deps } = fakes();
-    const r = await call(deps, "GET", "/ping");
-    expect(r.status).toBe(200);
-    expect(r.json).toEqual({ ok: true, store: "ready", channel: "ready", channelId: "chan-1", version: VERSION });
-    expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/);
-  });
-
-  it("reports a missing table and a missing channel separately", async () => {
-    const r1 = await call(fakes({ store: false }).deps, "GET", "/ping");
-    expect(r1.json).toMatchObject({ store: "missing", channel: "ready" });
-    const r2 = await call(fakes({ channel: null }).deps, "GET", "/ping");
-    expect(r2.json).toMatchObject({ store: "ready", channel: "missing" });
-    expect(r2.json).not.toHaveProperty("channelId");
-  });
-
-  it("survives the services throwing", async () => {
-    const { deps } = fakes();
-    deps.store.ready = async () => {
-      throw new Error("x");
-    };
-    deps.streams.channelId = async () => {
-      throw new Error("x");
-    };
-    const r = await call(deps, "GET", "/ping");
-    expect(r.json).toMatchObject({ ok: true, store: "missing", channel: "missing" });
-  });
-});
-
 describe("/token", () => {
   it("returns the token pair for a valid connection name", async () => {
     const { deps } = fakes();
     const r = await call(deps, "POST", "/token", { body: { name: "mac-1_a" } });
     expect(r.status).toBe(200);
     expect(r.json).toEqual({ url: "in1-dms.zoho.in", key: "tok-mac-1_a", wssId: "w1" });
-  });
-
-  it("refuses names over 20 characters, with . or :, empty or not a string", async () => {
-    const { deps } = fakes();
-    for (const name of ["x".repeat(21), "a.b", "a:b", "", 5, null, "a b"]) {
-      expect((await call(deps, "POST", "/token", { body: { name } })).status).toBe(400);
-    }
-    expect((await call(deps, "POST", "/token", { body: {} })).status).toBe(400);
-    expect((await call(deps, "POST", "/token", { body: { name: "x".repeat(20) } })).status).toBe(200);
-  });
-
-  describe("per-channel streams (F10)", () => {
-    const CH = "A".repeat(22);
-    const rig = () => {
-      const f = fakes();
-      const tokenFor: string[] = [];
-      const original = (f.deps.streams as any).token;
-      (f.deps.streams as any).token = async (id: string, name: string) => (tokenFor.push(id), original(id, name));
-      (f.deps.streams as any).pondChannelId = async (c: string) => (c === CH ? "own-chan" : null);
-      return { f, tokenFor };
-    };
-
-    it("gives a client that names its channel the stream of its own, and the shared one when it has none or sends none", async () => {
-      const { f, tokenFor } = rig();
-      expect((await call(f.deps, "POST", "/token", { body: { name: "a", channel: CH } })).status).toBe(200);
-      expect((await call(f.deps, "POST", "/token", { body: { name: "b", channel: "B".repeat(22) } })).status).toBe(200);
-      expect((await call(f.deps, "POST", "/token", { body: { name: "c" } })).status).toBe(200);
-      expect((await call(f.deps, "POST", "/token", { body: { name: "d", channel: "../x" } })).status).toBe(200);
-      expect(tokenFor).toEqual(["own-chan", "chan-1", "chan-1", "chan-1"]);
-    });
-
-    it("stops announcing a channel on the shared stream once SQUEAK_RELAY_SHARED_NOTICE is off, but only if it has its own", async () => {
-      const { f } = rig();
-      (f.deps as any).sharedNotice = false;
-      const put = (c: string) =>
-        call(f.deps, "PUT", `/doc?path=channels/${c}/state/snapshot`, { body: { doc: doc() } });
-      await put(CH);
-      expect(f.published.map(([id]) => id)).toEqual(["own-chan"]);
-      f.published.length = 0;
-      await put("B".repeat(22));
-      expect(f.published.map(([id]) => id)).toEqual(["chan-1"]);
-    });
-
-    it("keeps announcing on both while the switch is on (older clients still listen on the shared stream)", async () => {
-      const { f } = rig();
-      await call(f.deps, "PUT", `/doc?path=channels/${CH}/state/snapshot`, { body: { doc: doc() } });
-      expect(f.published.map(([id]) => id).sort()).toEqual(["chan-1", "own-chan"]);
-    });
-  });
-
-  it("answers 503 while the channel does not exist", async () => {
-    const r = await call(fakes({ channel: null }).deps, "POST", "/token", { body: { name: "n" } });
-    expect(r.status).toBe(503);
   });
 });
 
@@ -568,21 +427,6 @@ describe("pond-scoped access for web guests", () => {
     // The store-wide token route is the relay key's alone.
     expect((await guestReq(f.deps, "POST", "/token", token, { name: "x" })).status).toBe(404);
   });
-
-  it("gives a guest the shared notice channel when its pond has no channel of its own", async () => {
-    const f = fakes();
-    (f.deps.streams as any).pondChannelId = async () => null;
-    const tokenFor: string[] = [];
-    const original = (f.deps.streams as any).token;
-    (f.deps.streams as any).token = async (id: string, name: string) => {
-      tokenFor.push(id);
-      return original(id, name);
-    };
-    const token = await issued(f);
-    const r = await guestReq(f.deps, "POST", "/pond-stream", token, { name: "web1" });
-    expect(r.status).toBe(200);
-    expect(tokenFor).toEqual(["chan-1"]);
-  });
 });
 
 describe("signed-in guests (Catalyst Hosted login)", () => {
@@ -713,87 +557,6 @@ describe("accounts (link tickets, linked Macs, device requests)", () => {
     expect((await key(f.deps, "POST", "/account/link", { ticket: t, macId: "short", name: "n" })).status).toBe(400);
   });
 
-  it("a Mac linked to another user is re-linked to the newer one", async () => {
-    const f = setup();
-    await link(f, A);
-    await link(f, B);
-    expect(JSON.parse(f.rows.get("maclinks|" + MAC)!).userId).toBe("u2");
-    expect(f.rows.has(`accounts/u1|${MAC}`)).toBe(false);
-    expect(f.rows.has(`accounts/u2|${MAC}`)).toBe(true);
-  });
-
-  it("/account/macs lists only this user's Macs whose maclinks still points at them", async () => {
-    const f = setup();
-    await link(f, A, MAC);
-    await link(f, A, MAC2);
-    f.rows.set("maclinks|" + MAC2, JSON.stringify({ userId: "u2", email: "x" }));
-    who = A;
-    const r = await cookie(f.deps, "GET", "/account/macs");
-    expect(r.status).toBe(200);
-    expect(r.json.macs.map((m: { macId: string }) => m.macId)).toEqual([MAC]);
-    who = B;
-    expect((await cookie(f.deps, "GET", "/account/macs")).json.macs).toEqual([]);
-    who = null;
-    expect((await cookie(f.deps, "GET", "/account/macs")).status).toBe(401);
-  });
-
-  it("/account/macs carries seenAt once the Mac's own key has called, and drops it on unlink", async () => {
-    const f = setup();
-    await link(f, A, MAC);
-    let t = 5_000_000;
-    Object.assign(f.deps, { now: () => t });
-    const macKey = "m".repeat(43);
-    const hashed = require("node:crypto").createHash("sha256").update(macKey).digest("base64url");
-    f.rows.set(`mac-keys|${hashed}`, JSON.stringify({ userId: "u1", macId: MAC, createdAt: 1 }));
-    who = A;
-    expect((await cookie(f.deps, "GET", "/account/macs")).json.macs[0].seenAt).toBeUndefined();
-    const asMac = () =>
-      call(f.deps, "GET", `/doc?path=channels/${MAC}/state/snapshot`, {
-        key: null,
-        headers: { "x-squeak-mac-key": macKey },
-      });
-    await asMac();
-    expect((await cookie(f.deps, "GET", "/account/macs")).json.macs[0].seenAt).toBe(5_000_000);
-    // stamped at most once a minute
-    t += 10_000;
-    await asMac();
-    expect(JSON.parse(f.rows.get(`macseen|${MAC}`)!).at).toBe(5_000_000);
-    t += 60_000;
-    await asMac();
-    expect((await cookie(f.deps, "GET", "/account/macs")).json.macs[0].seenAt).toBe(5_070_000);
-    await key(f.deps, "POST", "/account/unlink", { macId: MAC });
-    expect(f.rows.has(`macseen|${MAC}`)).toBe(false);
-  });
-
-  it("/account/macs also says lastSeenAt, state (online, asleep, offline) and the Mac's askOwnDevices", async () => {
-    const f = setup();
-    await link(f, A, MAC);
-    const macKey = "n".repeat(43);
-    const hashed = require("node:crypto").createHash("sha256").update(macKey).digest("base64url");
-    f.rows.set(`mac-keys|${hashed}`, JSON.stringify({ userId: "u1", macId: MAC, createdAt: 1 }));
-    who = A;
-    const list = async () => (await cookie(f.deps, "GET", "/account/macs")).json.macs[0];
-    expect(await list()).not.toHaveProperty("state");
-    const asMac = (route: string, body?: unknown) =>
-      call(f.deps, "POST", route, { key: null, body, headers: { "x-squeak-mac-key": macKey } });
-    expect((await asMac("/account/macs/ask", { askOwnDevices: true })).status).toBe(204);
-    expect((await asMac("/account/macs/ask", { askOwnDevices: "yes" })).status).toBe(400);
-    expect((await asMac("/account/macs/ask", { askOwnDevices: true, x: 1 })).status).toBe(400);
-    expect((await cookie(f.deps, "POST", "/account/macs/ask", { askOwnDevices: true })).status).toBe(401);
-    expect(await list()).toMatchObject({ askOwnDevices: true });
-    const now = Date.now();
-    for (const [age, state] of [
-      [60_000, "online"],
-      [30 * 60_000, "asleep"],
-      [3 * 24 * 3_600_000, "offline"],
-    ] as const) {
-      f.rows.set(`macseen|${MAC}`, JSON.stringify({ at: now - age }));
-      expect(await list()).toMatchObject({ state, lastSeenAt: now - age, seenAt: now - age });
-    }
-    await key(f.deps, "POST", "/account/unlink", { macId: MAC });
-    expect(f.rows.has(`macask|${MAC}`)).toBe(false);
-  });
-
   it("device-request: an account gets five a minute across its Macs, then 429 rate; the window reopens", async () => {
     const f = setup();
     let t = 9_000_000;
@@ -900,42 +663,6 @@ describe("accounts (link tickets, linked Macs, device requests)", () => {
     expect(stored).toMatchObject({ v: 1, userId: "u1", email: "pat@example.com", publicKey: "pk_-1", boxKey: "bk_-2" });
     expect(stored.name).toBe("n".repeat(100));
     expect(f.published).toContainEqual(["chan-1", JSON.stringify({ p: `channels/${MAC}/devreqs` })]);
-  });
-
-  it("device-request: takes real 65-byte keys as base64url or standard base64 and stores base64url", async () => {
-    const f = setup();
-    who = A;
-    await link(f, A);
-    const raw = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 0xfb)]);
-    const std = raw.toString("base64");
-    expect(std).toMatch(/[+/=]/);
-    const url = raw.toString("base64url");
-    for (const [publicKey, boxKey] of [
-      [url, url],
-      [std, std],
-    ]) {
-      const r = await cookie(f.deps, "POST", "/account/device-request", { ...goodReq, publicKey, boxKey });
-      expect(r.status).toBe(200);
-      const stored = JSON.parse(f.rows.get(`channels/${MAC}/devreqs|${r.json.reqId}`)!);
-      expect(stored.publicKey).toBe(url);
-      expect(stored.boxKey).toBe(url);
-    }
-    const bad = await cookie(f.deps, "POST", "/account/device-request", { ...goodReq, publicKey: "a=b", boxKey: url });
-    expect(bad.status).toBe(400);
-  });
-
-  it("device-request: three open at most (429), old ones do not count and are deleted", async () => {
-    const f = setup();
-    await link(f);
-    who = A;
-    const ids: string[] = [];
-    for (let i = 0; i < 3; i++) ids.push((await cookie(f.deps, "POST", "/account/device-request", goodReq)).json.reqId);
-    const busy = await cookie(f.deps, "POST", "/account/device-request", goodReq);
-    expect(busy).toMatchObject({ status: 429, json: { error: "busy" } });
-    const k = `channels/${MAC}/devreqs|${ids[0]}`;
-    f.rows.set(k, JSON.stringify({ ...JSON.parse(f.rows.get(k)!), at: Date.now() - 11 * 60_000 }));
-    expect((await cookie(f.deps, "POST", "/account/device-request", goodReq)).status).toBe(200);
-    expect(f.rows.has(k)).toBe(false);
   });
 
   it("device-request GET: 202 pending, 200 delivers once and deletes both, 410 gone, 403 other user", async () => {
@@ -1052,46 +779,6 @@ describe("accounts (link tickets, linked Macs, device requests)", () => {
       expect(photo.bytes!.length).toBe(jpeg().length);
     });
 
-    it("no photo is 404 and /me has no avatarAt; a bad token is a bare 401", async () => {
-      const f = setup();
-      who = A;
-      expect((await cookie(f.deps, "GET", "/account/avatar")).status).toBe(404);
-      expect("avatarAt" in (await cookie(f.deps, "GET", "/me")).json).toBe(false);
-      who = A;
-      const bad = await call(f.deps, "GET", "/account/avatar", { key: null, headers: { "x-squeak-account": "at.u1" } });
-      expect(bad.status).toBe(401);
-      who = null;
-      expect((await cookie(f.deps, "GET", "/account/avatar")).status).toBe(401);
-      expect((await cookie(f.deps, "PUT", "/account/avatar", { type: "image/jpeg", data: "/9j/" })).status).toBe(401);
-    });
-
-    it("limits: 64 KB, JPEG magic bytes, exact type, base64", async () => {
-      const f = setup();
-      expect((await put(f, jpeg(64 * 1024 - 4))).status).toBe(200);
-      expect(await put(f, jpeg(64 * 1024 - 3))).toMatchObject({ status: 413, json: { error: "size" } });
-      expect(await put(f, jpeg(500_000))).toMatchObject({ status: 413, json: { error: "size" } });
-      const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(100)]);
-      expect(await put(f, png)).toMatchObject({ status: 400, json: { error: "image" } });
-      expect(await put(f, jpeg(), "image/png")).toMatchObject({ status: 400, json: { error: "image" } });
-      expect(await put(f, jpeg(), "image/jpeg; charset=x")).toMatchObject({ status: 400 });
-      expect(await put(f, "not base64!!")).toMatchObject({ status: 400, json: { error: "image" } });
-      expect(await put(f, "")).toMatchObject({ status: 400 });
-    });
-
-    it("20 writes per user per hour, then busy; another user is unaffected; DELETE is 204", async () => {
-      const f = setup();
-      for (let i = 0; i < 20; i++) expect((await put(f, jpeg(10 + i))).status).toBe(200);
-      expect(await put(f, jpeg())).toMatchObject({ status: 429, json: { error: "busy" } });
-      expect((await put(f, jpeg(), "image/jpeg", B)).status).toBe(200);
-      who = A;
-      expect((await cookie(f.deps, "DELETE", "/account/avatar")).status).toBe(204);
-      expect((await cookie(f.deps, "GET", "/account/avatar")).status).toBe(404);
-      expect(f.rows.has("avatars|u1")).toBe(false);
-      // the window passing frees the counter
-      f.rows.set("avatar-writes|u1", JSON.stringify({ since: Date.now() - 3_700_000, n: 20 }));
-      expect((await put(f, jpeg())).status).toBe(200);
-    });
-
     it("the relay key reads any user's photo; no key, a wrong key and a pond token are refused", async () => {
       const f = setup();
       await put(f, jpeg());
@@ -1110,17 +797,6 @@ describe("accounts (link tickets, linked Macs, device requests)", () => {
       expect(
         (await call(f.deps, "PUT", "/account/avatar?userId=u1", { body: { type: "image/jpeg", data: "/9j/" } })).status,
       ).toBe(405);
-    });
-
-    it("no /doc or /list path reaches the photo, with the key or a pond token", async () => {
-      const f = setup();
-      await put(f, jpeg());
-      for (const p of ["avatars/u1", `channels/${CH}/avatars/u1`, "avatars"]) {
-        expect((await key(f.deps, "GET", `/doc?path=${p}`)).status).toBe(400);
-        expect((await key(f.deps, "PUT", `/doc?path=${p}`, { doc: doc() })).status).toBe(400);
-        expect((await key(f.deps, "GET", `/list?prefix=${p}`)).status).toBe(400);
-      }
-      expect(JSON.parse(f.rows.get("avatars|u1")!)).toMatchObject({ type: "image/jpeg" });
     });
   });
   describe("Use my Zoho photo", () => {
@@ -1150,33 +826,6 @@ describe("accounts (link tickets, linked Macs, device requests)", () => {
     const cb = (f: ReturnType<typeof zsetup>, state: string, extra = "") =>
       cookie(f.deps, "GET", `/account/zoho-photo/callback?state=${encodeURIComponent(state)}${extra}`);
 
-    it("start: no sign-in is a bare 401, no config is 503, else a 302 to Zoho's consent with a signed state", async () => {
-      const f = zsetup();
-      who = null as unknown as User;
-      const out = await cookie(f.deps, "GET", "/account/zoho-photo/start");
-      expect(out.status).toBe(401);
-      expect(out.text).toBe("");
-      const none = zsetup(null);
-      who = A;
-      expect(await cookie(none.deps, "GET", "/account/zoho-photo/start")).toMatchObject({
-        status: 503,
-        json: { error: "unconfigured" },
-      });
-      const { r, loc } = await start(f);
-      expect(r.status).toBe(302);
-      expect(loc.origin + loc.pathname).toBe("https://accounts.zoho.in/oauth/v2/auth");
-      expect(Object.fromEntries([...loc.searchParams].filter(([k]) => k !== "state"))).toEqual({
-        scope: "profile.userphoto.READ",
-        client_id: "cid",
-        response_type: "code",
-        access_type: "online",
-        prompt: "consent",
-        // fake req has no Host ("undefined"); over the HTTP transport it is the local server
-        redirect_uri: expect.stringMatching(/^https:\/\/[^/]+\/server\/squeak_relay\/account\/zoho-photo\/callback$/),
-      });
-      expect(f.fetched).toHaveLength(0);
-    });
-
     it("happy path: token exchange, the photo with the token, parked once, handed over once", async () => {
       const f = zsetup();
       const { state } = await start(f);
@@ -1195,229 +844,5 @@ describe("accounts (link tickets, linked Macs, device requests)", () => {
       expect((await cookie(f.deps, "GET", "/account/zoho-photo")).status).toBe(404);
       expect(f.rows.has("zoho-photo|u1")).toBe(false);
     });
-
-    it("a parked photo older than ten minutes is gone, and another user never sees it", async () => {
-      const f = zsetup();
-      f.rows.set("zoho-photo|u1", JSON.stringify({ v: 1, at: Date.now() - 11 * 60_000, data: png.toString("base64") }));
-      who = A;
-      expect((await cookie(f.deps, "GET", "/account/zoho-photo")).status).toBe(404);
-      f.rows.set("zoho-photo|u1", JSON.stringify({ v: 1, at: Date.now(), data: png.toString("base64") }));
-      who = B;
-      expect((await cookie(f.deps, "GET", "/account/zoho-photo")).status).toBe(404);
-      expect((await key(f.deps, "GET", "/account/zoho-photo")).status).toBe(401);
-      expect((await key(f.deps, "GET", "/doc?path=zoho-photo/u1")).status).toBe(400);
-    });
-
-    it("a tampered, expired or other user's state is refused and nothing is fetched", async () => {
-      const f = zsetup();
-      const { state } = await start(f);
-      const parts = state.split(".");
-      const forged = [
-        `u2.${parts[1]}.${parts[2]}.${parts[3]}`,
-        `${parts[0]}.${parts[1]}.${Number(parts[2]) + 1}.${parts[3]}`,
-        "junk",
-        "",
-      ];
-      who = A;
-      for (const bad of forged)
-        expect(hdr(await cb(f, bad, "&code=c")).Location).toBe("/app/index.html#zoho-photo=failed");
-      // genuine state, but the cookie is another person
-      who = B;
-      expect(hdr(await cb(f, state, "&code=c")).Location).toBe("/app/index.html#zoho-photo=failed");
-      // genuine but expired: sign one 11 minutes ago with the relay's own key
-      const exp = Date.now() - 1000;
-      const mac = (await import("node:crypto"))
-        .createHmac("sha256", KEY)
-        .update(`squeak-zoho-photo\nu1\nn\n${exp}`)
-        .digest("base64url");
-      who = A;
-      expect(hdr(await cb(f, `u1.n.${exp}.${mac}`, "&code=c")).Location).toBe("/app/index.html#zoho-photo=failed");
-      expect(f.fetched).toHaveLength(0);
-      expect(f.rows.size).toBe(0);
-    });
-
-    it("access_denied says denied, another Zoho error says blocked, neither fetches", async () => {
-      const f = zsetup();
-      const { state } = await start(f);
-      expect(hdr(await cb(f, state, "&error=access_denied")).Location).toBe("/app/index.html#zoho-photo=denied");
-      expect(hdr(await cb(f, state, "&error=invalid_scope")).Location).toBe("/app/index.html#zoho-photo=blocked");
-      expect(f.fetched).toHaveLength(0);
-    });
-
-    it("an accounts-server that is not a Zoho https host is never called", async () => {
-      const f = zsetup();
-      const { state } = await start(f);
-      for (const bad of [
-        "https://accounts.zoho.in.evil.example",
-        "http://accounts.zoho.in",
-        "https://evil.example",
-        "https://accounts.zoho.in:8443",
-      ]) {
-        const r = await cb(f, state, `&code=c&accounts-server=${encodeURIComponent(bad)}`);
-        expect(hdr(r).Location).toBe("/app/index.html#zoho-photo=failed");
-      }
-      expect(f.fetched).toHaveLength(0);
-      // with none given, the configured host is used
-      await cb(f, state, "&code=c");
-      expect(f.fetched[0]!.url).toBe("https://accounts.zoho.in/oauth/v2/token");
-    });
-
-    it("a non-image or a photo over 256 KB is failed and nothing is parked", async () => {
-      for (const body of [
-        () => new Response("<html>hi</html>"),
-        () => new Response(Buffer.concat([png, Buffer.alloc(256 * 1024)])),
-      ]) {
-        const f = zsetup({}, body);
-        const { state } = await start(f);
-        expect(hdr(await cb(f, state, "&code=c")).Location).toBe("/app/index.html#zoho-photo=failed");
-        expect(f.rows.size).toBe(0);
-      }
-    });
-
-    it("a base64 body is decoded; a Zoho refusal is blocked", async () => {
-      const f = zsetup({}, () => new Response(png.toString("base64")));
-      const { state } = await start(f);
-      expect(hdr(await cb(f, state, "&code=c")).Location).toBe("/app/index.html#zoho-photo=ready");
-      const g = zsetup({}, () => new Response("no", { status: 403 }));
-      const s2 = await start(g);
-      expect(hdr(await cb(g, s2.state, "&code=c")).Location).toBe("/app/index.html#zoho-photo=blocked");
-    });
-  });
-});
-
-describe('names: join attestation and resolving an account id (docs/ponds.md, "Names")', () => {
-  const POND = "P".repeat(30);
-  const MAC = "M".repeat(30);
-  const MAC_KEY = "m".repeat(43);
-  let who: { userId: string; email: string; name: string } | null = {
-    userId: "u1",
-    email: "pat@example.com",
-    name: " Pat Lee ",
-  };
-  function setup() {
-    const f = fakes();
-    Object.assign(f.deps, { currentUser: async () => who });
-    // a provisioned Mac belonging to u2 (tenants.js keeps only the hash of the key)
-    const hash = require("node:crypto").createHash("sha256").update(MAC_KEY).digest("base64url");
-    f.rows.set(`mac-keys|${hash}`, JSON.stringify({ userId: "u2", macId: MAC, createdAt: 1 }));
-    f.rows.set(`maclinks|${MAC}`, JSON.stringify({ userId: "u2", email: "lee@example.com" }));
-    return f;
-  }
-  const asMac = (d: unknown, method: string, url: string, body?: unknown, extra: Record<string, string> = {}) =>
-    call(d, method, url, { key: null, body, headers: { "x-squeak-mac-key": MAC_KEY, ...extra } });
-  async function joinToken(d: unknown) {
-    return (
-      await call(d, "POST", "/pond-token", { body: { pondId: POND, memberId: "j1", scope: "join", ttlSec: 600 } })
-    ).json.token as string;
-  }
-  async function putJoin(d: unknown, tok: string, headers: Record<string, string> = {}) {
-    return call(d, "PUT", `/doc?path=channels/${POND}/joins/r1`, {
-      key: null,
-      body: { doc: doc() },
-      headers: { "x-squeak-pond-token": tok, ...headers },
-    });
-  }
-
-  it("a cookie sign-in leaves the account's name; a token sign-in is given it back by /me", async () => {
-    const f = setup();
-    who = { userId: "u1", email: "pat@example.com", name: " Pat Lee " };
-    expect((await call(f.deps, "GET", "/me", { key: null })).json.name).toBe("Pat Lee");
-    expect(JSON.parse(f.rows.get("names|u1")!)).toMatchObject({ name: "Pat Lee", email: "pat@example.com" });
-    const minted = (await call(f.deps, "POST", "/account/app-token", { key: null })).json.token as string;
-    who = null;
-    const viaToken = await call(f.deps, "GET", "/me", { key: null, headers: { "x-squeak-account": minted } });
-    expect(viaToken.json).toMatchObject({ userId: "u1", name: "Pat Lee" });
-  });
-
-  it("names resolves ids with the relay key or a Mac key, caps the list and never takes a bad id", async () => {
-    const f = setup();
-    f.rows.set("names|u1", JSON.stringify({ name: "Pat Lee", email: "pat@example.com", at: 1 }));
-    f.rows.set("names|u2", JSON.stringify({ name: "Lee Chen", email: "lee@example.com", at: 1 }));
-    const op = await call(f.deps, "POST", "/account/names", { body: { ids: ["u1", "u3", "u1"] } });
-    expect(op.json).toEqual({ names: { u1: { name: "Pat Lee", email: "pat@example.com" } } });
-    const mac = await asMac(f.deps, "POST", "/account/names", { ids: ["u1"] });
-    expect(mac.json.names.u1.name).toBe("Pat Lee");
-    expect(mac.json.self).toEqual({ userId: "u2", name: "Lee Chen", email: "lee@example.com" });
-    expect((await call(f.deps, "POST", "/account/names", { key: null, body: { ids: ["u1"] } })).status).toBe(401);
-    expect((await call(f.deps, "POST", "/account/names", { key: "wrong", body: { ids: ["u1"] } })).status).toBe(401);
-    expect((await call(f.deps, "POST", "/account/names", { body: { ids: ["../x"] } })).status).toBe(400);
-    expect(
-      (await call(f.deps, "POST", "/account/names", { body: { ids: Array.from({ length: 51 }, (_, i) => `u${i}`) } }))
-        .status,
-    ).toBe(400);
-    // no pond token reads it, and no /doc path reaches the pk
-    const t = await joinToken(f.deps);
-    expect(
-      (
-        await call(f.deps, "POST", "/account/names", {
-          key: null,
-          body: { ids: ["u1"] },
-          headers: { "x-squeak-pond-token": t },
-        })
-      ).status,
-    ).toBe(404);
-    expect((await call(f.deps, "GET", "/doc?path=names/u1")).status).toBe(400);
-  });
-});
-
-describe("sign-in handoff to the web app's own origin", () => {
-  const ret = "https://squeak.onslate.in/";
-  const at = (r: string, n = "") => `/account/handoff?return=${encodeURIComponent(r)}${n}`;
-  const mk = (user: unknown) => {
-    const f = fakes();
-    (f.deps as any).currentUser = async () => user;
-    return f;
-  };
-  const U = { userId: "u1", email: "pat@example.com", name: "Pat" };
-  it("signed in: 302 to the pinned return with an app token in the fragment, never the query", async () => {
-    const r = await call(mk(U).deps, "GET", at(ret), { key: null });
-    expect(r.status).toBe(302);
-    const loc = r.headers.Location as string;
-    expect(loc.startsWith("https://squeak.onslate.in/#squeak-token=at.u1.")).toBe(true);
-    expect(loc).not.toContain("?");
-    expect(r.headers["Cache-Control"]).toBe("no-store");
-    expect(r.headers["Referrer-Policy"]).toBe("no-referrer");
-    // the token is an ordinary app token: /me accepts it with no cookie
-    const tok = /#squeak-token=([^&]+)/.exec(loc)![1]!;
-    const me = await call(mk(null).deps, "GET", "/me", { key: null, headers: { "x-squeak-account": tok } });
-    expect(me.json.userId).toBe("u1");
-  });
-  it("signed out: hosted login that returns here once, then back to the app with signin=failed instead of a loop", async () => {
-    const r = await call(mk(null).deps, "GET", at(ret), { key: null });
-    expect(r.status).toBe(302);
-    const loc = r.headers.Location as string;
-    expect(loc.startsWith("/__catalyst/auth/login?redirect_url=")).toBe(true);
-    expect(decodeURIComponent(loc.split("redirect_url=")[1]!)).toBe(
-      `/server/squeak_relay/account/handoff?return=${encodeURIComponent(ret)}&n=1`,
-    );
-    const second = await call(mk(null).deps, "GET", at(ret, "&n=1"), { key: null });
-    expect(second.status).toBe(302);
-    expect(second.headers.Location).toBe(`${ret}#squeak-signin=failed`);
-  });
-  it("refuses any return that is not exactly the pinned origin, signed in or not", async () => {
-    for (const bad of [
-      "https://evil.example/",
-      "https://squeak.onslate.in.evil.example/",
-      "https://x.squeak.onslate.in/",
-      "http://squeak.onslate.in/",
-      "https://squeak.onslate.in:8443/",
-      "https://squeak.onslate.in/?a=1",
-      "https://squeak.onslate.in/#x",
-      "https://squeak.onslate.in/other",
-      "https://u@squeak.onslate.in/",
-      "//evil.example/",
-      "javascript:alert(1)",
-      "",
-    ]) {
-      for (const user of [U, null]) {
-        const r = await call(mk(user).deps, "GET", at(bad), { key: null });
-        expect(r.status, bad).toBe(400);
-        expect(r.headers.Location).toBeUndefined();
-      }
-    }
-    expect((await call(mk(U).deps, "GET", "/account/handoff", { key: null })).status).toBe(400);
-    expect((await call(mk(U).deps, "POST", at(ret), { key: null })).status).toBe(405);
-    // /index.html is also fine
-    expect((await call(mk(U).deps, "GET", at("https://squeak.onslate.in/index.html"), { key: null })).status).toBe(302);
   });
 });

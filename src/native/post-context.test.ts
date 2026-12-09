@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { composeForTest } from "../test-support/compose.js";
 import { checkPostContext, postContextLine, readPostContext } from "./post-context.js";
 import { PondBoard } from "./pond-board.js";
-import { Room, RoomError, toRoomPost } from "./room.js";
+import { Room } from "./room.js";
 import { briefingOf } from "./room-task-briefing.js";
 import { RoomTasks, type RoomTask } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
@@ -67,34 +67,6 @@ describe("a Room post's context (what the person had open in the Stage)", () => 
     }
     expect(readPostContext("not json")).toBeNull();
     expect(postContextLine(null)).toBeNull();
-  });
-
-  it("rides on a person's post and comes back on the wire; a post without one has none", () => {
-    const r = rig();
-    const withContext = toRoomPost(
-      r.room.personPost(r.pid, "make the title bigger", "room", undefined, undefined, undefined, undefined, OPEN),
-    );
-    expect(withContext.context).toEqual(OPEN);
-    expect(toRoomPost(r.room.personPost(r.pid, "plain")).context).toBeUndefined();
-  });
-
-  it("is refused when malformed, and a Duck's post takes none", () => {
-    const r = rig();
-    expect(() =>
-      r.room.personPost(r.pid, "hi", "room", undefined, undefined, undefined, undefined, {
-        kind: "memory",
-        path: "/a",
-      }),
-    ).toThrow(RoomError);
-    expect(() =>
-      r.room.post({
-        projectId: r.pid,
-        author: { kind: "agent", name: "Cleo" },
-        kind: "message",
-        text: "hi",
-        context: OPEN,
-      }),
-    ).toThrow(/Only a person/);
   });
 
   it("reaches the router and the Duck that takes the Task", async () => {

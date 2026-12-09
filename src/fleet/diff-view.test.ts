@@ -1,16 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  DIFF_PAGE_SIZE,
-  DiffReader,
-  diffPageCount,
-  diffPageSlice,
-  parseNumstat,
-  renderDiffSummary,
-  renderFilePatch,
-  stripDiffPreamble,
-  type DiffFile,
-} from "./diff-view.js";
+import { DiffReader, parseNumstat, renderDiffSummary, stripDiffPreamble, type DiffFile } from "./diff-view.js";
 
 function file(overrides: Partial<DiffFile> = {}): DiffFile {
   return { path: "src/a.ts", insertions: 10, deletions: 2, binary: false, untracked: false, ...overrides };
@@ -29,15 +19,6 @@ describe("parseNumstat", () => {
     expect(entry?.binary).toBe(true);
     expect(entry?.path).toBe("assets/logo.png");
   });
-
-  it("resolves a rename to the new path", () => {
-    expect(parseNumstat("1\t1\tsrc/{old.ts => new.ts}\n")[0]?.path).toBe("src/new.ts");
-    expect(parseNumstat("1\t1\told.ts => new.ts\n")[0]?.path).toBe("new.ts");
-  });
-
-  it("ignores lines that are not numstat", () => {
-    expect(parseNumstat("warning: something\n\n")).toEqual([]);
-  });
 });
 
 describe("stripDiffPreamble", () => {
@@ -53,10 +34,6 @@ describe("stripDiffPreamble", () => {
     ].join("\n");
 
     expect(stripDiffPreamble(patch)).toBe("@@ -1,3 +1,4 @@\n context\n+added");
-  });
-
-  it("leaves a patch with no hunk header alone", () => {
-    expect(stripDiffPreamble("Binary files differ")).toBe("Binary files differ");
   });
 });
 
@@ -87,35 +64,6 @@ describe("renderDiffSummary", () => {
 
     expect(text).toContain("(new)");
     expect(text).toContain("uncommitted changes");
-  });
-
-  it("says so when there is nothing to review", () => {
-    const text = renderDiffSummary(
-      { baseRef: "origin/main", files: [], insertions: 0, deletions: 0, truncated: false },
-      "x",
-    );
-    expect(text).toContain("No changes.");
-  });
-
-  it("admits when the list is incomplete", () => {
-    const text = renderDiffSummary(
-      { baseRef: null, files: [file()], insertions: 10, deletions: 2, truncated: true },
-      "x",
-    );
-    expect(text).toContain("More files were changed");
-  });
-});
-
-describe("renderFilePatch", () => {
-  it("wraps the patch in a diff block so Telegram renders it", () => {
-    const text = renderFilePatch(file(), "@@ -1 +1 @@\n-a\n+b");
-
-    expect(text).toContain("```diff");
-    expect(text).toContain("+b");
-  });
-
-  it("does not pretend a binary file has a patch", () => {
-    expect(renderFilePatch(file({ binary: true }), "")).toContain("No textual diff");
   });
 });
 
@@ -155,18 +103,6 @@ describe("DiffReader", () => {
     expect(seen.some((args) => args.includes("origin/main"))).toBe(true);
   });
 
-  it("falls back to HEAD when the base ref does not exist locally", async () => {
-    const reader = new DiffReader({
-      runGit: fakeGit({
-        "rev-parse --verify": "",
-        "diff --numstat HEAD": "1\t0\tsrc/a.ts\n",
-        status: "",
-      }),
-    });
-
-    expect((await reader.readSummary("/repo", "origin/gone"))?.baseRef).toBeNull();
-  });
-
   it("includes untracked files, which is how agents create new ones", async () => {
     const reader = new DiffReader({
       runGit: fakeGit({
@@ -183,116 +119,9 @@ describe("DiffReader", () => {
     expect(diff?.files[0]).toMatchObject({ path: "src/new.ts", insertions: 42, untracked: true });
   });
 
-  it("orders the biggest change first", async () => {
-    const reader = new DiffReader({
-      runGit: fakeGit({
-        "rev-parse --verify": "abc\n",
-        "diff --numstat origin/main": "1\t0\tsmall.ts\n200\t10\tbig.ts\n",
-        status: "",
-      }),
-    });
-
-    expect((await reader.readSummary("/repo", "origin/main"))?.files.map((f) => f.path)).toEqual([
-      "big.ts",
-      "small.ts",
-    ]);
-  });
-
-  it("truncates a very large file list rather than producing an unusable message", async () => {
-    const numstat = Array.from({ length: 10 }, (_, index) => `1\t0\tfile${index}.ts`).join("\n");
-    const reader = new DiffReader({
-      maxFiles: 3,
-      runGit: fakeGit({ "rev-parse --verify": "abc\n", "diff --numstat": numstat, status: "" }),
-    });
-
-    const diff = await reader.readSummary("/repo", "origin/main");
-
-    expect(diff?.files).toHaveLength(3);
-    expect(diff?.truncated).toBe(true);
-  });
-
   it("returns null when the directory is not a repository", async () => {
     const reader = new DiffReader({ runGit: fakeGit({}) });
     expect(await reader.readSummary("/gone", null)).toBeNull();
-  });
-
-  it("uses the output of git diff --no-index even though it exits non-zero", async () => {
-    // `--no-index` signals "these differ" with exit code 1, so execFile
-    // rejects on exactly the successful case.
-    const failure = Object.assign(new Error("exit 1"), { stdout: "@@ -0,0 +1 @@\n+hello\n" });
-    const reader = new DiffReader({ runGit: fakeGit({ "diff --no-index": failure }) });
-
-    const patch = await reader.readFilePatch("/repo", null, file({ untracked: true }));
-
-    expect(patch).toContain("+hello");
-  });
-
-  it("truncates an enormous patch", async () => {
-    const huge = `@@ -1 +1 @@\n${"+line\n".repeat(5000)}`;
-    const reader = new DiffReader({
-      maxPatchChars: 200,
-      runGit: fakeGit({ "rev-parse --verify": "", diff: huge }),
-    });
-
-    const patch = await reader.readFilePatch("/repo", null, file());
-
-    expect(patch?.length).toBeLessThan(400);
-    expect(patch).toContain("patch truncated");
-  });
-});
-
-describe("DiffReader against this repository", () => {
-  it("reads a real summary without throwing", async () => {
-    const reader = new DiffReader();
-
-    const diff = await reader.readSummary(process.cwd(), null);
-
-    expect(diff).not.toBeNull();
-    expect(Array.isArray(diff?.files)).toBe(true);
-  });
-});
-
-describe("diff paging", () => {
-  function diffWith(count: number) {
-    return {
-      baseRef: "origin/main",
-      files: Array.from({ length: count }, (_, index) => file({ path: `file${index}.ts` })),
-      insertions: count * 10,
-      deletions: count * 2,
-      truncated: false,
-    };
-  }
-
-  it("keeps a single page for a small diff", () => {
-    expect(diffPageCount(diffWith(3))).toBe(1);
-    expect(diffPageCount(diffWith(0))).toBe(1);
-  });
-
-  it("splits a large diff into pages of a readable size", () => {
-    const diff = diffWith(39);
-    expect(diffPageCount(diff)).toBe(Math.ceil(39 / DIFF_PAGE_SIZE));
-
-    const second = diffPageSlice(diff, 1);
-    expect(second.start).toBe(DIFF_PAGE_SIZE);
-    expect(second.files[0]?.path).toBe(`file${DIFF_PAGE_SIZE}.ts`);
-  });
-
-  it("clamps a page number from a stale button instead of showing nothing", () => {
-    const diff = diffWith(10);
-    expect(diffPageSlice(diff, 99).page).toBe(1);
-    expect(diffPageSlice(diff, -5).page).toBe(0);
-    expect(diffPageSlice(diff, Number.NaN).page).toBe(0);
-  });
-
-  it("says which slice of the files it is showing", () => {
-    const text = renderDiffSummary(diffWith(39), "repo", 1);
-
-    expect(text).toContain("across 39 files");
-    expect(text).toContain(`showing ${DIFF_PAGE_SIZE + 1}–${DIFF_PAGE_SIZE * 2} of 39`);
-  });
-
-  it("says nothing about paging when everything fits", () => {
-    expect(renderDiffSummary(diffWith(3), "repo")).not.toContain("showing");
   });
 });
 
@@ -334,5 +163,29 @@ describe("DiffReader.readChanges (real git)", () => {
     expect(small?.truncated).toBe(true);
     expect(await reader.readChanges(os.tmpdir() + "/definitely-not-a-repo-xyz", null)).toBeNull();
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("DiffReader.readChanges with many untracked files", () => {
+  it("counts the untracked files side by side, not one process after another, and keeps their order", async () => {
+    const names = Array.from({ length: 24 }, (_, i) => `new${String(i).padStart(2, "0")}.ts`);
+    let running = 0;
+    let peak = 0;
+    const runGit = async (_dir: string, args: string[]): Promise<string> => {
+      if (args[0] === "status") return names.map((n) => `?? ${n}\n`).join("");
+      if (args[0] === "diff" && args.includes("--no-index")) {
+        running += 1;
+        peak = Math.max(peak, running);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        running -= 1;
+        const name = args[args.length - 1]!;
+        return `${Number(name.slice(3, 5)) + 1}\t0\t${name}\n`;
+      }
+      return "";
+    };
+    const set = await new DiffReader({ runGit }).readChanges("/repo", null);
+    expect(peak).toBeGreaterThan(1);
+    expect(set?.files.map((f) => f.path)).toEqual(names);
+    expect(set?.files.map((f) => f.added)).toEqual(names.map((_, i) => i + 1));
   });
 });

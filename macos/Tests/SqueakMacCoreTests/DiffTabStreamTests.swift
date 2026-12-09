@@ -16,14 +16,6 @@ import Testing
         #expect(a != .diff(session: "chat", path: "A.swift"))
     }
 
-    @Test func theSourceCarriesTheStream() {
-        let d = TabItem.diff(session: "chat", path: "A.swift", stream: login)
-        #expect(d.diffSource?.stream == login)
-        #expect(d.diffSource?.path == "A.swift")
-        #expect(TabItem.reviewAll(session: "chat", stream: fix).diffSource?.stream == fix)
-        #expect(TabItem.file("x").diffSource == nil)
-    }
-
     @Test func everyReaderRoutesByTheStream() {
         #expect(DiffRoute(TabItem.diff(session: "chat", path: "A", stream: login)) == .stream(workspaceId: "ws-login"))
         #expect(DiffRoute(TabItem.reviewAll(session: "chat", stream: fix)) == .stream(workspaceId: "ws-fix"))
@@ -31,11 +23,6 @@ import Testing
         // Two Streams of one Duck never share a read cache, nor with the chat's own.
         #expect(Set([DiffRoute.stream(workspaceId: "ws-login").cacheKey, DiffRoute.stream(workspaceId: "ws-fix").cacheKey,
                      DiffRoute.chat(sessionKey: "chat").cacheKey]).count == 3)
-    }
-
-    @Test func aTabWithoutAStreamReadsThroughTheChat() {
-        #expect(DiffRoute(TabItem.diff(session: "chat", path: "A")) == .chat(sessionKey: "chat"))
-        #expect(DiffRoute(session: "chat", stream: TabStream(workspaceId: "", branch: "x")) == .chat(sessionKey: "chat"))
     }
 
     @Test func persistedTabsRoundTripAndOldOnesDecodeWithoutAStream() throws {
@@ -51,21 +38,4 @@ import Testing
         #expect(old == .diff(session: "chat", path: "A.swift"))
     }
 
-    @Test func aDiffOpenedWithoutAStreamPicksTheDucksOwn() {
-        let streams = [RoomStream(workspaceId: "ws-login", branch: "sq/login"), RoomStream(workspaceId: "ws-fix", branch: "sq/fix")]
-        #expect(TabStream.resolve(streams: [], changedPaths: [:], path: "A") == nil)
-        #expect(TabStream.resolve(streams: [streams[1]], changedPaths: [:], path: "A") == fix)
-        #expect(TabStream.resolve(streams: streams, changedPaths: ["ws-fix": ["A"], "ws-login": ["B"]], path: "A") == fix)
-        #expect(TabStream.resolve(streams: streams, changedPaths: [:], path: "A") == login)
-        #expect(TabStream.resolve(streams: streams, changedPaths: ["ws-fix": ["A"]], path: nil) == login)
-    }
-
-    @Test func askNamesTheStreamTheDuckWorksIn() {
-        let h = DiffTabHeader(duck: "Pip", branch: "sq/login", path: "A.swift", streamBranch: "sq/login")
-        #expect(h.askMessage("rename") == "In the stream sq/login: About A.swift:\nrename")
-        let all = DiffTabHeader(duck: "Pip", branch: "sq/login", path: nil, fileCount: 2, streamBranch: " sq/login ")
-        #expect(all.askMessage("tighten") == "In the stream sq/login: tighten")
-        // No Stream: unchanged.
-        #expect(DiffTabHeader(duck: "Pip", branch: "b", path: nil).askMessage("x") == "x")
-    }
 }

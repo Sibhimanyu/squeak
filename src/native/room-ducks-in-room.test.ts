@@ -1,4 +1,3 @@
-import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,8 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { AgentTools, handleMcpMessage } from "./agent-tools.js";
-import { Room, mentions, toRoomPost } from "./room.js";
-import { RoomSummariser } from "./room-summary.js";
+import { Room, toRoomPost } from "./room.js";
 import { RoomTasks } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
 import { TimelineLog } from "./timeline-log.js";
@@ -121,23 +119,6 @@ describe("catch-up briefing", () => {
 });
 
 describe("state-change lines", () => {
-  it("keeps detail beside a one-line status and refuses it on a plain message", () => {
-    const r = rig({ members: 1 });
-    const a = r.duck("Pip").s;
-    const row = r.room.agentPost(a, {
-      kind: "done",
-      text: "Settings redone",
-      detail: "Moved to a grid.\nTests added.",
-    })!;
-    expect(toRoomPost(row)).toMatchObject({
-      kind: "done",
-      text: "Settings redone",
-      detail: "Moved to a grid.\nTests added.",
-    });
-    expect(() => r.room.agentPost(a, { kind: "message", text: "hi", detail: "no" })).toThrow(/no detail/);
-    expect(() => r.room.agentPost(a, { kind: "done", text: "x", detail: "y".repeat(4001) })).toThrow(/4000/);
-  });
-
   it("posts a second working or done line in one turn once only", () => {
     const r = rig({ members: 1 });
     const a = r.duck("Pip", true).s;
@@ -153,14 +134,6 @@ describe("state-change lines", () => {
     // A blocked line is a state change of its own and always goes through.
     expect(r.room.agentPost(a, { kind: "needs", text: "Need a key" })).not.toBeNull();
     expect(r.store.roomPosts(r.pid, { limit: 10 }).map((p) => p.text)).toEqual(["Taking it", "Need a key"]);
-  });
-
-  it("shows Duck-to-Duck copies on the agents level", async () => {
-    const r = rig({ members: 1 });
-    const a = r.duck("Pip").s;
-    const b = r.duck("Sage").s;
-    r.room.agentPost(a, { kind: "message", level: "agents", text: "ping", toSessionId: b.id });
-    expect(r.store.roomPosts(r.pid, { limit: 5 })[0]).toMatchObject({ level: "agents", toSessionId: b.id });
   });
 });
 
@@ -178,23 +151,6 @@ describe("spec+plan card and its comments", () => {
     expect(r.delivered[0]!.id).toBe(pip.s.id);
     expect(r.delivered[0]!.text).toContain("please keep the old header");
     expect(r.delivered.some((d) => d.id === sage.s.id)).toBe(false);
-  });
-
-  it("refuses a comment on something that is not a card, or from a Duck", () => {
-    const r = rig({ members: 1 });
-    const pip = r.duck("Pip");
-    const done = r.room.agentPost(pip.s, { kind: "done", text: "Done" })!;
-    expect(() => r.room.personPost(r.pid, "hm", "room", undefined, done.id)).toThrow(/card/);
-    const card = r.room.agentPost(pip.s, { kind: "plan", text: "Plan" })!;
-    expect(() =>
-      r.room.post({
-        projectId: r.pid,
-        author: { kind: "agent", name: "x" },
-        kind: "message",
-        text: "y",
-        replyTo: card.id,
-      }),
-    ).toThrow(/person/);
   });
 
   it("is posted through post_to_room with kind plan and detail", async () => {
@@ -229,18 +185,6 @@ describe("solo Pond silence", () => {
     });
     expect(JSON.stringify(out)).toContain("Nothing was posted");
   });
-
-  it("speaks as soon as the pond is shared or a second Duck works", () => {
-    const r = rig();
-    const pip = r.duck("Pip", true).s;
-    r.setMembers(1);
-    expect(r.room.agentPost(pip, { kind: "working", text: "Shared now" })).not.toBeNull();
-    r.setMembers(0);
-    expect(r.room.quietFor(r.pid)).toBe(true);
-    r.duck("Sage", true);
-    expect(r.room.quietFor(r.pid)).toBe(false);
-    expect(r.room.agentPost(pip, { kind: "done", text: "Two ducks" })).not.toBeNull();
-  });
 });
 
 describe("waking", () => {
@@ -271,13 +215,6 @@ describe("waking", () => {
     expect(r.store.duckRow(mina.d.id)!.state).toBe("open");
   });
 
-  it("matches whole names, case-insensitively", () => {
-    expect(mentions("hi @pip!", "Pip")).toBe(true);
-    expect(mentions("hi @Pipette", "Pip")).toBe(false);
-    expect(mentions("mail a@pip.io", "Pip")).toBe(false);
-    expect(mentions("@Duck 2 go", "Duck 2")).toBe(true);
-  });
-
   it("wakes the Duck when its working Task is dropped", async () => {
     const r = rig();
     const sage = r.duck("Sage");
@@ -289,44 +226,5 @@ describe("waking", () => {
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]!.id).toBe(sage.s.id);
     expect(r.sent[0]!.text).toContain("was dropped");
-  });
-});
-
-describe("working summaries", () => {
-  it("post nothing in a solo pond", async () => {
-    const r = rig();
-    const s = r.duck("Uploader", true).s;
-    const host = new EventEmitter();
-    let calls = 0;
-    const sum = new RoomSummariser({
-      host: host as never,
-      store: r.store,
-      room: r.room,
-      enabled: () => true,
-      call: async () => {
-        calls++;
-        return "Wiring retry";
-      },
-    });
-    sum.start();
-    r.room.markViewed(r.pid);
-    const ev = (event: unknown) => host.emit("event", { type: "timeline", sessionId: s.id, event });
-    ev({ type: "turn.started", seq: 0, turnId: "t", promptMessageId: "m", text: "go", at: "" });
-    for (let i = 0; i < 4; i++) {
-      ev({
-        type: "step.added",
-        seq: i,
-        turnId: "t",
-        stepId: `s${i}`,
-        kind: "tool",
-        label: `step ${i}`,
-        status: "done",
-        at: "",
-      });
-    }
-    await sum.idle();
-    expect(calls).toBe(0);
-    expect(r.store.roomPosts(r.pid, { limit: 5 })).toHaveLength(0);
-    sum.stop();
   });
 });

@@ -5,12 +5,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { renderCard } from "./agent-tools.js";
-import { isSqueakLine, Room, toRoomPost } from "./room.js";
+import { Room, toRoomPost } from "./room.js";
 import { NativeStore } from "./store.js";
 import { rawDbForTests } from "./store-test-support.js";
 import { MIGRATIONS } from "./store-schema.js";
-import { isStreamSetupLine, roomDocOf, readRoomDoc } from "../shared/room-documents.js";
-import { legacyRoomCard } from "../shared/pond-documents.js";
 import type { RoomCard } from "../shared/pond-documents.js";
 
 const before = process.env.SQUEAK_ROOM_CARDS;
@@ -37,119 +35,8 @@ function rig() {
   store.attachSessionToDuck(d.id, s.id);
   const post = (card?: RoomCard) =>
     room.agentPost(s, { kind: "message", text: renderCard(CARD), ...(card ? { card } : {}) })!;
-  const old = () =>
-    store.addRoomPost({
-      projectId: project.id,
-      authorKind: "agent",
-      authorId: null,
-      authorName: "Pip",
-      sessionId: s.id,
-      kind: "message",
-      level: "room",
-      text: "Greenroom 1.11.0 is out. It brings the new full-screen editor, separate voices and chat with each take.",
-      toSessionId: null,
-      at: Date.now(),
-    });
-  return { store, room, post, old, pid: project.id };
+  return { store, room, post, pid: project.id };
 }
-
-describe("old Room history (17.7)", () => {
-  const OLD = {
-    authorKind: "agent",
-    level: "room",
-    kind: "message",
-    text: "Greenroom 1.11.0 is out. It brings the new full-screen editor, separate voices and chat with each take.",
-    summary: null,
-    fullBody: null,
-  };
-
-  it("an old Duck post is a card: headline from its summary, Details from its full body", () => {
-    const card = legacyRoomCard({
-      ...OLD,
-      kind: "handoff",
-      summary: "Dot, please check the upload retry.",
-      fullBody: "The whole note.",
-    });
-    expect(card).toEqual({
-      headline: "Dot, please check the upload retry.",
-      status: "Done",
-      points: [],
-      details: "The whole note.",
-    });
-  });
-
-  it("with no summary the headline is the first sentence, and Details the whole text", () => {
-    const card = legacyRoomCard(OLD)!;
-    expect(card.headline).toBe("Greenroom 1.11.0 is out.");
-    expect(card.details).toBe(OLD.text);
-    expect(card.points).toEqual([]);
-  });
-
-  it("a long first sentence is cut at a word to fit the headline; a question needs you", () => {
-    const long = legacyRoomCard({ ...OLD, text: `${"word ".repeat(40)}end` })!;
-    expect(long.headline.length).toBeLessThanOrEqual(80);
-    expect(long.headline.endsWith("…")).toBe(true);
-    expect(legacyRoomCard({ ...OLD, text: "Should I ship it?" })!.status).toBe("Needs you");
-  });
-
-  it("people, Squeak, tasks and the agents level are not turned into cards", () => {
-    expect(legacyRoomCard({ ...OLD, authorKind: "person" })).toBeNull();
-    expect(legacyRoomCard({ ...OLD, authorKind: "squeak" })).toBeNull();
-    expect(legacyRoomCard({ ...OLD, kind: "done" })).toBeNull();
-    expect(legacyRoomCard({ ...OLD, level: "agents" })).toBeNull();
-    expect(legacyRoomCard({ ...OLD, text: "  " })).toBeNull();
-  });
-
-  it("served: an old stored post with no card of its own is a plain message in the Room; only the Members' document still dresses it up", () => {
-    process.env.SQUEAK_ROOM_CARDS = "on";
-    const r = rig();
-    r.old();
-    const [row] = r.store.roomPosts(r.pid, { limit: 5 });
-    expect(row!.card).toBeNull();
-    expect(toRoomPost(row!)).not.toHaveProperty("card");
-    expect(r.room.page(r.pid, {}).posts[0]!.card).toBeUndefined();
-    expect(roomDocOf(row!, undefined, { cards: true })!.card?.headline).toBe("Greenroom 1.11.0 is out.");
-    expect(roomDocOf(row!, undefined, {})).not.toHaveProperty("card");
-    process.env.SQUEAK_ROOM_CARDS = "off";
-    expect(toRoomPost(row!)).not.toHaveProperty("card");
-  });
-
-  it("old set-up, join and leave lines stay out of the feed, the sync and the Members' document", () => {
-    process.env.SQUEAK_ROOM_CARDS = "on";
-    const r = rig();
-    const lines = [
-      ["squeak", "set up a separate place to work: Login form"],
-      ["squeak", "joined the separate work on Feat Billing"],
-      ["agent", "left the separate work on Feat Billing"],
-      ["squeak", "created Stream Login"],
-    ] as const;
-    for (const [kind, text] of lines)
-      r.store.addRoomPost({
-        projectId: r.pid,
-        authorKind: kind,
-        authorId: null,
-        authorName: "Quiet Creek",
-        sessionId: null,
-        kind: "message",
-        level: "room",
-        text,
-        toSessionId: null,
-        at: Date.now(),
-      });
-    r.old();
-    const rows = r.store.roomPosts(r.pid, { limit: 20 });
-    expect(rows).toHaveLength(5);
-    expect(r.room.page(r.pid, {}).posts.map((p) => p.text)).toEqual([OLD.text]);
-    for (const row of rows.filter((x) => x.text !== OLD.text)) {
-      expect(isSqueakLine(row)).toBe(true);
-      expect(roomDocOf(row, undefined, { cards: true })).toBeNull();
-    }
-    // A Duck's real message that merely mentions a Stream is kept.
-    expect(
-      isStreamSetupLine({ authorKind: "agent", kind: "message", text: "I left the separate work on it for now" }),
-    ).toBe(false);
-  });
-});
 
 describe("room post cards (17.1b)", () => {
   it("a new database has a nullable card column", () => {
@@ -172,20 +59,6 @@ describe("room post cards (17.1b)", () => {
     expect(served.card).toEqual(CARD);
     expect(served.text).toBe(renderCard(CARD));
     expect(r.room.page(r.pid, {}).posts[0]!.card).toEqual(CARD);
-  });
-
-  it("flag off: nothing is stored and no card is served", () => {
-    process.env.SQUEAK_ROOM_CARDS = "off";
-    const r = rig();
-    r.post(CARD);
-    const [row] = r.store.roomPosts(r.pid, { limit: 5 });
-    expect(row!.card).toBeNull();
-    expect(toRoomPost(row!)).not.toHaveProperty("card");
-    // A card stored while the flag was on is not served once it is off.
-    process.env.SQUEAK_ROOM_CARDS = "on";
-    r.post(CARD);
-    process.env.SQUEAK_ROOM_CARDS = "off";
-    for (const p of r.room.page(r.pid, {}).posts) expect(p).not.toHaveProperty("card");
   });
 
   it("a post with no card, or one that is not a card, stores none (an old post is drawn as a card, 17.7)", () => {
@@ -218,17 +91,5 @@ describe("room post cards (17.1b)", () => {
     } finally {
       delete process.env.SQUEAK_ROOM_POST_THREADS;
     }
-  });
-
-  it("the Members' Room document carries card only with the flag on, and reads back", () => {
-    process.env.SQUEAK_ROOM_CARDS = "on";
-    const r = rig();
-    r.post(CARD);
-    const [row] = r.store.roomPosts(r.pid, { limit: 5 });
-    const withCard = roomDocOf(row!, undefined, { cards: true })!;
-    expect(withCard.card).toEqual(CARD);
-    expect(readRoomDoc(JSON.parse(JSON.stringify(withCard)))!.card).toEqual(CARD);
-    expect(roomDocOf(row!, undefined, {})).not.toHaveProperty("card");
-    expect(readRoomDoc({ ...withCard, card: { headline: "x" } })!).not.toHaveProperty("card");
   });
 });

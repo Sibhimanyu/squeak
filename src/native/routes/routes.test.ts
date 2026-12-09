@@ -1,4 +1,13 @@
-import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { composeForTest } from "../../test-support/compose.js";
+import type { SessionHost } from "../host.js";
+import type { NativeServer } from "../server.js";
 
 import { expectRouteTable, expectTokenGated } from "../../shared/route-coverage.test-fixture.js";
 import { registerCanvasRoutes } from "./canvases.js";
@@ -77,5 +86,56 @@ describe("NativeServer route table", () => {
     });
     const req = { url: "/native/x", method: "GET", headers: { "x-squeak-token": "secret" } };
     await expect(routes.dispatch(req as never, {} as never)).rejects.toBe(boom);
+  });
+});
+
+describe("NativeServer over HTTP", () => {
+  let server: NativeServer;
+  let host: SessionHost;
+  let port: number;
+  beforeAll(async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-cover-"));
+    const graph = composeForTest({
+      dir,
+      routines: false,
+      commandsHome: dir,
+      workspaces: { squeakRoot: path.join(dir, "ws") },
+      host: { runnerFactory: () => ({}) as never },
+    });
+    host = graph.host;
+    server = graph.server;
+    port = await server.start();
+  });
+  afterAll(async () => {
+    await server.stop();
+    await host.stop();
+  });
+
+  function status(method: string, url: string): Promise<{ status: number; cors: boolean }> {
+    return new Promise((resolve, reject) => {
+      const r = http.request({ host: "127.0.0.1", port, path: url, method }, (res) => {
+        res.resume();
+        res.on("end", () =>
+          resolve({
+            status: res.statusCode ?? 0,
+            cors: Object.keys(res.headers).some((h) => h.startsWith("access-control-")),
+          }),
+        );
+      });
+      r.on("error", reject);
+      r.end();
+    });
+  }
+
+  it("refuses every listed route without its credential, with no CORS header", async () => {
+    const open: string[] = [];
+    for (const { route } of NATIVE_ROUTES) {
+      const [method, pattern] = route.split(" ") as [string, string];
+      const url = pattern.replace(/\/\*\*$/, "/x/y").replace(/:[A-Za-z0-9_]+/g, "x");
+      const reply = await status(method === "ANY" ? "GET" : method, url);
+      if (reply.status !== 401 || reply.cors)
+        open.push(`${route} answered ${reply.status}${reply.cors ? " with CORS" : ""}`);
+    }
+    expect(open).toEqual([]);
   });
 });

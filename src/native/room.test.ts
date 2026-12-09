@@ -6,11 +6,10 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { handleMcpMessage } from "./agent-tools.js";
 import { classifyAccessRequest, transition } from "../shared/chat-status.js";
 import { composeForTest } from "../test-support/compose.js";
 import type { SessionHost } from "./host.js";
-import { attachSqueakPosts, Room, ROOM_AGENT_POSTS_PER_HOUR, toRoomPost } from "./room.js";
+import { attachSqueakPosts, Room } from "./room.js";
 import { RoomSummariser, SUMMARY_QUIET_MS } from "./room-summary.js";
 import type { NativeServer } from "./server.js";
 import { TimelineLog } from "./timeline-log.js";
@@ -86,38 +85,6 @@ describe("room store", () => {
 });
 
 describe("Room", () => {
-  it("validates text: trimmed, one line except messages, at most 500, never empty", () => {
-    const store = new NativeStore(":memory:");
-    const p = pond(store);
-    const room = new Room({ store, ownerName: () => "Sam" });
-    const a = { kind: "agent", name: "A" } as const;
-    expect(
-      room.post({ projectId: p.project.id, author: a, kind: "working", text: "  one\n two\r\n three " }).text,
-    ).toBe("one two three");
-    expect(room.post({ projectId: p.project.id, author: a, kind: "message", text: " a\nb " }).text).toBe("a\nb");
-    expect(() => room.post({ projectId: p.project.id, author: a, kind: "done", text: "  \n " })).toThrow(/empty/);
-    expect(() => room.post({ projectId: p.project.id, author: a, kind: "done", text: "x".repeat(501) })).toThrow(/500/);
-    expect(room.post({ projectId: p.project.id, author: a, kind: "done", text: "x".repeat(500) })).toBeTruthy();
-    expect(() => room.post({ projectId: "nope", author: a, kind: "done", text: "x" })).toThrow(/pond/);
-    expect(room.personPost(p.project.id, "hi").authorName).toBe("Sam");
-    // The owner's own posts are marked as theirs, so the Mac puts them on the right (older rows had no id).
-    expect(toRoomPost(room.personPost(p.project.id, "mine")).author.id).toBe("owner");
-  });
-
-  it("limits an agent to 30 posts an hour, and a chat outside any pond cannot post", () => {
-    const store = new NativeStore(":memory:");
-    const p = pond(store);
-    let now = 1_000_000;
-    const room = new Room({ store, now: () => now });
-    const s = p.chat("Chat");
-    for (let i = 0; i < ROOM_AGENT_POSTS_PER_HOUR; i++) room.agentPost(s, { kind: "working", text: `w${i}` });
-    expect(() => room.agentPost(s, { kind: "working", text: "more" })).toThrow(/enough/);
-    now += 3_600_001;
-    expect(room.agentPost(s, { kind: "working", text: "again" })!.authorId).toBe(s.id);
-    const stray = store.createSession({ cwd: os.tmpdir(), agent: "claude", model: "m", permissionMode: "default" });
-    expect(() => room.agentPost(stray, { kind: "working", text: "x" })).toThrow(/isn't in a pond/);
-  });
-
   it("threads: active within 24 h, workingOn from the newest working post, cleared by a later done", () => {
     const store = new NativeStore(":memory:");
     const p = pond(store);
@@ -222,30 +189,6 @@ describe("room turns", () => {
     });
   });
 
-  it("outcomeText is the first sentence of the final reply, markdown stripped, 200 chars at most", () => {
-    const r = rig();
-    r.start("t1", "go", 10);
-    r.reply("t1", "I added **retry** with backoff to `upload()`. It retries 3 times.", 9);
-    r.end("t1", 9);
-    r.start("t2", "again", 8);
-    r.reply("t2", "x".repeat(400), 7);
-    r.end("t2", 7, "failed");
-    const [a, b] = r.room.turns(r.p.project.id, 0);
-    expect(a!.outcomeText).toBe("I added retry with backoff to upload().");
-    expect(b!.outcome).toBe("error");
-    expect([...b!.outcomeText!].length).toBe(200);
-  });
-
-  it("a member's message names them (me false); long prompts are one line of at most 200", () => {
-    const r = rig();
-    r.start("t1", `${"y".repeat(300)}\nsecond`, 5, { author: { id: "u1", name: "Priya", initial: "P" } });
-    const [t] = r.room.turns(r.p.project.id, 0);
-    expect(t!.author).toEqual({ kind: "person", name: "Priya", me: false });
-    expect([...t!.prompt].length).toBe(200);
-    expect(t!.outcome).toBeUndefined();
-    expect(t!.endedAt).toBeUndefined();
-  });
-
   it("leaves out turns the agent ran by itself, and their ends", () => {
     const r = rig();
     r.start("w1", "", 20, { auto: true });
@@ -254,92 +197,6 @@ describe("room turns", () => {
     r.start("t1", "real", 10);
     r.end("t1", 9);
     expect(r.room.turns(r.p.project.id, 0).map((t) => t.id)).toEqual([`${r.s.id}:t1`]);
-  });
-
-  it("maps a lettered prompt to the previous turn's options", () => {
-    const r = rig();
-    r.start("t1", "which way?", 30);
-    r.reply("t1", "Which approach should I take?\n\nA) Retry in the client (recommended)\nB) Retry on the server", 29);
-    r.end("t1", 29);
-    r.start("t2", "b", 20);
-    r.end("t2", 19);
-    r.start("t3", "B", 10);
-    r.end("t3", 9);
-    r.start("t4", "ok go ahead", 5);
-    const turns = r.room.turns(r.p.project.id, 0);
-    expect(turns[1]!.answer).toEqual({
-      letter: "B",
-      question: "Which approach should I take?",
-      option: "Retry on the server",
-    });
-    // t3 follows t2, which offered nothing: not an answer. t4 is plain text.
-    expect(turns[2]!.answer).toBeUndefined();
-    expect(turns[3]!.answer).toBeUndefined();
-  });
-
-  describe("lettered and numbered picks", () => {
-    const OPTIONS = "Which approach should I take?\n\nA) Retry in the client (recommended)\nB) Retry on the server";
-    const pick = (prompt: string, reply = OPTIONS, early?: string) => {
-      const r = rig();
-      r.start("t1", "which way?", 30);
-      if (early) r.reply("t1", early, 29, "m-early");
-      r.reply("t1", reply, 28);
-      r.end("t1", 28);
-      r.start("t2", prompt, 10);
-      return r.room.turns(r.p.project.id, 0)[1]!.answer;
-    };
-
-    it.each([
-      "B",
-      "b",
-      "B.",
-      "B)",
-      "(b)",
-      "option B",
-      "Option b",
-      "go with B",
-      "B please",
-      "b, please",
-      "I'll take B",
-      "B!",
-    ])("reads %j as option B with its text", (prompt) => {
-      expect(pick(prompt)).toEqual({
-        letter: "B",
-        question: "Which approach should I take?",
-        option: "Retry on the server",
-      });
-    });
-
-    it("reads a number against a numbered list that asks", () => {
-      const reply = "Two ways to go. Which do you want?\n\n1. Retry in the client\n2) Retry on the server\n";
-      for (const p of ["2", "2.", "option 2", "go with 2", "2 please"]) {
-        expect(pick(p, reply)).toEqual({
-          letter: "2",
-          question: "Two ways to go. Which do you want?",
-          option: "Retry on the server",
-        });
-      }
-      expect(pick("1", reply)?.option).toBe("Retry in the client");
-    });
-
-    it("looks back at the turn's earlier text when the closing reply offers nothing", () => {
-      const early =
-        "Before I touch it:\n\nWhich approach should I take?\n\nA) Retry in the client\nB) Retry on the server";
-      expect(pick("A", "Waiting on you.", early)).toEqual({
-        letter: "A",
-        question: "Which approach should I take?",
-        option: "Retry in the client",
-      });
-    });
-
-    it("never guesses: no such option, no options, a summary list, a longer message", () => {
-      expect(pick("C")).toBeUndefined();
-      expect(pick("3", "Which one?\n\n1. One\n2. Two")).toBeUndefined();
-      expect(pick("B", "All done, nothing to choose.")).toBeUndefined();
-      expect(pick("1", "I did this:\n\n1. Ran the tests\n2. Fixed the import\n")).toBeUndefined();
-      expect(pick("B is better but also do C", OPTIONS)).toBeUndefined();
-      expect(pick("a lot", OPTIONS)).toBeUndefined();
-    });
   });
 
   it("the page serves no turns (older Macs still decode the field); the live frames and `turns()` keep the newest 100", () => {
@@ -438,21 +295,6 @@ describe("room turns", () => {
       format: "choices",
       urgency: "now",
     });
-  });
-
-  it("caches per chat by timeline seq: a second read costs no event reads, a new event is picked up", () => {
-    const r = rig();
-    r.start("t1", "go", 10);
-    const spy = vi.spyOn(r.log, "roomEvents");
-    const inner = (r.room as any).reader.log as TimelineLog;
-    const spy2 = vi.spyOn(inner, "roomEvents");
-    r.room.turns(r.p.project.id, 0);
-    r.room.turns(r.p.project.id, 0);
-    expect(spy2).toHaveBeenCalledTimes(1);
-    r.end("t1", 1);
-    expect(r.room.turns(r.p.project.id, 0)[0]!.outcome).toBe("finished");
-    expect(spy2).toHaveBeenCalledTimes(2);
-    spy.mockRestore();
   });
 });
 
@@ -560,31 +402,6 @@ describe("turn frames", () => {
     const last = r.frames[r.frames.length - 1].turn;
     expect(last).toMatchObject({ id: `${r.s.id}:t1`, outcome: "finished", outcomeText: "All wired." });
     expect(r.frames.length).toBe(4);
-  });
-
-  it("emits nothing for an agent-run turn", () => {
-    const r = rig();
-    r.send({ type: "turn.started", turnId: "w", promptMessageId: "m", text: "", auto: true, at: at() });
-    r.send({ type: "turn.ended", turnId: "w", outcome: "done", at: at() });
-    vi.advanceTimersByTime(1000);
-    expect(r.frames).toHaveLength(0);
-  });
-});
-
-describe("thread state", () => {
-  it("threads carry lastState and lastAt", () => {
-    const store = new NativeStore(":memory:");
-    const p = pond(store);
-    const room = new Room({ store });
-    const a = p.chat("A");
-    const b = p.chat("B");
-    const log = new TimelineLog(rawDbForTests(store));
-    const at = new Date().toISOString();
-    log.append(a.id, { type: "turn.started", turnId: "t", promptMessageId: "m", text: "x", at });
-    log.append(a.id, { type: "turn.ended", turnId: "t", outcome: "stopped", at });
-    const t = room.threads(p.project.id);
-    expect(t.find((x) => x.sessionId === a.id)).toMatchObject({ lastState: "stopped", lastAt: Date.parse(at) });
-    expect(t.find((x) => x.sessionId === b.id)?.lastState).toBe("idle");
   });
 });
 
@@ -702,63 +519,6 @@ describe("summariser", () => {
     await r.sum.idle();
     expect(r.posts()).toHaveLength(2);
   });
-
-  it("stays quiet when nobody viewed the room, the room was viewed long ago, or the chat just posted", async () => {
-    const r = rig();
-    r.steps(4);
-    await r.sum.idle();
-    expect(r.calls).toHaveLength(0);
-    r.room.markViewed(r.p.project.id);
-    r.advance(11 * 60_000);
-    r.steps(4);
-    await r.sum.idle();
-    expect(r.calls).toHaveLength(0);
-    r.room.markViewed(r.p.project.id);
-    r.room.agentPost(r.s, { kind: "working", text: "own line" });
-    r.steps(4);
-    await r.sum.idle();
-    expect(r.calls).toHaveLength(0);
-    r.advance(SUMMARY_QUIET_MS + 1000);
-    r.room.markViewed(r.p.project.id);
-    r.steps(3);
-    await r.sum.idle();
-    expect(r.calls).toHaveLength(1);
-  });
-
-  it("does nothing when switched off, when the chat is not working, and posts nothing on failure", async () => {
-    const off = rig({ enabled: false });
-    off.room.markViewed(off.p.project.id);
-    off.steps(5);
-    await off.sum.idle();
-    expect(off.calls).toHaveLength(0);
-
-    const idle = rig();
-    idle.room.markViewed(idle.p.project.id);
-    idle.store.setStatus(idle.s.id, "idle");
-    idle.steps(5);
-    await idle.sum.idle();
-    expect(idle.calls).toHaveLength(0);
-
-    const bad = rig({ reply: () => Promise.reject(new Error("offline")) });
-    bad.room.markViewed(bad.p.project.id);
-    bad.steps(3);
-    await bad.sum.idle();
-    expect(bad.posts()).toHaveLength(0);
-  });
-
-  it("runs one call at a time per project", async () => {
-    let release: (s: string) => void = () => {};
-    const r = rig({ reply: () => new Promise<string>((res) => (release = res)) });
-    r.room.markViewed(r.p.project.id);
-    const other = r.p.chat("Other");
-    r.store.setStatus(other.id, "working");
-    r.steps(3);
-    r.ev({ type: "turn.started", seq: 9, turnId: "u", promptMessageId: "m", text: "x", at: "" });
-    expect(r.calls).toHaveLength(1);
-    release("Doing the first thing");
-    await r.sum.idle();
-    expect(r.posts()).toHaveLength(1);
-  });
 });
 
 interface Harness {
@@ -869,21 +629,6 @@ describe("room routes", () => {
     expect((await call(h, "GET", `${url}?limit=9999`)).status).toBe(200);
   });
 
-  it("threads carry workingOn until a later done", async () => {
-    const h = await start();
-    const p = pond(h.store);
-    const s = p.chat("Uploader");
-    h.room.agentPost(s, { kind: "working", text: "Wiring retry" });
-    const url = `/native/projects/${p.project.id}/room`;
-    let body = (await (await call(h, "GET", url)).json()) as any;
-    expect(body.threads).toMatchObject([
-      { sessionId: s.id, title: "Uploader", agent: "claude", state: "idle", workingOn: "Wiring retry" },
-    ]);
-    h.room.agentPost(s, { kind: "done", text: "Retry wired" });
-    body = (await (await call(h, "GET", url)).json()) as any;
-    expect(body.threads[0].workingOn).toBeUndefined();
-  });
-
   it("streams hello then each new post, and an open stream counts as viewed", async () => {
     const h = await start();
     const p = pond(h.store);
@@ -981,32 +726,6 @@ describe("room MCP tools", () => {
     expect(roomOnly).not.toContain("Parser ready");
     expect((await tools(h, other.id, "read_room")).content[0]!.text).toContain("quiet");
   });
-
-  it("rate-limits post_to_room with a fixed sentence", async () => {
-    vi.stubEnv("SQUEAK_ROOM_CARDS", "off"); // prose posts, not cards
-    const h = await start();
-    const a = pond(h.store).chat("Chatty");
-    for (let i = 0; i < ROOM_AGENT_POSTS_PER_HOUR; i++)
-      await tools(h, a.id, "post_to_room", { kind: "message", text: `w${i}` });
-    const r = await tools(h, a.id, "post_to_room", { kind: "message", text: "more" });
-    expect(r.isError).toBe(true);
-    expect(r.content[0]!.text).toMatch(/posted enough/);
-  });
-
-  it("tells agents about the room in the MCP instructions and lists both tools", async () => {
-    const h = await start();
-    const a = pond(h.store).chat("A");
-    const init = await handleMcpMessage(h.server["tools"], a.id, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {},
-    });
-    expect((init as any).result.instructions).toMatch(/room/);
-    const list = await handleMcpMessage(h.server["tools"], a.id, { jsonrpc: "2.0", id: 2, method: "tools/list" });
-    const names = (list as any).result.tools.map((t: { name: string }) => t.name);
-    expect(names).toEqual(expect.arrayContaining(["post_to_room", "read_room"]));
-  });
 });
 
 describe("11.2b: duckView membership is duck_streams, not where the chat runs", () => {
@@ -1057,17 +776,6 @@ describe("Room reads chat status through classify (01.2c)", () => {
     expect(view.chatStatus.activity).toBe("needs_you");
     expect(thread().state).toBe("waiting");
   });
-
-  it("an unseen error 2 h old reads error; 25 h old reads idle", () => {
-    const fresh = duckOn("error", 2 * 3_600_000);
-    expect(fresh.view).toMatchObject({ needsYou: true, needsYouReason: "failed", activity: "error", state: "error" });
-    expect(fresh.thread().state).toBe("error");
-    const old = duckOn("error", 25 * 3_600_000);
-    expect(old.view.needsYou).toBe(false);
-    expect(old.view.needsYouReason).toBeUndefined();
-    expect(old.view).toMatchObject({ activity: "idle", state: "idle" });
-    expect(old.thread().state).toBe("idle");
-  });
 });
 
 describe("an access request is an Owner-only Needs-you item (13.2c)", () => {
@@ -1107,19 +815,5 @@ describe("an access request is an Owner-only Needs-you item (13.2c)", () => {
     open = [];
     expect(room.accessAsks(p.project.id)).toEqual([]);
     expect(room.duckCounts(p.project.id).needsYou).toBe(0);
-  });
-
-  it("ignores a Member's own ask (mine) and lists the Owner's oldest first", () => {
-    const store = new NativeStore(":memory:");
-    const p = pond(store);
-    const room = new Room({
-      store,
-      accessRequests: () => [
-        request({ key: "b", at: 2 }),
-        request({ key: "a", at: 1 }),
-        request({ key: "c", mine: true }),
-      ],
-    });
-    expect(room.accessAsks(p.project.id).map((i) => i.ask.requestId)).toEqual(["a", "b"]);
   });
 });

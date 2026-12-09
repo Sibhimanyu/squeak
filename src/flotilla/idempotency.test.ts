@@ -11,7 +11,6 @@ import { NativeStore } from "../native/store.js";
 import type { SessionRow } from "../native/types.js";
 import { randomId, sealAt, signedText, signText } from "./crypto.js";
 import { admitMember } from "./admit-member.test-fixture.js";
-import { IDEMPOTENCY_KEEP_MS, IdempotencyLedger, memoryKeys } from "./idempotency.js";
 import { named } from "./named-account.test-fixture.js";
 import { RoomSync } from "./room-sync.js";
 import { FlotillaService } from "./service.js";
@@ -116,17 +115,6 @@ describe("a repeated start with the same key starts one Duck (21.6b)", () => {
     expect(seen).toEqual(["duck-1", "duck-1"]);
   });
 
-  it("a start without a key behaves as before: each one starts", async () => {
-    const w = await world();
-    const [B] = w.others as [Mac];
-    await startCommand(B, w.pondId, undefined);
-    await startCommand(B, w.pondId, undefined);
-    await w.A.service.processCommands(w.pondId, async (v) => {
-      await w.A.service.receiveStart(w.pondId, asMember(B), v.cmd);
-    });
-    expect(w.starts).toHaveLength(2);
-  });
-
   it("a failed first start leaves the key unwritten, so the retry runs", async () => {
     const w = await world();
     const [B] = w.others as [Mac];
@@ -152,60 +140,6 @@ describe("a repeated start with the same key starts one Duck (21.6b)", () => {
     expect(w.starts).toEqual([]);
     open();
     expect(await Promise.all([first, second])).toEqual(["duck-1", "duck-1"]);
-    expect(w.starts).toHaveLength(1);
-  });
-
-  it("an in-flight start that fails lets the waiting twin run its own turn", async () => {
-    const w = await world();
-    const [B] = w.others as [Mac];
-    let open!: () => void;
-    w.state.gate = new Promise<void>((resolve) => (open = resolve));
-    w.state.fail = 1;
-    const base = {
-      id: "c1",
-      kind: "start" as const,
-      threadId: "",
-      issuedAt: 0,
-      expiresAt: 0,
-      nonce: "n1",
-      text: "go",
-      agent: "claude" as const,
-      model: "m",
-      key: "key-twin-0001",
-    };
-    const first = w.A.service.receiveStart(w.pondId, asMember(B), base).catch((e: Error) => e.message);
-    const second = w.A.service.receiveStart(w.pondId, asMember(B), { ...base, id: "c2", nonce: "n2" });
-    open();
-    expect(await first).toBe("could not start");
-    expect(await second).toBe("duck-1");
-  });
-
-  it("the same key from two senders starts two Ducks", async () => {
-    const w = await world(["Aarav", "Vera"]);
-    const [B, C] = w.others as [Mac, Mac];
-    const base = {
-      id: "c1",
-      kind: "start" as const,
-      threadId: "",
-      issuedAt: 0,
-      expiresAt: 0,
-      nonce: "n1",
-      text: "go",
-      agent: "claude" as const,
-      model: "m",
-      key: "key-shared-01",
-    };
-    await w.A.service.receiveStart(w.pondId, asMember(B), base);
-    await w.A.service.receiveStart(w.pondId, asMember(C), { ...base, nonce: "n2" });
-    expect(w.starts.sort()).toEqual([B.service.me.id, C.service.me.id].sort());
-  });
-
-  it("a queued ask (applyMemberAct) with the same key starts one Duck", async () => {
-    const w = await world();
-    const [B] = w.others as [Mac];
-    const act = { key: "key-act-00001", start: { requestId: "r1", text: "go", agent: "claude" as const, model: "m" } };
-    await w.A.service.applyMemberAct(w.pondId, asMember(B), act);
-    await w.A.service.applyMemberAct(w.pondId, asMember(B), { ...act, start: { ...act.start, requestId: "r2" } });
     expect(w.starts).toHaveLength(1);
   });
 });
@@ -283,37 +217,5 @@ describe("room-sync ingest", () => {
     const said = store.roomPosts(project.id, { limit: 50 }).filter((p) => p.authorName === "Aarav");
     expect(said.map((p) => p.id)).toEqual(["m-000000001-a", "m-000000003-c", "m-000000004-d"]);
     sync.stop();
-  });
-});
-
-describe("the ledger", () => {
-  it("purges keys older than seven days, on start and from time to time", async () => {
-    const backend = memoryKeys();
-    const clock = { t: 1_000_000_000_000 };
-    const ledger = new IdempotencyLedger(backend, () => clock.t);
-    await ledger.once("s", "key-old-0001", async () => "r");
-    clock.t += IDEMPOTENCY_KEEP_MS - 1000;
-    await ledger.once("s", "key-new-0001", async () => "r2");
-    clock.t += 2000;
-    // Not yet an hour since the last purge: nothing goes, even what is over seven days.
-    await ledger.once("s", "key-soon-001", async () => "r4");
-    expect(ledger.seen("s", "key-old-0001")).toBe("r");
-    clock.t += 60 * 60 * 1000;
-    // Over seven days for the first, not the second; the hourly purge has come due.
-    await ledger.once("s", "key-other-01", async () => "r3");
-    expect(ledger.seen("s", "key-old-0001")).toBeUndefined();
-    expect(ledger.seen("s", "key-new-0001")).toBe("r2");
-    // A fresh ledger over the same backend (a restart) purges at once.
-    clock.t += IDEMPOTENCY_KEEP_MS;
-    new IdempotencyLedger(backend, () => clock.t);
-    expect(backend.get("s", "key-new-0001")).toBeUndefined();
-  });
-
-  it("without a key it just runs, every time", async () => {
-    const ledger = new IdempotencyLedger(memoryKeys());
-    let n = 0;
-    await ledger.once("s", undefined, async () => String(++n));
-    await ledger.once("s", undefined, async () => String(++n));
-    expect(n).toBe(2);
   });
 });

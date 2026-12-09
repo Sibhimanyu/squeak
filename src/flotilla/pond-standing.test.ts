@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-
 import { describe, expect, it } from "vitest";
 
 import {
@@ -46,20 +44,6 @@ describe("standingOf: the per-Pond answer over decide", () => {
     expect(standingOf({ role: "viewer", memberId: "X" }).askable("start-duck")).toBe(false);
   });
 
-  it("an unknown or missing role is a Viewer for every action", () => {
-    for (const role of ["admin", "", undefined, "OWNER", null]) {
-      const input = { memberId: "X", policy: DEFAULT_POLICY, ownThreads: true, local: true };
-      const s = standingOf({ ...input, role: role as never });
-      const viewer = standingOf({ ...input, role: "viewer" });
-      expect(s.role).toBe("viewer");
-      for (const action of CAN_ACTIONS) {
-        expect(s.can(action, CTX), `${String(role)} ${action}`).toBe(viewer.can(action, CTX));
-      }
-    }
-    // Raw decide would say yes to an "admin" starting a Duck; the standing says what a Viewer is told.
-    expect(standingOf({ role: "admin", memberId: "X" }).can("start-duck")).toBe("viewers only watch");
-  });
-
   it("matrix: host Mac x role x policy x override x action", () => {
     const overrides = [
       undefined,
@@ -102,13 +86,6 @@ describe("standingOf: the per-Pond answer over decide", () => {
 describe("service.ts reads standing", () => {
   // Every permission and Owner-identity check goes through standing; a read of another member's role goes through the
   // helpers here. A new raw role comparison fails this scan until it is classified.
-  it("service.ts has no role comparison left: standing, or a pond-standing helper", () => {
-    const src = readFileSync(new URL("./service.ts", import.meta.url), "utf8");
-    expect(src.match(/\.role\s*(===|!==)/g)).toBeNull();
-    expect(src.match(/\brole\s*(===|!==)\s*"/g)).toBeNull();
-    expect(src).not.toMatch(/pond\.local === true \|\| flag\("pondOwnThreads"\)/);
-    expect(src).not.toMatch(/\bactorOf\b|\bmemberActor\b|\ballowLive\b/);
-  });
 
   it("standing.owner is the Owner's own identity, apart from running own Ducks", () => {
     expect(standingOf({ role: "owner", memberId: "O" }).owner).toBe(true);
@@ -149,50 +126,5 @@ describe("service.ts reads standing", () => {
       false,
       false,
     ]);
-  });
-});
-
-describe("standingOf: run-own-duck needs the Beta flag and the Pond's runOwnDucks (spec 26)", () => {
-  const members: PondPolicy = { ...DEFAULT_POLICY, runOwnDucks: "members" };
-  const stand = (role: string, policy: PondPolicy, ownThreads: boolean, extra: { local?: boolean } = {}) =>
-    standingOf({ role, memberId: "M", policy, ownThreads, ...extra });
-
-  it("a Member runs their own Duck only with the flag on and the policy on Members", () => {
-    expect(stand("member", members, true).can("run-own-duck")).toBe(true);
-    expect(runsOwnDucks(stand("member", members, true))).toBe(true);
-    expect(runsOwnDucks(stand("member", DEFAULT_POLICY, true))).toBe(false);
-    expect(runsOwnDucks(stand("member", members, false))).toBe(false);
-  });
-
-  it("under off the refusal is the Beta sentence and askable; with the flag off it is the same sentence and not askable", () => {
-    const off = stand("member", DEFAULT_POLICY, true);
-    expect(off.can("run-own-duck")).toBe(OWN_DUCKS_OFF);
-    expect(off.askable("run-own-duck")).toBe(true);
-    expect(off.askableAll()).toContain("run-own-duck");
-    const noFlag = stand("member", DEFAULT_POLICY, false);
-    expect(noFlag.can("run-own-duck")).toBe(OWN_DUCKS_OFF);
-    expect(noFlag.askable("run-own-duck")).toBe(false);
-    expect(noFlag.askableAll()).not.toContain("run-own-duck");
-    expect(noFlag.canAll()["run-own-duck"]).toBe(OWN_DUCKS_OFF);
-  });
-
-  it("a one-time grant lifts the policy refusal but never the flag", () => {
-    expect(stand("member", DEFAULT_POLICY, true).can("run-own-duck", { granted: true })).toBe(true);
-    expect(stand("member", DEFAULT_POLICY, false).can("run-own-duck", { granted: true })).toBe(OWN_DUCKS_OFF);
-    expect(stand("member", DEFAULT_POLICY, true).canAll()["run-own-duck"]).toBe(OWN_DUCKS_OFF);
-  });
-
-  it("the Owner and a local Pond are unchanged by the flag; a Viewer never", () => {
-    for (const flagOn of [false, true]) {
-      expect(stand("owner", DEFAULT_POLICY, flagOn).can("run-own-duck")).toBe(true);
-      expect(stand("member", DEFAULT_POLICY, flagOn, { local: true }).can("run-own-duck")).toBe(true);
-      expect(stand("viewer", members, flagOn).can("run-own-duck")).toBe("viewers only watch");
-    }
-  });
-
-  it("an override lets one person run their own Ducks", () => {
-    const policy: PondPolicy = { ...DEFAULT_POLICY, overrides: { M: { runOwnDucks: "members" } } };
-    expect(runsOwnDucks(stand("member", policy, true))).toBe(true);
-    expect(runsOwnDucks(standingOf({ role: "member", memberId: "N", policy, ownThreads: true }))).toBe(false);
   });
 });

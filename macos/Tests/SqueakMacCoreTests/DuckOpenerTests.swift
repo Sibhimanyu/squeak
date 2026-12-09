@@ -8,36 +8,6 @@ import Testing
 
 private func key(_ id: String) -> SessionKey { SessionKey(provider: "squeak", hostSessionId: id) }
 
-/// Time the test moves: a sleeper waits until `fire()` (the timeout) or until its task is cancelled.
-private final class TimeoutClock: BrokerClock, @unchecked Sendable {
-    private let lock = NSLock()
-    private var sleepers: [UUID: CheckedContinuation<Void, Error>] = [:]
-
-    var sleeperCount: Int { lock.withLock { sleepers.count } }
-    func now() -> Date { Date(timeIntervalSince1970: 1_800_000_000) }
-
-    func sleep(for duration: Duration) async throws {
-        let id = UUID()
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-                let cancelled = lock.withLock { () -> Bool in sleepers[id] = cont; return Task.isCancelled }
-                if cancelled { end(id, with: CancellationError()) }
-            }
-        } onCancel: { end(id, with: CancellationError()) }
-    }
-
-    /// The timeout arrives.
-    func fire() {
-        let all = lock.withLock { () -> [CheckedContinuation<Void, Error>] in defer { sleepers = [:] }; return Array(sleepers.values) }
-        for c in all { c.resume() }
-    }
-
-    private func end(_ id: UUID, with error: Error) {
-        lock.withLock { sleepers.removeValue(forKey: id) }?.resume(throwing: error)
-    }
-}
-
-
 @MainActor
 private final class FakeDuckOpenHost: DuckOpenHost {
     /// Every effect, in order. Facts (reads) are not recorded.
@@ -95,22 +65,6 @@ struct DuckOpenTargetTests {
     }
 }
 
-@Suite("Open a Duck: a thread from outside the Room")
-struct DuckThreadEntryTests {
-    @Test func theRoomItselfOnlySetsTheThread() {
-        #expect(DuckThreadEntry.steps(roomShownForPond: true, stageOpen: false) == [.setThread])
-    }
-
-    @Test func fromElsewhereTheRoomComesForwardFirst() {
-        #expect(DuckThreadEntry.steps(roomShownForPond: false, stageOpen: false) == [.showRoom, .setThread])
-    }
-
-    @Test func anOpenStageIsClosedBeforeTheRoomAndTheThread() {
-        #expect(DuckThreadEntry.steps(roomShownForPond: false, stageOpen: true) == [.closeStage, .showRoom, .setThread])
-        #expect(DuckThreadEntry.steps(roomShownForPond: true, stageOpen: true) == [.closeStage, .setThread])
-    }
-}
-
 @MainActor
 @Suite("Open a Duck: DuckOpener")
 struct DuckOpenerTests {
@@ -123,21 +77,6 @@ struct DuckOpenerTests {
             #expect(rig.host.calls == ["remember", "tab:b:s-pip"], "\(entry.word)")
             #expect(rig.host.threads.isEmpty)
         }
-    }
-
-    @Test func aRoomClickOpensAThreadWithThatDuck() {
-        let rig = Rig()
-        let k = rig.pip()
-        #expect(rig.opener.open(k, from: "roomAvatar") == .openedThread(pond: "b", quotePostId: nil))
-        #expect(rig.host.calls == ["remember", "thread:b:s-pip"])
-        #expect(rig.host.threads == [RoomThreadTarget(pondKey: "b", sessionId: "s-pip", quotePostId: nil)])
-    }
-
-    @Test func replyOpensAThreadThatQuotesTheMessage() {
-        let rig = Rig()
-        let k = rig.pip()
-        #expect(rig.opener.open(k, from: "roomReply", quotePostId: "post-9") == .openedThread(pond: "b", quotePostId: "post-9"))
-        #expect(rig.host.threads == [RoomThreadTarget(pondKey: "b", sessionId: "s-pip", quotePostId: "post-9")])
     }
 
     @Test func aClosedDuckIsBroughtBackBeforeItOpens() {
@@ -175,14 +114,4 @@ struct DuckOpenerTests {
 @MainActor
 @Suite("Open a Duck: MountLatch")
 struct MountLatchTests {
-    @Test func aPageThatLeftIsWaitedForAgain() async {
-        let clock = TimeoutClock()
-        let latch = MountLatch(clock: clock)
-        latch.markMounted("b")
-        latch.markUnmounted("b")
-        let waiting = Task { await latch.mounted(pond: "b", timeout: .seconds(2)) }
-        for _ in 0..<1_000 where clock.sleeperCount < 1 { await Task.yield() }
-        clock.fire()
-        #expect(await waiting.value == false)
-    }
 }

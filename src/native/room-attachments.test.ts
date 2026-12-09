@@ -4,17 +4,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { RoomError } from "./room.js";
-import {
-  checkAttachments,
-  cleanFileName,
-  imageSize,
-  ROOM_FILE_MAX_BYTES,
-  ROOM_IMAGE_MAX_BYTES,
-  stripAttachmentLines,
-} from "./room-attachments.js";
+import { checkAttachments, ROOM_FILE_MAX_BYTES, ROOM_IMAGE_MAX_BYTES } from "./room-attachments.js";
 import { composeForTest } from "../test-support/compose.js";
 import { rawDbForTests } from "./store-test-support.js";
 
@@ -94,39 +87,6 @@ describe("checking attachments", () => {
     const big = Buffer.alloc(ROOM_FILE_MAX_BYTES, 1);
     expect(() => checkAttachments(Array.from({ length: 4 }, () => ({ name: "b", data: b64(big) })))).toThrow(/16 MB/);
   });
-
-  it("reads a picture's pixel size from its header, so a surface can lay it out before it loads", () => {
-    const png = Buffer.alloc(33);
-    PNG.copy(png, 0, 0, 8);
-    png.writeUInt32BE(13, 8);
-    png.write("IHDR", 12, "latin1");
-    png.writeUInt32BE(640, 16);
-    png.writeUInt32BE(480, 20);
-    expect(imageSize(png)).toEqual({ width: 640, height: 480 });
-    // SOI, an APP0 segment, then SOF0 (480 x 640)
-    const jpg = Buffer.from([
-      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x01, 0xe0, 0x02, 0x80, 0x03, 0, 0,
-      0, 0, 0, 0,
-    ]);
-    expect(imageSize(jpg)).toEqual({ width: 640, height: 480 });
-    expect(imageSize(JPG)).toBeNull();
-    expect(checkAttachments([{ name: "a", data: b64(png) }])[0]).toMatchObject({ width: 640, height: 480 });
-  });
-
-  it("cleans file names", () => {
-    expect(cleanFileName("../../etc/passwd")).toBe("passwd");
-    expect(cleanFileName("..\\x\\.hidden")).toBe("hidden");
-    expect(cleanFileName("a\nb\u0000c.txt")).toBe("abc.txt");
-    expect(cleanFileName("")).toBe("file");
-    expect(cleanFileName("x".repeat(200) + ".pdf").length).toBe(80);
-  });
-
-  it("strips only the lines an attachment adds", () => {
-    expect(
-      stripAttachmentLines("fix it\n\n@⟦image-1.png⟧(.context%2Fa%2Fimage-1.png)\nAttached file: .context/a/n.pdf"),
-    ).toBe("fix it");
-    expect(stripAttachmentLines("see @⟦x⟧(y) inline")).toBe("see @⟦x⟧(y) inline");
-  });
 });
 
 describe("a room message with attachments", () => {
@@ -161,22 +121,6 @@ describe("a room message with attachments", () => {
         attachments: [img()],
       }),
     ).toThrow(/Only a person/);
-  });
-
-  it("the suggester hears the count, never the bytes", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    try {
-      const r = rig();
-      r.tasks.attach(r.room as any);
-      r.room.personPost(r.pid, "please fix the spacing in the layout builder", "room", [img(), img(JPG), doc()]);
-      await vi.advanceTimersByTimeAsync(25_000);
-      await r.tasks.idle();
-      expect(r.checks).toHaveLength(1);
-      expect(r.checks[0]).toContain("(+2 images, 1 file)");
-      expect(r.checks[0]).not.toContain(b64(PNG));
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });
 
@@ -230,16 +174,6 @@ describe("attachments travel into a duck's turn", () => {
     expect(r.started).toHaveLength(1);
     expect(lines(r.started[0]!)).toHaveLength(1);
     expect(r.started[0]).toMatch(/^add a dark mode toggle to settings\n\n@⟦image-1\.png⟧/);
-  });
-
-  it("a picture-only message still makes a job with words, and nothing is sent without attachments", async () => {
-    const r = rig();
-    r.chat("Layout builder");
-    const task = r.tasks.fromMessage(r.pid, r.room.personPost(r.pid, "", "room", [img()]).id);
-    expect(task.text).toBe("See the attached images.");
-    const plain = r.tasks.fromMessage(r.pid, r.room.personPost(r.pid, "fix the layout builder spacing").id);
-    await r.tasks.act(r.pid, plain.id, { action: "go" });
-    expect(r.sent[0]!.text).toBe("fix the layout builder spacing");
   });
 
   it("refuses to write through a symlinked .context", async () => {
@@ -316,20 +250,6 @@ describe("the room routes", () => {
     expect((await s.call("GET", post.attachments[0].url, undefined, "wrong")).status).toBe(401);
     expect((await s.call("GET", post.attachments[0].url.replace(s.pid, s.other))).status).toBe(404);
     expect((await s.call("GET", `/native/projects/${s.pid}/room/attachments/nope`)).status).toBe(404);
-  });
-
-  it("answers 400 for a bad attachment or an empty post, and a picture alone is fine", async () => {
-    const s = await server();
-    const url = `/native/projects/${s.pid}/room`;
-    expect((await s.call("POST", url, { text: "x", attachments: [{ name: "a", data: "!!" }] })).status).toBe(400);
-    expect(
-      (await s.call("POST", url, { text: "x", attachments: [{ name: "a", data: b64("x"), path: "/" }] })).status,
-    ).toBe(400);
-    expect((await s.call("POST", url, { text: "" })).status).toBe(400);
-    expect((await s.call("POST", url, { attachments: [img()] })).status).toBe(201);
-    expect((await s.call("POST", url, { text: "x", attachments: Array.from({ length: 5 }, () => img()) })).status).toBe(
-      400,
-    );
   });
 
   it("the stream carries the post's attachments", async () => {

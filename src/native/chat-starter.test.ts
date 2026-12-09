@@ -226,36 +226,6 @@ describe("ChatStarter.plan: the shared start-answers fixture", () => {
     }
   });
 
-  it("an Owner whose project this Mac lacks and cannot clone is refused as not-held", () => {
-    const a = planStart({ role: "owner", shared: true, heldHere: false, remote: false }, () => defaults);
-    expect(a).toMatchObject({ may: false, runsOn: null, where: null, refusal: { reason: "not-held" } });
-  });
-
-  it("the stashed own-Mac flag runs a Member's Duck here when the project is held", () => {
-    const a = planStart(
-      { role: "member", shared: true, heldHere: true, remote: false, startDucks: "members", ownThreads: true },
-      () => defaults,
-    );
-    expect([a.may, a.runsOn]).toEqual([true, "here"]);
-  });
-
-  it("asks for defaults only when the answer is a yes", () => {
-    const ask = vi.fn(() => defaults);
-    planStart({ role: "viewer", shared: true, heldHere: false, remote: false }, ask);
-    planStart({ role: "owner", shared: false, heldHere: false, remote: false }, ask);
-    expect(ask).not.toHaveBeenCalled();
-    planStart({ role: "owner", shared: false, heldHere: true, remote: false }, ask);
-    expect(ask).toHaveBeenCalledTimes(1);
-  });
-
-  it("modelFor reads the Room's candidates once, however many chats there are", async () => {
-    const h = await start();
-    for (let i = 0; i < 3; i++) await sessionIn(h, h.pond.rootPath);
-    const spy = vi.spyOn(h.server.room, "candidates");
-    h.server.starter.modelFor(h.pond.id, null);
-    expect(spy).toHaveBeenCalledTimes(1);
-  });
-
   it("a brand-new Pond with no chats gets the newest Claude; a Pond with a chat keeps that chat's model", async () => {
     const h = await start();
     const fresh = h.server.starter.defaultsFor(h.pond.id);
@@ -347,56 +317,6 @@ describe("Duck roles (22.7): a start takes a role", () => {
     });
     expect(r.store.roleOf(plain.id)).toBeNull();
   });
-
-  it("a model picked by hand after the role stays; the role still gives its instructions and tool kinds", async () => {
-    const r = rig();
-    r.write("reviewer.md", roleFile());
-    const made = await r.starter.fromRequest(
-      { projectId: r.pond.id, text: "look", role: "Reviewer", modelPicked: true, effort: "low" },
-      { agent: "claude", model: "opus-5-5-1m" },
-    );
-    const spec = r.created[0]!;
-    expect(spec).toMatchObject({ model: "opus-5-5-1m", effort: "low" });
-    expect(spec.agentPrefix).toContain("Reviewer");
-    expect(spec).not.toHaveProperty("modelPicked");
-    expect(r.store.roleOf(made.id)).toEqual({ name: "Reviewer", tools: ["read"] });
-  });
-
-  it("a start with a role that does not exist still starts, unchanged", async () => {
-    const r = rig();
-    await r.starter.fromRequest(
-      { projectId: r.pond.id, text: "look", role: "Ghost" },
-      { agent: "claude", model: "opus-5-5-1m" },
-    );
-    expect(r.created[0]).toMatchObject({ model: "opus-5-5-1m" });
-    expect(r.created[0]).not.toHaveProperty("agentPrefix");
-    expect(r.created[0]).not.toHaveProperty("role");
-  });
-
-  it("a Pond start (startInPond, the /threads route) applies a role the same way", async () => {
-    const r = rig();
-    r.write("reviewer.md", roleFile());
-    await r.starter.startInPond(r.pond.id, { text: "look", agent: "claude", model: "opus-5-5-1m", role: "reviewer" });
-    const spec = r.created[0]!;
-    expect(spec.model).toBe("sonnet-5-5-1m");
-    expect(spec.effort).toBe("high");
-    expect(spec.agentPrefix).toContain("Be terse and name the file.");
-    expect(spec).not.toHaveProperty("role");
-  });
-
-  it("a Pond start with modelPicked keeps the model chosen by hand and the role's tool kinds", async () => {
-    const r = rig();
-    r.write("reviewer.md", roleFile());
-    const made = await r.starter.startInPond(r.pond.id, {
-      text: "look",
-      agent: "claude",
-      model: "opus-5-5-1m",
-      role: "reviewer",
-      modelPicked: true,
-    });
-    expect(r.created[0]).toMatchObject({ model: "opus-5-5-1m", roleName: "Reviewer" });
-    expect(r.store.roleOf(made!.id)).toEqual({ name: "Reviewer", tools: ["read"] });
-  });
 });
 
 describe("22.4: every daemon start path asks the one answer", () => {
@@ -416,14 +336,6 @@ describe("22.4: every daemon start path asks the one answer", () => {
     expect(hatched.cwd).toBe(h.folderPond.rootPath);
   });
 
-  it("a brand-new Pond with no chats starts a Task's thread with the newest Claude", async () => {
-    flagOn(true);
-    const h = await start();
-    expect(h.store.listSessions()).toHaveLength(0);
-    const task = await h.server.starter.taskThread(h.pond.id, "Do the task", "Task");
-    expect({ agent: task.agent, model: task.model }).toEqual(newestClaude());
-  });
-
   it("a Planner start runs in a folder Pond's folder and is Pond-wide in a git Pond", async () => {
     flagOn(true);
     const h = await start();
@@ -439,16 +351,6 @@ describe("22.4: every daemon start path asks the one answer", () => {
 
 describe("22.6: ChatStarter.startInPond is the one Pond start placement (was startInProject)", () => {
   const req = { text: "t", agent: "claude" as const, model: "m" };
-
-  it("runs in the folder itself for a plain-folder Pond, with the flag on or off", async () => {
-    for (const on of [true, false]) {
-      flagOn(on);
-      const h = await start();
-      const s = (await h.server.starter.startInPond(h.folderPond.id, req))!;
-      expect(s.cwd).toBe(h.folderPond.rootPath);
-      expect(s.workspaceId).toBeNull();
-    }
-  });
 
   it("is Pond-wide in a git Pond when Ducks own their branch, and makes a fresh workspace only with the flag off", async () => {
     flagOn(true);

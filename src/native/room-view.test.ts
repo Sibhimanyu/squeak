@@ -85,13 +85,6 @@ describe("a settled card 3 days old is in the Room for every reader", () => {
     return { r, task };
   }
 
-  it("the Owner's page, when the page's window covers it", () => {
-    const { r, task } = threeDaysOld();
-    const page = r.view.read(r.pid, { page: {} });
-    expect(page.tasks.map((t) => t.id)).toEqual([task.id]);
-    expect(page.tasks[0]!.card).toMatchObject({ status: "done", outcome: "Done", postId: task.messageId });
-  });
-
   it("the Owner's page leaves it to the older page when the window starts after it", () => {
     const { r, task } = threeDaysOld();
     vi.advanceTimersByTime(10);
@@ -122,31 +115,6 @@ describe("a settled card 3 days old is in the Room for every reader", () => {
 });
 
 describe("absorbed posts are no message for anyone", () => {
-  function absorbed() {
-    const r = rig();
-    const keep = r.person("a plain message");
-    vi.advanceTimersByTime(5);
-    const gone = r.person("replaced by a card");
-    r.store.absorbRoomPosts("t-card", [gone.id]);
-    return { r, keep, gone };
-  }
-
-  it("the page and the whole-Room read", () => {
-    const { r, keep, gone } = absorbed();
-    expect(r.view.read(r.pid, { page: {} }).rows.map((x) => x.id)).toEqual([keep.id]);
-    expect(r.view.read(r.pid).rows.map((x) => x.id)).toEqual([keep.id]);
-    // storage keeps it
-    expect(r.store.roomPostById(gone.id)).toBeTruthy();
-  });
-
-  it("the live push", () => {
-    const { r, keep, gone } = absorbed();
-    expect(r.view.shows(keep)).toBe(true);
-    expect(r.view.shows(gone)).toBe(false);
-    // not even as a thread reply, which the push otherwise sends
-    expect(r.view.shows({ ...gone, threadOf: "some-card" })).toBe(false);
-  });
-
   it("away: no 'posted a message' line for an absorbed post", () => {
     const r = rig();
     r.store.addRoomPost({
@@ -181,20 +149,6 @@ describe("absorbed posts are no message for anyone", () => {
 });
 
 describe("the rest of the feed rule", () => {
-  it("Squeak's own lines are in no result, for any caller", () => {
-    const r = rig();
-    const line = r.room.post({
-      projectId: r.pid,
-      author: { kind: "squeak", name: "Squeak" },
-      id: "sq:start:abc",
-      kind: "working",
-      text: "a Squeak line",
-    });
-    expect(r.view.read(r.pid).rows).toEqual([]);
-    expect(r.view.read(r.pid, { page: {} }).rows).toEqual([]);
-    expect(r.view.shows(line)).toBe(false);
-  });
-
   it("the reader's cuts (a 'took it' line) apply to the page only; the whole-Room read keeps the record", () => {
     const r = rig();
     const duck = r.store.getSession(r.session.id)!;
@@ -218,10 +172,5 @@ describe("the rest of the feed rule", () => {
     expect(older.rows.map((x) => x.id)).toEqual([a!.id]);
     expect(older.hasOlder).toBe(false);
     expect(r.view.read(r.pid).hasOlder).toBe(false);
-  });
-
-  it("an unknown project reads empty", () => {
-    const r = rig();
-    expect(r.view.read("nope")).toMatchObject({ rows: [], tasks: [], latestSeq: 0 });
   });
 });

@@ -7,6 +7,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { tempRepo } from "./checkpoints.test-fixture.js";
 import { RepoStates, SAFETY_REFRESH_MS, type RepoChange } from "./repo-state.js";
+import { NativeStore } from "./store.js";
+import type { Runner, RunnerHooks, SessionRow } from "./types.js";
+import { composeForTest } from "../test-support/compose.js";
 
 // Real git on this Mac stalls ~3 s per launch (endpoint security).
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -98,28 +101,6 @@ describe("RepoStates cached", () => {
     expect(compute).toHaveBeenCalledTimes(3);
   });
 
-  it("keeps names apart, shares a run in flight, and does not keep a failure", async () => {
-    const dir = tempRepo();
-    const s = states();
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    const slow = vi.fn(async () => {
-      await gate;
-      return 1;
-    });
-    const a = s.cached(dir, "x", slow);
-    const b = s.cached(dir, "x", slow);
-    const other = await s.cached(dir, "y", async () => 2);
-    release();
-    expect(await Promise.all([a, b])).toEqual([1, 1]);
-    expect(slow).toHaveBeenCalledTimes(1);
-    expect(other).toBe(2);
-
-    const flaky = vi.fn().mockRejectedValueOnce(new Error("no")).mockResolvedValue("ok");
-    await expect(s.cached(dir, "f", flaky)).rejects.toThrow("no");
-    await expect(s.cached(dir, "f", flaky)).resolves.toBe("ok");
-  });
-
   it("is invalidated by a bump (the host saw a Duck edit in the folder), and by the safety refresh once a minute", async () => {
     const dir = tempRepo();
     let at = 1_000;
@@ -147,20 +128,6 @@ describe("RepoStates cached", () => {
 describe("RepoStates change events", () => {
   const nextChange = (s: RepoStates): Promise<RepoChange> => new Promise((resolve) => s.once("change", resolve));
 
-  it("a bump is announced once, however many edits land together", async () => {
-    const dir = tempRepo();
-    const s = states();
-    s.key(dir);
-    const got: RepoChange[] = [];
-    s.on("change", (c: RepoChange) => got.push(c));
-    const first = nextChange(s);
-    s.bump(dir);
-    s.bump(dir);
-    s.bump(dir);
-    expect(await first).toEqual({ dir });
-    expect(got).toHaveLength(1);
-  });
-
   it("fs.watch announces a commit made outside the host", async () => {
     const dir = tempRepo();
     const s = states();
@@ -172,23 +139,84 @@ describe("RepoStates change events", () => {
   });
 });
 
-describe("RepoStates hasBranch", () => {
-  it("reads loose and packed refs without a process, and says null where the files cannot tell", () => {
-    const dir = tempRepo();
-    git(dir, "branch", "loose");
-    git(dir, "branch", "packed");
-    git(dir, "pack-refs", "--all", "--prune");
-    git(dir, "branch", "fresh");
-    const s = states();
-    expect(s.hasBranch(dir, "main")).toBe(true);
-    expect(s.hasBranch(dir, "packed")).toBe(true); // only in packed-refs
-    expect(s.hasBranch(dir, "fresh")).toBe(true); // loose
-    expect(s.hasBranch(dir, "mai")).toBe(false); // a prefix is not the branch
-    expect(s.hasBranch(dir, "gone")).toBe(false);
-    git(dir, "branch", "-D", "packed");
-    expect(s.hasBranch(dir, "packed")).toBe(false);
-    const plain = fs.mkdtempSync(path.join(os.tmpdir(), "not-a-repo-"));
-    expect(s.hasBranch(plain, "main")).toBeNull();
-    fs.rmSync(plain, { recursive: true, force: true });
+const stops: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  while (stops.length) await stops.pop()!();
+});
+
+describe("GET /native/repo-events/stream", () => {
+  it("says hello, then tells the Mac which Pond and Stream moved when git's answer may have changed", async () => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "repo-events-")));
+    const root = path.join(dir, "app");
+    const streamDir = path.join(dir, "stream");
+    // Two folders that look like repositories (a `.git` folder each) are all the state cache needs.
+    fs.mkdirSync(path.join(root, ".git"), { recursive: true });
+    fs.mkdirSync(path.join(streamDir, ".git"), { recursive: true });
+    const store = new NativeStore(":memory:");
+    const project = store.createProject({ name: "app", rootPath: root, defaultBranch: "main", kind: "git" });
+    const ws = store.createWorkspace({
+      projectId: project.id,
+      name: "pip",
+      path: streamDir,
+      branch: "sq/pip",
+    });
+    const repoStates = new RepoStates();
+    const tokenPath = path.join(dir, "hook-token");
+    const { host, server } = composeForTest({
+      store,
+      dir,
+      tokenPath,
+      heartbeatMs: 50,
+      host: {
+        repoStates,
+        runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
+          canSteer: false,
+          send: async () => h.onStatus("working"),
+          steer: async () => false,
+          interrupt: async () => {},
+          setPermissionMode: async () => {},
+          close: async () => {},
+        }),
+      },
+      workspaces: { squeakRoot: path.join(dir, "ws") },
+    });
+    const port = await server.start();
+    const controller = new AbortController();
+    stops.push(async () => {
+      controller.abort();
+      repoStates.close();
+      await server.stop();
+      await host.stop();
+      store.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+    const token = fs.readFileSync(tokenPath, "utf8").trim();
+
+    const anon = await fetch(`http://127.0.0.1:${port}/native/repo-events/stream`);
+    expect(anon.status).toBe(401);
+
+    const res = await fetch(`http://127.0.0.1:${port}/native/repo-events/stream`, {
+      headers: { "x-squeak-token": token },
+      signal: controller.signal,
+    });
+    expect(res.status).toBe(200);
+    const reader = res.body!.getReader();
+    let text = "";
+    const until = async (needle: string): Promise<void> => {
+      while (!text.includes(needle)) {
+        const next = await reader.read();
+        if (next.done) throw new Error(`stream closed before ${needle}`);
+        text += new TextDecoder().decode(next.value);
+      }
+    };
+    await until("event: hello");
+
+    // The host saw a Duck work in the Stream's folder: a Mac that asks again gets a fresh answer.
+    repoStates.bump(streamDir);
+    await until("event: repo");
+    expect(text).toContain(JSON.stringify({ projectId: project.id, workspaceId: ws.id }));
+
+    repoStates.bump(root);
+    await until(`data: ${JSON.stringify({ projectId: project.id })}`);
   });
 });

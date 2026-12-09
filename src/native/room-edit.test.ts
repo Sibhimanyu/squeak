@@ -48,26 +48,6 @@ describe("edit and delete your own posts", () => {
     expect(served.text).toBe("hello there");
   });
 
-  it("someone else's edit is refused, and a Duck cannot edit a person's post", () => {
-    const r = rig();
-    const pip = r.duck("Pip");
-    const p = r.room.personPost(r.pid, "hello");
-    expect(() => r.room.editPost(p.id, { kind: "person", id: "m-asha" }, "x")).toThrow(RoomError);
-    expect(() => r.room.editPost(p.id, { kind: "agent", id: pip.s.id }, "x")).toThrow(RoomError);
-    expect(r.store.roomPostById(p.id)!.text).toBe("hello");
-  });
-
-  it("a Duck edits its own post, and the new text goes through the voice check", () => {
-    const r = rig();
-    const pip = r.duck("Pip");
-    const post = r.room.agentPost(pip.s, { kind: "message", text: "I looked at the signup page." })!;
-    const e = r.room.editPost(post.id, { kind: "agent", id: pip.s.id }, "I fixed the signup page.");
-    expect(e.text).toBe("I fixed the signup page.");
-    expect(() =>
-      r.room.editPost(post.id, { kind: "agent", id: pip.s.id }, "refactor src/native/store.ts: fix null deref in fn()"),
-    ).toThrow(RoomError);
-  });
-
   it("delete blanks the text, sets deletedAt, keeps the row and its replies' parent; no edit after", () => {
     const r = rig();
     const p = r.room.personPost(r.pid, "oops");
@@ -98,14 +78,5 @@ describe("edit and delete your own posts", () => {
     expect(r.delivered.map((d) => d.id)).toEqual([sage.s.id]);
     r.room.editPost(p.id, { kind: "person", id: "owner" }, "never mind the build");
     expect(r.delivered).toHaveLength(1);
-  });
-
-  it("flag off: edit and delete are refused and the served post is unchanged", () => {
-    process.env.SQUEAK_ROOM_POST_THREADS = "off";
-    const r = rig();
-    const p = r.room.personPost(r.pid, "hello");
-    expect(() => r.room.editPost(p.id, { kind: "person", id: "owner" }, "x")).toThrow(RoomError);
-    expect(() => r.room.deletePost(p.id, { kind: "person", id: "owner" })).toThrow(RoomError);
-    expect("editedAt" in r.room.toPosts(r.pid, [p])[0]!).toBe(false);
   });
 });

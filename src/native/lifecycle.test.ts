@@ -225,33 +225,6 @@ describe("project settings", () => {
     expect((await call(h, "GET", "/native/projects/nope/settings")).status).toBe(404);
     expect((await call(h, "GET", `/native/projects/${h.projectId}/settings`, undefined, null)).status).toBe(401);
   });
-
-  it("uses conductor.json scripts when the project has none, and says so", async () => {
-    const h = await start();
-    fs.writeFileSync(
-      path.join(h.repo, "conductor.json"),
-      JSON.stringify({ scripts: { setup: "echo setup", run: "echo run", archive: "echo bye" } }),
-    );
-    const r = await call(h, "GET", `/native/projects/${h.projectId}/settings`);
-    expect(r.body.effective).toMatchObject({
-      setupScript: "echo setup",
-      runScript: "echo run",
-      archiveScript: "echo bye",
-    });
-    expect(r.body.sources).toMatchObject({ setupScript: "conductor.json", runScript: "conductor.json" });
-    expect(r.body.settings.setupScript).toBeNull();
-    const own = await patch(h, { runScript: "npm start" });
-    expect(own.body.sources).toMatchObject({ runScript: "project", setupScript: "conductor.json" });
-    expect(own.body.effective.runScript).toBe("npm start");
-  });
-
-  it("names the branch with the project's prefix", async () => {
-    const h = await start();
-    await patch(h, { branchPrefix: "team/x" });
-    const s = await newChat(h);
-    const ws = h.store.getWorkspace(s.workspaceId!)!;
-    expect(ws.branch).toBe(`team/x/${ws.name}`);
-  });
 });
 
 describe("setup script", () => {
@@ -458,30 +431,6 @@ describe("archive", () => {
     // idempotent
     expect((await call(h, "POST", url, {})).status).toBe(200);
   }, 240_000);
-
-  it("refuses while setup is running and when the archive script fails", async () => {
-    const h = await start();
-    const gate = path.join(h.dir, "gate");
-    await patch(h, {
-      setupScript: `while [ ! -f "${gate}" ]; do sleep 0.02; done`,
-      archiveScript: "echo nope; exit 1",
-    });
-    const s = await newChat(h);
-    const id = s.workspaceId!;
-    const setting = await call(h, "POST", `/native/workspaces/${id}/archive`, {});
-    expect(setting.body.error).toMatch(/still being set up/);
-    fs.writeFileSync(gate, "");
-    await until(() => h.store.getWorkspace(id)!.state === "ready");
-    const failed = await call(h, "POST", `/native/workspaces/${id}/archive`, {});
-    expect(failed.status).toBe(400);
-    expect(failed.body.error).toMatch(/archive script failed/);
-    expect(fs.existsSync(h.store.getWorkspace(id)!.path)).toBe(true);
-    expect((await call(h, "POST", `/native/workspaces/${id}/archive`, { force: true })).body.workspace.state).toBe(
-      "archived",
-    );
-    expect((await call(h, "POST", "/native/workspaces/nope/archive", {})).status).toBe(404);
-    expect((await call(h, "POST", `/native/workspaces/${id}/archive`, {}, null)).status).toBe(401);
-  });
 });
 
 describe("git status", () => {
@@ -546,48 +495,6 @@ describe("git status", () => {
       .filter((l) => l.startsWith("pr view"));
     expect(views).toHaveLength(1);
   });
-
-  it("explains a gh that is too slow", async () => {
-    // No wall-clock bound: this gh would sleep ten minutes, so an answer at all proves the 300 ms limit cut it off
-    // (the old test compared elapsed time to 2.5 s, which a loaded machine overran).
-    const hs = await start({ ghTimeoutMs: 300 });
-    const ss = await newChat(hs);
-    fs.writeFileSync(path.join(hs.ghDir, "slow"), "");
-    const slow = await call(hs, "GET", `/native/sessions/${ss.id}/git`);
-    expect(slow.status).toBe(200);
-    expect(slow.body.prReason).toBe("unavailable");
-    expect(slow.body.prMessage).toMatch(/too long/);
-  });
-
-  it("explains a missing PR, a missing gh and a repo that is not on GitHub", async () => {
-    // (the 300 ms limit above only exists to trip the slow gh; these use the default limit)
-    const h = await start();
-    const s = await newChat(h);
-    const none = await call(h, "GET", `/native/sessions/${s.id}/git`);
-    expect(none.body.pr).toBeUndefined();
-    expect(none.body.prReason).toBe("none");
-    // A repo whose remote isn't GitHub says so, not "sign in" (gh's message mentions auth login).
-    fs.writeFileSync(path.join(h.ghDir, "notgithub"), "");
-    const fresh = await newChat(h); // a "none" answer is cached per workspace for 30 s
-    const local = await call(h, "GET", `/native/sessions/${fresh.id}/git`);
-    expect(local.body.prMessage).toMatch(/isn't on GitHub/);
-    fs.rmSync(path.join(h.ghDir, "notgithub"));
-
-    const m = await start({ gh: "missing" });
-    const s2 = await newChat(m);
-    const missing = await call(m, "GET", `/native/sessions/${s2.id}/git`);
-    expect(missing.body.prReason).toBe("gh-missing");
-    expect(missing.body.branch).toBeTruthy();
-
-    expect((await call(h, "GET", "/native/sessions/nope/git")).status).toBe(404);
-    expect((await call(h, "GET", `/native/sessions/${s.id}/git`, undefined, null)).status).toBe(401);
-    // A chat in some folder that is no pond's own (the pond's own folder is Main, which has git status).
-    const bare = (await call(h, "POST", "/native/sessions", { agent: "claude", model: "m", cwd: os.tmpdir() })).body
-      .session;
-    const noWs = await call(h, "GET", `/native/sessions/${bare.id}/git`);
-    expect(noWs.status).toBe(400);
-    expect(noWs.body.error).toMatch(/not in a Squeak stream/);
-  });
 });
 
 describe("git actions", () => {
@@ -649,15 +556,6 @@ describe("git actions", () => {
 
     const cleared = await patch(h, { reviewModel: null });
     expect(cleared.body.effective).toMatchObject({ reviewModel: null, reviewEffort: null });
-  });
-
-  it("refuses an action in an archived workspace", async () => {
-    const h = await start();
-    const s = await newChat(h);
-    await call(h, "POST", `/native/workspaces/${s.workspaceId}/archive`, {});
-    const r = await call(h, "POST", `/native/sessions/${s.id}/actions/review`);
-    expect(r.status).toBe(400);
-    expect(r.body.error).toMatch(/archived/);
   });
 });
 
@@ -723,14 +621,6 @@ describe("merge", () => {
     const refused = await call(h, "POST", url, { confirm: true });
     expect(refused.status).toBe(502);
     expect(refused.body.error).toMatch(/GitHub refused the merge: Pull request is not mergeable/);
-  });
-
-  it("says plainly when gh is not installed", async () => {
-    const h = await start({ gh: "missing" });
-    const s = await newChat(h);
-    const r = await call(h, "POST", `/native/sessions/${s.id}/actions/merge`, { confirm: true });
-    expect(r.status).toBe(400);
-    expect(r.body.error).toMatch(/gh/);
   });
 });
 

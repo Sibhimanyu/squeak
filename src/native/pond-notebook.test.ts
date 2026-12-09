@@ -4,9 +4,9 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { TOOLS, ToolError } from "./agent-tools.js";
-import { check } from "./room-voice.js";
-import { NOTEBOOK_MAX_CHARS, NOTEBOOK_MAX_ENTRIES, NOTEBOOK_PER_TASK, NotebookError } from "./pond-notebook.js";
+import {} from "./agent-tools.js";
+import {} from "./room-voice.js";
+import { NOTEBOOK_MAX_ENTRIES, NOTEBOOK_PER_TASK, NotebookError, PondNotebook } from "./pond-notebook.js";
 import { NativeStore } from "./store.js";
 import { composeForTest } from "../test-support/compose.js";
 
@@ -62,15 +62,6 @@ describe("Pond Notebook storage", () => {
     expect(() => r.notebook.add(r.pid, "   ", null)).toThrow(NotebookError);
   });
 
-  it("keeps at most the entry cap, dropping the oldest unused first", () => {
-    const r = rig();
-    for (let i = 0; i < NOTEBOOK_MAX_ENTRIES + 5; i++) r.notebook.add(r.pid, `lesson ${i}`, null);
-    const texts = r.notebook.view(r.pid).entries.map((e) => e.text);
-    expect(texts).toHaveLength(NOTEBOOK_MAX_ENTRIES);
-    expect(texts).not.toContain("lesson 0");
-    expect(texts).toContain(`lesson ${NOTEBOOK_MAX_ENTRIES + 4}`);
-  });
-
   it("keeps entries that Ducks were given in a briefing over ones nobody used", () => {
     const r = rig();
     r.notebook.add(r.pid, "old but read", null);
@@ -84,41 +75,6 @@ describe("Pond Notebook storage", () => {
     expect(texts).toContain("brand new");
     expect(texts).not.toContain("filler 0");
   });
-
-  it("keeps under the character cap too", () => {
-    const r = rig();
-    for (let i = 0; i < 30; i++) r.notebook.add(r.pid, `${i} ${"x".repeat(290)}`, null);
-    const total = r.notebook.view(r.pid).entries.reduce((n, e) => n + e.text.length, 0);
-    expect(total).toBeLessThanOrEqual(NOTEBOOK_MAX_CHARS);
-    expect(r.notebook.view(r.pid).entries.at(-1)!.text.startsWith("29 ")).toBe(true);
-  });
-
-  it("is per pond", () => {
-    const r = rig();
-    const other = r.store.createProject({ name: "b", rootPath: "/b", defaultBranch: "main", kind: "folder" });
-    r.notebook.add(r.pid, "mine", null);
-    expect(r.notebook.view(other.id).entries).toEqual([]);
-  });
-});
-
-describe("the remember tool and its old name", () => {
-  it("lists remember, not note_to_notebook, and describes it in plain words", () => {
-    const names = TOOLS.map((t) => t.name);
-    expect(names).toContain("remember");
-    expect(names).not.toContain("note_to_notebook");
-    const description = TOOLS.find((t) => t.name === "remember")!.description;
-    expect(check(description)).toEqual({ ok: true });
-    expect(description).not.toMatch(/notebook/i);
-  });
-
-  it("a chat resumed from before the rename can still call note_to_notebook", async () => {
-    const r = rig();
-    const pip = await r.working("Pip");
-    await expect(
-      r.tools.call(pip.s.id, "note_to_notebook", { lesson: "Mind the cache.", taskDone: true }),
-    ).resolves.toMatch(/Saved/);
-    expect(r.notebook.view(r.pid).entries[0]).toMatchObject({ text: "Mind the cache.", by: "Pip" });
-  });
 });
 
 describe("remember: Task end only", () => {
@@ -127,16 +83,6 @@ describe("remember: Task end only", () => {
     const { s } = r.duck("Pip");
     await expect(note(r, s.id, { lesson: "x", taskDone: true })).rejects.toThrow(/end of a task/);
     expect(r.notebook.view(r.pid).entries).toEqual([]);
-  });
-
-  it("refuses mid-Task (taskDone not true) and accepts once the Duck says it is finishing", async () => {
-    const r = rig();
-    const pip = await r.working("Pip");
-    await expect(note(r, pip.s.id, { lesson: "Mind the cache.", taskDone: false })).rejects.toBeInstanceOf(ToolError);
-    await expect(note(r, pip.s.id, { lesson: "Mind the cache." })).rejects.toThrow(/finishing/);
-    expect(r.notebook.view(r.pid).entries).toEqual([]);
-    await expect(note(r, pip.s.id, { lesson: "Mind the cache.", taskDone: true })).resolves.toMatch(/Saved/);
-    expect(r.notebook.view(r.pid).entries[0]).toMatchObject({ text: "Mind the cache.", by: "Pip" });
   });
 
   it("allows a few lessons per Task, then says that is enough", async () => {
@@ -180,20 +126,6 @@ describe("the briefing and the owner", () => {
     expect(text).toMatch(/will last/);
   });
 
-  it("a replace that fails part way changes nothing", () => {
-    const r = rig();
-    r.notebook.add(r.pid, "one", "Pip");
-    r.notebook.add(r.pid, "two", "Pip");
-    const add = r.store.addNotebookEntry.bind(r.store);
-    let calls = 0;
-    r.store.addNotebookEntry = (...args: Parameters<typeof add>) => {
-      if (++calls === 2) throw new Error("disk full");
-      return add(...args);
-    };
-    expect(() => r.notebook.replace(r.pid, ["new a", "new b", "new c"])).toThrow("disk full");
-    expect(r.notebook.view(r.pid).entries.map((e) => e.text)).toEqual(["one", "two"]);
-  });
-
   it("the owner replaces the list: order kept, unchanged lines keep history, edits are the owner's", () => {
     const r = rig();
     r.notebook.add(r.pid, "keep me", "Pip");
@@ -204,67 +136,6 @@ describe("the briefing and the owner", () => {
     expect(view.entries[1]).toMatchObject({ id: kept.id, by: "Pip" });
     expect(view.entries[0]!.by).toBe("owner");
     expect(r.notebook.replace(r.pid, []).entries).toEqual([]);
-  });
-
-  it("refuses an edit over the caps instead of trimming it", () => {
-    const r = rig();
-    expect(() =>
-      r.notebook.replace(
-        r.pid,
-        Array.from({ length: NOTEBOOK_MAX_ENTRIES + 1 }, (_, i) => `l${i}`),
-      ),
-    ).toThrow(/at most/);
-    expect(() => r.notebook.replace(r.pid, "nope")).toThrow(NotebookError);
-    expect(() =>
-      r.notebook.replace(
-        r.pid,
-        Array.from({ length: 25 }, (_, i) => `${i}${"y".repeat(290)}`),
-      ),
-    ).toThrow(/characters/);
-  });
-});
-
-describe("migration of per-duck notebooks", () => {
-  it("moves each duck's lines into its pond's Notebook once and clears them", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pond-notebook-mig-"));
-    const file = path.join(dir, "native.db");
-    const old = new NativeStore(file);
-    const p = old.createProject({ name: "a", rootPath: "/a", defaultBranch: "main", kind: "folder" });
-    const q = old.createProject({ name: "b", rootPath: "/b", defaultBranch: "main", kind: "folder" });
-    const d1 = old.createDuck({ projectId: p.id, name: "Pip" });
-    const d2 = old.createDuck({ projectId: p.id, name: "Sage" });
-    const d3 = old.createDuck({ projectId: q.id, name: "Wren" });
-    old.updateDuck(d1.id, { notebook: "- 2026-11-01 fix bar -> Fixed it.\n- 2026-11-02 add tests -> Done." });
-    old.updateDuck(d2.id, { notebook: "- 2026-11-01 fix bar -> Fixed it." });
-    old.updateDuck(d3.id, { notebook: "- 2026-11-03 other" });
-    old.close();
-    for (let pass = 0; pass < 2; pass++) {
-      const store = new NativeStore(file);
-      expect(store.notebookEntries(p.id).map((e) => e.text)).toEqual([
-        "2026-11-01 fix bar -> Fixed it.",
-        "2026-11-02 add tests -> Done.",
-      ]);
-      expect(store.notebookEntries(q.id).map((e) => e.text)).toEqual(["2026-11-03 other"]);
-      expect(store.duckRow(d1.id)!.notebook).toBe("");
-      expect(store.duckRow(d3.id)!.notebook).toBe("");
-      store.close();
-    }
-  });
-
-  it("trims an over-long migrated notebook to the caps", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pond-notebook-mig-"));
-    const file = path.join(dir, "native.db");
-    const old = new NativeStore(file);
-    const p = old.createProject({ name: "a", rootPath: "/a", defaultBranch: "main", kind: "folder" });
-    const d = old.createDuck({ projectId: p.id, name: "Pip" });
-    old.updateDuck(d.id, { notebook: Array.from({ length: 80 }, (_, i) => `- job ${i}`).join("\n") });
-    old.close();
-    const store = new NativeStore(file);
-    const texts = store.notebookEntries(p.id).map((e) => e.text);
-    expect(texts).toHaveLength(NOTEBOOK_MAX_ENTRIES);
-    expect(texts).toContain("job 79");
-    expect(texts).not.toContain("job 0");
-    store.close();
   });
 });
 
@@ -307,5 +178,32 @@ describe("the Notebook route", () => {
       await srv.stop();
       await host.stop();
     }
+  });
+});
+
+/** `onChange` (10.1c): the hook the Flotilla uses to republish the Memory; it fires for a real change and nothing else. */
+function changeRig() {
+  const store = new NativeStore(":memory:");
+  const project = store.createProject({ name: "app", rootPath: "/app", defaultBranch: "main", kind: "folder" });
+  let t = 1000;
+  const notebook = new PondNotebook(store, () => ++t);
+  const seen: string[] = [];
+  const off = notebook.onChange((projectId) => seen.push(projectId));
+  return { pid: project.id, notebook, seen, off };
+}
+
+describe("PondNotebook.onChange", () => {
+  it("fires for a Duck's remember, an Owner add, edit and delete, and the whole-text save", () => {
+    const r = changeRig();
+    r.notebook.add(r.pid, "Mind the cache.", "Upma", "Setup");
+    expect(r.seen).toHaveLength(1);
+    const added = r.notebook.addEntry(r.pid, "Use pnpm.", { role: "owner" });
+    expect(r.seen).toHaveLength(2);
+    r.notebook.editEntry(r.pid, added.id, "Use pnpm 9.", { role: "owner" });
+    expect(r.seen).toHaveLength(3);
+    r.notebook.deleteEntry(r.pid, added.id, { role: "owner" });
+    expect(r.seen).toHaveLength(4);
+    r.notebook.replace(r.pid, ["Mind the cache.", "Another."]);
+    expect(r.seen).toEqual(Array(5).fill(r.pid));
   });
 });

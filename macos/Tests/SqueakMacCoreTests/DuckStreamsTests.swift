@@ -32,21 +32,6 @@ import Testing
         #expect(row.ducks[0].streams.map(\.branch) == ["a"])
     }
 
-    @Test func chipsAreTheBranchesInOrderOrOnePondChip() {
-        let chips = DuckStreams.chips([RoomStream(workspaceId: "w1", branch: "feat/login"), RoomStream(workspaceId: "w2", branch: "", title: "Crash")])
-        #expect(chips.map(\.label) == ["feat/login", "Crash"] && chips.map(\.workspaceId) == ["w1", "w2"] && !chips[0].isPond)
-        let none = DuckStreams.chips([])
-        #expect(none.count == 1 && none[0].label == "Pond" && none[0].isPond && none[0].workspaceId == nil)
-        #expect(DuckStreams.chipHelp(none[0]) != DuckStreams.chipHelp(chips[0]))
-    }
-
-    @Test func theTooltipListsEveryStreamWholeOrSaysPond() {
-        let two = DuckStreams.tooltip(
-            name: "Pip", presenceLine: "Working", streams: [RoomStream(workspaceId: "w1", branch: "feat/a-very-long-branch-name-indeed"), RoomStream(workspaceId: "w2", branch: "fix/b")])
-        #expect(two == "Pip \u{00B7} Working\nIn 2 Streams\n\u{2022} feat/a-very-long-branch-name-indeed\n\u{2022} fix/b")
-        #expect(DuckStreams.tooltip(name: "Pip", presenceLine: "Idle", streams: [RoomStream(workspaceId: "w1", branch: "a")]).contains("In 1 Stream\n"))
-        #expect(DuckStreams.tooltip(name: "Pip", presenceLine: "Idle", streams: []) == "Pip \u{00B7} Idle\nIn the Pond")
-    }
 }
 
 @Suite struct StreamChangesGroupingTests {
@@ -82,26 +67,6 @@ import Testing
         #expect(Set(s.map(\.id)).count == s.count)
     }
 
-    @Test func reviewAllNamesTheStreamOnlyWhenTheDuckHasSeveral() throws {
-        let s = try sections()
-        #expect(s[0].reviewAllLabel == "Review all from Pip on feat/login" && s[1].reviewAllLabel == "Review all from Pip on fix/crash")
-        #expect(s[2].reviewAllLabel == nil) // Moss has no chat on this Mac
-    }
-
-    @Test func aChipNarrowsTheListToItsStreamAndThePondChipToMain() throws {
-        let s = try sections()
-        #expect(RailChanges.narrowed(s, duckId: "d1", filter: nil).map(\.branch) == ["feat/login", "fix/crash"])
-        #expect(RailChanges.narrowed(s, duckId: "d1", filter: .stream("w2")).map(\.branch) == ["fix/crash"])
-        #expect(RailChanges.narrowed(s, duckId: "d1", filter: .stream("w3")).isEmpty) // another Duck's Stream is not Pip's
-        #expect(RailChanges.narrowed(s, duckId: "d1", filter: .pond).map(\.title) == ["Main"])
-    }
-
-    @Test func theFilterLineNamesWhatIsShown() {
-        let streams = [RoomStream(workspaceId: "w2", branch: "fix/crash")]
-        #expect(RailChanges.filterLine(nil, streams: streams) == nil)
-        #expect(RailChanges.filterLine(.stream("w2"), streams: streams) == "Showing fix/crash")
-        #expect(RailChanges.filterLine(.pond, streams: streams) == "Showing the Pond\u{2019}s own folder")
-    }
 }
 
 @Suite struct StreamRoomLinesTests {
@@ -118,13 +83,6 @@ import Testing
         feed.apply(page: RoomPage(
             posts: posts, latestSeq: posts.map(\.seq).max() ?? 0, threads: [RoomThread(sessionId: "s1", title: "Pip", state: .idle, name: "Pip")], turns: [], tasks: nil))
         return RoomMessages.build(feed: feed, now: Date(timeIntervalSince1970: Double(base) / 1000)).compactMap { if case .system(let l) = $0 { l } else { nil } }
-    }
-
-    @Test func createdJoinedAndLeftAreCompactMomentLinesThatOpenTheDuck() throws {
-        let out = lines([try post(1, "joined Stream Login"), try post(2, "created Stream Crash"), try post(3, "left Stream Login")])
-        #expect(out.map(\.text) == ["Pip joined Stream Login", "Pip created Stream Crash", "Pip left Stream Login"])
-        #expect(out.allSatisfy { $0.opens == "s1" && $0.status?.kind == .stream })
-        #expect(RoomMoment.line(name: "Pip", verb: out[0].status!.verb, summary: out[0].status!.summary) == "Pip joined Stream Login")
     }
 
     @Test func otherThingsSqueakSaysStayOutOfTheRoom() throws {

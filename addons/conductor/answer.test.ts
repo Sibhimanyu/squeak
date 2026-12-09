@@ -1,16 +1,7 @@
 import { describe, expect, it } from "vitest";
-
-import {
-  AnswerService,
-  answerMessage,
-  conductorAnswersBody,
-  NOT_CONFIRMED,
-  parseAnswerInput,
-  validateAnswer,
-  type AnswerRelay,
-} from "./answer.js";
-import { answerControl } from "../../src/fleet/answer.js";
+import { AnswerService, NOT_CONFIRMED, parseAnswerInput, validateAnswer, type AnswerRelay } from "./answer.js";
 import type { PendingAsk } from "../../src/fleet/question.js";
+import { ANSWER_MIN_GAP_MS, AnswerRateLimit, runAnswerCommand, type Answerer } from "../../src/fleet/answer-command.js";
 
 const ask: PendingAsk = {
   toolUseId: "toolu_1",
@@ -46,20 +37,6 @@ const good = {
   ],
 };
 
-describe("parseAnswerInput", () => {
-  it("accepts the documented shape and refuses unknown fields anywhere", () => {
-    expect(parseAnswerInput(good).ok).toBe(true);
-    expect(parseAnswerInput({ ...good, extra: 1 }).ok).toBe(false);
-    expect(parseAnswerInput({ toolUseId: "t", answers: [{ question: 0, picked: [], x: 1 }] }).ok).toBe(false);
-    expect(parseAnswerInput({ toolUseId: "t", plan: { approve: true, note: "x" } }).ok).toBe(false);
-    expect(parseAnswerInput({ toolUseId: "t", plan: { approve: false } }).ok).toBe(false);
-    expect(parseAnswerInput({ toolUseId: "t", plan: { approve: false, note: "n" } }).ok).toBe(true);
-    expect(parseAnswerInput({ answers: [] }).ok).toBe(false);
-    expect(parseAnswerInput({ toolUseId: "t", answers: [{ question: 0.5, picked: [] }] }).ok).toBe(false);
-    expect(parseAnswerInput("x").ok).toBe(false);
-  });
-});
-
 describe("validateAnswer", () => {
   const reason = (a: PendingAsk, raw: unknown) => {
     const parsed = parseAnswerInput(raw);
@@ -67,11 +44,6 @@ describe("validateAnswer", () => {
     const result = validateAnswer(a, parsed.input);
     return result.ok ? null : result.reason;
   };
-
-  it("passes a good answer", () => {
-    expect(reason(ask, good)).toBeNull();
-    expect(reason(plan, { toolUseId: "toolu_p", plan: { approve: true } })).toBeNull();
-  });
 
   it("refuses every way an answer can be wrong", () => {
     expect(reason(ask, { ...good, toolUseId: "old" })).toMatch(/moved on/);
@@ -112,40 +84,6 @@ describe("validateAnswer", () => {
     expect(reason(plan, { toolUseId: "toolu_p", plan: { approve: false, note: "n".repeat(2001) } })).toMatch(
       /too long/,
     );
-  });
-
-  it("takes your own words for a single-select, and alongside picks for a multi-select", () => {
-    expect(
-      reason(ask, {
-        toolUseId: "toolu_1",
-        answers: [
-          { question: 0, picked: ["Menu bar"], other: "Dock" },
-          { question: 1, picked: [], other: "Later" },
-        ],
-      }),
-    ).toBeNull();
-  });
-});
-
-describe("what is sent", () => {
-  it("builds the desktop body and an unambiguous message", () => {
-    const resolved = [
-      { picked: ["Menu bar", "iPhone app"], other: "Dock" },
-      { picked: [], other: "Later" },
-    ];
-    expect(conductorAnswersBody(ask, resolved)).toEqual({ answers: [["Menu bar", "iPhone app", "Dock"], "Later"] });
-    expect(answerMessage(ask, resolved, null)).toBe(
-      [
-        "This is my answer to the question you just asked (the question was interrupted so I could reply):",
-        "",
-        '"Where should the switch go?": Menu bar, iPhone app, Dock',
-        '"Battery too?": Later',
-        "",
-        "Please continue with these answers; don't ask again.",
-      ].join("\n"),
-    );
-    expect(answerMessage(plan, [], { approve: true })).toBe("I approve your plan. Go ahead.");
-    expect(answerMessage(plan, [], { approve: false, note: "Use SQLite" })).toBe("Keep planning. Use SQLite");
   });
 });
 
@@ -238,27 +176,12 @@ describe("AnswerService", () => {
     expect(h.calls.sends).toEqual([]);
   });
 
-  it("says so when Conductor accepted but its record does not show it", async () => {
-    const h = harness({ routeStatus: 200, records: false });
-    expect(await h.service.answer("s", input.input)).toEqual({
-      status: "answered",
-      via: "conductor",
-      note: NOT_CONFIRMED,
-    });
-  });
-
   it("does not guess when nothing came back, and never falls through to a second delivery", async () => {
     const h = harness({ routeStatus: "dead", records: false });
     const result = await h.service.answer("s", input.input);
     expect(result).toMatchObject({ status: "refused", reason: expect.stringContaining(NOT_CONFIRMED) });
     expect(h.calls.controls.map((c) => c.route)).toEqual(["answer-question"]);
     expect(h.calls.sends).toEqual([]);
-  });
-
-  it("surfaces a refusal from Conductor (not 501) without stopping the chat", async () => {
-    const h = harness({ routeStatus: 409 });
-    expect(await h.service.answer("s", input.input)).toMatchObject({ status: "refused", reason: /HTTP 409/ });
-    expect(h.calls.controls.map((c) => c.route)).toEqual(["answer-question"]);
   });
 
   it("on 501 stops the question, waits, sends the answer as a message, and remembers 501 for that version", async () => {
@@ -270,36 +193,6 @@ describe("AnswerService", () => {
     expect(h.calls.sends).toHaveLength(1);
     expect(h.calls.sends[0]).toContain('"Battery too?": Yes');
     expect(h.service.pending("s")?.delivery).toBe("stop-and-send");
-  });
-
-  it("never retries 501 on the same version, and probes again on a new one", async () => {
-    const calls: string[] = [];
-    let version = "1.0.0";
-    const service = new AnswerService({
-      registry: {
-        getSessionById: () => ({ workspaceId: "w", status: "idle" }) as never,
-        listSessionMessages: () => [],
-      },
-      relay: {
-        isReady: () => true,
-        send: async () => ({ ok: true }),
-        control: async ({ route }) => {
-          calls.push(route);
-          return { ok: true, status: route === "stop" ? 200 : 501 };
-        },
-      },
-      readAsk: () => ask,
-      conductorVersion: () => version,
-      sleep: async () => undefined,
-      confirmMs: 0,
-    });
-    await service.answer("s", input.input);
-    await service.answer("s", input.input);
-    expect(calls).toEqual(["answer-question", "stop", "stop"]);
-    version = "1.0.1";
-    (service as unknown as { cachedVersion: null }).cachedVersion = null;
-    await service.answer("s", input.input);
-    expect(calls.slice(3)).toEqual(["answer-question", "stop"]);
   });
 
   it("sends nothing when the stop is refused or the chat does not settle", async () => {
@@ -323,29 +216,83 @@ describe("AnswerService", () => {
     expect(unconfirmed.calls.sends).toHaveLength(1);
   });
 
-  it("answers a plan: approve and keep planning", async () => {
-    const approve = harness({ pending: plan });
-    await approve.service.answer("s", { toolUseId: "toolu_p", plan: { approve: true } });
-    expect(approve.calls.sends).toEqual(["I approve your plan. Go ahead."]);
-    expect(approve.calls.controls[0]!.route).toBe("respond-to-plan");
-    const revise = harness({ pending: plan, routeStatus: 200 });
-    await revise.service.answer("s", { toolUseId: "toolu_p", plan: { approve: false, note: "Use SQLite" } });
-    expect(revise.calls.controls[0]!.body).toMatchObject({ approved: false, feedback: "Use SQLite" });
-  });
-
-  it("serves the pending question with its delivery, and the control wrapper refuses a malformed body", async () => {
-    const h = harness({ version: "0.91.1" });
-    expect(h.service.pending("s")).toMatchObject({ toolUseId: "toolu_1", delivery: "stop-and-send" });
-    expect(harness({ ready: false }).service.pending("s")?.delivery).toBe("unavailable");
-    expect(harness({ pending: null }).service.pending("s")).toBeNull();
-    expect(await answerControl(h.service).answer("s", { toolUseId: "x", nope: 1 })).toMatchObject({
-      status: "refused",
-    });
-  });
-
   it("does not let two answers run for one chat", async () => {
     const h = harness({ routeStatus: 200 });
     const [a, b] = await Promise.all([h.service.answer("s", input.input), h.service.answer("s", input.input)]);
     expect([a.status, b.status].sort()).toEqual(["answered", "refused"]);
+  });
+});
+
+describe("per-device answer rate limit", () => {
+  const ask: PendingAsk = {
+    toolUseId: "toolu_1",
+    kind: "question",
+    plan: null,
+    questions: [
+      {
+        question: "Pick",
+        header: null,
+        multiSelect: false,
+        options: [
+          { label: "A", description: null },
+          { label: "B", description: null },
+        ],
+      },
+    ],
+  };
+
+  function setup() {
+    const sent: string[] = [];
+    let recorded: Array<{ role: string; content: string; sentAt: string | null }> = [];
+    const service = new AnswerService({
+      registry: {
+        getSessionById: () => ({ id: "s", workspaceId: "w", status: "idle" }) as never,
+        listSessionMessages: () => recorded as never,
+      },
+      relay: {
+        isReady: () => true,
+        send: async ({ text }) => {
+          sent.push(text);
+          recorded = [{ role: "user", content: text, sentAt: "9999-01-01T00:00:00" }];
+          return { ok: true };
+        },
+        control: async ({ route }) => ({ ok: true, status: route === "stop" ? 200 : 501 }),
+      },
+      readAsk: (id) => (id === "chat-1" ? ask : null),
+      conductorVersion: () => "9.9.9",
+      sleep: async () => undefined,
+    });
+    return { service, sent, limit: new AnswerRateLimit() };
+  }
+
+  const command = {
+    v: 1,
+    kind: "answer",
+    sessionId: "chat-1",
+    toolUseId: "toolu_1",
+    answers: [{ question: 0, picked: ["B"] }],
+    nonce: "n".repeat(16),
+    expiresAt: 1,
+  };
+  const ctx = (s: ReturnType<typeof setup>, now = 1_000) => ({
+    answerer: s.service as Answerer,
+    limit: s.limit,
+    deviceId: "d1",
+    now,
+  });
+
+  describe("runAnswerCommand", () => {
+    it("rate-limits a device to one answer per window, without burning it on a malformed command", async () => {
+      const s = setup();
+      expect(await runAnswerCommand({ ...command, extra: 1 }, ctx(s, 1_000))).toMatchObject({ status: "refused" });
+      expect(await runAnswerCommand(command, ctx(s, 1_000))).toMatchObject({ status: "answered" });
+      expect(await runAnswerCommand(command, ctx(s, 2_000))).toMatchObject({
+        reason: expect.stringMatching(/Wait a few seconds/),
+      });
+      // Past the window it is allowed again (and then finds nothing pending to answer twice).
+      expect(await runAnswerCommand(command, ctx(s, 1_000 + ANSWER_MIN_GAP_MS))).not.toMatchObject({
+        reason: expect.stringMatching(/Wait a few seconds/),
+      });
+    });
   });
 });

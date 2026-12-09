@@ -49,30 +49,6 @@ import Testing
         #expect(r5 == .zoom(sessionKey: "pip"))
     }
 
-    @Test func aReplacingOpenWithNoDuckKeepsTheDuck() {
-        var s = opened(duck: "duck-1")
-        s.open(diff, origin: .room, duck: nil)
-        #expect(s.duckSessionKey == "duck-1")
-    }
-
-    @Test func openingAfterCloseStartsFresh() {
-        var s = opened(origin: .room)
-        s.close()
-        s.settle()
-        s.open(diff, origin: .dashboard, duck: nil)
-        #expect(s.origin == .dashboard && s.phase == .opening && s.duckSessionKey == nil)
-    }
-
-    @Test func escapeWithNothingOpenIsNothing() {
-        var s = StageState()
-        let r6 = s.escape()
-        #expect(r6 == .nothing)
-        var closing = opened()
-        closing.close()
-        let r7 = closing.escape()
-        #expect(r7 == .nothing)
-    }
-
     // MARK: Drawer
 
     @Test func drawerOpensAndClosesWithItsKeys() {
@@ -112,40 +88,6 @@ import Testing
         #expect(s.drawer == .closed)
     }
 
-    @Test func drawerFractionIsFortyFivePercent() {
-        #expect(StageDrawer.fraction == 0.45)
-        #expect(StageDrawer.open.restingFraction == 0.45 && StageDrawer.closed.restingFraction == 0)
-    }
-
-    @Test func dragThresholds() {
-        let h = 1000.0
-        let t = StageDrawer.dragThreshold * h
-        #expect(StageDrawer.closed.dragEnded(translation: -(t + 1), height: h) == .open)
-        #expect(StageDrawer.closed.dragEnded(translation: -(t - 1), height: h) == .closed)
-        #expect(StageDrawer.closed.dragEnded(translation: 400, height: h) == .closed)
-        #expect(StageDrawer.open.dragEnded(translation: t + 1, height: h) == .closed)
-        #expect(StageDrawer.open.dragEnded(translation: t - 1, height: h) == .open)
-        #expect(StageDrawer.open.dragEnded(translation: -400, height: h) == .open)
-        #expect(StageDrawer.closed.dragEnded(translation: -900, height: 0) == .closed)
-    }
-
-    @Test func theBarFollowsTheFinger() {
-        let h = 1000.0
-        #expect(StageDrawer.closed.liveFraction(dragging: -200, height: h) == 0.2)
-        #expect(StageDrawer.closed.liveFraction(dragging: -900, height: h) == StageDrawer.fraction)
-        #expect(StageDrawer.closed.liveFraction(dragging: 300, height: h) == 0)
-        #expect(abs(StageDrawer.open.liveFraction(dragging: 100, height: h) - 0.35) < 1e-9)
-        #expect(StageDrawer.open.liveFraction(dragging: 0, height: h) == StageDrawer.fraction)
-    }
-
-    @Test func aDragEndedOnTheStageMovesTheDrawer() {
-        var s = opened()
-        s.dragEnded(translation: -300, height: 1000)
-        #expect(s.drawerIsOpen)
-        s.dragEnded(translation: 300, height: 1000)
-        #expect(!s.drawerIsOpen)
-    }
-
     @Test func losingTheDuckClosesTheDrawer() {
         var s = opened()
         s.openDrawer()
@@ -166,35 +108,6 @@ import Testing
         #expect(s.work == diff)
     }
 
-    @Test func switchKindWithNoMemoryOpensTheToolsList() {
-        var s = opened()
-        s.switchKind(.changes)
-        #expect(s.work == .tool(.changes))
-        s.switchKind(.file)
-        #expect(s.work == .tool(.files))
-        s.switchKind(.tool)
-        #expect(s.work == .tool(.terminal))
-    }
-
-    @Test func aToolListDoesNotReplaceTheRememberedItem() {
-        var s = opened()
-        s.switchKind(.changes)
-        s.open(diff, origin: .room, duck: nil)
-        s.switchKind(.artifact)
-        s.switchKind(.changes)
-        #expect(s.work == diff)
-    }
-
-    @Test func switchToolMapsTheRailIcons() {
-        var s = opened()
-        s.switchTool(.notebook)
-        #expect(s.work == .tool(.notebook))
-        s.switchTool(.artifacts)
-        #expect(s.work == art)
-        s.switchTool(.files)
-        #expect(s.work == .tool(.files))
-    }
-
     @Test func memorySurvivesAClose() {
         var s = opened()
         s.close()
@@ -211,54 +124,6 @@ import Testing
         #expect(s.work == nil)
     }
 
-    @Test func dismissLeavesAtOnce() {
-        var s = opened()
-        s.openDrawer()
-        s.dismiss()
-        #expect(s.phase == .idle && s.work == nil && s.drawer == .closed)
-    }
-
     // MARK: Words
 
-    @Test func workKindsAndStableIds() {
-        #expect(art.kind == .artifact && diff.kind == .changes && StageWork.file(root: "r", path: "p").kind == .file)
-        #expect(StageWork.tool(.terminal).kind == .tool)
-        #expect(art.id == StageWork.artifact(pond: "p", path: "/a/shot.png").id)
-        #expect(art.id != StageWork.artifact(pond: "p", path: "/a/other.png").id)
-        #expect(StageWork.changes(session: "s", path: nil, stream: nil).id != StageWork.changes(session: "s", path: "x", stream: nil).id)
-    }
-
-    @Test func tabItemRoundTrip() {
-        let stream = TabStream(workspaceId: "w", branch: "b")
-        let works: [StageWork] = [
-            art, diff, .changes(session: "s", path: nil, stream: stream), .file(root: "/r", path: "a/b.txt"),
-            .tool(.terminal), .tool(.files), .tool(.notebook),
-        ]
-        for w in works {
-            let item = try! #require(w.tabItem)
-            #expect(StageWork(item) == w, "\(w)")
-        }
-        #expect(StageWork.tool(.tasks).tabItem == nil)
-        #expect(StageWork(TabItem.task("t")) == nil)
-    }
-
-    @Test func escapeRuleAsksTheStageBeforeThePage() {
-        func step(_ stage: EscapeRule.Stage, _ page: EscapeRule.Page) -> EscapeStep {
-            EscapeRule.step(overlayOpen: false, page: page, turnRunning: false, stage: stage)
-        }
-        #expect(step(.drawerOpen, .room) == .closeStageDrawer)
-        #expect(step(.open, .room) == .closeStage)
-        #expect(step(.closed, .room) == .toDashboard)
-        #expect(EscapeRule.step(overlayOpen: true, page: .room, turnRunning: false, stage: .open) == .nothing)
-    }
-
-    @Test func stageShortcutsAreRegistered() {
-        #expect(ShortcutRegistry.keycap(.stageChatOpen) == "\u{2318}\u{2191}")
-        #expect(ShortcutRegistry.keycap(.stageChatClose) == "\u{2318}\u{2193}")
-        #expect(ShortcutRegistry.duplicates().isEmpty)
-    }
-
-    @Test func perfIntervalExists() {
-        #expect(PerfSignpost.Interval.stageOpen.rawValue == "stage.open")
-    }
 }

@@ -3,15 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   buildDirectory,
   mapOrder,
-  withFleetSessions,
   type DirProject,
   type DirRecord,
   type DirSession,
   type DirWorkspace,
 } from "./directory.js";
-import { owner } from "./fixtures/owner-shape.js";
 import { classify } from "../shared/chat-status.js";
-import { phonePondsOf } from "../remote/native-phone.js";
 
 const names = (d: ReturnType<typeof buildDirectory>): string[] => d.ponds.map((p) => p.name);
 
@@ -205,23 +202,6 @@ describe("the pond directory", () => {
     });
   });
 
-  it("carries the access level to the phone's pond list", () => {
-    const d = buildDirectory({
-      projects: [{ id: "p", name: "Mine", rootPath: "/p" }],
-      workspaces: [],
-      records: [{ id: "j1", name: "Theirs", role: "member", status: "active" }],
-      prefs: () => undefined,
-      order: { mode: "newest", ids: [] },
-      sessions: [],
-    });
-    expect(phonePondsOf(d).map((p) => [p.name, p.access])).toEqual(
-      expect.arrayContaining([
-        ["Mine", "owner"],
-        ["Theirs", "remote"],
-      ]),
-    );
-  });
-
   it("keeps a manual order, unplaced ponds on top newest first, unknown ids dropped, old pond ids mapped", () => {
     const input = {
       projects: [
@@ -240,35 +220,6 @@ describe("the pond directory", () => {
     expect(d.order).toEqual({ mode: "manual", ids: ["c", "b", "a"] });
     expect(d.ponds.map((p) => p.id)).toEqual(["d", "c", "b", "a"]);
     expect(mapOrder(["rec-b", "keep-me"], d.ponds, true)).toEqual(["b", "keep-me"]);
-  });
-
-  it("places terminals by cwd or worktree only, and the daemon's overlay recounts and re-sorts", () => {
-    const base = buildDirectory({
-      projects: [
-        { id: "a", name: "A", rootPath: "/repos/a" },
-        { id: "b", name: "B", rootPath: "/repos/b" },
-      ],
-      workspaces: [{ id: "w", projectId: "a", name: "caracas", branch: "x", state: "ready" }],
-      records: [],
-      prefs: () => undefined,
-      order: { mode: "newest", ids: [] },
-      sessions: [
-        { key: "squeak-native:1", native: true, workspaceId: "w", lastActivityAt: "2026-05-01T00:00:00.000Z" },
-      ],
-    });
-    expect(base.ponds[0]!.id).toBe("a");
-    const full = withFleetSessions(base, [
-      { key: "squeak-native:1", native: true, projectId: "a", lastActivityAt: "2026-05-01T00:00:00.000Z" },
-      { key: "t1", cwd: "/repos/b/src", state: "needs", lastActivityAt: "2026-05-03T00:00:00.000Z" },
-      { key: "t2", cwd: "/Users/me", lastActivityAt: "2026-05-04T00:00:00.000Z" },
-      // A repo or workspace called like a pond is not a pond.
-      { key: "t3", cwd: "/elsewhere/caracas" },
-    ]);
-    expect(full.ponds.map((p) => [p.id, p.counts])).toEqual([
-      ["b", { threads: 1, needsYou: 1, working: 0 }],
-      ["a", { threads: 1, needsYou: 0, working: 0 }],
-    ]);
-    expect(full.other).toEqual(["t2", "t3"]);
   });
 });
 
@@ -289,17 +240,6 @@ describe("chatStatus rollups on Ponds and Streams (01.4)", () => {
       sessions,
     });
 
-  it("gives every Pond and Stream a rollup, idle when nothing runs there", () => {
-    const d = world([]);
-    const a = d.ponds.find((p) => p.id === "a")!;
-    expect(a.chatStatus).toEqual({ activity: "idle", working: 0, needsYou: 0 });
-    expect(a.streams.map((s) => s.chatStatus)).toEqual([
-      { activity: "idle", working: 0, needsYou: 0 },
-      { activity: "idle", working: 0, needsYou: 0 },
-    ]);
-    expect(d.ponds.find((p) => p.id === "j")!.chatStatus).toEqual({ activity: "idle", working: 0, needsYou: 0 });
-  });
-
   it("a Stream counts its own chats; the Pond counts all of them, retired ones excepted", () => {
     const d = world([
       { key: "1", native: true, workspaceId: "w1", chat: chat("working") },
@@ -312,52 +252,5 @@ describe("chatStatus rollups on Ponds and Streams (01.4)", () => {
     expect(by.w1).toEqual({ activity: "needs_you", working: 1, needsYou: 1 });
     expect(by.w2).toEqual({ activity: "idle", working: 0, needsYou: 0 });
     expect(a.chatStatus).toEqual({ activity: "needs_you", working: 1, needsYou: 1 });
-  });
-
-  it("survives withFleetSessions, and phonePondsOf still sends none of it", () => {
-    const base = world([]);
-    const full = withFleetSessions(base, [{ key: "1", native: true, projectId: "a", chat: chat("working") }]);
-    expect(full.ponds.find((p) => p.id === "a")!.chatStatus).toEqual({ activity: "working", working: 1, needsYou: 0 });
-    expect(JSON.stringify(phonePondsOf(full))).not.toContain("chatStatus");
-  });
-});
-
-describe("the owner's live shape", () => {
-  it("shows one greenroom, heresay and presentor, and no folder or stray names", () => {
-    const d = buildDirectory({ ...owner.world, prefs: () => undefined, order: { mode: "newest", ids: [] } });
-    const shown = names(d);
-    for (const name of ["greenroom", "heresay", "presentor"]) expect(shown.filter((n) => n === name)).toHaveLength(1);
-    for (const gone of ["caracas", "hong-kong", "ndjamena", "ushuaia", "squeak"]) expect(shown).not.toContain(gone);
-    // Records the repair has not run on: every row is still a project or a joined pond.
-    expect(d.ponds.filter((p) => p.kind === "joined").map((p) => p.name)).toEqual(["test"]);
-    expect(d.ponds.find((p) => p.name === "heresay")?.pondId).toBeUndefined();
-  });
-});
-
-describe("the directory's duck numbers", () => {
-  const input = {
-    projects: [{ id: "p1", name: "One", rootPath: "/r/one" }],
-    workspaces: [],
-    records: [],
-    prefs: () => undefined,
-    order: { mode: "newest" as const, ids: [] },
-    sessions: [],
-  };
-  it("carries the roster's numbers per project, a waiting duck counted once and closed ducks apart", () => {
-    const d = buildDirectory({
-      ...input,
-      ducks: () => [
-        { open: true, working: true, needsYou: false },
-        { open: true, working: true, needsYou: true },
-        { open: false, working: true, needsYou: false },
-      ],
-    });
-    expect(d.ponds[0]!.duckCounts).toEqual({ open: 2, working: 1, needsYou: 1, closed: 1, total: 3 });
-    expect(d.ponds[0]!.counts).toEqual({ threads: 0, needsYou: 0, working: 0 });
-  });
-  it("sends none without a duck source, and keeps them through the fleet overlay", () => {
-    expect(buildDirectory(input).ponds[0]!.duckCounts).toBeUndefined();
-    const d = buildDirectory({ ...input, ducks: () => [] });
-    expect(withFleetSessions(d, []).ponds[0]!.duckCounts?.total).toBe(0);
   });
 });

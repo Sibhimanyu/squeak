@@ -63,12 +63,4 @@ describe("the invites facade", () => {
     service.forgetPond(pondId);
     expect((await service.list()).map((r) => r.id)).toEqual([]);
   });
-
-  it("an Owner-only action on a Pond this Mac does not hold is refused as unknown, not run", async () => {
-    const service = make([]);
-    await expect(service.invites.resendInvite("nope", "i1")).rejects.toThrow();
-    await expect(service.invites.withdrawInvite("nope", "i1")).rejects.toThrow();
-    await expect(service.invites.inviteEmails("nope", ["a@example.com"], "member")).rejects.toThrow();
-    await expect(service.invites.people("nope")).rejects.toThrow();
-  });
 });

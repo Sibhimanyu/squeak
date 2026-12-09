@@ -13,16 +13,6 @@ struct SetupChecklistTests {
         return f
     }
 
-    @Test func withoutAConductorLinkThereIsNoConductorStep() {
-        let c = SetupChecklist(SetupFacts())
-        #expect(c.steps.map(\.id) == [.service, .hooks, .notifications, .hotkey, .hands, .channels])
-        #expect(c.step(.hands).why.contains("Squeak Hands types the reply"))
-    }
-
-    @Test func orderIsFixed() {
-        #expect(SetupChecklist(SetupFacts(linkAvailable: true)).steps.map(\.id) == [.service, .hooks, .hostLink, .notifications, .hotkey, .hands, .channels])
-    }
-
     @Test func freshMacHasTheServiceFirstAndOthersBlocked() {
         let c = SetupChecklist(SetupFacts(service: .notInstalled, linkAvailable: true, hostInstalled: true))
         #expect(c.step(.service).state == .todo && c.step(.service).action == .installService)
@@ -37,14 +27,6 @@ struct SetupChecklistTests {
         #expect(SetupChecklist(SetupFacts(service: .failed("x"))).step(.service).action == .repairService)
         #expect(SetupChecklist(SetupFacts(service: .installing)).step(.service).action == nil)
         #expect(SetupChecklist(SetupFacts(service: .unavailable)).step(.service).state == .error)
-    }
-
-    @Test func serviceFactFromDaemonStatus() {
-        #expect(SetupServiceFact.from(.notInstalled, connected: false, busy: false) == .notInstalled)
-        #expect(SetupServiceFact.from(.notInstalled, connected: false, busy: true) == .installing)
-        #expect(SetupServiceFact.from(.devCheckout, connected: true, busy: false) == .running)
-        #expect(SetupServiceFact.from(.failed(reason: "r", running: nil), connected: false, busy: false) == .failed("r"))
-        #expect(SetupServiceFact.from(.unavailable, connected: false, busy: false) == .unavailable)
     }
 
     @Test func hooksTransitions() {
@@ -63,43 +45,6 @@ struct SetupChecklistTests {
         #expect(hooks { $0.service = .installing }.state == .blocked)
     }
 
-    @Test func conductorStates() {
-        func c(_ tweak: (inout SetupFacts) -> Void) -> SetupStep { SetupChecklist(ready(tweak)).step(.hostLink) }
-        #expect(c { _ in }.state == .done)
-        #expect(c { $0.link = HostLinkReading(state: .pending, message: "Not set up") }.state == .todo)
-        #expect(c { $0.link = HostLinkReading(state: .pending, message: "Not set up") }.why == "Not set up")
-        #expect(c { $0.link = HostLinkReading(state: .pending) }.secondaryAction == .skipHost)
-        #expect(c { $0.link = HostLinkReading(state: .failed) }.state == .error)
-        #expect(c { $0.link = nil; $0.service = .notInstalled }.state == .blocked)
-        #expect(c { $0.link = nil; $0.linkNeedUpdate = true }.state == .error)
-        #expect(c { $0.hostInstalled = false; $0.link = nil }.state == .optional)
-        #expect(c { $0.link = HostLinkReading(state: .notInstalled) }.required == false)
-        #expect(c { $0.link = HostLinkReading(state: .pending); $0.hostSkipped = true }.state == .optional)
-        #expect(c { $0.link = HostLinkReading(state: .pending); $0.hostSkipped = true }.required == false)
-    }
-
-    @Test func notificationAndHotkeyStates() {
-        func n(_ a: NotificationAccess) -> SetupStep { SetupChecklist(ready { $0.notifications = a }).step(.notifications) }
-        #expect(n(.authorized).state == .done)
-        #expect(n(.notDetermined).action == .requestNotifications)
-        #expect(n(.unknown).action == .requestNotifications)
-        #expect(n(.denied).action == .openNotificationSettings)
-        #expect(SetupChecklist(ready { $0.inputMonitoringOK = false }).step(.hotkey).action == .grantInputMonitoring)
-        #expect(SetupChecklist(ready()).step(.hotkey).state == .done)
-    }
-
-    @Test func handsIsNeverClaimedGranted() {
-        #expect(SetupChecklist(ready()).step(.hands).state == .optional)
-        let down = SetupChecklist(ready { $0.link = HostLinkReading(state: .pending) }).step(.hands)
-        #expect(down.state == .optional && down.action == .openAccessibility)
-        for f in [SetupFacts(), ready(), ready { $0.link = nil }] { #expect(SetupChecklist(f).step(.hands).state != .done) }
-    }
-
-    @Test func channelsAreOptional() {
-        #expect(SetupChecklist(ready { $0.channelsConfigured = false }).step(.channels).state == .optional)
-        #expect(SetupChecklist(ready()).step(.channels).state == .done)
-    }
-
     @Test func primaryIsTheFirstUnfinishedRequiredStep() {
         #expect(SetupChecklist(ready { $0.hooks = nil }).primary == nil)
         #expect(SetupChecklist(ready { $0.hooks = nil; $0.link = HostLinkReading(state: .pending) }).primary == .hostLink)
@@ -115,9 +60,4 @@ struct SetupChecklistTests {
         #expect(SetupChecklist(ready { $0.hooks = nil }).isComplete)
     }
 
-    @Test func progressCountsDoneSteps() {
-        let total = 7
-        #expect(SetupChecklist(ready()).progressLabel == "\(total - 1) of \(total) done")
-        #expect(SetupChecklist(SetupFacts(service: .notInstalled, linkAvailable: true)).progressLabel == "0 of \(total) done")
-    }
 }

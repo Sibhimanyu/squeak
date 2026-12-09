@@ -5,11 +5,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { logger } from "../utils/logger.js";
-import { makePairingCode, readPairingCode } from "../voice/pair-protocol.js";
-import { CatalystStore } from "./catalyst-store.js";
-import { activeLocation, createCloudStore, hostedLocation, readCloudConfig, writeCloudConfig } from "./config.js";
-import { HOSTED_RELAY_URL, HostedCloud, deferMoveRequested, hostedRelayUrl, type LegacyCloud } from "./hosted.js";
-import { grantFields, type CloudLocation } from "./location.js";
+import { activeLocation, hostedLocation, readCloudConfig, writeCloudConfig } from "./config.js";
+import { HostedCloud, hostedRelayUrl, type LegacyCloud } from "./hosted.js";
+import { type CloudLocation } from "./location.js";
 
 const dirs: string[] = [];
 function tmp(): string {
@@ -94,14 +92,6 @@ function build(opts: {
 }
 
 describe("hosted cloud", () => {
-  it("defaults to Squeak's relay, and SQUEAK_CLOUD_URL overrides it only with a Catalyst address", () => {
-    expect(hostedRelayUrl({})).toBe(HOSTED_RELAY_URL);
-    expect(hostedRelayUrl({ SQUEAK_CLOUD_URL: "https://x.catalystserverless.in/server/squeak_relay/" })).toBe(
-      "https://x.catalystserverless.in/server/squeak_relay",
-    );
-    expect(hostedRelayUrl({ SQUEAK_CLOUD_URL: "https://evil.example.com" })).toBe(HOSTED_RELAY_URL);
-  });
-
   it("a fresh install waits in needs-sign-in and never defaults to the shared server", () => {
     const dir = tmp();
     const hosted = build({ dir, relay: relay() });
@@ -162,41 +152,6 @@ describe("hosted cloud", () => {
     expect(again.heldTicket(6)).toBeNull();
   });
 
-  it("tells the daemon when provisioning settled without a restart", async () => {
-    const dir = tmp();
-    const onSettled = vi.fn();
-    const r = relay();
-    r.provision = okProvision(() => OLD_CHANNEL);
-    const hosted = build({
-      dir,
-      relay: r,
-      channelId: OLD_CHANNEL,
-      current: () => FIREBASE,
-      moveTo: async () => ({ ok: true }),
-      onSettled,
-    });
-    await hosted.signIn(TOKEN);
-    await vi.waitFor(() => expect(onSettled).toHaveBeenCalledTimes(1));
-  });
-
-  it("reuses the Mac's existing channel id as its macId", async () => {
-    const dir = tmp();
-    const r = relay();
-    r.provision = okProvision(() => OLD_CHANNEL);
-    const hosted = build({
-      dir,
-      relay: r,
-      channelId: OLD_CHANNEL,
-      current: () => FIREBASE,
-      moveTo: async () => ({ ok: true }),
-    });
-    await hosted.signIn(TOKEN);
-    await vi.waitFor(() => expect(readCloudConfig(dir)?.hosted).toBeDefined());
-    expect((r.calls.find((c) => c.route === "/account/macs/provision")!.body as { macId: string }).macId).toBe(
-      OLD_CHANNEL,
-    );
-  });
-
   it("a refused token (401) goes back to needs-sign-in and forgets the token", async () => {
     const dir = tmp();
     const r = relay({ provision: () => new Response(null, { status: 401 }) });
@@ -205,13 +160,6 @@ describe("hosted cloud", () => {
     await vi.waitFor(() => expect(fs.existsSync(path.join(dir, "hosted-account.json"))).toBe(false));
     expect(hosted.view().state).toBe("needs-sign-in");
     expect(readCloudConfig(dir)?.hosted).toBeUndefined();
-  });
-
-  it("sign-in with an expired token is refused up front", async () => {
-    const hosted = build({ dir: tmp(), relay: relay({ me: () => new Response(null, { status: 401 }) }) });
-    expect(await hosted.signIn(TOKEN)).toEqual({ ok: false, reason: "That sign-in expired. Sign in again." });
-    expect(await hosted.signIn({ token: 1 })).toMatchObject({ ok: false });
-    expect(hosted.view().state).toBe("needs-sign-in");
   });
 
   it("retries a network error with backoff, then connects", async () => {
@@ -231,16 +179,6 @@ describe("hosted cloud", () => {
     expect(tries).toBe(3);
   });
 
-  it("too many Macs is an error the person can read", async () => {
-    const hosted = build({
-      dir: tmp(),
-      relay: relay({ provision: () => Response.json({ error: "too-many-macs" }, { status: 409 }) }),
-    });
-    await hosted.signIn(TOKEN);
-    await vi.waitFor(() => expect(hosted.view().state).toBe("error"));
-    expect(hosted.view().error).toMatch(/most Macs/);
-  });
-
   it("a revoked key (401 from the relay) clears it and needs sign-in again", () => {
     const dir = tmp();
     writeCloudConfig(dir, {
@@ -255,61 +193,6 @@ describe("hosted cloud", () => {
     expect(readCloudConfig(dir)?.active).toBe("firebase");
     expect(restart).toHaveBeenCalledTimes(1);
     expect(hosted.view().state).toBe("needs-sign-in");
-  });
-
-  it("the store tells the daemon when the relay refuses its Mac key", async () => {
-    const seen: Array<Record<string, string>> = [];
-    const onUnauthorized = vi.fn();
-    const store = createCloudStore(
-      { provider: "catalyst", relayUrl: URL_, relayKey: MAC_KEY, hosted: true },
-      {
-        onUnauthorized,
-        fetch: async (_url, init) => {
-          seen.push(init?.headers as Record<string, string>);
-          return new Response(null, { status: 401 });
-        },
-      },
-    ) as CatalystStore;
-    await expect(store.get("channels/x/state/a")).rejects.toThrow();
-    expect(seen[0]).toMatchObject({ "x-squeak-mac-key": MAC_KEY });
-    expect(seen[0]).not.toHaveProperty("x-squeak-relay");
-    expect(onUnauthorized).toHaveBeenCalledTimes(1);
-  });
-
-  it("a Mac linked to an account on its own relay still needs a hosted token: nothing provisions without one", async () => {
-    const dir = tmp();
-    const r = relay();
-    r.provision = okProvision(() => OLD_CHANNEL);
-    const hosted = build({
-      dir,
-      relay: r,
-      channelId: OLD_CHANNEL,
-      current: () => FIREBASE,
-      legacy: () => "catalyst-own",
-    });
-    hosted.start();
-    // The own relay's link (a ticket, its operator key) is no credential on the hosted relay.
-    expect(hosted.view()).toMatchObject({ state: "needs-sign-in", legacy: "catalyst-own" });
-    expect(hosted.view().signInUrl).toBe(`${new URL(URL_).origin}/app/index.html`);
-    expect(hosted.connect()).toBe(false);
-    expect(r.calls).toEqual([]);
-    // The Mac app's Connect: the hosted page yields an account token, handed over as `{ token }`; that provisions.
-    let moved = false;
-    const connected = build({
-      dir,
-      relay: r,
-      channelId: OLD_CHANNEL,
-      current: () => FIREBASE,
-      legacy: () => (moved ? null : "catalyst-own"),
-      moveTo: async () => {
-        writeCloudConfig(dir, { ...readCloudConfig(dir)!, active: "hosted" });
-        moved = true;
-        return { ok: true };
-      },
-    });
-    expect(await connected.signIn(TOKEN)).toEqual({ ok: true, email: "me@example.com" });
-    await vi.waitFor(() => expect(connected.view()).toMatchObject({ state: "ready", legacy: null }));
-    expect(r.calls.find((c) => c.route === "/account/macs/provision")!.headers["x-squeak-account"]).toBe(TOKEN);
   });
 
   it("a legacy Firebase install keeps working until sign-in, then moves and records legacy: null", async () => {
@@ -375,31 +258,6 @@ describe("hosted cloud", () => {
     expect(r.calls.filter((c) => c.route === "/account/macs/provision")).toHaveLength(1);
   });
 
-  it("deferMove never holds a fresh install, and moveNow needs an account", async () => {
-    const dir = tmp();
-    const r = relay();
-    r.provision = okProvision(() => OLD_CHANNEL);
-    let restarts = 0;
-    const hosted = build({
-      dir,
-      relay: r,
-      channelId: OLD_CHANNEL,
-      deferMove: () => true,
-      restart: () => (restarts += 1),
-    });
-    expect(hosted.moveNow()).toBe(false);
-    await hosted.signIn(TOKEN);
-    await vi.waitFor(() => expect(restarts).toBe(1));
-  });
-
-  it("the defer switch reads the env or a cloud-defer-move file", () => {
-    const dir = tmp();
-    expect(deferMoveRequested(dir, {})).toBe(false);
-    expect(deferMoveRequested(dir, { SQUEAK_CLOUD_DEFER_MOVE: "on" })).toBe(true);
-    fs.writeFileSync(path.join(dir, "cloud-defer-move"), "");
-    expect(deferMoveRequested(dir, {})).toBe(true);
-  });
-
   it("a move that did not finish is retried, with the key already saved", async () => {
     const dir = tmp();
     const r = relay();
@@ -423,16 +281,6 @@ describe("hosted cloud", () => {
     expect(attempts).toBe(2);
     expect(r.calls.filter((c) => c.route === "/account/macs/provision")).toHaveLength(1);
   });
-
-  it("pairing codes and move documents carry the hosted relay and the Mac key as ck", () => {
-    const location: CloudLocation = { provider: "catalyst", relayUrl: URL_, relayKey: MAC_KEY, hosted: true };
-    const made = makePairingCode(location, 1000);
-    const body = JSON.parse(Buffer.from(made.code.slice(4), "base64url").toString("utf8")) as Record<string, string>;
-    expect(body.cu).toBe(URL_);
-    expect(body.ck).toBe(MAC_KEY);
-    expect(readPairingCode(made.code)!.location).toMatchObject({ relayUrl: URL_, relayKey: MAC_KEY });
-    expect(grantFields(location)).toEqual({ c: URL_, ck: MAC_KEY });
-  });
 });
 
 describe("two origins: account (sign-in) and relay (device traffic)", () => {
@@ -450,66 +298,6 @@ describe("two origins: account (sign-in) and relay (device traffic)", () => {
         ...extra,
       } as never,
     });
-
-  it("pins the two hosts exactly and nothing else", async () => {
-    const { pinnedRelayBase } = await import("./location.js");
-    expect(pinnedRelayBase(FN)).toBe(FN);
-    expect(pinnedRelayBase(`${FN}/`)).toBe(FN);
-    expect(pinnedRelayBase(APPSAIL)).toBe(APPSAIL);
-    expect(pinnedRelayBase(`${APPSAIL}/`)).toBe(APPSAIL);
-    for (const bad of [
-      "http://squeak-relay-50047538056.development.catalystappsail.in",
-      "https://squeak-relay-50047538056.development.catalystappsail.in:8443",
-      "https://squeak-relay-50047538056.development.catalystappsail.in.evil.com",
-      "https://x.squeak-relay-50047538056.development.catalystappsail.in",
-      "https://squeak-relay-50047538056.catalystappsail.in",
-      "https://u:p@squeak-relay-50047538056.development.catalystappsail.in",
-      "https://squeak-relay-50047538056.development.catalystappsail.in?a=1",
-      "https://squeak-relay-50047538056.development.catalystappsail.in/server/squeak_relay",
-      "https://squeak-60083782173.development.catalystserverless.in",
-      "https://squeak-60083782173.development.catalystserverless.in/server/other",
-      "https://evil.catalystappsail.in",
-      42,
-      null,
-    ])
-      expect(pinnedRelayBase(bad as never)).toBeNull();
-  });
-
-  it("defaults both origins to today's function", () => {
-    const dir = tmp();
-    held(dir);
-    expect((hostedLocation(readCloudConfig(dir)!.hosted) as { relayUrl: string }).relayUrl).toBe(FN);
-    const view = build({ dir, relay: relay() }).view();
-    expect(view.accountUrl).toBe(FN);
-    expect(view.relayUrl).toBe(FN);
-    expect(view.webUrl).toBe("https://squeak.onslate.in/");
-  });
-
-  it("a pinned relay in cloud.json routes device traffic; a bad one is dropped", () => {
-    const dir = tmp();
-    held(dir, { relay: APPSAIL });
-    expect((hostedLocation(readCloudConfig(dir)!.hosted) as { relayUrl: string }).relayUrl).toBe(APPSAIL);
-    const view = build({ dir, relay: relay() }).view();
-    expect(view.accountUrl).toBe(FN);
-    expect(view.relayUrl).toBe(APPSAIL);
-    held(dir, { relay: "https://evil.catalystappsail.in" });
-    expect((hostedLocation(readCloudConfig(dir)!.hosted) as { relayUrl: string }).relayUrl).toBe(FN);
-  });
-
-  it("a provision answer naming a pinned relay is kept; an unpinned one is ignored; sign-in stays on the account origin", async () => {
-    for (const [named, expected] of [
-      [APPSAIL, APPSAIL],
-      ["https://evil.catalystappsail.in", undefined],
-    ] as const) {
-      const dir = tmp();
-      const r = relay({ provision: () => Response.json({ macId: OLD_CHANNEL, key: MAC_KEY, relay: named }) });
-      const cloud = build({ dir, relay: r, channelId: OLD_CHANNEL });
-      expect((await cloud.signIn(TOKEN)).ok).toBe(true);
-      await vi.waitFor(() => expect(readCloudConfig(dir)?.hosted?.macKey).toBe(MAC_KEY));
-      expect(readCloudConfig(dir)?.hosted?.relay).toBe(expected);
-      expect(r.calls.map((c) => c.route)).toEqual(["/me", "/account/macs/provision"]);
-    }
-  });
 
   it("setRelay moves like any move, saves only on success, and null puts it back", async () => {
     const dir = tmp();

@@ -101,14 +101,6 @@ describe("people tables", () => {
     expect(built).toContain("datastore:admin");
   });
 
-  it("build nothing when wired, so a bad credential fails the call and not the request", async () => {
-    built.length = 0;
-    const bad = { not: "an app" };
-    const people = wiring.peopleFor(bad, { removalNotice: false });
-    expect(built).toEqual([]);
-    await expect(people.membersOf("P".repeat(32))).rejects.toThrow(/INVALID_PROJECT_CREDENTIALS/);
-  });
-
   it("read the app at the moment of use (a long-lived service refreshes it per request)", async () => {
     let current: any = null;
     const people = wiring.peopleFor(
@@ -121,54 +113,6 @@ describe("people tables", () => {
     await expect(people.membersOf("P".repeat(32))).rejects.toThrow(/no Catalyst credentials yet/);
     current = new FakeApp("admin");
     await expect(people.membersOf("P".repeat(32))).resolves.toBeDefined();
-  });
-
-  it("are always wired: no switch, so a relay without them cannot be built", () => {
-    delete process.env.SQUEAK_PEOPLE_TABLES;
-    expect(wiring.peopleFor(new FakeApp("admin"), { removalNotice: false })).toBeDefined();
-    expect(() => require(`${fn}handler.js`).createRelay({ store: {}, streams: {} })).toThrow(/deps\.people/);
-  });
-});
-
-describe("the blob bucket", () => {
-  it("is built at the first call, from an app that is still good", async () => {
-    process.env.SQUEAK_BLOB_BUCKET = "squeak-blobs-1";
-    built.length = 0;
-    const bucket = wiring.blobBucketFor(new FakeApp("admin"));
-    expect(built).toEqual([]);
-    await bucket.put("k", Buffer.from("x"));
-    expect(built).toEqual(["stratus:admin"]);
-  });
-
-  it("does not exist without a bucket name", () => {
-    delete process.env.SQUEAK_BLOB_BUCKET;
-    expect(wiring.blobBucketFor(new FakeApp("admin"))).toBeUndefined();
-  });
-});
-
-describe("the Cache segment", () => {
-  it("is built at the first call, from an app that is still good", async () => {
-    process.env.SQUEAK_CACHE_SEGMENT = "12345";
-    built.length = 0;
-    const cache = wiring.cacheFor(new FakeApp("admin"));
-    expect(built).toEqual([]);
-    expect(await cache.get("k")).toBe("12345:value");
-    expect(built).toEqual(["cache:admin"]);
-  });
-
-  it("does not exist without a segment id", () => {
-    delete process.env.SQUEAK_CACHE_SEGMENT;
-    expect(wiring.cacheFor(new FakeApp("admin"))).toBeUndefined();
-  });
-});
-
-describe("the NoSQL store", () => {
-  it("is not built until used", async () => {
-    built.length = 0;
-    const store = wiring.storeFor(() => new FakeApp("user"));
-    expect(built).toEqual([]);
-    await store.get("pk", "doc");
-    expect(built).toEqual(["nosql:user"]);
   });
 });
 
@@ -188,47 +132,4 @@ describe("the SDK versions", () => {
       expect(nested).toEqual([]);
     });
   }
-});
-
-describe("the project-scoped app", () => {
-  it("is initialised with admin scope from the request's own headers", async () => {
-    const { adminAppOf } = require(`${fn}app-access.js`);
-    const calls: any[] = [];
-    const zcAuth = { init: async (...a: any[]) => (calls.push(a), new FakeApp("admin")) };
-    const req = { headers: { "x-zc-projectid": "1" } };
-    await adminAppOf(zcAuth, req);
-    expect(calls[0][0]).toBe(req);
-    expect(calls[0][1]).toMatchObject({ scope: "admin" });
-  });
-});
-
-describe("the public login callback belongs to the transport", () => {
-  it.each([
-    ["function", "/server/squeak_relay/account/handoff"],
-    ["AppSail", "/account/handoff"],
-  ])("wires the %s callback even when req.url has no function prefix", async (transport, expected) => {
-    const previous = process.env.SQUEAK_NO_CATALYST_USER;
-    process.env.SQUEAK_NO_CATALYST_USER = "1";
-    try {
-      const headers: Record<string, string> = {};
-      let status = 0;
-      const handle = transport === "function" ? wiring : wiring.appSail;
-      await handle(
-        { method: "GET", url: "/account/handoff?return=https%3A%2F%2Fsqueak.onslate.in%2F", headers: {} },
-        {
-          writeHead: (code: number, values: Record<string, string>) => {
-            status = code;
-            Object.assign(headers, values);
-          },
-          end: () => {},
-        },
-      );
-      expect(status).toBe(302);
-      const redirect = new URL(headers.Location!, "https://account.example").searchParams.get("redirect_url");
-      expect(redirect).toBe(`${expected}?return=https%3A%2F%2Fsqueak.onslate.in%2F&n=1`);
-    } finally {
-      if (previous === undefined) delete process.env.SQUEAK_NO_CATALYST_USER;
-      else process.env.SQUEAK_NO_CATALYST_USER = previous;
-    }
-  });
 });

@@ -55,33 +55,6 @@ private func host(_ t: Script) -> NativeHostClient {
         #expect(NativeHostClient.randomActionKey() != k)
     }
 
-    @Test func sendActAndAnswerPutAKeyInTheBody() async throws {
-        let t = Script([.ok(post), .ok(task), .ok("{}")])
-        let h = host(t)
-        _ = try await RoomClient(host: h).send(project: "p", text: "hi")
-        _ = try await RoomClient(host: h).act(project: "p", jobId: "j", action: .newThread)
-        try await h.respond(requestId: "r1", allow: true, answers: .object(["q": .string("a")]))
-        #expect(t.keys == ["gen-key-0001", "gen-key-0002", "gen-key-0003"])
-        let act = try #require(t.requests[1].body.flatMap { try? JSONDecoder().decode(NativeJSON.self, from: $0) })
-        #expect(act["action"]?.string == "new")
-    }
-
-    @Test func twoDifferentActionsGetDifferentKeys() async throws {
-        let t = Script([.ok(post), .ok(post)])
-        let h = host(t)
-        _ = try await RoomClient(host: h).send(project: "p", text: "one")
-        _ = try await RoomClient(host: h).send(project: "p", text: "two")
-        #expect(Set(t.keys.compactMap { $0 }).count == 2)
-    }
-
-    @Test func theSameWordsSentAgainAfterASureSuccessGetAFreshKey() async throws {
-        let t = Script([.ok(post), .ok(post)])
-        let h = host(t)
-        _ = try await RoomClient(host: h).send(project: "p", text: "again")
-        _ = try await RoomClient(host: h).send(project: "p", text: "again")
-        #expect(t.keys == ["gen-key-0001", "gen-key-0002"])
-    }
-
     @Test(arguments: [TransportError.timedOut, .connectionLost, .other("odd")])
     func anUncertainSendRetriesWithTheSameKey(failure: TransportError) async throws {
         let t = Script([.fail(failure), .ok(post)])

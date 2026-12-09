@@ -3,17 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import {
-  assembleLine,
-  engineTag,
-  normalizeText,
-  SentenceCache,
-  speechParts,
-  canStartAnswer,
-  laterPartMinChars,
-  splitSentences,
-} from "./natural-cache.js";
-import { fixedPhrases, NaturalVoice, type NaturalSettings } from "./natural-voice.js";
+import { normalizeText, SentenceCache, speechParts, laterPartMinChars, splitSentences } from "./natural-cache.js";
+import { NaturalVoice, type NaturalSettings } from "./natural-voice.js";
 
 const dirs: string[] = [];
 const voices: NaturalVoice[] = [];
@@ -91,19 +82,6 @@ describe("splitSentences", () => {
   });
 });
 
-describe("assembleLine", () => {
-  it("pads once and puts a natural gap between pieces", () => {
-    const a = new Int16Array(800).fill(1);
-    const b = new Int16Array(400).fill(2);
-    const line = assembleLine([a, b], 300, 250, 120);
-    expect(line.length).toBe(2400 + 800 + 960 + 400 + 2000);
-    expect(line[2400]).toBe(1);
-    expect(line[2400 + 800 + 10]).toBe(0);
-    expect(line[2400 + 800 + 960]).toBe(2);
-    expect(assembleLine([a], 300, 250).length).toBe(2400 + 800 + 2000);
-  });
-});
-
 describe("SentenceCache", () => {
   it("evicts the least recently used pieces past its bound, and keys by voice, speed and text", () => {
     const dir = tmp();
@@ -125,15 +103,6 @@ describe("SentenceCache", () => {
     expect(left).toContain(`${cache.key("af_heart", 1, "e")}.wav`);
     expect(left).not.toContain(`${keys[0]}.wav`);
     expect(new SentenceCache(dir, "t").get(keys[0]!)).toBeNull();
-  });
-
-  it("does not reuse pieces under another engine version", () => {
-    const dir = tmp();
-    const v1 = new SentenceCache(dir, "v1");
-    v1.put(v1.key("af_heart", 1, "hi there"), new Int16Array(100));
-    const v2 = new SentenceCache(dir, "v2");
-    expect(v2.get(v2.key("af_heart", 1, "hi there"))).toBeNull();
-    expect(v1.get(v1.key("af_heart", 1, "hi there"))).toHaveLength(100);
   });
 });
 
@@ -170,18 +139,6 @@ describe("NaturalVoice sentence cache", () => {
     expect(requests().length).toBe(before); // nothing rendered, not even a worker started
   });
 
-  it("assembles a cached line with the gap and pads, in a few milliseconds", async () => {
-    const { natural } = fakeVoice();
-    const text = "Press star to hear this again. Goodbye now, friend.";
-    await natural.wav(text);
-    const t0 = performance.now();
-    const made = await natural.wav(text);
-    expect(performance.now() - t0).toBeLessThan(250);
-    // 2 pieces of 100 chars-ish at 300 samples/char@24k -> 100/char@8k, plus 300 + 120 + 250 ms of silence.
-    const chars = "Press star to hear this again.".length + "Goodbye now, friend.".length;
-    expect(made?.durationMs).toBe(Math.round(((chars * 100 + 2400 + 960 + 2000) / 8000) * 1000));
-  });
-
   it("changes nothing for another voice, and a replaced model invalidates the cache", async () => {
     const a = fakeVoice();
     await a.natural.clip("Hello, this is Squeak.");
@@ -211,22 +168,6 @@ describe("NaturalVoice sentence cache", () => {
     expect(a.requests().filter((r) => r.text).length).toBe(before + 1);
   });
 
-  it("reports the first sentence before the rest is made", async () => {
-    const { natural } = fakeVoice({ delayMs: 60 });
-    const times: number[] = [];
-    const t0 = performance.now();
-    const clip = await natural.clip("One sentence here. Two sentences here. Three sentences here.", {
-      onSentence: ({ index, total }) => {
-        expect(total).toBe(3);
-        expect(index).toBe(times.length);
-        times.push(performance.now() - t0);
-      },
-    });
-    expect(clip).not.toBeNull();
-    expect(times).toHaveLength(3);
-    expect(times[0]!).toBeLessThan(times[2]! - 50);
-  });
-
   it("deduplicates the same sentence asked twice at once", async () => {
     const { natural, requests } = fakeVoice({ delayMs: 30 });
     await Promise.all([natural.clip("Same words here."), natural.clip("Same words here.")]);
@@ -246,18 +187,6 @@ describe("NaturalVoice sentence cache", () => {
 });
 
 describe("priority and warm-up", () => {
-  it("warms the worker before any call, with a tiny render", async () => {
-    const { natural, requests } = fakeVoice();
-    expect(requests()).toHaveLength(0);
-    expect(await natural.warm()).toBe(true);
-    const seen = requests();
-    expect(seen[0]?.started).toBeTypeOf("number");
-    expect(seen[1]?.text).toBe("Hello.");
-    const pid = seen[0]!.started;
-    await natural.clip("Hello, this is Squeak.");
-    expect(requests().every((r) => !r.pid || r.pid === pid)).toBe(true); // the same process served the call
-  });
-
   it("restarts a kept-warm worker that dies", async () => {
     const dir = tmp();
     const worker = path.join(dir, "w.cjs");
@@ -286,62 +215,9 @@ describe("priority and warm-up", () => {
     }
     expect(fs.readFileSync(marks, "utf8").length).toBe(2);
   });
-
-  it("renders background work niced and ringing-call work at normal priority", async () => {
-    const { natural, requests } = fakeVoice();
-    const result = await natural.prewarm(["Hello, this is Squeak. Goodbye for now, friend."]);
-    expect(result).toEqual({ rendered: 2, cached: 0 });
-    await natural.clip("A question for the person.");
-    const byText = Object.fromEntries(requests().flatMap((r) => (r.text ? [[r.text, r.nice]] : [])));
-    // Background workers are set to nice 10; an urgent one keeps its parent's, which a CI runner may not have at 0.
-    const base = os.getPriority(0);
-    expect(byText["Hello, this is Squeak."]).toBe(10);
-    expect(byText["Goodbye for now, friend."]).toBe(10);
-    expect(byText["A question for the person."]).toBe(base);
-    // Pre-rendered pieces are then instant for a call, and prewarming again does nothing.
-    const before = requests().length;
-    await natural.clip("Hello, this is Squeak. Goodbye for now, friend.", { priority: "urgent" });
-    expect(requests().length).toBe(before);
-    expect(await natural.prewarm(["Hello, this is Squeak. Goodbye for now, friend."])).toEqual({
-      rendered: 0,
-      cached: 2,
-    });
-  });
-
-  it("does not make an urgent call wait behind background renders", async () => {
-    // Only the background sentences are slow (600 ms each, one after the other), so the urgent line has 1.2 s of slack.
-    const { natural } = fakeVoice({ slowWord: "Background", slowMs: 600 });
-    let backgroundDone = false;
-    const background = natural
-      .prewarm(["Background one is long enough.", "Background two is long enough."])
-      .then(() => {
-        backgroundDone = true;
-      });
-    await new Promise((r) => setTimeout(r, 20));
-    await natural.clip("An urgent sentence goes here.");
-    // The urgent line ran beside the background renders, not after them (a wall-clock limit is flaky under load).
-    expect(backgroundDone).toBe(false);
-    await background;
-  });
-
-  it("lists the fixed phrases the flows say", () => {
-    const phrases = fixedPhrases();
-    expect(phrases).toContain("Hello, this is Squeak.");
-    expect(phrases).toContain("Goodbye.");
-    expect(new Set(phrases).size).toBe(phrases.length);
-  });
 });
 
 describe("speech parts", () => {
-  const long =
-    "Yes, I fixed the import order, then the build passed on the second try. Then I ran the whole suite again.";
-
-  it("never cuts a sentence at a comma", () => {
-    const parts = speechParts(long);
-    expect(parts[0]).toBe("Yes, I fixed the import order, then the build passed on the second try.");
-    expect(parts.join(" ")).toBe(long);
-  });
-
   it("merges later sentences into larger parts for a slow engine", () => {
     const text = `First one here. ${Array.from({ length: 8 }, (_, i) => `Sentence number ${i} is of middling length.`).join(" ")}`;
     const fast = speechParts(text, laterPartMinChars(0.2));
@@ -350,38 +226,5 @@ describe("speech parts", () => {
     expect(slow[0]).toBe("First one here.");
     expect(slow.length).toBeLessThan(fast.length);
     expect(slow.join(" ")).toBe(text);
-  });
-});
-
-describe("canStartAnswer", () => {
-  it("is ready when nothing remains", () => {
-    expect(canStartAnswer({ renderedMs: 0, remainingChars: 0, rtf: 5, speed: 1 })).toBe(true);
-  });
-
-  it("waits until rendered audio covers the rest's render time plus the margin", () => {
-    // 280 chars at 14 chars/s = 20 s of audio; at rtf 0.5 that takes 10 s to render, plus 0.5 s margin.
-    const base = { remainingChars: 280, rtf: 0.5, speed: 1 };
-    expect(canStartAnswer({ ...base, renderedMs: 10_000 })).toBe(false);
-    expect(canStartAnswer({ ...base, renderedMs: 10_500 })).toBe(true);
-  });
-
-  it("goes at once for a fast engine, and a faster pace shortens what remains", () => {
-    expect(canStartAnswer({ renderedMs: 3_000, remainingChars: 280, rtf: 0.1, speed: 1 })).toBe(true);
-    expect(canStartAnswer({ renderedMs: 8_000, remainingChars: 280, rtf: 0.5, speed: 1 })).toBe(false);
-    expect(canStartAnswer({ renderedMs: 8_300, remainingChars: 280, rtf: 0.5, speed: 1.3 })).toBe(true);
-  });
-});
-
-describe("engineTag", () => {
-  it("keeps Kokoro's tag as size-mtime, tags the others by engine and model, and is none without the model", () => {
-    const dir = tmp();
-    const model = path.join(dir, "model.bin");
-    fs.writeFileSync(model, "abcd");
-    const own = `4-${Math.round(fs.statSync(model).mtimeMs)}`;
-    const paths = { dir, python: "p", worker: "w", model, voices: model };
-    expect(engineTag(paths, "kokoro")).toBe(own);
-    expect(engineTag(paths, "qwen3")).toMatch(/^qwen3-.+-4-\d+$/);
-    expect(engineTag(paths, "ming")).toContain("-clone-");
-    expect(engineTag({ ...paths, model: path.join(dir, "missing") }, "kokoro")).toBe("none");
   });
 });

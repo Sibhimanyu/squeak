@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { createWorkState, memoryWorkStore, type WorkFact, type WorkReader } from "./index.js";
+import { productionSink } from "./sink.js";
 import { TASK_UNBOUND_MS } from "../room-task-types.js";
 
 const POND = "pond-1";
@@ -399,5 +400,22 @@ describe("L4d: wake and the Duck's own post", () => {
     const r = f.ducklings([{ id: "d1", name: "Scout", status: "done" }]);
     expect(task("t1")!.status).toMatchObject({ k: "done", outcome: { sentence: "Own words." } });
     expect(r.effects.some((e) => e.type === "writeOutcome")).toBe(false);
+  });
+});
+
+describe("productionSink wake", () => {
+  it("a needsYou wake wakes no Duck", () => {
+    const calls: string[] = [];
+    productionSink({
+      taskOf: () => null,
+      startWaiting: () => {},
+      startSoon: () => {},
+      tell: async () => {},
+      react: () => {},
+      wake: (s) => calls.push(s),
+      apply: () => {},
+      now: () => 0,
+    }).run([{ type: "wake", reason: "needsYou", session: "chat-1" }]);
+    expect(calls).toEqual([]);
   });
 });

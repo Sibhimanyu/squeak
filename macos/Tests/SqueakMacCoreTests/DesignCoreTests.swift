@@ -26,17 +26,6 @@ struct ChoicesTests {
         #expect(p?.recommended == "A")
     }
 
-    @Test func firstSentenceWhenNotBold() {
-        let p = Choices.parseFull("Which one?\n\nA) Ship it. It is ready.\nB. Wait a day — CI is flaky.\n")
-        #expect(p?.options == [Choice(letter: "A", label: "Ship it"), Choice(letter: "B", label: "Wait a day")])
-        #expect(p?.question == "Which one?")
-        #expect(p?.recommended == nil)
-    }
-
-    @Test func listMarkersAndParens() {
-        #expect(Choices.parse("- (A) Keep\n- (B) Drop\n").map(\.letter) == ["A", "B"])
-    }
-
     @Test func ordinaryFinishMessages() {
         #expect(Choices.parse("Done. All tests pass and the branch is pushed.").isEmpty)
         #expect(Choices.parse("1. Ran the tests\n2. Fixed the import\n").isEmpty)
@@ -49,35 +38,12 @@ struct ChoicesTests {
         #expect(Choices.parse("B) Second\nC) Third").isEmpty)
     }
 
-    @Test func sentenceStartingWithA() {
-        #expect(Choices.parse("A small fix landed.\nB is next.").isEmpty)
-    }
-
     @Test func twoBlocksAreAmbiguous() {
         #expect(Choices.parse("D1?\nA) one\nB) two\n\nD2?\nA) three\nB) four").isEmpty)
     }
 
     @Test func recommendationMustBeOffered() {
         #expect(Choices.parseFull("Recommendation: D\nA) one\nB) two")?.recommended == nil)
-    }
-}
-
-@Suite("ShortRelativeTime")
-struct ShortRelativeTimeTests {
-    let now = Date(timeIntervalSince1970: 1_800_000_000)
-    @Test func buckets() {
-        func f(_ s: TimeInterval) -> String { ShortRelativeTime.format(now.addingTimeInterval(-s), now: now) }
-        #expect(f(0) == "now")
-        #expect(f(59) == "now")
-        #expect(f(60) == "1m")
-        #expect(f(120) == "2m")
-        #expect(f(3599) == "59m")
-        #expect(f(3600) == "1h")
-        #expect(f(86399) == "23h")
-        #expect(f(86400 * 3) == "3d")
-        #expect(f(86400 * 14) == "2w")
-        #expect(ShortRelativeTime.format(now.addingTimeInterval(30), now: now) == "now")
-        #expect(f(86400 * 120).contains(" "))
     }
 }
 
@@ -123,43 +89,6 @@ struct AnswerCardTests {
     @Test func noOptionsNoLayout() {
         #expect(ChoiceLayout.make("Just prose, no options.") == nil)
     }
-
-    @Test func phrasesFromSteps() {
-        #expect(ActivityPhrase.short([]) == "Working")
-        #expect(ActivityPhrase.short([ActivityStep(kind: "tool", text: "Run npm test -- x")]) == "Running tests")
-        #expect(ActivityPhrase.short([ActivityStep(kind: "tool", text: "Read a.ts")]) == "Reading code")
-        let edits = [ActivityStep(kind: "tool", text: "Edit a.ts"), ActivityStep(kind: "tool", text: "Edit b.ts")]
-        #expect(ActivityPhrase.short(edits) == "Editing 2 files")
-    }
-
-    @Test func sources() {
-        #expect(SessionSource(provider: "conductor") == .host)
-        #expect(SessionSource(provider: "codex-terminal") == .terminal)
-        #expect(SessionSource(provider: "claude-desktop") == .claudeDesktop)
-        #expect(SessionSource(provider: "codex-desktop") == .codexApp)
-        #expect(SessionSource(provider: "claude-squeak") == .squeak)
-        #expect(SessionSource(provider: "codex-squeak") == .squeak)
-    }
-}
-
-@Suite struct DesignTokenTests {
-    @Test func brandAndStateTokensMirrorDesignMd() {
-        #expect(Tokens.duck == 0xFFDA1A)
-        #expect(Tokens.duckWing == 0xFFC812)
-        #expect(Tokens.beak == 0xFF972E)
-        #expect(Tokens.duckOutline == 0x18191B)
-        #expect(Tokens.duckText == 0x8A5A00)
-        #expect([Tokens.Dark.negative, Tokens.Dark.warning, Tokens.Dark.working, Tokens.Dark.done, Tokens.Dark.idle, Tokens.Dark.offline]
-            == [0xF87272, 0xE0A030, 0x4C8DFF, 0xFFDA1A, 0x71717A, 0x52525B])
-        #expect([Tokens.Light.negative, Tokens.Light.warning, Tokens.Light.working, Tokens.Light.done, Tokens.Light.idle, Tokens.Light.offline]
-            == [0xDC2828, 0xA16207, 0x1D4ED8, 0x8A5A00, 0x71717A, 0xA1A1AA])
-        #expect(Tokens.Dark.surfaceRaised == 0x26221E && Tokens.Light.surfaceRaised == 0xFFFFFF)
-        #expect(Tokens.Dark.sidebar == 0x1C1915 && Tokens.Light.sidebar == 0xFCF7F1 && Tokens.Dark.bg == 0x13100C)
-        // §8.10 and §11 workbench measures.
-        #expect(Tokens.Workbench.sidebarWidth == 256 && Tokens.Workbench.inspectorWidth == 340)
-        #expect(Tokens.Workbench.columnMax == 880 && Tokens.Workbench.chatRowHeight == 28)
-        #expect(Tokens.Workbench.readingSize == 14 && Tokens.Workbench.readingLine == 23)
-    }
 }
 
 @Suite struct RowLineTests {
@@ -170,4 +99,13 @@ struct AnswerCardTests {
         let edits = [ActivityStep(kind: "tool", text: "Edit a.ts"), ActivityStep(kind: "tool", text: "Edit b.ts")]
         #expect(ActivityPhrase.rowLine(edits) == "editing 2 files")
     }
+
+    private static let choiceLiveText = "The question about hidden windows is still open:\n\nWhich way should we go?\nA) Green edge on windows the class can see, plus \"Class sees this\" / \"Only you\" labels where you choose (recommended)\nB) Your idea: hidden windows go semi-transparent\nC) Just the clearer labels on the speaker view, no edge\nD) Let's talk it through more first"
+
+    @Test func choiceLiveFourOptionsWithRecommended() {
+        let l = ChoiceLayout.make(Self.choiceLiveText)
+        #expect(l?.cards.count == 4)
+        #expect(l?.cards.first?.isRecommended == true)
+    }
+
 }

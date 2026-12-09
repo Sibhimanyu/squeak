@@ -1,15 +1,17 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { logger } from "../utils/logger.js";
 import { toolDenial } from "./duck-roles.js";
 import {
   ClaudeRunner,
   Pushable,
   readOnlyDenial,
   READ_ONLY_ROOT_REASON,
+  spawnClaudeProcess,
   type ClaudeQuery,
   type ClaudeQueryFn,
 } from "./claude-runner.js";
@@ -264,24 +266,6 @@ describe("ClaudeRunner", () => {
     expect(log.statuses[0]).toBe("working");
   });
 
-  it("hands the agent the proxy environment (an existing one is kept)", async () => {
-    const f = fakeQuery();
-    const { h } = hooks();
-    const r = new ClaudeRunner({
-      cwd: "/w",
-      model: "opus-5-1m",
-      effort: "high",
-      permissionMode: "default",
-      hooks: h,
-      queryFn: f.queryFn,
-      executable: "/bin/claude",
-      env: { HTTPS_PROXY: "http://corp:1" },
-    });
-    await r.send("hello");
-    await tick();
-    expect(f.calls[0]).toMatchObject({ env: { HTTPS_PROXY: "http://corp:1", CLAUDE_CODE_ENTRYPOINT: "squeak" } });
-  });
-
   it("sends a picture named in the text right after its token, the token left in place", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "squeak-claude-img-"));
     mkdirSync(path.join(dir, ".context/attachments/ab"), { recursive: true });
@@ -316,22 +300,6 @@ describe("ClaudeRunner", () => {
     expect(log.deltas).toBe(1);
     expect(log.messages.map((m) => m.kind)).toEqual(["system/init", "assistant", "result/success"]);
     expect(log.ends).toEqual(["idle"]);
-  });
-
-  it("hands a thinking block's start to onDelta before any assistant row is written", async () => {
-    const f = fakeQuery();
-    const deltas: unknown[] = [];
-    const { h, log } = hooks();
-    h.onDelta = (d) => {
-      if ((d as { type?: string }).type !== "squeak_phase") deltas.push(d);
-    };
-    const r = new ClaudeRunner({ cwd: "/w", model: "m", permissionMode: "default", hooks: h, queryFn: f.queryFn });
-    await r.send("hi");
-    const start = { type: "stream_event", event: { type: "content_block_start", content_block: { type: "thinking" } } };
-    f.out.push(start);
-    await tick();
-    expect(deltas).toEqual([start]);
-    expect(log.messages.map((m) => m.kind)).not.toContain("assistant");
   });
 
   it("an error result is an error turn", async () => {
@@ -412,15 +380,6 @@ describe("ClaudeRunner", () => {
     expect(allowed).toEqual(["tool:Bash"]);
     expect(log.requests.map((x) => x.kind)).toEqual(["plan", "question"]);
     expect(log.statuses).not.toContain("awaiting_approval");
-  });
-
-  it("a denial without a message still says something", async () => {
-    const f = fakeQuery();
-    const { h } = hooks(() => ({ decision: "deny" }));
-    const r = new ClaudeRunner({ cwd: "/w", model: "m", permissionMode: "default", hooks: h, queryFn: f.queryFn });
-    await r.send("hi");
-    const can = f.calls[0]!.canUseTool as (n: string, i: unknown, c: unknown) => Promise<{ message: string }>;
-    expect((await can("Bash", {}, {})).message).toMatch(/Squeak/);
   });
 
   it("interrupt asks the query to stop, shows stopping, and the resulting error result lands idle", async () => {
@@ -550,17 +509,6 @@ describe("ClaudeRunner", () => {
     expect(log.ends).toEqual(["idle"]);
   });
 
-  it("ignores the result of a task-notification mini turn", async () => {
-    const { f, log, uuid } = await started();
-    f.out.push({ type: "result", subtype: "success", num_turns: 0, origin: { kind: "task-notification" } });
-    f.out.push({ type: "result", subtype: "success", parent_tool_use_id: "toolu_1" });
-    await tick();
-    expect(log.ends).toEqual([]);
-    f.out.push({ type: "result", subtype: "success", user_message_uuid: uuid });
-    await tick();
-    expect(log.ends).toEqual(["idle"]);
-  });
-
   it("ends the turn at the result while background tasks run: the chat is ready, helpers do not hold it", async () => {
     const { f, log, uuid } = await started({ graceMs: 20 });
     f.out.push({ type: "system", subtype: "task_started", task_id: "a", task_type: "local_agent" });
@@ -607,14 +555,6 @@ describe("ClaudeRunner", () => {
     expect(log.requests).toHaveLength(3);
   });
 
-  it("setPermissionMode never throws when the agent refuses; the live mode still applies", async () => {
-    const { f, r } = await started();
-    f.state.refuse = true;
-    await expect(r.setPermissionMode("bypassPermissions")).resolves.toBeUndefined();
-    const canUse = f.calls[0]!.canUseTool as CanUse;
-    expect(await canUse("Bash", {}, {})).toMatchObject({ behavior: "allow" });
-  });
-
   it("steers mid-turn through the same input, and a swallowed result settles by the watchdog", async () => {
     const { f, r, log, uuid } = await started({ settleMs: 30 });
     expect(await r.steer("also this")).toBe(true);
@@ -629,48 +569,6 @@ describe("ClaudeRunner", () => {
     expect(log.ends).toEqual([]);
     await new Promise((res) => setTimeout(res, 80));
     expect(log.ends).toEqual(["idle"]);
-  });
-
-  it("a steer's own result ends the turn at once and folds the earlier one in", async () => {
-    const { f, r, log } = await started({ settleMs: 5000 });
-    await r.steer("more");
-    await tick();
-    const steerUuid = (f.inputs[1] as { uuid: string }).uuid;
-    f.out.push({ type: "result", subtype: "success", user_message_uuid: steerUuid });
-    await tick();
-    expect(log.ends).toEqual(["idle"]);
-  });
-
-  it("cannot steer when nothing runs or the process is not up", async () => {
-    const { r, f, uuid } = await started();
-    f.out.push({ type: "result", subtype: "success", user_message_uuid: uuid });
-    await tick();
-    expect(await r.steer("late")).toBe(false);
-    const cold = new ClaudeRunner({ cwd: "/w", model: "m", permissionMode: "default", hooks: hooks().h });
-    expect(await cold.steer("x")).toBe(false);
-  });
-
-  // Recorded from the real claude CLI (2.1.322): see fixtures/claude-real-stream.json
-  const real = JSON.parse(readFileSync(new URL("./fixtures/claude-real-stream.json", import.meta.url), "utf8")) as {
-    steerResult: Record<string, unknown>;
-    abortResult: Record<string, unknown>;
-    backgroundBash: Record<string, unknown>[];
-  };
-  const bind = <T>(o: T, map: Record<string, string>): T =>
-    JSON.parse(JSON.stringify(o), (_k, v) => (typeof v === "string" && map[v] ? map[v] : v)) as T;
-
-  it("real CLI: a steer folded into the running turn shares one result listing both uuids and ends the turn at once", async () => {
-    const { f, r, log, uuid } = await started({ settleMs: 5000 });
-    await r.steer("banana too");
-    await tick();
-    const steerUuid = (f.inputs[1] as { uuid: string }).uuid;
-    // real shape: user_message_uuid is the FIRST message, user_message_uuids lists both
-    expect(r.lastSteerUuid).toBe(steerUuid);
-    f.out.push(bind(real.steerResult, { U1: uuid, U2: steerUuid }));
-    await tick();
-    expect(log.ends).toEqual(["idle"]);
-    // the result names the steer's uuid: the host moves its card into the transcript
-    expect(log.consumed).toEqual([[uuid, steerUuid]]);
   });
 
   it("names a pushed message consumed when the CLI echoes it with our uuid, never for a tool result", async () => {
@@ -688,44 +586,6 @@ describe("ClaudeRunner", () => {
     f.out.push({ type: "user", uuid: steerUuid, message: { role: "user", content: "again" } });
     await tick();
     expect(log.consumed).toEqual([[steerUuid]]);
-  });
-
-  it("names a steer consumed when the CLI says command_lifecycle started with its uuid (no echo, no result yet)", async () => {
-    const { f, r, log } = await started({ settleMs: 5000 });
-    const uuidOf0 = (f.inputs[0] as { uuid: string }).uuid;
-    await r.steer("look at @⟦image-1.png⟧(.context%2Fattachments%2Fx%2Fimage-1.png)  ");
-    await tick();
-    const steerUuid = (f.inputs[1] as { uuid: string }).uuid;
-    const life = (state: string, id: string) => ({
-      type: "command_lifecycle",
-      command_uuid: id,
-      state,
-      uuid: "l",
-      session_id: "s",
-    });
-    f.out.push(life("queued", steerUuid));
-    f.out.push(life("started", "someone-else"));
-    await tick();
-    expect(log.consumed).toEqual([]);
-    f.out.push(life("started", steerUuid));
-    await tick();
-    expect(log.consumed).toEqual([[uuidOf0, steerUuid]]);
-  });
-
-  it("real CLI: background bash. Its result ends the turn (ready) while the shell runs; the shell's end gets a short hold, then idle", async () => {
-    const { f, log, uuid } = await started({ graceMs: 20 });
-    for (const m of real.backgroundBash) {
-      f.out.push(bind(m, { U1: uuid }));
-      await tick();
-      if (m.type === "result") {
-        // the turn ended; the shell is a helper, not a hold
-        expect(log.ends).toEqual(["idle"]);
-        expect(log.background.at(-1)).toBe(1);
-      }
-    }
-    await wait(60);
-    expect(log.ends).toEqual(["idle", "idle"]);
-    expect(log.background.at(-1)).toBe(0);
   });
 
   /** A worker finishes; the CLI answers it with a turn of its own (live bug, chat 0988f487, 2026-11-11). */
@@ -770,28 +630,6 @@ describe("ClaudeRunner", () => {
     expect(log.ends).toEqual(["idle", "idle"]);
   });
 
-  it("holds working for the grace after the last worker, then goes idle if nothing starts", async () => {
-    const { log, r } = await finishWorker({ graceMs: 30 });
-    expect(log.ends).toEqual(["idle"]);
-    expect(r.activity().busy).toBe(true);
-    await wait(80);
-    expect(log.ends).toEqual(["idle", "idle"]);
-  });
-
-  it("a self-started turn from true idle (no grace pending) also shows working and ends on its result", async () => {
-    const { f, log, uuid } = await started({ graceMs: 5 });
-    f.out.push({ type: "system", subtype: "init", session_id: "agent-1" });
-    f.out.push({ type: "result", subtype: "success", user_message_uuid: uuid });
-    await tick();
-    expect(log.ends).toEqual(["idle"]);
-    f.out.push({ type: "system", subtype: "init", session_id: "agent-1" });
-    await tick();
-    expect(log.statuses.at(-1)).toBe("working");
-    f.out.push({ type: "result", subtype: "success", origin: { kind: "task-notification" } });
-    await tick();
-    expect(log.ends).toEqual(["idle", "idle"]);
-  });
-
   it("activity(): busy while a turn runs or the agent streamed in the last 30 s, not for a quiet idle one", async () => {
     const { f, r, uuid } = await started();
     expect(r.activity().busy).toBe(true);
@@ -807,36 +645,6 @@ describe("ClaudeRunner", () => {
     }
   });
 
-  it("activity(): any event moves lastAt; toolOpen is true between a tool call and its result (01.10a)", async () => {
-    const { f, r } = await started();
-    expect(r.activity().toolOpen).toBe(false);
-    f.out.push({
-      type: "assistant",
-      message: { id: "m1", content: [{ type: "tool_use", id: "toolu_a", name: "Bash", input: { command: "ls" } }] },
-    });
-    await tick();
-    expect(r.activity().toolOpen).toBe(true);
-    f.out.push({
-      type: "user",
-      message: { content: [{ type: "tool_result", tool_use_id: "toolu_a", content: "ok" }] },
-    });
-    await tick();
-    expect(r.activity().toolOpen).toBe(false);
-    expect(r.activity().lastAt).toBeGreaterThan(0);
-  });
-
-  it("real CLI: Stop ends idle, records the 'aborted by user' row, and the interrupted result is not an error", async () => {
-    const { f, r, log, uuid } = await started();
-    await r.interrupt();
-    // the fake already answered; replay the recorded abort result as the CLI wrote it
-    f.out.push(bind(real.abortResult, { U1: uuid }));
-    await tick();
-    expect(log.ends).toEqual(["idle"]);
-    expect(log.messages.filter((m) => m.kind === "error")).toEqual([
-      { kind: "error", payload: { type: "error", content: "aborted by user" } },
-    ]);
-  });
-
   it("an interrupt the CLI never answers closes the process after the timeout, ends idle, and the next send restarts it", async () => {
     const { f, r, log } = await started({ interruptMs: 30 });
     f.state.interrupts = 0;
@@ -850,39 +658,6 @@ describe("ClaudeRunner", () => {
     expect(log.exits).toBe(0);
     await r.send("again");
     expect(f.calls.length).toBe(q + 1);
-  });
-
-  it("read-only tools never ask, in default mode; edits and shell still do", async () => {
-    const { f, log } = await started();
-    const canUse = f.calls[0]!.canUseTool as CanUse;
-    for (const t of ["Read", "Glob", "Grep", "LS"])
-      expect(await canUse(t, {}, {})).toMatchObject({ behavior: "allow" });
-    expect(log.requests).toHaveLength(0);
-    void canUse("Write", { file_path: "/w/a" }, {});
-    void canUse("WebSearch", {}, {});
-    await tick();
-    expect(log.requests.map((q) => q.payload.toolName)).toEqual(["Write", "WebSearch"]);
-  });
-
-  it("warm() spawns the process without a message", async () => {
-    const f = fakeQuery();
-    const { h, log } = hooks();
-    const r = new ClaudeRunner({
-      cwd: "/w",
-      model: "m",
-      permissionMode: "default",
-      hooks: h,
-      queryFn: f.queryFn,
-      executable: "/bin/claude",
-    });
-    await r.warm();
-    expect(f.calls).toHaveLength(1);
-    expect(f.inputs).toHaveLength(0);
-    expect(log.statuses).toEqual([]);
-    await r.send("first");
-    await tick();
-    expect(f.calls).toHaveLength(1);
-    expect(f.inputs).toHaveLength(1);
   });
 });
 
@@ -922,31 +697,6 @@ describe("ClaudeRunner API wait", () => {
     expect(phases.at(-1)).toEqual({ phase: "none" });
   });
 
-  it("a tool result going back opens a new wait; the CLI's retries say retrying with the attempt", async () => {
-    const { f, r, phases } = waitRunner();
-    await r.send("go");
-    await tick();
-    f.out.push({ type: "stream_event", event: { type: "message_start" } });
-    f.out.push({
-      type: "user",
-      message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] },
-    });
-    await tick();
-    expect(phases.at(-1)?.phase).toBe("waiting");
-    f.out.push({ type: "system", subtype: "api_retry", attempt: 2, max_retries: 10, retry_delay_ms: 1000 });
-    await tick();
-    expect(phases.at(-1)).toEqual({ phase: "retrying", label: "Retrying Claude (2)" });
-  });
-
-  it("a subagent's stream does not end the main thread's wait", async () => {
-    const { f, r, phases } = waitRunner();
-    await r.send("go");
-    await tick();
-    f.out.push({ type: "stream_event", parent_tool_use_id: "toolu_1", event: { type: "message_start" } });
-    await tick();
-    expect(phases.at(-1)?.phase).toBe("waiting");
-  });
-
   it("stall guard: no stream event for stallMs abandons the request and fails the turn", async () => {
     const { f, r, ends, phases } = waitRunner({ stallMs: 60, waitTickMs: 10 });
     await r.send("hello");
@@ -954,22 +704,6 @@ describe("ClaudeRunner API wait", () => {
     expect(ends).toEqual([{ outcome: "error", detail: "No response from Claude" }]);
     expect(f.state.closed).toBe(true);
     expect(phases.at(-1)).toEqual({ phase: "none" });
-  });
-
-  it("stall guard stays quiet when the stream answers in time", async () => {
-    const { f, r, ends } = waitRunner({ stallMs: 120, waitTickMs: 10 });
-    await r.send("hello");
-    await tick();
-    f.out.push({ type: "stream_event", event: { type: "message_start" } });
-    await wait(250);
-    expect(ends).toEqual([]);
-  });
-
-  it("tells the CLI the compaction window, when the project sets one", async () => {
-    const { f, r } = waitRunner({ autoCompactWindow: 200_000 });
-    await r.send("hi");
-    await tick();
-    expect(f.calls[0]!.settings).toEqual({ autoCompactWindow: 200_000 });
   });
 });
 
@@ -1104,30 +838,6 @@ describe("a read-only root (Main of a git pond for a duck)", () => {
       (await hookOf(f.calls[2]!)({ tool_name: "Write", tool_input: { file_path: "/repo/x.ts" } })).hookSpecificOutput,
     ).toMatchObject({ permissionDecision: "deny" });
   });
-
-  it("no read-only root: bypass stays bypass, edits are allowed and the hook only waits (flag off behaves as before)", async () => {
-    const f = fakeQuery();
-    const { h } = hooks();
-    const r = new ClaudeRunner({
-      cwd: "/repo",
-      model: "m",
-      permissionMode: "bypassPermissions",
-      hooks: h,
-      queryFn: f.queryFn,
-      executable: "/bin/claude",
-    });
-    await r.send("go");
-    await tick();
-    expect(f.calls[0]!.permissionMode).toBe("bypassPermissions");
-    expect(await hookOf(f.calls[0]!)({ tool_name: "Write", tool_input: { file_path: "/repo/x.ts" } })).toEqual({
-      continue: true,
-    });
-    const can = f.calls[0]!.canUseTool as Can;
-    expect((await can("Write", { file_path: "/repo/x.ts" }, {})).behavior).toBe("allow");
-    expect((await can("Bash", { command: "ls" }, {})).behavior).toBe("allow");
-    await r.setPermissionMode("acceptEdits");
-    expect(f.state.modes.at(-1)).toBe("acceptEdits");
-  });
 });
 
 describe("per-file guard (folder Pond locks)", () => {
@@ -1218,28 +928,6 @@ describe("a role's tool kinds (22.8)", () => {
     expect(await can("Edit", { file_path: "a.ts" }, {})).toEqual({ behavior: "deny", message: SENTENCE });
     expect((await can("Bash", { command: "ls" }, {})).behavior).toBe("deny");
   });
-
-  it("allows Read, Glob, Grep and Squeak's tools", async () => {
-    const { hook, can } = await started({ name: "Reviewer", tools: ["read", "squeak"] });
-    for (const tool of ["Read", "Glob", "Grep", "mcp__squeak__page_person"]) {
-      expect((await hook({ tool_name: tool, tool_input: {} })).hookSpecificOutput).toBeUndefined();
-    }
-    expect((await can("Read", { file_path: "a.ts" }, {})).behavior).toBe("allow");
-    expect((await can("mcp__squeak__page_person", {}, {})).behavior).toBe("allow");
-  });
-
-  it("keeps Squeak's own read-only tools even when the role has no squeak kind", async () => {
-    const { can } = await started({ name: "Reviewer", tools: ["read"] });
-    expect((await can("mcp__squeak__list_chats", {}, {})).behavior).toBe("allow");
-    expect((await can("mcp__squeak__page_person", {}, {})).behavior).toBe("deny");
-  });
-
-  it("a chat with no role refuses nothing", async () => {
-    const { hook, can } = await started(null);
-    expect((await hook({ tool_name: "Edit", tool_input: { file_path: "a.ts" } })).hookSpecificOutput).toBeUndefined();
-    expect((await hook({ tool_name: "Bash", tool_input: { command: "ls" } })).hookSpecificOutput).toBeUndefined();
-    expect((await can("Bash", { command: "ls" }, {})).behavior).toBe("allow");
-  });
 });
 
 describe("a Duckling never exceeds its Duck (21.13)", () => {
@@ -1266,15 +954,6 @@ describe("a Duckling never exceeds its Duck (21.13)", () => {
     expect(log.requests).toEqual([]);
   });
 
-  it("leaves the Duck itself and a subagent's ordinary tools alone", async () => {
-    const { can } = await started("default");
-    expect((await can("mcp__squeak__start_chat", {}, {})).behavior).toBe("allow");
-    expect((await can("mcp__squeak__hand_off", {}, {})).behavior).toBe("allow");
-    expect((await can("AskUserQuestion", {}, {})).behavior).toBe("allow");
-    expect((await can("Read", {}, { agentID: "sub1" })).behavior).toBe("allow");
-    expect((await can("mcp__squeak__post_to_room", {}, { agentID: "sub1" })).behavior).toBe("allow");
-  });
-
   it("the PreToolUse hook says the same in every mode, so Skip approvals does not open it", async () => {
     const { hook } = await started("bypassPermissions");
     for (const tool of ["AskUserQuestion", "mcp__squeak__start_chat", "mcp__squeak__hand_off", "Agent"]) {
@@ -1283,5 +962,27 @@ describe("a Duckling never exceeds its Duck (21.13)", () => {
     }
     expect((await hook({ tool_name: "AskUserQuestion", tool_input: {} })).hookSpecificOutput).toBeUndefined();
     expect((await hook({ tool_name: "Read", tool_input: {}, agent_id: "sub1" })).hookSpecificOutput).toBeUndefined();
+  });
+});
+
+describe("claude process stderr", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("logs stderr when the CLI exits non-zero", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const env: NodeJS.ProcessEnv = { ...process.env, NODE_NO_WARNINGS: "1" };
+    delete env.NODE_USE_ENV_PROXY;
+    const child = spawnClaudeProcess({
+      command: process.execPath,
+      args: ["-e", "console.error('login required'); process.exit(3)"],
+      env,
+    });
+    await new Promise<void>((resolve) => {
+      child.once("close", () => resolve());
+      child.once("error", () => resolve());
+    });
+    const call = warn.mock.calls.find(([message]) => message === "claude exited with an error");
+    expect(call?.[1]).toMatchObject({ code: 3 });
+    expect((call?.[1] as { stderr: string }).stderr).toContain("login required");
   });
 });

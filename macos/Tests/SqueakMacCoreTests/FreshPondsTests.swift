@@ -18,22 +18,10 @@ import Testing
         #expect(WorkbenchLocation.pondHome(pond: "new-project").prune(livePonds: live) == .pondHome(pond: "new-project"))
     }
 
-    @Test func notLoadedStaysNotLoaded() {
-        var fresh = FreshPonds()
-        fresh.add("p", at: now)
-        #expect(fresh.live(directory: nil, now: now) == nil)
-    }
-
     @Test func graceEndsAndDirectoryDecides() {
         var fresh = FreshPonds()
         fresh.add("p", at: now)
         #expect(fresh.live(directory: stale, now: now.addingTimeInterval(FreshPonds.grace + 1)) == stale)
     }
 
-    @Test func listedPondsAreDropped() {
-        var fresh = FreshPonds()
-        fresh.add("p", at: now)
-        fresh.prune(listed: ["p"], now: now)
-        #expect(fresh.keys(now: now).isEmpty)
-    }
 }

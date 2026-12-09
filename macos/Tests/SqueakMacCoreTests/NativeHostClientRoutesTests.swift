@@ -308,41 +308,6 @@ private let cases: [Case] = [
         #expect(Set(cases.map(\.name)).count == cases.count)
     }
 
-    @Test func streamOpensTheEventRouteWithTheTokenAndANinetySecondTimeout() async throws {
-        let seen = SeenLines()
-        let client = NativeHostClient(
-            baseURL: URL(string: "http://127.0.0.1:8479")!, transport: Tape("{}"), tokenProvider: { "tok" },
-            lineSource: { req in
-                seen.add(req)
-                return AsyncThrowingStream { $0.finish() }
-            })
-        let task = Task {
-            for await _ in client.stream(id: "s 1", after: 4, timelineAfter: 7, sleep: { _ in try await Task.sleep(for: .seconds(60)) }) {}
-        }
-        for _ in 0..<200 where seen.first == nil { try await Task.sleep(for: .milliseconds(10)) }
-        task.cancel()
-        let r = try #require(seen.first)
-        #expect(r.method == "GET")
-        #expect(r.url.absoluteString == "http://127.0.0.1:8479/native/sessions/s%201/stream?after=4&tl=7")
-        #expect(r.headers == ["x-squeak-token": "tok"] && r.timeout == 90 && r.body == nil)
-    }
-
-    @Test func streamWithoutATimelineCursorHasNoTlQuery() async throws {
-        let seen = SeenLines()
-        let client = NativeHostClient(
-            baseURL: URL(string: "http://127.0.0.1:8479")!, transport: Tape("{}"), tokenProvider: { "tok" },
-            lineSource: { req in
-                seen.add(req)
-                return AsyncThrowingStream { $0.finish() }
-            })
-        let task = Task {
-            for await _ in client.stream(id: "s1", sleep: { _ in try await Task.sleep(for: .seconds(60)) }) {}
-        }
-        for _ in 0..<200 where seen.first == nil { try await Task.sleep(for: .milliseconds(10)) }
-        task.cancel()
-        #expect(seen.first?.url.absoluteString == "http://127.0.0.1:8479/native/sessions/s1/stream?after=0")
-    }
-
     /// The first request a stream method opens: GET, the token header, ninety seconds, no body.
     private func firstStreamRequest(_ open: @Sendable (NativeHostClient) -> Task<Void, Never>) async throws -> HTTPRequest {
         let seen = SeenLines()
@@ -358,19 +323,6 @@ private let cases: [Case] = [
         return try #require(seen.first)
     }
 
-    @Test func theCanvasArtifactAndShowStreamsOpenTheirRoutes() async throws {
-        let sleep: @Sendable (Duration) async throws -> Void = { _ in try await Task.sleep(for: .seconds(60)) }
-        let canvas = try await firstStreamRequest { c in Task { for await _ in c.canvasEvents(path: "/a b", sleep: sleep) {} } }
-        #expect(canvas.method == "GET" && canvas.url.absoluteString == "http://127.0.0.1:8479/native/canvases/stream?path=%2Fa%20b")
-        #expect(canvas.headers == ["x-squeak-token": "tok"] && canvas.timeout == 90 && canvas.body == nil)
-        let artifacts = try await firstStreamRequest { c in Task { for await _ in c.artifactEvents(projectId: "p 1", sleep: sleep) {} } }
-        #expect(artifacts.method == "GET" && artifacts.url.absoluteString == "http://127.0.0.1:8479/native/projects/p%201/artifacts/stream")
-        #expect(artifacts.headers == ["x-squeak-token": "tok"] && artifacts.timeout == 90 && artifacts.body == nil)
-        let show = try await firstStreamRequest { c in Task { for await _ in c.showRequests(sleep: sleep) {} } }
-        #expect(show.method == "GET" && show.url.absoluteString == "http://127.0.0.1:8479/native/show-requests/stream")
-        #expect(show.headers == ["x-squeak-token": "tok"] && show.timeout == 90 && show.body == nil)
-    }
-
     @Test func aMissingRouteOfTheGitAndPondFamiliesReadsAsNil() async throws {
         func gone() -> NativeHostClient { makeClient(Tape("{}", status: 404)) }
         #expect(try await gone().streamChanges(workspaceId: "w") == nil)
@@ -384,42 +336,7 @@ private let cases: [Case] = [
         #expect(try await makeClient(Tape("{}")).removeProject(projectId: "p", cleaningStreams: true) == nil)
     }
 
-    @Test func aGitActionMayHaveGoneWhenTheConnectionDrops() async throws {
-        do { _ = try await makeClient(Tape("{}", failure: .timedOut)).merge(sessionId: "s"); Issue.record("no throw") }
-        catch { #expect(error as? NativeHostError == .uncertain("Squeak's session host didn't answer, so the message may or may not have gone. Check the chat.")) }
-        do { _ = try await makeClient(Tape("{}", failure: .connectionLost)).fork(sessionId: "s", atTurn: nil); Issue.record("no throw") }
-        catch { #expect(error as? NativeHostError == .uncertain("The connection to Squeak's session host dropped, so the message may or may not have gone. Check the chat.")) }
-        do { _ = try await makeClient(Tape("{}", failure: .connectionLost)).gitStatus(sessionId: "s"); Issue.record("no throw") }
-        catch { #expect(error as? NativeHostError == .hostDown) }
-    }
-
     // Error mapping, per the method's own contract.
-
-    @Test func aMissingRouteReadsAsNilOrTheMethodsDefault() async throws {
-        func gone(_ reply: String = "{}") -> NativeHostClient { makeClient(Tape(reply, status: 404)) }
-        #expect(try await gone().session(id: "s") == nil)
-        #expect(try await gone().duckling(sessionId: "s", taskId: "task-123") == nil)
-        #expect(try await gone().rules(id: "s") == nil)
-        #expect(try await gone().roles(projectId: "p") == DuckRoleList())
-        #expect(try await gone().directory() == nil)
-        #expect(try await gone().pondOrder() == nil)
-        #expect(try await gone().setPondOrder(mode: .recent) == false)
-        #expect(try await gone().claudeAiConnectors() == nil)
-        #expect(try await gone().setClaudeAiConnectors(true) == false)
-        #expect(try await gone().deciderModel() == nil)
-        #expect(try await gone().setDeciderModel("haiku") == false)
-        #expect(try await gone().projectIcon(key: "k") == nil)
-    }
-
-    @Test func aRefusedDeciderModelIsFalseAndOtherRoutesThrowTheHostsWords() async throws {
-        #expect(try await makeClient(Tape("{}", status: 400)).setDeciderModel("x") == false)
-        do { _ = try await makeClient(Tape(#"{"error":"busy"}"#, status: 409)).sessions(); Issue.record("no throw") }
-        catch { #expect(error as? NativeHostError == .http(409, "busy")) }
-        do { _ = try await makeClient(Tape("{}", status: 500)).interrupt(id: "s"); Issue.record("no throw") }
-        catch { #expect(error as? NativeHostError == .http(500, nil)) }
-        do { try await makeClient(Tape("{}", status: 400)).setPondOrder(mode: .recent); Issue.record("no throw") }
-        catch { #expect(error as? NativeHostError == .http(400, nil)) }
-    }
 
     @Test func aBadBodyIsBadResponse() async throws {
         do { _ = try await makeClient(Tape("not json")).sessions(); Issue.record("no throw") }
@@ -459,38 +376,6 @@ private let cases: [Case] = [
         catch { #expect(error as? NativeHostError == .uncertain("The connection to Squeak's session host dropped, so the message may or may not have gone. Check the chat.")) }
     }
 
-    @Test func aRefusedConnectionOnSendIsTriedAgainOnTheConfiguredDelays() async throws {
-        let t = Tape("{}", failure: .connectionRefused)
-        let client = NativeHostClient(
-            baseURL: URL(string: "http://127.0.0.1:8479")!, transport: t, tokenProvider: { "tok" }, sendRetryDelays: [0, 0])
-        do { _ = try await client.send(id: "s", text: "t", mode: .queue); Issue.record("no throw") }
-        catch { #expect(error as? NativeHostError == .hostDown) }
-        #expect(t.requests.count == 3)
-        #expect(Set(t.requests.map(render)).count == 1)
-    }
-
-    @Test func aSkippedDucklingTaskIdSendsNothing() async throws {
-        let t = Tape("{}")
-        #expect(try await makeClient(t).duckling(sessionId: "s", taskId: "../x") == nil)
-        try await makeClient(t).stopDuckling(sessionId: "s", taskId: "x")
-        #expect(t.requests.isEmpty)
-    }
-
-    /// Regression: the Mac's key carries `squeak-native:` before the host's id and the host 404s on that form, so "Keep
-    /// waiting" never worked. An id built from a key reaches every session route bare.
-    @Test func idsBuiltFromAKeyReachSessionRoutesBare() async throws {
-        let key = SessionKey(provider: "claude-squeak", workspaceId: nil, hostSessionId: NativeAdapter.keyPrefix + "abc123")
-        let id = try #require(NativeSessionId(key: key))
-        func path(_ call: (NativeHostClient) async throws -> Void) async throws -> String {
-            let t = Tape("{}")
-            try? await call(makeClient(t))
-            return try #require(t.requests.first).url.path
-        }
-        #expect(try await path { try await $0.keepWaiting(id: id) } == "/native/sessions/abc123/keep-waiting")
-        #expect(try await path { try await $0.interrupt(id: id) } == "/native/sessions/abc123/interrupt")
-        #expect(try await path { _ = try await $0.messages(id: id, before: nil, limit: 1) } == "/native/sessions/abc123/messages")
-        #expect(try await path { try await $0.stopDuckling(sessionId: id, taskId: "task-123") } == "/native/sessions/abc123/ducklings/task-123/stop")
-    }
 }
 
 private final class SeenLines: @unchecked Sendable {

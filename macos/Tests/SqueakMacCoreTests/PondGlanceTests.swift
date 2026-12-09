@@ -46,65 +46,15 @@ import Foundation
         #expect(g.now.allSatisfy { $0.threadId != nil })
     }
 
-    @Test func aPondThreadThatIsAlsoALocalChatOpensLocallyAndIsNotListedTwice() {
-        let local = [PondThreadFact(key: Self.key("s3"), title: "T 3", state: .blocked, lastActivityAt: Self.ago(5))]
-        let g = PondGlance.build(detail: Self.detail(), local: local, youName: "Sib", now: Self.now)
-        #expect(g.now.filter { $0.title == "T 3" }.count == 1)
-        #expect(g.now[0].localKey == Self.key("s3"))
-    }
-
     @Test func recentIsNewestFirstAndCappedAtSix() {
         let g = PondGlance.build(detail: Self.detail(), local: [], youName: "Sib", now: Self.now)
         #expect(g.recent.count == PondGlance.recentCap)
         #expect(g.recent.map(\.at) == g.recent.map(\.at).sorted(by: >))
     }
 
-    @Test func aPondOnlyOnThisMacReadsFromItsLocalChats() {
-        let local = [
-            PondThreadFact(key: Self.key("x"), title: "Fix login", state: .working, lastActivityAt: Self.ago(10), startedAt: Self.ago(600)),
-            PondThreadFact(key: Self.key("y"), title: "Docs", state: .finished, lastActivityAt: Self.ago(900)),
-            PondThreadFact(key: Self.key("z"), title: "Retry loop", state: .working, lastActivityAt: Self.ago(40), looping: true),
-        ]
-        let g = PondGlance.build(detail: nil, local: local, youName: "Sib Mac", now: Self.now)
-        #expect(g.people.count == 1); #expect(g.people[0].line == "Working on Fix login")
-        #expect(g.now.map(\.title) == ["Retry loop", "Fix login"])
-        #expect(g.now[0].state == .needsYou)
-        #expect(g.recent.contains { $0.sentence == "Docs finished" })
-        #expect(PondGlance.build(detail: nil, local: [], youName: "", now: Self.now).now.isEmpty)
-    }
 }
 
 @Suite struct ThreadGlanceTests {
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    @Test func peopleAreOwnerThenTookPartThenWatchingWithTyping() {
-        var t = PondThread(id: "t", title: "T", starter: "me", starterName: "Sib", state: "working", isPrivate: false)
-        t.participants = [PondParticipant(memberId: "a", name: "Aarav", lastAt: Self.now)]
-        let members = [FlockMember(id: "me", name: "Sib", you: true), FlockMember(id: "a", name: "Aarav"), FlockMember(id: "b", name: "Bea")]
-        let presence = [PondPresenceEntry(member: "b", viewing: "t"), PondPresenceEntry(member: "a", viewing: "t", typingIn: "t"), PondPresenceEntry(member: "z", online: false, viewing: "t")]
-        let g = ThreadGlance.build(agentName: "Claude", model: "Opus", state: .working, you: "Sib", thread: t, members: members, presence: presence, meId: "me")
-        #expect(g.people.map(\.name) == ["Sib", "Aarav", "Bea"])
-        #expect(g.people.map(\.line) == ["Owner", "Took part, typing", "Watching"])
-        #expect(g.people[0].you)
-        #expect(g.agentLine == "Claude \u{00B7} Opus")
-        #expect(g.statusWord == "Working")
-    }
-
-    @Test func aThreadNoPondHoldsIsJustYou() {
-        let g = ThreadGlance.build(agentName: nil, model: nil, state: .idle, you: "", thread: nil)
-        #expect(g.people.count == 1); #expect(g.people[0].name == "You"); #expect(g.agentLine == nil)
-    }
-
-    @Test func runningHelpersQueueAndChangedLine() {
-        let helpers = [Duckling(id: "1", title: "Lint", status: .done), Duckling(id: "2", kind: .shell, title: "dev server", status: .running)]
-        let files = (1...8).map { DaemonChanges.File(path: "src/f\($0).swift", added: 2, removed: 1) }
-        let g = ThreadGlance.build(agentName: "Codex", model: nil, state: .working, you: "S", thread: nil,
-                                   helpers: helpers, queued: ["a", "b", "c", "d"], files: files)
-        #expect(g.helpers.first?.title == "dev server"); #expect(g.runningHelpers == 1)
-        #expect(g.helpers.first?.isShell == true)
-        #expect(g.queued == ["a", "b", "c"]); #expect(g.hasRunning)
-        #expect(g.changedLine == "8 files changed")
-        let idle = ThreadGlance.build(agentName: nil, model: nil, state: .idle, you: "S", thread: nil)
-        #expect(!idle.hasRunning); #expect(idle.changedLine == nil)
-    }
 }

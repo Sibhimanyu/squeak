@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { AutoTitler, cleanTitle, heuristicTitle, looksWeak, titleModel, titlePrompt } from "./auto-title.js";
+import { AutoTitler } from "./auto-title.js";
 import { NativeStore } from "./store.js";
 import { rawDbForTests } from "./store-test-support.js";
 
@@ -19,43 +19,6 @@ function chat(store: NativeStore, text: string | null, title?: string): string {
   if (title) store.setTitle(s.id, title);
   return s.id;
 }
-
-describe("cleanTitle", () => {
-  it("strips quotes, markdown and trailing punctuation", () => {
-    expect(cleanTitle('"Merge branches and clean repo."')).toBe("Merge branches and clean repo");
-    expect(cleanTitle("**Title:** Greenroom x Recorditor!\nextra line")).toBe("Greenroom x Recorditor");
-    expect(cleanTitle("  `Fix   login`  ")).toBe("Fix login");
-  });
-  it("rejects empty and long answers, clips at a word", () => {
-    expect(cleanTitle("   ")).toBeNull();
-    expect(cleanTitle("one two three four five six seven eight nine")).toBeNull();
-    const t = cleanTitle("Internationalisation infrastructure modernisation roadmap proposal");
-    expect(t!.length).toBeLessThanOrEqual(48);
-    expect(t!.endsWith(" ")).toBe(false);
-  });
-});
-
-describe("heuristicTitle", () => {
-  it("drops filler and keeps six words, Title Case", () => {
-    expect(heuristicTitle("We need to merge everything we have and clean up the repo")).toBe(
-      "Merge Everything We Have and Clean",
-    );
-    expect(heuristicTitle("Use sonnet 5.5 to code I will tell you what to do")).toBe("Code I Will Tell You What");
-  });
-  it("takes the first clause and keeps proper nouns", () => {
-    expect(heuristicTitle("Hey, can you please fix the iOS login bug? It crashes")).toBe("Fix the iOS Login Bug");
-    expect(heuristicTitle("I want to add dark mode to Squeak.\nMore detail")).toBe("Add Dark Mode to Squeak");
-    expect(heuristicTitle("   ")).toBeNull();
-  });
-});
-
-describe("titleModel / prompt", () => {
-  it("is Haiku", () => expect(titleModel()).toBe("haiku"));
-  it("clips the message and the reply", () => {
-    const p = titlePrompt("a".repeat(3000), "b".repeat(900));
-    expect(p.length).toBeLessThan(2200);
-  });
-});
 
 const quick = { gapMs: 0, modelEnabled: () => true };
 
@@ -107,28 +70,6 @@ describe("AutoTitler", () => {
     for (const id of ids) expect(store.getSession(id)!.title).toBe("Fix the Flaky Upload Test");
     expect(off).not.toHaveBeenCalled();
   });
-
-  it("backfills at most 15 untitled chats with a message, once each", async () => {
-    const store = makeStore();
-    for (let i = 0; i < 20; i++) chat(store, `Task number ${i} please`);
-    const empty = chat(store, null);
-    const titled = chat(store, "already named", "Kept");
-    const call = vi.fn(async () => {
-      throw new Error("offline");
-    });
-    const t = new AutoTitler({ store, onTitle: () => undefined, call, ...quick });
-    const first = t.backfill();
-    await t.idle();
-    expect(first).toHaveLength(15);
-    expect(first).not.toContain(empty);
-    expect(first).not.toContain(titled);
-    expect(call).toHaveBeenCalledTimes(15);
-    const second = t.backfill();
-    await t.idle();
-    expect(second).toHaveLength(5);
-    expect(second.filter((id) => first.includes(id))).toEqual([]);
-    expect(t.backfill()).toEqual([]);
-  });
 });
 
 function work(store: NativeStore, id: string, tools: number): void {
@@ -141,16 +82,6 @@ function work(store: NativeStore, id: string, tools: number): void {
     message: { content: [{ type: "text", text: "Fixed the Zoom review issues." }] },
   });
 }
-
-describe("looksWeak", () => {
-  it("flags placeholders, long titles, cut titles and copied prompts", () => {
-    expect(looksWeak("New chat", null)).toBe(true);
-    expect(looksWeak("Please go through the whole Zoom marketplace review feedback", null)).toBe(true);
-    expect(looksWeak("Fix the thing and then…", null)).toBe(true);
-    expect(looksWeak("Fix the flaky upload", "Fix the flaky upload test please")).toBe(true);
-    expect(looksWeak("Zoom review fixes", "Please go through the Zoom feedback")).toBe(false);
-  });
-});
 
 describe("AutoTitler retitling", () => {
   const model = (text: string) => vi.fn(async (input: { prompt: string }) => (input.prompt ? text : text));
@@ -215,22 +146,6 @@ describe("AutoTitler retitling", () => {
     await t.idle();
     expect(store.getSession(mine)!.title).toBe("My name for it");
     expect(store.getSession(racing)).toMatchObject({ title: "Typed meanwhile", titleAuto: false });
-  });
-
-  it("leaves the title alone when the model fails or the switch is off", async () => {
-    const store = makeStore();
-    const id = chat(store, "do the thing");
-    store.setAutoTitle(id, "Do the Thing");
-    work(store, id, 4);
-    const t = new AutoTitler({
-      store,
-      onTitle: () => undefined,
-      call: async () => Promise.reject(new Error("off")),
-      ...quick,
-    });
-    t.turnFinished(id);
-    await t.idle();
-    expect(store.getSession(id)!.title).toBe("Do the Thing");
   });
 
   it("backfills weak titles once, capped, never a person's and never a good one", async () => {

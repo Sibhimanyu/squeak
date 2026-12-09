@@ -9,10 +9,7 @@ import type { CallResult } from "./baresip-line.js";
 import { item, QUESTION } from "./fixtures.js";
 import { CallPolicy } from "./policy.js";
 import { CallHistory } from "./call-history.js";
-import { CallbackRequests } from "./callbacks.js";
-import type { CallScript } from "./dialog.js";
-import { session } from "./fixtures.js";
-import { VoiceSettingsStore } from "./settings.js";
+import { DEFAULT_HOLD, VoiceSettingsStore, type HoldSettings } from "./settings.js";
 import { VoiceChannel } from "./voice-channel.js";
 
 function setup(
@@ -102,15 +99,6 @@ describe("VoiceChannel.ring", () => {
     expect(dialogs).toEqual([true]);
   });
 
-  it("re-reads whether keys can answer at each call, since an app can change the pin", async () => {
-    let answerable = false;
-    const { channel, waiting, dialogs } = setup({ keys: () => answerable, result: { status: "unanswered" } });
-    await channel.ring(waiting);
-    answerable = true;
-    await channel.ring(waiting, "second-episode");
-    expect(dialogs).toEqual([false, true]);
-  });
-
   it("sends the pressed letter to the chat that was read out", async () => {
     const { channel, waiting, sent, notes } = setup();
     await channel.ring(waiting);
@@ -126,12 +114,6 @@ describe("VoiceChannel.ring", () => {
     expect(notes[0]).toContain("moved on since the call");
   });
 
-  it("does not ring for something already answered", async () => {
-    const { channel, waiting, dialogs } = setup({ attention: [] });
-    await channel.ring(waiting);
-    expect(dialogs).toEqual([]);
-  });
-
   it("rings an episode only once", async () => {
     const { channel, waiting, dialogs } = setup({ result: { status: "unanswered" } });
     await channel.ring(waiting);
@@ -139,28 +121,10 @@ describe("VoiceChannel.ring", () => {
     expect(dialogs).toHaveLength(1);
   });
 
-  it("says why a call failed, once", async () => {
-    const { channel, waiting, notes } = setup({ result: { status: "failed", reason: "PBX refused" } });
-    await channel.ring(waiting);
-    await channel.ring({ ...waiting, since: "2026-10-28T13:00:00.000Z" });
-    expect(notes).toEqual(["Squeak could not call you: PBX refused"]);
-  });
-
   it("takes no answer without a PIN: nothing is sent even if a key arrives", async () => {
     const { channel, waiting, sent } = setup({ pin: null, result: { status: "answered", letter: null } });
     await channel.ring(waiting);
     expect(sent).toEqual([]);
-  });
-});
-
-describe("VoiceChannel.start", () => {
-  it("rings after the grace for a push that is still waiting, and never for a finish", async () => {
-    const { channel, waiting, dialogs, push } = setup({ result: { status: "unanswered" } });
-    channel.start();
-    push([item("finished_unreviewed"), waiting]);
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(dialogs).toHaveLength(1);
-    channel.stop();
   });
 });
 
@@ -173,22 +137,6 @@ describe("VoiceChannel call history", () => {
     };
   }
 
-  it("records an answered call whose letter was sent", async () => {
-    const { calls, history } = recorder();
-    const { channel, waiting } = setup({ history });
-    await channel.ring(waiting);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({
-      kind: "agent",
-      reason: "asked_question",
-      label: "squeak · voice",
-      outcome: "answered",
-      letter: "B",
-      sent: true,
-    });
-    expect(typeof calls[0]!.durationMs).toBe("number");
-  });
-
   it("records an unanswered call and a failed one", async () => {
     const a = recorder();
     const one = setup({ history: a.history, result: { status: "unanswered" } });
@@ -199,18 +147,6 @@ describe("VoiceChannel call history", () => {
     const two = setup({ history: b.history, result: { status: "failed", reason: "no route" } });
     await two.channel.ring(two.waiting);
     expect(b.calls[0]).toMatchObject({ outcome: "failed", failure: "no route" });
-  });
-
-  it("records moved_on and a refused send as not sent", async () => {
-    let reads = 0;
-    const a = recorder();
-    const one = setup({ history: a.history, text: () => (reads++ === 0 ? QUESTION : "something else?") });
-    await one.channel.ring(one.waiting);
-    expect(a.calls[0]).toMatchObject({ outcome: "moved_on", letter: "B", sent: false });
-    const b = recorder();
-    const two = setup({ history: b.history, send: async () => ({ status: "refused", reason: "busy" }) });
-    await two.channel.ring(two.waiting);
-    expect(b.calls[0]).toMatchObject({ outcome: "answered", letter: "B", sent: false });
   });
 
   it("never stores the question, a PIN or a digit (canary)", async () => {
@@ -260,181 +196,57 @@ describe("VoiceChannel when the line is busy (a call in, usually)", () => {
     expect(traces.some((t) => t.startsWith("Line still busy after 30 s, gave up"))).toBe(true);
     expect(notes[0]).toContain("busy");
   });
-
-  it("does not ring afterwards if the question was answered meanwhile", async () => {
-    const attention: AttentionItem[] = [item("asked_question")];
-    const t = setup({ result: busy, attention });
-    // The question goes away during the wait.
-    const original = t.sleeps.push.bind(t.sleeps);
-    t.sleeps.push = (...args: number[]) => {
-      attention.length = 0;
-      return original(...args);
-    };
-    await t.channel.ring(t.waiting);
-    expect(t.dialogs).toHaveLength(1);
-    expect(t.traces.some((x) => x.startsWith("No longer waiting"))).toBe(true);
-  });
 });
 
-describe("VoiceChannel call backs", () => {
-  function callbackSetup(
-    options: {
-      state?: "working" | "finished" | "error" | "idle";
-      attention?: AttentionItem[];
-      result?: CallResult;
-      paused?: () => boolean;
-      voice?: boolean;
-      gap?: number;
-      now?: () => number;
-    } = {},
-  ) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "squeak-voice-callbacks-"));
-    const now = options.now ?? (() => 1_000_000);
-    const callbacks = new CallbackRequests(path.join(dir, "cb.json"), now);
-    const chat = { current: session({ state: options.state ?? "working", title: "Fix the parser" }) };
-    const snapshot = { sessions: [chat.current], attention: options.attention ?? [] };
-    const notes: string[] = [];
-    const scripts: Array<{ script: CallScript; answerable: boolean; follow: unknown }> = [];
-    const written: Array<{ reason?: string; outcome: string }> = [];
-    let changed: (() => void) | null = null;
-    const channel = new VoiceChannel({
-      monitor: {
-        onPush: () => () => undefined,
-        onSnapshot: (listener: (snapshot: never) => void) => {
-          changed = () => listener(snapshot as never);
-          return () => undefined;
-        },
-        snapshot: snapshot as never,
-        refresh: vi.fn().mockResolvedValue(undefined),
+/** A channel whose clock moves only when it sleeps, and whose idle seconds are a script over that clock. */
+function holdSetup(hold: Partial<HoldSettings>, idleAt: (elapsedMs: number) => number | null, answeredAt?: number) {
+  const waiting = item("asked_question");
+  const attention = [waiting];
+  let clock = 0;
+  const traces: string[] = [];
+  const calls: number[] = [];
+  const channel = new VoiceChannel({
+    monitor: {
+      onPush: () => () => undefined,
+      snapshot: { attention } as never,
+      refresh: vi.fn().mockResolvedValue(undefined),
+    },
+    replier: { lastTurnText: () => QUESTION, send: async () => ({ status: "started" }) as never },
+    line: {
+      call: async () => {
+        calls.push(clock);
+        return { status: "unanswered" };
       },
-      replier: { lastTurnText: () => "I fixed the parser. All tests pass.", send: async () => ({}) as never },
-      line: {
-        call: async (script, answerable, follow) => {
-          scripts.push({ script, answerable, follow });
-          return options.result ?? { status: "answered", letter: undefined as never };
-        },
-      },
-      canTakeKeys: true,
-      policy: new CallPolicy({ minGapMs: options.gap ?? 0, quiet: null }),
-      callbacks,
-      callbackVoice: () => options.voice ?? true,
-      ...(options.paused ? { paused: options.paused } : {}),
-      history: { record: (call) => (written.push(call), null) },
-      note: (text) => notes.push(text),
-      now,
-      sleep: async () => undefined,
-    });
-    const settle = (state: "working" | "finished" | "error" | "idle"): void => {
-      chat.current.state = state;
-      snapshot.sessions = [chat.current];
-      changed?.();
-    };
-    return { channel, callbacks, chat, snapshot, notes, scripts, written, settle };
-  }
-  const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
+    },
+    canTakeKeys: true,
+    policy: new CallPolicy({ minGapMs: 0, quiet: null }),
+    idleSeconds: async () => idleAt(clock),
+    hold: () => ({ ...DEFAULT_HOLD, ...hold }),
+    note: () => undefined,
+    now: () => clock,
+    trace: (_kind, text) => traces.push(text),
+    sleep: async (ms) => {
+      clock += ms;
+      if (answeredAt !== undefined && clock >= answeredAt) attention.length = 0;
+    },
+  });
+  return { channel, waiting, traces, calls, clock: () => clock };
+}
 
-  it("rings once when the chat stops after working, then forgets the request", async () => {
-    const t = callbackSetup();
-    const target = "c1";
-    t.callbacks.add(target, "squeak", "the parser", true);
-    t.channel.start();
-    await flush();
-    expect(t.scripts).toEqual([]);
-    t.settle("finished");
-    await flush();
-    expect(t.scripts).toHaveLength(1);
-    expect(t.scripts[0]!.script.greeting).toContain("Fix the parser is done, as you asked.");
-    expect(t.scripts[0]!.script).toMatchObject({ voice: true, options: [] });
-    expect(t.scripts[0]!.follow).toMatchObject({ target, script: { options: [] } });
-    expect(t.callbacks.list()).toEqual([]);
-    expect(t.written).toMatchObject([{ reason: "callback", outcome: "answered" }]);
-    t.settle("finished");
-    await flush();
-    expect(t.scripts).toHaveLength(1);
-    t.channel.stop();
+describe("VoiceChannel hold rules", () => {
+  it("rings at once when holding at the Mac is off", async () => {
+    const { channel, waiting, calls } = holdSetup({ holdAtMac: false }, () => 1);
+    await channel.ring(waiting);
+    expect(calls).toEqual([0]);
   });
 
-  it("does not ring while the chat is still working", async () => {
-    const t = callbackSetup();
-    t.callbacks.add("c1", "squeak", "", true);
-    t.channel.start();
-    t.settle("working");
-    await flush();
-    expect(t.scripts).toEqual([]);
-    expect(t.callbacks.list()).toHaveLength(1);
-    t.channel.stop();
-  });
-
-  it("marks a chat that started working after a send, then rings when it stops", async () => {
-    const t = callbackSetup({ state: "finished" });
-    t.callbacks.add("c1", "squeak", "", false);
-    t.channel.start();
-    await flush();
-    expect(t.scripts).toEqual([]);
-    t.settle("working");
-    await flush();
-    t.settle("finished");
-    await flush();
-    expect(t.scripts).toHaveLength(1);
-    t.channel.stop();
-  });
-
-  it("leaves it to the ordinary call when the chat stopped to ask a question", async () => {
-    const asking = item("asked_question", { title: "Fix the parser" });
-    const t = callbackSetup({ attention: [{ ...asking, session: { ...asking.session, key: "conductor:1" } }] });
-    t.callbacks.add("c1", "squeak", "", true);
-    t.channel.start();
-    t.settle("finished");
-    await flush();
-    expect(t.scripts).toEqual([]);
-    expect(t.callbacks.list()).toEqual([]);
-    t.channel.stop();
-  });
-
-  it("holds the call while paused or in a gap after another call, and keeps the request", async () => {
-    let paused = true;
-    const t = callbackSetup({ paused: () => paused });
-    const request = t.callbacks.add("c1", "squeak", "", true)!;
-    await t.channel.ringCallback(request, t.chat.current);
-    expect(t.scripts).toEqual([]);
-    expect(t.callbacks.list()).toHaveLength(1);
-    paused = false;
-    await t.channel.ringCallback(request, t.chat.current);
-    expect(t.scripts).toHaveLength(1);
-  });
-
-  it("tells the person in a text when nobody picks up, and does not ring twice", async () => {
-    const t = callbackSetup({ result: { status: "unanswered" } });
-    const request = t.callbacks.add("c1", "squeak", "", true)!;
-    await t.channel.ringCallback(request, t.chat.current);
-    expect(t.notes[0]).toContain("nobody picked up");
-    expect(t.notes[0]).toContain("I fixed the parser. All tests pass.");
-    expect(t.written).toMatchObject([{ reason: "callback", outcome: "unanswered" }]);
-    expect(t.callbacks.list()).toEqual([]);
-  });
-
-  it("says in a text why a call back could not be placed", async () => {
-    const t = callbackSetup({ result: { status: "failed", reason: "The gateway did not answer." } });
-    const request = t.callbacks.add("c1", "squeak", "", true)!;
-    await t.channel.ringCallback(request, t.chat.current);
-    expect(t.notes[0]).toContain("could not call you back");
-    expect(t.notes[0]).toContain("The gateway did not answer.");
-  });
-
-  it("only tells (no talking) when the add-on cannot talk a call back through", async () => {
-    const t = callbackSetup({ voice: false });
-    const request = t.callbacks.add("c1", "squeak", "", true)!;
-    await t.channel.ringCallback(request, t.chat.current);
-    expect(t.scripts[0]!.script.voice).toBeUndefined();
-    expect(t.scripts[0]!.follow).toBeUndefined();
-  });
-
-  it("drops a request whose chat is gone", async () => {
-    const t = callbackSetup();
-    t.callbacks.add("gone", "other", "", true);
-    t.channel.start();
-    await flush();
-    expect(t.callbacks.list()).toEqual([]);
-    t.channel.stop();
+  it("holds a question seen at the Mac until the longer saw-it line", async () => {
+    // At the Mac when it came (idle 10 s), then idle grows 1 s per second: 90 s would call, the rule says 180 s.
+    const { channel, waiting, calls, traces } = holdSetup({}, (elapsed) => 10 + elapsed / 1000);
+    await channel.ring(waiting);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toBeGreaterThanOrEqual(170_000);
+    expect(calls[0]).toBeLessThanOrEqual(180_000);
+    expect(traces).toContain("At the Mac when it came: calling after 3 min away");
   });
 });

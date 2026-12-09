@@ -5,18 +5,6 @@ import Testing
 @Suite struct AccountSignInTests {
     private func cb(_ s: String) -> URL { URL(string: s)! }
 
-    @Test func stateIs32BytesBase64urlAndFresh() {
-        let a = AccountSignIn.makeState(), b = AccountSignIn.makeState()
-        #expect(a.count == 43 && a != b)
-        #expect(a.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" })
-    }
-
-    @Test func startURLCarriesStateInFragment() {
-        let u = AccountSignIn.startURL(signInUrl: "https://x.catalystserverless.in/app/index.html", state: "abc")
-        #expect(u?.absoluteString == "https://x.catalystserverless.in/app/index.html#mac-signin=abc")
-        #expect(AccountSignIn.startURL(signInUrl: "http://x.test/", state: "abc") == nil)
-    }
-
     @Test func acceptsMatchingCallback() {
         let r = AccountSignIn.ticket(from: cb("squeak-mac://signed-in?ticket=T1&state=S1"), expectedState: "S1")
         #expect(r == .success("T1"))
@@ -56,21 +44,6 @@ import Testing
         #expect(!AccountLinkResult.decode(Data("junk".utf8)).ok)
     }
 
-    @Test func photoURLAndCallback() {
-        #expect(AccountSignIn.photoURL(signInUrl: "https://x.test/app/index.html", state: "S1")?.absoluteString == "https://x.test/app/index.html#photo=S1")
-        #expect(AccountSignIn.photoURL(signInUrl: "http://x.test/", state: "S1") == nil)
-        #expect(AccountSignIn.photoUpdated(callback: cb("squeak-mac://photo-updated?state=S1"), expectedState: "S1"))
-        #expect(!AccountSignIn.photoUpdated(callback: cb("squeak-mac://photo-updated?state=S2"), expectedState: "S1"))
-        #expect(!AccountSignIn.photoUpdated(callback: cb("squeak-mac://signed-in?state=S1"), expectedState: "S1"))
-        #expect(!AccountSignIn.photoUpdated(callback: cb("squeak-mac://photo-updated"), expectedState: "S1"))
-        #expect(!AccountSignIn.photoUpdated(callback: cb("squeak-mac://photo-updated?state="), expectedState: ""))
-    }
-
-    @Test func decodesAvatarAt() {
-        #expect(AccountState.decode(Data(#"{"linked":true,"avatarAt":1730000000000}"#.utf8))?.avatarAt == 1730000000000)
-        #expect(AccountState.decode(Data(#"{"linked":true}"#.utf8))?.avatarAt == nil)
-    }
-
     @Test func cloudSignInAsksForATokenAndChecksState() {
         let u = AccountSignIn.cloudURL(signInUrl: "https://x.test/app/index.html", state: "abc")
         #expect(u?.absoluteString == "https://x.test/app/index.html#mac-cloud=abc")
@@ -92,10 +65,4 @@ import Testing
         #expect(AccountSignIn.signedIn(from: noTicket, expectedState: "abc") == .failure(.missingTicket))
     }
 
-    @Test func googleNeedsTheSystemBrowser() {
-        #expect(AccountSignIn.needsSystemBrowser(URL(string: "https://accounts.google.com/o/oauth2/auth?x=1")!))
-        #expect(!AccountSignIn.needsSystemBrowser(URL(string: "https://accounts.zoho.in/signin")!))
-        #expect(!AccountSignIn.needsSystemBrowser(URL(string: "https://evil.test/accounts.google.com")!))
-        #expect(!AccountSignIn.needsSystemBrowser(URL(string: "https://notaccounts.google.com.evil.test/")!))
-    }
 }

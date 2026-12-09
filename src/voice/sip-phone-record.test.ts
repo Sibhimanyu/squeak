@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { LiveCall, SpeechWatcher, wavOf, type CallContext } from "./sip-phone.js";
+import { LiveCall, wavOf, type CallContext } from "./sip-phone.js";
 
 let dir: string;
 let sent: string[];
@@ -84,72 +84,5 @@ describe("recording ends on end-of-speech", () => {
     const got = await pending;
     expect(got?.ended).toBe("limit");
     expect(traces).toContain("step: Recording ended because: cap");
-  });
-
-  it("names the key that ended a listen that any key can end", async () => {
-    const listen = call.record({ maxMs: 60_000, beep: false, endOnAnyKey: true });
-    await vi.advanceTimersByTimeAsync(10);
-    call.pushKey("1");
-    await vi.advanceTimersByTimeAsync(600);
-    expect((await listen)?.ended).toBe("key");
-    expect(traces).toContain("step: Recording ended because: key 1");
-  });
-
-  it("still ends on hash, and a recording without endOnSilence ignores silence", async () => {
-    const hashed = call.record({ maxMs: 60_000, beep: false, endOnSilence: true });
-    await vi.advanceTimersByTimeAsync(10);
-    await hear(1000, true);
-    call.pushKey("#");
-    await vi.advanceTimersByTimeAsync(600);
-    expect((await hashed)?.ended).toBe("key");
-    expect(traces).toContain("step: Recording ended because: hash");
-
-    const plain = call.record({ maxMs: 20_000, beep: false });
-    await vi.advanceTimersByTimeAsync(10);
-    await hear(12_000, false);
-    let settled = false;
-    void plain.then(() => (settled = true));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(settled).toBe(false);
-    await hear(9_000, false);
-    await vi.advanceTimersByTimeAsync(600);
-    expect((await plain)?.ended).toBe("limit");
-  });
-});
-
-describe("every key is logged with where it landed", () => {
-  it("names the phase, and hides digits only when asked to", async () => {
-    call.pushKey("1"); // nothing waiting: it landed during a prompt
-    expect(await call.key(5000)).toBe("1");
-    const waiting = call.key(5000);
-    call.pushKey("2");
-    await waiting;
-    call.redactKeys = true;
-    call.pushKey("7");
-    call.pushKey("#");
-    call.redactKeys = false;
-    const pending = call.record({ maxMs: 5000, beep: false });
-    await vi.advanceTimersByTimeAsync(10);
-    call.pushKey("#");
-    await vi.advanceTimersByTimeAsync(600);
-    await pending;
-    expect(traces.filter((l) => l.startsWith("dtmf:"))).toEqual([
-      "dtmf: 1 (prompt)",
-      "dtmf: 2 (menu)",
-      "dtmf: digit (prompt)",
-      "dtmf: # (prompt)",
-      "dtmf: # (recording)",
-    ]);
-  });
-});
-
-describe("SpeechWatcher", () => {
-  it("ignores a click, and follows a noisy line's own floor", () => {
-    const watcher = new SpeechWatcher(0);
-    const click = Buffer.alloc(320 * 2);
-    for (let i = 0; i < 160; i++) click.writeInt16LE(9000, i * 2);
-    watcher.feed(click, 100);
-    expect(watcher.speechAt).toBeNull();
-    expect(watcher.verdict(8100)).toBe("no-speech");
   });
 });

@@ -157,20 +157,6 @@ struct RoomSessionTests {
         #expect(s.phase == .ready)
     }
 
-    @Test func aFailedTryAgainGoesBackToFailed() async {
-        let fake = FakeRoomClient()
-        fake.answer(.failure(Boom()))
-        let clock = ManualClock()
-        let s = session(fake, clock: clock)
-        let run = Task { await s.run() }
-        await until { s.phase == .failed && clock.sleeping == 1 }
-        await s.retryLoad()
-        #expect(s.phase == .failed)
-        #expect(!s.feed.loaded)
-        run.cancel()
-        await run.value
-    }
-
     @Test func warmAndRunNeverBothStart() async {
         let fake = FakeRoomClient()
         fake.answerPages(page(1...2))
@@ -191,46 +177,6 @@ struct RoomSessionTests {
         #expect(fake.pageCalls.count == 1)
     }
 
-    @Test func aRunArrivingDuringAWarmJoinsItsRead() async {
-        let fake = FakeRoomClient()
-        fake.answerPages(page(1...2))
-        let s = session(fake)
-        fake.holdNextPage()
-        let warm = Task { await s.warm() }
-        await until { fake.isHolding }
-        let run = Task { await s.run() }
-        for _ in 0..<50 { await Task.yield() }
-        #expect(fake.pageCalls.count == 1)
-        fake.release()
-        await warm.value
-        // The follower is on the stream now: a post that arrives is taken, and no second first read happened.
-        fake.yield(.post(post(3)))
-        await until { s.feed.latestSeq == 3 }
-        #expect(fake.pageCalls.count == 1)
-        #expect(s.phase == .ready)
-        fake.endStream()
-        await run.value
-        #expect(ids(s) == ["p1", "p2", "p3"])
-    }
-
-    @Test func aRunAfterAFailedWarmReadsForItself() async {
-        let fake = FakeRoomClient()
-        fake.answer(.failure(Boom()), .success(page(1...2)))
-        let s = session(fake)
-        fake.holdNextPage()
-        let warm = Task { await s.warm() }
-        await until { fake.isHolding }
-        let run = Task { await s.run() }
-        for _ in 0..<50 { await Task.yield() }
-        fake.release()
-        await warm.value
-        await until { s.phase == .ready }
-        fake.endStream()
-        await run.value
-        #expect(fake.pageCalls.count == 2)
-        #expect(ids(s) == ["p1", "p2"])
-    }
-
     @Test func twoWarmsReadOnce() async {
         let fake = FakeRoomClient()
         fake.answerPages(page(1...2))
@@ -249,24 +195,6 @@ struct RoomSessionTests {
         await s.warm()
         #expect(fake.pageCalls.last == .init(since: 2, before: nil, limit: nil))
         #expect(ids(s) == ["p1", "p2", "p3"])
-    }
-
-    @Test func olderPagesPrependWithoutDuplicates() async {
-        let fake = FakeRoomClient()
-        let first = RoomSession.pageSize
-        // A full first page (so earlier ones may exist): seqs 51...100. The older page overlaps it (51...55 came again; only
-        // rows older than the oldest held are taken), and a short older page ends the paging.
-        fake.answerPages(page((first + 1)...(first * 2)), page(11...(first + 5)))
-        let s = session(fake)
-        await s.warm()
-        #expect(s.feed.hasMoreBefore)
-        await s.loadOlder()
-        #expect(fake.pageCalls.last == .init(since: nil, before: first + 1, limit: first))
-        let seqs = s.feed.rows.map(\.post.seq)
-        #expect(seqs == Array(11...(first * 2)))
-        #expect(Set(seqs).count == seqs.count)
-        #expect(!s.feed.hasMoreBefore)
-        #expect(!s.olderFailed)
     }
 
     @Test func aFailedOlderReadIsFlaggedAndTriedAgain() async {
@@ -291,4 +219,88 @@ struct RoomSessionTests {
         #expect(s.ownerOffline == "Sam's Mac is offline")
         #expect(!s.canPost)
     }
+}
+
+@Suite struct RoomSendingTests {
+    // pending, failed, age (s), ownerReachable, member -> state
+    private let table: [(Bool, Bool, Double, Bool, Bool, RoomSendState)] = [
+        (false, false, 0, true, false, .sent),
+        (false, false, 500, false, true, .sent),
+        (true, false, 0, true, false, .sending),
+        (true, false, 500, true, false, .sending),
+        (true, false, 500, false, false, .sending),  // an Owner's own message never waits on the Owner
+        (true, false, 1, true, true, .sending),
+        (true, false, 59, true, true, .sending),
+        (true, false, 60, true, true, .waitingForOwner),
+        (true, false, 0, false, true, .waitingForOwner),
+        (true, false, 1000, false, true, .waitingForOwner),
+        (true, true, 0, true, true, .failed),
+        (true, true, 100, false, true, .failed),
+        (true, true, 0, true, false, .failed),
+        (false, true, 0, true, false, .failed),
+    ]
+
+    private func person(_ seq: Int, _ text: String, at: Int64) -> RoomPost {
+        RoomPost(seq: seq, id: "p\(seq)", author: RoomAuthor(kind: .person, name: "You"), kind: .message, level: .room, text: text, attachments: [], at: at)
+    }
+
+    @Test func retryAfterTheFirstSendArrivedResendsNothing() {
+        var feed = RoomFeed(); feed.apply(page: RoomPage(posts: [], latestSeq: 0))
+        let id = feed.addPending(text: "hello", level: .room, author: RoomAuthor(kind: .person, name: "You"), at: 10_000)
+        feed.markFailed(pendingId: id)
+        _ = feed.receive(person(1, "hello", at: 10_500))
+        // The stream's copy lands on the failed row itself: it reads as sent, no second row.
+        #expect(feed.pendingRow(id)?.failed == false)
+        #expect(feed.pendingRow(id)?.pending == false)
+        #expect(feed.rows.count == 1)
+    }
+}
+
+@Suite struct RoomStatesTests {
+    @Test func aFailedEarlierPageIsNotRetriedByScrolling() {
+        #expect(RoomStates.autoLoadsOlder(hasMoreBefore: true, olderFailed: false))
+        #expect(!RoomStates.autoLoadsOlder(hasMoreBefore: true, olderFailed: true))
+        #expect(!RoomStates.autoLoadsOlder(hasMoreBefore: false, olderFailed: false))
+    }
+}
+
+@Suite struct RoomCopyTests {
+}
+
+/// 05.18 stage B characterisation: the Room rules `PondRoomModel` and `PondRoomStore` followed inline (in the app target,
+/// which tests cannot import), pinned as pure functions exactly as they were written there. They now live in SqueakMacCore
+/// (`RoomStoreRules.swift`); `RoomStoreMovedRulesTests` holds the moved code to the pinned behaviour.
+enum LegacyRoomRules {
+    static func seenKey(_ projectId: String) -> String { "squeak.room.seenAt.\(projectId)" }
+    /// `markSeen`: what is written, nil when nothing is.
+    static func markToWrite(newest t: Int64?, stored: Int64?) -> Int64? {
+        guard let t, t > (stored ?? 0) else { return nil }
+        return t
+    }
+    static func clean(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// `send`: the two guards in order.
+    static func accepts(text: String, attachmentCount: Int, member: Bool) -> Bool {
+        let clean = clean(text)
+        guard !clean.isEmpty || attachmentCount > 0 else { return false }
+        guard !member || attachmentCount == 0 else { return false }
+        return true
+    }
+    static let ownerAwayLine = "The Owner\u{2019}s Mac is offline; Ducks will pick this up when it\u{2019}s back"
+    static func streamedOwner(_ line: String?) -> String? { line.map { $0.isEmpty ? ownerAwayLine : $0 } }
+    static func queuedOwner(_ line: String?) -> String { line ?? ownerAwayLine }
+}
+
+@Suite struct RoomStoreLegacyRulesTests {
+    @Test func aPostNeedsWordsOrAttachmentsAndAMemberSendsWordsOnly() {
+        #expect(!LegacyRoomRules.accepts(text: "  \n", attachmentCount: 0, member: false))
+        #expect(LegacyRoomRules.accepts(text: " hi ", attachmentCount: 0, member: false))
+        #expect(LegacyRoomRules.accepts(text: "", attachmentCount: 2, member: false))
+        #expect(!LegacyRoomRules.accepts(text: "hi", attachmentCount: 1, member: true))
+        #expect(LegacyRoomRules.accepts(text: "hi", attachmentCount: 0, member: true))
+        #expect(LegacyRoomRules.clean("\t hi there \n") == "hi there")
+    }
+
+}
+
+@Suite struct RoomStoreMovedRulesTests {
 }

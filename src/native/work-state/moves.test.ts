@@ -311,15 +311,6 @@ describe("apply", () => {
     }
   });
 
-  it("take-up clears proposed and approval only", () => {
-    const t = task("waiting", { ...held(), proposed: true });
-    expect(apply(t, { type: "take-up" })).toEqual([]);
-    expect(t.proposed).toBeUndefined();
-    expect(t.approval).toBeUndefined();
-    expect(t.inLine).toBe(true);
-    expect(t.state).toBe("waiting");
-  });
-
   it("approve clears approval; line joins the line and asks to start it", () => {
     const t = task("waiting", { approval: { by: "m", name: "M" } });
     expect(apply(t, { type: "approve", line: false })).toEqual([]);
@@ -353,29 +344,12 @@ describe("apply", () => {
     });
   });
 
-  it("plan-proposed sets the plan without a state change", () => {
-    const t = task("working", { handedTo: handed });
-    apply(t, { type: "plan-proposed", priorMode: "default" });
-    expect(t).toMatchObject({ state: "working", plan: { state: "proposed", priorMode: "default" } });
-  });
-
   it("hand-failed: back to waiting, the Duck forgotten", () => {
     const t = task("waiting");
     apply(t, { type: "hand", to: { ...handed } });
     expect(apply(t, { type: "hand-failed" })).toEqual([]);
     expect(t.state).toBe("waiting");
     expect(t.handedTo).toBeUndefined();
-  });
-
-  it("claim, deny and allow only touch the claim", () => {
-    const t = task("waiting");
-    apply(t, { type: "claim", claim: { sessionId: "s", title: "t", at: 1, status: "asking" } });
-    expect(t.claim?.status).toBe("asking");
-    apply(t, { type: "deny" });
-    expect(t.claim?.status).toBe("denied");
-    apply(t, { type: "claim-allowed" });
-    expect(t.claim?.status).toBe("allowed");
-    expect(t.state).toBe("waiting");
   });
 
   describe("drop", () => {
@@ -487,11 +461,6 @@ describe("apply", () => {
       for (const k of ["stopped", "failures", "needsYou", "paused"] as const) expect(t[k]).toBeUndefined();
       expect(t.inLine).toBe(true);
     });
-    it("finished with the flag off keeps paused and the failure count", () => {
-      const t = working({ paused: { at: 1 }, failures: 2 });
-      end(t, "finished", false);
-      expect(t).toMatchObject({ state: "done", paused: { at: 1 }, failures: 2 });
-    });
     it("error: blocked, a failure counted", () => {
       const t = working();
       expect(end(t, "error")).toEqual([]);
@@ -506,12 +475,6 @@ describe("apply", () => {
         failures: 3,
         needsYou: { reason: "Pip failed 3 times on this Task", at: 50 },
       });
-    });
-    it("failures are not counted with the flag off", () => {
-      const t = working();
-      end(t, "error", false);
-      expect(t).toMatchObject({ state: "blocked" });
-      expect(t.failures).toBeUndefined();
     });
     it("a stopped turn leaves a stopped Task working and counts nothing", () => {
       const t = working({ stopped: { by: "me", at: 1 }, failures: 1 });

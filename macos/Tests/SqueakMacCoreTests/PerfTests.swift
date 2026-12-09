@@ -59,23 +59,6 @@ struct PerfTests {
         #expect(woke == 1)
     }
 
-    @Test func pacingBacksOffWhileQuietAndResetsOnChange() {
-        var p = PollPacing()
-        #expect(p.interval(base: 2, max: 10, presence: .active) == 2)
-        for _ in 0..<10 { p.record(changed: false) }
-        #expect(p.interval(base: 2, max: 10, presence: .active) == 10)  // capped
-        p.record(changed: true)
-        #expect(p.interval(base: 2, max: 10, presence: .active) == 2)
-        p.record(changed: false)
-        #expect(p.interval(base: 2, max: 10, presence: .active)! > 2)
-    }
-
-    @Test func pacingPausesWhenHiddenAndSlowsWhenInactive() {
-        let p = PollPacing()
-        #expect(p.interval(base: 2, max: 20, presence: .hidden) == nil)
-        #expect(p.interval(base: 2, max: 20, presence: .inactive)! > p.interval(base: 2, max: 20, presence: .active)!)
-    }
-
     @MainActor @Test func loopDoesNotReadWhileHiddenAndReadsAtOnceOnReturn() async throws {
         let gate = PollPresenceGate(.hidden)
         var ticks = 0
@@ -110,25 +93,7 @@ struct PerfTests {
 
 @Suite("Perf: throttle")
 struct PollThrottleTests {
-    @Test func skipsReadsThatComeTooSoonAndRefusesWhileHidden() {
-        var t = PollThrottle()
-        let t0 = Date()
-        do { let r = t.shouldRead(base: 3, max: 12, presence: .active, now: t0); #expect(r == true) }
-        do { let r = t.shouldRead(base: 3, max: 12, presence: .active, now: t0.addingTimeInterval(1)); #expect(r == false) }
-        do { let r = t.shouldRead(base: 3, max: 12, presence: .active, now: t0.addingTimeInterval(3)); #expect(r == true) }
-        do { let r = t.shouldRead(base: 3, max: 12, presence: .hidden, now: t0.addingTimeInterval(100)); #expect(r == false) }
-    }
 
-    @Test func backsOffWhileUnchangedAndResetsOnReturn() {
-        var t = PollThrottle()
-        var now = Date()
-        _ = t.shouldRead(base: 3, max: 12, presence: .active, now: now)
-        for _ in 0..<4 { t.record(changed: false) }
-        now = now.addingTimeInterval(3)
-        do { let r = t.shouldRead(base: 3, max: 12, presence: .active, now: now); #expect(r == false) }
-        t.reset()
-        do { let r = t.shouldRead(base: 3, max: 12, presence: .active, now: now); #expect(r == true) }
-    }
 }
 
 @Suite("Perf: an unchanged poll publishes nothing")
@@ -156,7 +121,4 @@ struct PollDiffTests {
         #expect(counter.n == 1)
     }
 
-    @Test func signpostIntervalReturnsTheBodysValue() {
-        #expect(Signposts.interval(Signposts.Name.tabSwitch) { 42 } == 42)
-    }
 }

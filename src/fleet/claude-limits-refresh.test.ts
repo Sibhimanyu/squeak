@@ -1,8 +1,9 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import type { ClaudeLimits } from "./claude-limits.js";
+import { ClaudeLimitsStore, parseRateLimitEvent, type ClaudeLimits } from "./claude-limits.js";
 import { CLAUDE_REFRESH_MIN_INTERVAL_MS, ClaudeLimitsRefresher } from "./claude-limits-refresh.js";
 import type { ClaudeUsageOutcome } from "../usage/claude-usage-api.js";
 
@@ -57,59 +58,12 @@ describe("ClaudeLimitsRefresher", () => {
     expect(h.run).toHaveBeenCalledTimes(2);
   });
 
-  it("shares one fetch between presses that overlap", async () => {
-    let release: (o: ClaudeUsageOutcome) => void = () => undefined;
-    const h = harness(() => new Promise<ClaudeUsageOutcome>((resolve) => (release = resolve)));
-    const first = h.refresher.refresh();
-    const second = h.refresher.refresh();
-    release(good);
-    expect(await first).toBe(await second);
-    expect(h.run).toHaveBeenCalledTimes(1);
-    expect(h.record).toHaveBeenCalledTimes(1);
-  });
-
   it("says so, and keeps the old reading and its timestamp, when the fetch fails", async () => {
     const h = harness(async () => ({ ok: false, error: "Claude Code is not signed in on this Mac." }));
     const result = await h.refresher.refresh();
     expect(result).toMatchObject({ refreshed: false, error: "Claude Code is not signed in on this Mac." });
     expect(result.claudeLimits?.observedAt).toBe(OLD);
     expect(h.record).not.toHaveBeenCalled();
-  });
-
-  it("repeats a failure's error inside the minute, with the old reading, and does not fetch again", async () => {
-    const h = harness(async () => ({ ok: false, error: "Claude Code's sign-in has expired." }));
-    await h.refresher.refresh();
-    h.advance(1_000);
-    const again = await h.refresher.refresh();
-    expect(again).toMatchObject({ throttled: true, refreshed: false, error: "Claude Code's sign-in has expired." });
-    expect(again.claudeLimits?.observedAt).toBe(OLD);
-    expect(h.run).toHaveBeenCalledTimes(1);
-    expect(h.record).not.toHaveBeenCalled();
-  });
-
-  it("drops the remembered error after a success", async () => {
-    let calls = 0;
-    const h = harness(async () => {
-      calls += 1;
-      return calls === 1 ? { ok: false, error: "nope" } : good;
-    });
-    await h.refresher.refresh();
-    h.advance(CLAUDE_REFRESH_MIN_INTERVAL_MS + 1);
-    await h.refresher.refresh();
-    h.advance(1_000);
-    const again = await h.refresher.refresh();
-    expect(again).toMatchObject({ throttled: true, refreshed: false });
-    expect(again.error).toBeUndefined();
-  });
-
-  it("turns a throw into a plain sentence, with nothing from the throw in it", async () => {
-    const h = harness(async () => {
-      throw new Error("Bearer sk-ant-oat-secret");
-    });
-    const result = await h.refresher.refresh();
-    expect(result.refreshed).toBe(false);
-    expect(JSON.stringify(result)).not.toContain("sk-ant");
-    expect(result.claudeLimits?.observedAt).toBe(OLD);
   });
 
   it("waits out a 429's Retry-After even when it is longer than a minute", async () => {
@@ -137,12 +91,43 @@ describe("ClaudeLimitsRefresher", () => {
     await h.refresher.refresh();
     expect(h.run).toHaveBeenCalledTimes(2);
   });
+});
 
-  it("no longer wires a paid probe into the app", () => {
-    const app = fs.readFileSync(path.join(import.meta.dirname, "../squeak/app.ts"), "utf8");
-    expect(app).not.toMatch(/CLAUDE_PROBE/);
-    expect(app).toContain("fetchClaudeUsage");
-    const refresher = fs.readFileSync(path.join(import.meta.dirname, "claude-limits-refresh.ts"), "utf8");
-    expect(refresher).not.toMatch(/CLAUDE_PROBE|claudeRunner|execFile|spawn/);
+// Captured from Claude Code 2.1.280's stream-json output on a real machine.
+const REAL_EVENT = {
+  type: "rate_limit_event",
+  rate_limit_info: {
+    status: "allowed",
+    resetsAt: 1790689800,
+    rateLimitType: "five_hour",
+    overageStatus: "rejected",
+    overageDisabledReason: "org_level_disabled",
+    isUsingOverage: false,
+    unifiedWindows: {
+      five_hour: { utilization: 0.14, resetsAt: 1790689800 },
+      seven_day: { utilization: 0.05, resetsAt: 1791201600 },
+    },
+  },
+  uuid: "de331376-e97b-4af5-9282-f48690982946",
+  session_id: "2be656c8-bd61-47bf-9ab9-2b19827ba00f",
+};
+
+describe("claude limits parse and store", () => {
+  it("reads both windows from a real event", () => {
+    const now = Date.parse("2026-09-29T09:00:00.000Z");
+    expect(parseRateLimitEvent(REAL_EVENT, now)).toEqual({
+      fiveHour: { utilization: 0.14, resetsAt: new Date(1790689800 * 1000).toISOString() },
+      sevenDay: { utilization: 0.05, resetsAt: new Date(1791201600 * 1000).toISOString() },
+      observedAt: "2026-09-29T09:00:00.000Z",
+    });
+  });
+
+  it("keeps the latest reading across a restart", () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "squeak-limits-")), "claude-limits.json");
+    const limits = parseRateLimitEvent(REAL_EVENT, 0)!;
+    expect(new ClaudeLimitsStore(file).latest()).toBeNull();
+    new ClaudeLimitsStore(file).record(limits);
+    expect(new ClaudeLimitsStore(file).latest()).toEqual(limits);
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
   });
 });

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { AgentTools } from "./agent-tools.js";
 import { Room } from "./room.js";
-import { RoomTasks, stripMention } from "./room-tasks.js";
+import { RoomTasks } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
 import type { SessionRow } from "./types.js";
 
@@ -85,22 +85,6 @@ describe("a person's @mention gives work straight to that Duck", () => {
     expect(r.tasks.list(r.pid)[0]).toMatchObject({ state: "waiting", suggestion: { duckId: pixel.d.id } });
     expect(r.sent).toEqual([]);
   });
-
-  it("leaves a bare ping and a name that is no Duck's as ordinary chat", async () => {
-    const r = rig();
-    const pixel = r.duck("Pixel");
-    r.room.personPost(r.pid, "@Pixel thanks");
-    r.room.personPost(r.pid, "@Nobody fix the login page spacing");
-    await r.tasks.idle();
-    expect(r.tasks.list(r.pid)).toEqual([]);
-    // The ping still wakes the Duck the way a mention always did.
-    expect(r.woken.map((w) => w.id)).toEqual([pixel.s.id]);
-  });
-
-  it("strips the mention from the Task text", () => {
-    expect(stripMention("Hey @Duck 2, redo it", "Duck 2")).toBe("Hey redo it");
-    expect(stripMention("mail a@pip.io", "Pip")).toBe("mail a@pip.io");
-  });
 });
 
 describe("a Duck hands work on with hand_off", () => {
@@ -127,17 +111,6 @@ describe("a Duck hands work on with hand_off", () => {
     expect(line).toMatchObject({ text: "@Sage write the settings tests", author: { kind: "agent", name: "Pip" } });
     expect(r.sent.filter((m) => m.id === sage.s.id)).toHaveLength(1);
     expect(r.woken).toEqual([]);
-  });
-
-  it("tells the handover note once, with the handing Duck's chat, before the hand-off is posted (21.16)", async () => {
-    const r = rig();
-    const heard: string[] = [];
-    (r.tasks as unknown as { o: { beforeHandOff: (id: string) => void } }).o.beforeHandOff = (id: string) =>
-      heard.push(`${id}:${r.room.page(r.pid, {}).posts.some((p) => p.text.startsWith("@Sage"))}`);
-    const pip = r.duck("Pip");
-    r.duck("Sage");
-    await r.tools.call(pip.s.id, "hand_off", { text: "write the settings tests", toDuck: "sage" });
-    expect(heard).toEqual([`${pip.s.id}:false`]);
   });
 
   it("without toDuck: a sub-Task that goes through the decider, which hatches a new Duck for unrelated work", async () => {

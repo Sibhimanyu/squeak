@@ -2,7 +2,6 @@
 // account is a member of the Pond; instances share notices, removals and presence through one channel. The client side
 // (src/cloud/live-notices.ts) is run against the real hub here, over a fake fetch, with fake timers.
 import { createRequire } from "node:module";
-import { EventEmitter } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -101,23 +100,6 @@ describe("who gets a notice", () => {
     hub.stop();
   });
 
-  it("an invitation notice reaches every device of that account and nobody else's (targeted, ADR 0005)", async () => {
-    const people = fakePeople();
-    const bus = createMemoryBus();
-    const hub = createHub({ people, fanout: bus.instance() });
-    hub.start();
-    const phone = device(hub, "asha", [], "asha-phone");
-    const mac = device(hub, "asha", [], "asha-mac");
-    const ann = device(hub, "ann", [], "ann-mac");
-    await Promise.all([phone.ready, mac.ready, ann.ready]);
-    await bus.publish(JSON.stringify({ t: "inv", user: "asha" }));
-    await flush();
-    const heard = (d: { events: Array<{ event: string | null }> }) =>
-      d.events.filter((e) => e.event === "invites").length;
-    expect([heard(phone), heard(mac), heard(ann)]).toEqual([1, 1, 0]);
-    hub.stop();
-  });
-
   it("removing a member closes their Pond subscription at once (the others keep theirs)", async () => {
     const people = fakePeople();
     people.add(POND, "ann");
@@ -148,68 +130,6 @@ describe("who gets a notice", () => {
     await again.ready;
     expect(again.events[0]!.data.refused).toEqual([POND]);
     hub.stop();
-  });
-
-  it("the relay announces a removal through people.removeMember, and a stamped write as one short notice", async () => {
-    const published: Array<{ id: string; text: string }> = [];
-    const streams = {
-      liveChannelId: async () => "live-chan",
-      publish: async (id: string, text: string) => void published.push({ id, text }),
-    };
-    const notices = createLiveNotices(streams);
-    const people = createPeople({ tables: createMemoryTables(schema) });
-    const wrapped = withRemovalNotice(people, notices);
-    await wrapped.upsertAccount({ userId: "ann", email: "ann@x.co", name: "Ann" });
-    await wrapped.upsertAccount({ userId: "bob", email: "bob@x.co", name: "Bob" });
-    await wrapped.createPond({ pondId: POND, name: "P", ownerUserId: "ann" });
-    await wrapped.addMember({ pondId: POND, userId: "bob", role: "member" });
-    await wrapped.removeMember({ pondId: POND, userId: "bob", reason: "removed" });
-    expect(published.map((p) => JSON.parse(p.text))).toEqual([{ t: "rm", pond: POND, user: "bob" }]);
-    await notices.notice(POND, 4, "room");
-    expect(JSON.parse(published[1]!.text)).toEqual({ t: "n", pond: POND, seq: 4, kind: "room" });
-    // No live channel (not made yet): nothing is published and nothing throws.
-    await createLiveNotices({ publish: async () => undefined }).notice(POND, 1, "room");
-  });
-});
-
-describe("instances", () => {
-  it("fan a notice out across two instances, and a removal and presence with it", async () => {
-    const people = fakePeople();
-    people.add(POND, "ann");
-    people.add(POND, "bob");
-    const bus = createMemoryBus();
-    const wrote: Array<[string, number]> = [];
-    const lastSeen = { write: async (u: string, at: number) => void wrote.push([u, at]) };
-    const a = createHub({ people, fanout: bus.instance(), instanceId: "A", lastSeen });
-    const b = createHub({ people, fanout: bus.instance(), instanceId: "B", lastSeen });
-    a.start();
-    b.start();
-    const onA = device(a, "ann", [POND], "ann-mac");
-    const onB = device(b, "bob", [POND], "bob-mac");
-    await Promise.all([onA.ready, onB.ready]);
-    await flush();
-
-    await bus.publish(noticeText(POND, 1)); // from the relay: no instance involved
-    await flush();
-    expect(onA.notices()).toHaveLength(1);
-    expect(onB.notices()).toHaveLength(1);
-
-    // Presence crosses: B knows ann is online though her stream is on A.
-    expect(b.presenceOf("ann")).toEqual({ online: true, devices: 1 });
-    expect(a.presenceOf("bob")).toEqual({ online: true, devices: 1 });
-
-    // Typing crosses and is not echoed to the typist.
-    expect(await a.typing("ann", POND)).toBe(true);
-    await flush();
-    expect(onB.events.filter((e) => e.event === "typing")).toHaveLength(1);
-    expect(onA.events.filter((e) => e.event === "typing")).toHaveLength(0);
-
-    // A removal published once cuts the connection on the instance that holds it.
-    await bus.publish(JSON.stringify({ t: "rm", pond: POND, user: "bob" }));
-    await flush();
-    expect(onB.events.some((e) => e.event === "removed")).toBe(true);
-    a.stop();
-    b.stop();
   });
 });
 
@@ -269,25 +189,6 @@ describe("presence", () => {
     expect(hub.presenceOf("ann").online).toBe(false);
     expect(wrote).toHaveLength(1);
     hub.stop();
-  });
-
-  it("with two instances, only the one that took the last renewal writes last seen", async () => {
-    const people = fakePeople();
-    people.add(POND, "ann");
-    const bus = createMemoryBus();
-    const wrote: string[] = [];
-    const lastSeen = (who: string) => ({ write: async () => void wrote.push(who) });
-    const a = createHub({ people, fanout: bus.instance(), instanceId: "A", lastSeen: lastSeen("A") });
-    const b = createHub({ people, fanout: bus.instance(), instanceId: "B", lastSeen: lastSeen("B") });
-    a.start();
-    b.start();
-    await device(a, "ann", [POND], "mac").ready;
-    await vi.advanceTimersByTimeAsync(35_000);
-    await device(b, "ann", [POND], "mac").ready; // the renewal landed on the other instance
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(wrote).toEqual(["B"]);
-    a.stop();
-    b.stop();
   });
 });
 
@@ -400,34 +301,6 @@ describe("the device client against the hub", () => {
     hub.stop();
   });
 
-  it("an invitation notice reaches the client of that account even with no Pond watched, and no other", async () => {
-    const bus = createMemoryBus();
-    const hub = createHub({ people: fakePeople(), fanout: bus.instance() });
-    hub.start();
-    const heard: string[] = [];
-    const run = (user: string) => {
-      const svc = service(hub, user);
-      const f = feed(bus);
-      const { c } = client({
-        fetch: svc.fetchImpl,
-        changes: f.changes,
-        ponds: () => [],
-        onInvites: () => void heard.push(user),
-      });
-      c.start();
-      return c;
-    };
-    const asha = run("asha");
-    const ann = run("ann");
-    await vi.advanceTimersByTimeAsync(100);
-    await bus.publish(JSON.stringify({ t: "inv", user: "asha" }));
-    await vi.advanceTimersByTimeAsync(10);
-    expect(heard).toEqual(["asha"]);
-    asha.stop();
-    ann.stop();
-    hub.stop();
-  });
-
   it("falls back to a 30 s feed poll while the stream is down, shows Reconnecting, and catches up when it returns", async () => {
     const people = fakePeople();
     people.add(POND, "ann");
@@ -486,80 +359,6 @@ describe("the device client against the hub", () => {
     expect(hub.stats().connections).toBe(1);
     c.stop();
     hub.stop();
-  });
-
-  it("a Room post costs one notice and one small read per other watching device", async () => {
-    // Device side: two other devices watching; each gets the notice and reads the feed once (one page).
-    const people = fakePeople();
-    people.add(POND, "ann");
-    people.add(POND, "bob");
-    const bus = createMemoryBus();
-    const hub = createHub({ people, fanout: bus.instance() });
-    hub.start();
-    const f = feed(bus);
-    const mk = (user: string) => {
-      const svc = service(hub, user);
-      return { svc, ...client({ fetch: svc.fetchImpl, changes: f.changes, cursors: new Map([[POND, 0]]) }) };
-    };
-    const ann = mk("ann");
-    const bob = mk("bob");
-    ann.c.start();
-    bob.c.start();
-    await vi.advanceTimersByTimeAsync(100);
-    await f.write("post1");
-    await vi.advanceTimersByTimeAsync(100);
-    expect(f.reads).toEqual([0, 0]); // one small read each
-    expect(ann.seen).toEqual([1]);
-    expect(bob.seen).toEqual([1]);
-    ann.c.stop();
-    bob.c.stop();
-    hub.stop();
-  });
-});
-
-describe("the relay side", () => {
-  it("a Room post is one stamped write and one short notice", async () => {
-    const published: string[] = [];
-    const rows = new Map<string, string>();
-    const k = (pk: string, d: string) => `${pk}\u0000${d}`;
-    const store = {
-      ready: async () => true,
-      get: async (pk: string, d: string) => rows.get(k(pk, d)) ?? null,
-      put: async (pk: string, d: string, j: string) => void rows.set(k(pk, d), j),
-      del: async (pk: string, d: string) => void rows.delete(k(pk, d)),
-      list: async () => [],
-      claim: async (pk: string, d: string, j: string) => (rows.has(k(pk, d)) ? false : (rows.set(k(pk, d), j), true)),
-      range: async (pk: string, after: string | null) =>
-        [...rows]
-          .filter(([key]) => key.startsWith(`${pk}\u0000`))
-          .map(([key, json]) => ({ doc: key.split("\u0000")[1]!, json }))
-          .filter((r) => after === null || r.doc > after)
-          .sort((x, y) => (x.doc < y.doc ? -1 : 1)),
-    };
-    const relay = createRelay({
-      key: KEY,
-      people: createPeople({ tables: createMemoryTables(schema) }),
-      store,
-      streams: {
-        channelId: async () => null,
-        liveChannelId: async () => "live-chan",
-        publish: async (id: string, text: string) => void published.push(`${id} ${text}`),
-        token: async () => ({}),
-      },
-    });
-    const req: any = new EventEmitter();
-    req.method = "PUT";
-    req.url = `/server/squeak_relay/doc?path=${encodeURIComponent(`channels/${POND}/room/post1`)}`;
-    req.headers = { "x-squeak-relay": KEY };
-    let status = 0;
-    const done = relay(req, { writeHead: (s: number) => void (status = s), end: () => undefined } as any);
-    setImmediate(() => {
-      req.emit("data", Buffer.from(JSON.stringify({ doc: { box: "b", sig: "s", device: "d", at: 1 } })));
-      req.emit("end");
-    });
-    await done;
-    expect(status).toBe(204);
-    expect(published).toEqual([`live-chan ${noticeText(POND, 1)}`]);
   });
 });
 

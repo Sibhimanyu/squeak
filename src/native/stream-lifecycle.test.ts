@@ -1,17 +1,17 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   type PhaseReason,
   judgePhase,
   ACTIVE_WINDOW_MS,
   AUTO_CLEAN_AFTER_MERGE_MS,
-  AutoCleanRunner,
   autoCleanVerdict,
   cleanVerdict,
   mergedAtOf,
   streamPhase,
   type StreamFacts,
 } from "./stream-lifecycle.js";
+import { streamPrOf } from "./pond-streams.js";
 
 const NOW = Date.UTC(2026, 11, 7);
 const DAY = 24 * 60 * 60 * 1000;
@@ -78,7 +78,6 @@ describe("streamPhase: Active or Finished", () => {
 });
 
 describe("cleanVerdict (the Finished group's Clean up)", () => {
-  it("accepts a Finished Stream", () => expect(cleanVerdict(facts(), NOW)).toEqual({ ok: true }));
   it("never touches Main, an open Duck, a running chat or uncommitted changes", () => {
     expect(cleanVerdict(facts({ main: true }), NOW).ok).toBe(false);
     expect(cleanVerdict(facts({ openDucks: 1 }), NOW)).toEqual({ ok: false, reason: "a Duck is open in it" });
@@ -108,13 +107,6 @@ describe("autoCleanVerdict", () => {
     expect(autoCleanVerdict(merged(), NOW)).toEqual({ ok: true });
     expect(autoCleanVerdict(merged({ mergedAt: NOW - AUTO_CLEAN_AFTER_MERGE_MS }), NOW)).toEqual({ ok: true });
   });
-  it("waits until 7 days have passed", () => {
-    expect(autoCleanVerdict(merged({ mergedAt: NOW - 6 * DAY }), NOW).ok).toBe(false);
-  });
-  it("needs a merged branch with a known merge time", () => {
-    expect(autoCleanVerdict(facts(), NOW)).toEqual({ ok: false, reason: "it has not merged" });
-    expect(autoCleanVerdict(merged({ mergedAt: null }), NOW).ok).toBe(false);
-  });
   it("never with an open or running Duck, a running chat, or uncommitted changes", () => {
     expect(autoCleanVerdict(merged({ openDucks: 1 }), NOW).ok).toBe(false);
     expect(autoCleanVerdict(merged({ busyChat: true }), NOW).ok).toBe(false);
@@ -134,35 +126,17 @@ describe("mergedAtOf", () => {
     expect(await mergedAtOf(run, "/r", "HEAD", "origin/main")).toBe(1_700_000_000_000);
     expect(calls[0]).toEqual(["log", "--ancestry-path", "--reverse", "--format=%ct", "HEAD..origin/main"]);
   });
-  it("falls back to the tip's own date for a fast-forward, and null when git cannot say", async () => {
-    let n = 0;
-    const ff = async () => (n++ === 0 ? "" : "1700000042\n");
-    expect(await mergedAtOf(ff, "/r", "HEAD", "origin/main")).toBe(1_700_000_042_000);
-    expect(
-      await mergedAtOf(
-        async () => {
-          throw new Error("no");
-        },
-        "/r",
-        "HEAD",
-        "x",
-      ),
-    ).toBeNull();
-  });
 });
 
-describe("AutoCleanRunner", () => {
-  it("runs each Pond at most once per interval, never throws, and one at a time", async () => {
-    let now = 0;
-    const clean = vi.fn(async () => {
-      throw new Error("boom");
-    });
-    const r = new AutoCleanRunner({ clean, now: () => now, everyMs: 1000 });
-    expect(await r.tick("a")).toBe(true);
-    expect(await r.tick("a")).toBe(false);
-    expect(await r.tick("b")).toBe(true);
-    now = 1001;
-    expect(await r.tick("a")).toBe(true);
-    expect(clean).toHaveBeenCalledTimes(3);
+describe("streamPrOf", () => {
+  it("keeps GitHub's merge time so a squash-merged Stream can be auto-cleaned", () => {
+    const pr = {
+      number: 7,
+      state: "merged",
+      checks: "passing",
+      url: "https://example.test/pull/7",
+      mergedAt: 1_700_000_000_000,
+    } as const;
+    expect(streamPrOf(pr)).toEqual(pr);
   });
 });

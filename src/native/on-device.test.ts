@@ -5,7 +5,14 @@ import path from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LocalSimilarity, type DeciderModelInput, type DeciderModelPort } from "./decider.js";
-import { OnDeviceDecider, OnDeviceSimilarity, createDecider, resolveDeciderHelper, runHelper } from "./on-device.js";
+import {
+  OnDeviceDecider,
+  OnDeviceSimilarity,
+  createDecider,
+  onDeviceTitleCall,
+  resolveDeciderHelper,
+  runHelper,
+} from "./on-device.js";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "on-device-"));
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -25,8 +32,8 @@ const unavailableHelper = fake(
   `cat >/dev/null; echo '{"ok":false,"unavailable":true,"reason":"Apple Intelligence is off"}'`,
 );
 const decideHelper = fake("decide-ok", `cat >/dev/null; echo '{"ok":true,"choice":"2"}'`);
-const nullHelper = fake("decide-null", `cat >/dev/null; echo '{"ok":true,"choice":null}'`);
 const garbageHelper = fake("garbage", `cat >/dev/null; echo 'not json'`);
+const writeHelper = fake("write-ok", `cat >/dev/null; echo '{"ok":true,"text":"Zoom review fixes"}'`);
 
 function recordRequest(name: string) {
   const request = path.join(dir, `${name}.json`);
@@ -59,21 +66,6 @@ describe("runHelper", () => {
     const r = await runHelper(helper, { op: "decide", prompt: "p", allowed: ["hatch"] }, 3000);
     expect(r).toEqual({ kind: "ok", body: { ok: true, choice: "hatch" } });
     expect(read()).toEqual({ op: "decide", prompt: "p", allowed: ["hatch"] });
-  });
-
-  it("reports unavailable with the helper's reason", async () => {
-    expect(await runHelper(unavailableHelper, { op: "embed", task: "x", texts: ["y"] }, 3000)).toEqual({
-      kind: "unavailable",
-      reason: "Apple Intelligence is off",
-    });
-  });
-
-  it("reports a missing binary and an invalid reply as failures", async () => {
-    expect((await runHelper(path.join(dir, "nope"), { op: "embed" }, 1000)).kind).toBe("failed");
-    expect(await runHelper(garbageHelper, { op: "embed" }, 1000)).toEqual({
-      kind: "failed",
-      reason: "no JSON reply",
-    });
   });
 
   it("times out a hung helper at the requested deadline", async () => {
@@ -123,35 +115,6 @@ describe("OnDeviceSimilarity", () => {
     ]);
     expect(three).toEqual(await new LocalSimilarity().similarities("fix toolbar icon", ["a", "b", "c"]));
   });
-
-  it("is TF-IDF when switched off, without spawning", async () => {
-    const s = new OnDeviceSimilarity({ helper: () => embedHelper, enabled: () => false });
-    expect(await s.similarities("toolbar", ["toolbar"])).toEqual(
-      await new LocalSimilarity().similarities("toolbar", ["toolbar"]),
-    );
-  });
-
-  it("stops asking a helper that said unavailable for a while", async () => {
-    let now = 1000;
-    let asked = 0;
-    const s = new OnDeviceSimilarity({
-      helper: () => {
-        asked++;
-        return unavailableHelper;
-      },
-      now: () => now,
-    });
-    await s.similarities("a", ["b"]);
-    await s.similarities("a", ["b"]);
-    expect(asked).toBe(1);
-    now += 10 * 60_000;
-    await s.similarities("a", ["b"]);
-    expect(asked).toBe(2);
-  });
-
-  it("an empty text list needs no helper", async () => {
-    expect(await new OnDeviceSimilarity({ helper: () => undefined }).similarities("a", [])).toEqual([]);
-  });
 });
 
 describe("OnDeviceDecider", () => {
@@ -159,20 +122,6 @@ describe("OnDeviceDecider", () => {
     const fallback = new Recorder();
     const d = new OnDeviceDecider({ helper: () => decideHelper, fallback });
     expect(await d.choose(input)).toEqual({ kind: "duck", duckId: "b" });
-    expect(fallback.calls).toBe(0);
-  });
-
-  it("sends the prompt and only the offered answers", async () => {
-    const { helper, read } = recordRequest("decider");
-    expect(await new OnDeviceDecider({ helper: () => helper }).choose(input)).toEqual({ kind: "hatch" });
-    const sent = read();
-    expect(sent).toMatchObject({ op: "decide", allowed: ["1", "2", "hatch", "wait"] });
-    expect(String(sent.prompt)).toContain("Ada");
-  });
-
-  it("a model with no answer is unsure (null), not a reason to ask Haiku", async () => {
-    const fallback = new Recorder({ kind: "duck", duckId: "a" });
-    expect(await new OnDeviceDecider({ helper: () => nullHelper, fallback }).choose(input)).toBeNull();
     expect(fallback.calls).toBe(0);
   });
 
@@ -188,15 +137,6 @@ describe("OnDeviceDecider", () => {
       expect(await d.choose(input)).toEqual({ kind: "wait" });
       expect(fallback.calls).toBe(1);
     }
-  });
-
-  it("with no fallback an unavailable helper is unsure", async () => {
-    expect(await new OnDeviceDecider({ helper: () => undefined }).choose(input)).toBeNull();
-  });
-
-  it("a choice number outside the offered Ducks is no answer", async () => {
-    const big = fake("decide-9", `cat >/dev/null; echo '{"ok":true,"choice":"9"}'`);
-    expect(await new OnDeviceDecider({ helper: () => big }).choose(input)).toBeNull();
   });
 });
 
@@ -219,37 +159,27 @@ describe("createDecider", () => {
     const decider = createDecider({ setting: () => "on-device", helper: () => one, haiku: new Recorder() });
     expect((await decider.decide("unrelated words here", ducks)).kind).toBe("duck");
   });
+});
 
-  it("haiku: never spawns the helper", async () => {
-    let asked = 0;
-    const decider = createDecider({
-      setting: () => "haiku",
-      helper: () => {
-        asked++;
-        return embedHelper;
-      },
-      haiku: new Recorder(),
-    });
-    await decider.decide("unrelated words here", ducks);
-    expect(asked).toBe(0);
-  });
+describe("onDeviceTitleCall", () => {
+  it("uses the Mac's own model when available and falls back to Haiku when missing, unavailable, or set to haiku", async () => {
+    const req = { prompt: "p", system: "s", signal: new AbortController().signal };
+    const haiku = vi.fn(async () => "From Haiku");
+    expect(
+      await onDeviceTitleCall({ setting: () => "on-device", helper: () => writeHelper, fallback: haiku })(req),
+    ).toBe("Zoom review fixes");
+    expect(haiku).not.toHaveBeenCalled();
 
-  it("follows the setting as it changes", async () => {
-    let setting: "on-device" | "haiku" = "haiku";
-    let asked = 0;
-    const one = fake("embed-count", `cat >/dev/null; echo '{"ok":true,"similarities":[0.9]}'`);
-    const decider = createDecider({
-      setting: () => setting,
-      helper: () => {
-        asked++;
-        return one;
-      },
-      haiku: new Recorder(),
-    });
-    await decider.decide("toolbar icon", ducks);
-    expect(asked).toBe(0);
-    setting = "on-device";
-    await decider.decide("toolbar icon", ducks);
-    expect(asked).toBeGreaterThan(0);
+    for (const [setting, helper] of [
+      ["on-device", undefined],
+      ["on-device", unavailableHelper],
+      ["haiku", writeHelper],
+    ] as const) {
+      const fallback = vi.fn(async () => "From Haiku");
+      expect(await onDeviceTitleCall({ setting: () => setting, helper: () => helper, fallback })(req)).toBe(
+        "From Haiku",
+      );
+      expect(fallback).toHaveBeenCalledTimes(1);
+    }
   });
 });

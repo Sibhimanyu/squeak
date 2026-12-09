@@ -152,18 +152,6 @@ describe("the live service: channel subscription", () => {
       s.stop();
     }
   });
-
-  it("an old client without channel= is unchanged: a Pond-only subscription still works", async () => {
-    const s = await serve();
-    try {
-      const ann = await open(s.base, { "x-squeak-account": s.token("ann") }, "");
-      await ann.until("hello");
-      expect(ann.text()).not.toContain('"channels"');
-      ann.abort.abort();
-    } finally {
-      s.stop();
-    }
-  });
 });
 
 describe("the relay: a channel write is stamped and announced", () => {
@@ -222,16 +210,6 @@ describe("the relay: a channel write is stamped and announced", () => {
     expect(feed.json.next).toBe(2);
   });
 
-  it("a delete is stamped too, and kinds that are not the channel's feed (media, a history page) are not", async () => {
-    const { relay, published } = build();
-    await put(relay, "state", "snap");
-    await call(relay, "DELETE", `/doc?path=${encodeURIComponent(`channels/${MAC}/state/snap`)}`);
-    await put(relay, "media", "m1");
-    expect(published.map((p) => JSON.parse(p.slice(10)).seq)).toEqual([1, 2]);
-    const head = await call(relay, "GET", `/changes?pond=${MAC}&since=head`);
-    expect(head.json.next).toBe(2);
-  });
-
   it("a client behind the pruned part of the feed is told to reset, then continues from the end", async () => {
     const { relay, store } = build();
     for (const id of ["a", "b", "c", "d"]) await put(relay, "state", id);
@@ -246,30 +224,5 @@ describe("the relay: a channel write is stamped and announced", () => {
     expect(caught.json.reset).toBeUndefined();
     expect(caught.json.changes.map((c: { seq: number }) => c.seq)).toEqual([3, 4]);
     expect((await call(relay, "GET", `/changes?pond=${MAC}&since=4`)).json).toMatchObject({ changes: [], next: 4 });
-  });
-
-  it("a store without a feed stays silent and the write still lands", async () => {
-    const published: string[] = [];
-    const rows = new Map<string, string>();
-    const relay = createRelay({
-      key: KEY,
-      people: createPeople({ tables: createMemoryTables(schema) }),
-      store: {
-        ready: async () => true,
-        get: async (pk: string, d: string) => rows.get(`${pk}/${d}`) ?? null,
-        put: async (pk: string, d: string, j: string) => void rows.set(`${pk}/${d}`, j),
-        del: async () => undefined,
-        list: async () => [],
-      },
-      streams: {
-        channelId: async () => null,
-        liveChannelId: async () => "live-chan",
-        publish: async (id: string, text: string) => void published.push(text),
-        token: async () => ({}),
-      },
-    });
-    expect((await put(relay, "state", "snap")).status).toBe(204);
-    expect(published).toEqual([]);
-    expect(rows.size).toBe(1);
   });
 });

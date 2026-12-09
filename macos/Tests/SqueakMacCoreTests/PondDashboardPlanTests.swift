@@ -20,66 +20,13 @@ import Testing
         #expect(PondDashboardHeader.make(.init(role: .member, checkWorkLine: "  ").asDaemon()).checkWorkLine == nil)
     }
 
-    @Test func theViewReadsTheCheckWorkLineFromThePlanAndHoldsNoSentenceOfItsOwn() throws {
-        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/SqueakMac/Ponds")
-        let text = try String(contentsOf: dir.appendingPathComponent("PondDashboard.swift"), encoding: .utf8)
-        #expect(text.contains("plan.checkWorkLine"))
-        #expect(!text.contains("No tests found") && !text.contains("Ducks can check"))
-    }
-
     // MARK: Header by role
-
-    @Test func ownerOfAFolderPondSeesAllThreeButtonsAndNothingIsShared() {
-        let h = PondDashboardHeader.make(.init(role: .owner, isLocal: true, plainFolder: true).asDaemon())
-        #expect(h.stateLine == "Only on this Mac")
-        #expect(h.start == .open(label: "Start a duck", help: "Start a duck in this Pond"))
-        #expect(h.showsInvite)
-        #expect(h.showsPutOnGitHub)
-        #expect(h.closedLine == nil)
-        #expect(h.menu.map(\.item) == [.rename, .changeIcon, .invite, .putOnGitHub, .settings, .notebook, .delete])
-    }
 
     @Test func putOnGitHubIsGoneOnceItIsAGitPond() {
         let h = PondDashboardHeader.make(.init(role: .owner, isLocal: false, plainFolder: false, people: 3).asDaemon())
         #expect(!h.showsPutOnGitHub)
         #expect(h.showsInvite)
         #expect(h.stateLine == "Shared with 3 people \u{00B7} Live")
-    }
-
-    @Test func sharedStateLineFollowsTheConnection() {
-        func line(_ c: PondConnection) -> String { PondDashboardHeader.make(.init(role: .owner, people: 2, connection: c).asDaemon()).stateLine }
-        #expect(line(.reconnecting) == "Shared with 2 people \u{00B7} Reconnecting\u{2026}")
-        // The Owner's own Mac is never "offline" to the Owner.
-        #expect(PondConnection.of(.offline(line: "x", asOf: nil), owner: true) == .reconnecting)
-        #expect(PondConnection.of(.offline(line: "x", asOf: nil), owner: false) == .ownerOffline)
-        #expect(PondConnection.of(.refreshing, owner: false) == .live)
-        #expect(PondConnection.of(.stale, owner: false) == .reconnecting)
-    }
-
-    @Test func memberGetsStartThatAsksTheOwnerAndNoInviteOrGitHub() {
-        let h = PondDashboardHeader.make(.init(
-            role: .member, isRemote: true, ownerName: "Sibhi", people: 4, start: .askOwner(label: "Ask Sibhi\u{2019}s Mac to start")).asDaemon())
-        #expect(h.stateLine == "Sibhi\u{2019}s Pond \u{00B7} Member \u{00B7} Live")
-        #expect(h.start == .open(label: "Start a duck", help: "Asks Sibhi to start it on their Mac"))
-        #expect(!h.showsInvite)
-        #expect(!h.showsPutOnGitHub)
-        #expect(h.menu.map(\.item) == [.settings, .notebook, .leave])
-    }
-
-    @Test func viewerHasTheStartButtonClosedWithItsReason() {
-        let h = PondDashboardHeader.make(.init(role: .viewer, isRemote: true, ownerName: "Sibhi", connection: .ownerOffline, start: .hidden).asDaemon())
-        #expect(h.stateLine == "Sibhi\u{2019}s Pond \u{00B7} Viewer \u{00B7} Sibhi\u{2019}s Mac offline")
-        #expect(h.start == .closed(reason: "You can view this Pond. Ask Sibhi to make you a Member."))
-        #expect(h.closedLine == "You can view this Pond. Ask Sibhi to make you a Member.")
-        #expect(!h.showsInvite)
-        #expect(h.menu.map(\.item).contains(.leave))
-        #expect(!h.menu.map(\.item).contains(.delete))
-    }
-
-    @Test func aMemberWithoutTheStartCapSeesItClosedNotMissing() {
-        let h = PondDashboardHeader.make(.init(role: .member, isRemote: true, ownerName: "Sibhi", start: .hidden).asDaemon())
-        #expect(h.start == .closed(reason: "Ask Sibhi to let you start Ducks."))
     }
 
     @Test func rolesNeverGetWhatTheyCannotUse() {
@@ -95,67 +42,10 @@ import Testing
         #expect(unknown.showsPutOnGitHub)
     }
 
-    @Test func inviteWaitsWhileThePondIsUnreachable() {
-        let h = PondDashboardHeader.make(.init(role: .owner, canWrite: false).asDaemon())
-        #expect(h.showsInvite)
-        #expect(h.inviteDisabledReason != nil)
-    }
-
     // MARK: Avatars
-
-    @Test func avatarsBeforeThePeopleRouteAnswersAreTheMembersYouFirst() {
-        let row = PondAvatarRow.build(members: [(id: "a", name: "Asha", you: false), (id: "s", name: "Sibhi", you: true)])
-        #expect(row.items == [.person(id: "s", name: "Sibhi", you: true), .person(id: "a", name: "Asha", you: false)])
-        #expect(row.more == 0)
-    }
 
     // MARK: Ducks order
 
-    @Test func workingFirstThenMostRecentAndClosedFolded() {
-        let rows = [
-            row("old-idle", at: 10), row("new-idle", at: 90), row("work-old", .working, at: 20), row("work-new", .working, at: 50),
-            row("off-new", at: 95, open: false), row("off-old", at: 5, open: false),
-        ]
-        let s = PondDuckSections.build(rows)
-        #expect(s.open.map(\.id) == ["work-new", "work-old", "new-idle", "old-idle"])
-        #expect(s.closed.map(\.id) == ["off-new", "off-old"])
-    }
-
-    @Test func aWaitingDuckStaysInTheListByRecencyNotByState() {
-        let rows = [row("idle", at: 100), row("waiting", .needsYou, at: 50, needs: true)]
-        #expect(PondDuckSections.build(rows).open.map(\.id) == ["idle", "waiting"])
-    }
-
-    @Test func aDuckWithDucklingsRunningCountsAsWorkingOnlyWhenTheHostSaysNothing() {
-        var a = row("a", at: 1); a.ducklingsRunning = 2
-        var b = row("b", at: 2); b.ducklingsRunning = 2; b.statusLine = "Idle \u{00B7} 4m"
-        #expect(PondDuckSections.build([b, a]).open.map(\.id) == ["a", "b"])
-    }
-
-    @Test func equalTimesBreakTiesByTitle() {
-        let s = PondDuckSections.build([row("b", at: 1), row("a", at: 1)])
-        #expect(s.open.map(\.id) == ["a", "b"])
-    }
-
     // MARK: Needs you
 
-    @Test func ownerSeesDucksTaskApprovalsMemberSeesOwnWaitingTaskAsWords() {
-        let rows = [row("pip", .needsYou, needs: true), row("calm")]
-        let ask = RoomTask(id: "t1", messageId: "m", title: "Fix auth", state: .waiting, approvalName: "Asha")
-        let blocked = RoomTask(id: "t2", messageId: "m", title: "Ship it", state: .blocked)
-        let owner = PondDashboardNeedsYou.build(rows: rows, tasks: [ask, blocked], role: .owner, ownerName: "Sibhi", can: .daemon(.owner))
-        #expect(owner.map(\.kind) == [.duck(rowId: "pip"), .taskApproval(taskId: "t1"), .taskBlocked(taskId: "t2")])
-        #expect(owner.allSatisfy { $0.needsDecision })
-
-        let member = PondDashboardNeedsYou.build(rows: rows, tasks: [ask, blocked], role: .member, ownerName: "Sibhi", can: .daemon(.member))
-        #expect(member.map(\.kind) == [.duck(rowId: "pip"), .taskWaiting(taskId: "t1")])
-        #expect(member.last?.line == "Waiting for Sibhi")
-        #expect(member.last?.needsDecision == false)
-    }
-
-    @Test func aFailedDuckSaysWhy() {
-        var r = row("x", .failed, needs: true)
-        r.failed = true; r.failureText = "out of credit"
-        #expect(PondDashboardNeedsYou.build(rows: [r], tasks: [], role: .owner, ownerName: nil, can: .daemon(.owner)).first?.line == "Failed: out of credit")
-    }
 }

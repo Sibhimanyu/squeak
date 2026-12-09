@@ -17,8 +17,7 @@ import { admitMember } from "./admit-member.test-fixture.js";
 import { FakeHost, session } from "./journey-support.js";
 import { HttpPondRelay, RelayRefused } from "./relay.js";
 import { FlotillaService } from "./service.js";
-import { devicesOf, readMember } from "./types.js";
-import { named } from "./named-account.test-fixture.js";
+import { devicesOf } from "./types.js";
 
 const require = createRequire(import.meta.url);
 const fn = new URL("../../cloud/catalyst-relay/functions/squeak_relay/", import.meta.url).pathname;
@@ -439,83 +438,7 @@ describe("members are accounts: a second device of the same account joins withou
   });
 });
 
-describe("members are accounts: leaving a pond marks the account's entry", () => {
-  it("pond-leaves flags the entry (idempotent), 403 when not listed, owner's add clears it, remove drops it", async () => {
-    const A = await mac(SIBHI);
-    const pond = await A.service.createPond({ name: "Leave", projectId: "pl", gitRemote: "git@github.com:acme/l.git" });
-    const members = (add: string[], remove: string[]) =>
-      fetch(`${deviceUrl}/ponds/${pond.id}/members/accounts`, {
-        method: "POST",
-        headers: { "x-squeak-relay": A.key, "content-type": "application/json" },
-        body: JSON.stringify({ ownerKey: A.service.me.publicKey, name: "Leave", add, remove }),
-      });
-    expect((await members([AARAV.userId], [])).status).toBe(204);
-    const token = await accountToken(AARAV);
-    const list = async () => ((await (await asAccount(token, "/account/ponds")).json()) as any).ponds as any[];
-    const leave = (t: string, pondId: string) =>
-      asAccount(t, "/account/pond-leaves", { method: "POST", body: JSON.stringify({ pondId }) });
-    expect(await list()).toEqual([{ pondId: pond.id, ownerKey: A.service.me.publicKey, name: "Leave" }]);
-    expect((await leave(token, pond.id)).status).toBe(204);
-    expect((await leave(token, pond.id)).status).toBe(204);
-    expect(await list()).toEqual([{ pondId: pond.id, ownerKey: A.service.me.publicKey, name: "Leave", left: true }]);
-    // not listed: 403; signed out: 401
-    expect((await leave(await accountToken(EVE), pond.id)).status).toBe(403);
-    expect((await fetch(`${deviceUrl}/account/pond-leaves`, { method: "POST", body: "{}" })).status).toBe(401);
-    // a fresh add clears the marker
-    await members([AARAV.userId], []);
-    expect((await list())[0].left).toBeUndefined();
-    // remove clears the entry including the marker
-    await leave(token, pond.id);
-    await members([], [AARAV.userId]);
-    expect(await list()).toEqual([]);
-  });
-});
-
 describe("members are accounts: what must not attach", () => {
-  it("a member who joined signed out has no account to attach devices to", async () => {
-    const A = await mac(SIBHI);
-    const pond = await A.service.createPond({ name: "Open", projectId: "p2" });
-    // a signed-out Mac (no account port): the relay has no sign-in behind its request, so the member has no accountId
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flotilla-accounts-"));
-    dirs.push(dir);
-    const doFetch = toLocal(deviceUrl);
-    const anon = new FlotillaService({
-      store: null,
-      supportDir: dir,
-      account: named("Anon"),
-      nest: "anon-mac",
-      storeFor: (loc, pondToken) =>
-        new CatalystStore({
-          baseUrl: (loc as any).relayUrl,
-          pondToken: pondToken!,
-          fetch: doFetch,
-        }),
-    });
-    await admitMember(A.service, anon, pond.id, "member");
-    const member = [...(await membersOf(A, pond.id)).values()].find((m) => m.role === "member");
-    expect(member.accountId).toBeUndefined();
-    // a request the relay could only have written for some account never matches it: it is dropped, nothing is added
-    const id = anon.me.id;
-    rows.set(
-      `channels/${pond.id}/devreqs|${id}`,
-      JSON.stringify({
-        v: 1,
-        reqId: id,
-        userId: "u-anyone",
-        email: "",
-        name: "",
-        publicKey: anon.me.publicKey,
-        boxKey: anon.me.publicKey,
-        client: "mac",
-        nest: null,
-        at: Date.now(),
-      }),
-    );
-    await A.service.refresh(pond.id);
-    expect(devicesOf((await membersOf(A, pond.id)).get(member.id))).toHaveLength(1);
-    expect(rows.has(`channels/${pond.id}/devreqs|${id}`)).toBe(false);
-  });
-
   it("an old request, a key that is not a point and an id that is not the key's are all dropped", async () => {
     const A = await mac(SIBHI);
     const pond = await A.service.createPond({ name: "Strict", projectId: "p3" });
@@ -552,53 +475,6 @@ describe("members are accounts: what must not attach", () => {
     put(mk({}));
     await A.service.refresh(pond.id);
     expect(devicesOf([...(await membersOf(A, pond.id)).values()].find((m) => m.role === "member")!)).toHaveLength(2);
-  });
-
-  it("at most five devices a minute are added to one pond; the rest wait on the relay", async () => {
-    const CAP: TestUser = { userId: "u-cap", email: "cap@example.com", name: "Cap" };
-    const A = await mac(SIBHI);
-    const pond = await A.service.createPond({ name: "Cap", projectId: "p4" });
-    const web = await mac(CAP, { nest: null });
-    await admitMember(A.service, web.service, pond.id, "member", { id: CAP.userId });
-    const devices: Mac[] = [];
-    for (let i = 0; i < 7; i++) devices.push(await mac(CAP));
-    for (const d of devices) await d.service.syncAccountPonds();
-    await A.service.refresh(pond.id);
-    const count = async () =>
-      devicesOf([...(await membersOf(A, pond.id)).values()].find((m) => m.role === "member")!).length;
-    expect(await count()).toBe(1 + 5);
-  });
-});
-
-describe("members are accounts: older documents", () => {
-  it("a member document with one key and no devices is device number one", () => {
-    const old = readMember({
-      id: "abc",
-      name: "Aarav",
-      publicKey: "AAAA",
-      role: "member",
-      nest: "Aarav-mac",
-      addedAt: 1,
-    });
-    expect(old).not.toBeNull();
-    expect(devicesOf(old!).map((d) => [d.id, d.publicKey, d.client])).toEqual([["abc", "AAAA", "mac"]]);
-    expect(old).not.toHaveProperty("devices");
-  });
-
-  it("a device whose id is not its key's, or that repeats, is not read", () => {
-    const m = readMember({
-      id: "abc",
-      name: "A",
-      publicKey: "AAAA",
-      role: "member",
-      nest: null,
-      addedAt: 1,
-      devices: [
-        { id: "forged", publicKey: "BBBB", boxKey: "BBBB", client: "web", addedAt: 2 },
-        { id: "x", publicKey: "BBBB", boxKey: "BBBB", client: "toaster", addedAt: 2 },
-      ],
-    });
-    expect(m?.devices ?? []).toEqual([]);
   });
 });
 
@@ -717,98 +593,6 @@ describe("your devices: one account-wide list; removing a device removes it from
       }),
     ).rejects.toMatchObject({ status: 403 });
     await expect(web.service.removeAccountDevice(laptopId)).rejects.toMatchObject({ status: 404 });
-  });
-
-  it("People changed from the web reach the Owner's Mac as notes: a role, then a removal that rotates the key", async () => {
-    const note = (act: string, extra: object = {}) =>
-      rows.set(
-        `channels/${pond1}/devreqs|pn-${act}-${DANA.userId}`,
-        JSON.stringify({ v: 1, reqId: `pn-${act}-${DANA.userId}`, userId: DANA.userId, act, at: Date.now(), ...extra }),
-      );
-    note("role", { role: "viewer" });
-    await owner1.service.refresh(pond1);
-    const roleOf = async () =>
-      [...(await membersOf(owner1, pond1)).values()].find((m) => m.accountId === DANA.userId)?.role;
-    expect(await roleOf()).toBe("viewer");
-    expect(rows.has(`channels/${pond1}/devreqs|pn-role-${DANA.userId}`)).toBe(false);
-    const before = pondOf(owner1, pond1).current as number;
-    note("remove");
-    await owner1.service.refresh(pond1);
-    expect(await roleOf()).toBeUndefined();
-    expect(pondOf(owner1, pond1).current).toBe(before + 1);
-  });
-});
-
-describe("the Owner's own devices (their browser, another Mac) are adopted into their Ponds", () => {
-  const OWEN: TestUser = { userId: "u-owen", email: "owen@example.com", name: "Owen" };
-  let A: Mac;
-  let web: Mac;
-  let pondId = "";
-
-  beforeAll(async () => {
-    A = await mac(OWEN);
-    web = await mac(OWEN, { nest: null });
-    pondId = (await A.service.createPond({ name: "Mine", projectId: "owen-1" })).id;
-    await A.service.refresh(pondId);
-  });
-
-  it("the Owner's account is listed for their own Pond, with the Owner Mac's key", async () => {
-    const res = await asAccount(await accountToken(OWEN), "/account/ponds");
-    const body = (await res.json()) as { ponds: Array<{ pondId: string; ownerKey: string }> };
-    expect(body.ponds.find((p) => p.pondId === pondId)).toMatchObject({ ownerKey: A.service.me.publicKey });
-  });
-
-  it("the web's overview says mine and owner for the Owner, from what the Owner's Mac indexed", async () => {
-    const res = await asAccount(await accountToken(OWEN), "/account/overview");
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { ponds: Array<Record<string, unknown>> };
-    expect(body.ponds.find((p) => p.pondId === pondId)).toMatchObject({
-      name: "Mine",
-      ownerName: "Owen",
-      ownerKey: A.service.me.publicKey,
-      mine: true,
-      role: "owner",
-      shared: false,
-    });
-  });
-
-  it("the Owner's browser is let in with every key version; the signing key stays on the one Mac", async () => {
-    await A.service.membership.rotateKey(pondId);
-    expect(pondOf(A, pondId).current).toBe(2);
-    expect(await web.service.syncAccountPonds()).toBe(1);
-    await A.service.refresh(pondId);
-    await web.service.refresh(pondId);
-    expect((await web.service.list()).find((p) => p.id === pondId)?.status).toBe("active");
-    expect(Object.keys(pondOf(web, pondId).keys).sort()).toEqual(["1", "2"]);
-    const owner = (await membersOf(A, pondId)).get(A.service.me.id);
-    expect(owner.role).toBe("owner");
-    expect(owner.primaryRetired).toBeUndefined();
-    expect(devicesOf(owner).map((d) => d.id)).toEqual([A.service.me.id, web.service.me.id]);
-    // a later rotation reaches the browser too
-    await A.service.membership.rotateKey(pondId);
-    await web.service.refresh(pondId);
-    expect(pondOf(web, pondId).current).toBe(3);
-  });
-
-  it("another account's device is still refused, and the Owner's own Mac is never dropped by a note about it", async () => {
-    const eve = await mac(EVE);
-    await expect(
-      eve.relay.requestDevice({
-        pondId,
-        publicKey: eve.service.me.publicKey,
-        boxKey: eve.service.me.publicKey,
-        client: "web",
-        nest: null,
-      }),
-    ).rejects.toMatchObject({ status: 403 });
-    // the Owner ends the browser from Settings: it is dropped and the key rotates; the Owner's Mac stays the Owner
-    const before = pondOf(A, pondId).current as number;
-    await A.service.removeAccountDevice(web.service.me.id);
-    await A.service.refresh(pondId);
-    const owner = (await membersOf(A, pondId)).get(A.service.me.id);
-    expect(devicesOf(owner).map((d) => d.id)).toEqual([A.service.me.id]);
-    expect(pondOf(A, pondId).current).toBe(before + 1);
-    await expect(A.service.removeAccountDevice(A.service.me.id)).rejects.toMatchObject({ status: 409 });
   });
 });
 

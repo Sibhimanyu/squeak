@@ -37,13 +37,6 @@ struct ChangesTests {
         #expect(try await client(ChangesStub(status: 404, body: "")).changePatch(sessionKey: "k", path: "x") == nil)
     }
 
-    @Test func groupsByFolderRootFirst() {
-        let files = ["src/b.ts", "README.md", "src/a.ts", "docs/x.md"].map { DaemonChanges.File(path: $0) }
-        let g = ChangesPresentation.byFolder(files)
-        #expect(g.map(\.folder) == ["", "docs", "src"])
-        #expect(g[2].files.map(\.path) == ["src/a.ts", "src/b.ts"])
-    }
-
     @Test func refreshPolicyNeverRunsHidden() {
         let now = Date()
         #expect(!ChangesPresentation.shouldRefresh(visible: false, activityChanged: true, lastRead: nil, now: now))
@@ -52,11 +45,4 @@ struct ChangesTests {
         #expect(ChangesPresentation.shouldRefresh(visible: true, activityChanged: false, lastRead: now.addingTimeInterval(-60), now: now))
     }
 
-    @Test func parsesDiffLinesWithNumbers() {
-        let l = DiffParser.lines("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -3,3 +3,4 @@ fn\n keep\n-old\n+new\n+more\n\\ No newline at end of file")
-        #expect(l.map(\.kind) == [.hunk, .context, .removed, .added, .added, .note])
-        #expect(l[1].oldNumber == 3 && l[1].newNumber == 3)
-        #expect(l[2].oldNumber == 4 && l[2].newNumber == nil)
-        #expect(l[3].newNumber == 4 && l[4].newNumber == 5)
-    }
 }

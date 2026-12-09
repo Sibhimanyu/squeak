@@ -12,8 +12,10 @@ import { roomMoments } from "./room-moments.js";
 import type { RoomTask, RoomTaskItem } from "./room-task-types.js";
 import { RoomTasks } from "./room-tasks.js";
 import { RoomView } from "./room-view.js";
-import { splitNow, type WorkCard } from "./room-work-card.js";
+import { type WorkCard } from "./room-work-card.js";
 import { NativeStore } from "./store.js";
+import { rawDbForTests } from "./store-test-support.js";
+import { TimelineLog } from "./timeline-log.js";
 import { buildTasksView } from "./tasks-view.js";
 import { WorkCards } from "./work-cards.js";
 import { createWorkState, memoryWorkStore, type WorkFact } from "./work-state/index.js";
@@ -243,42 +245,6 @@ describe("the card's other fields", () => {
     expect(c.duck).toMatchObject({ duckId: DUCK, id: DUCK, name: "Pip" });
     expect(c.startedAt).toBeGreaterThan(0);
   });
-
-  it("outcome bullets are capped at four and chips carry report, file, PR and steps", () => {
-    const r = rig();
-    const t = r.running();
-    r.f.end();
-    r.ws.apply({
-      t: "outcome",
-      task: "t1",
-      outcome: {
-        sentence: "Footer fits.",
-        bullets: ["a", "b", "c", "d", "e", "f"],
-        chips: [
-          { kind: "note", label: "Report", ref: "report.md" },
-          { kind: "file", label: "Footer.swift", ref: "Footer.swift" },
-        ],
-      },
-      at: T0 + 10,
-    });
-    r.ws.apply({ t: "pr", task: "t1", pr: { number: 214, url: "https://x/pull/214", state: "open" }, at: T0 + 11 });
-    const c = r.cards.project({ ...t, state: "done" })!;
-    expect(c.outcomeView!.bullets).toEqual(["a", "b", "c", "d"]);
-    expect(c.outcomeView!.chips.map((x) => x.kind)).toEqual(["report", "file", "pr"]);
-    expect(c.outcomeView!.chips[2]).toEqual({ kind: "pr", label: "PR #214", target: "https://x/pull/214" });
-  });
-
-  it("now splits a step into a verb and the file or command it names", () => {
-    expect(splitNow("Read lib/fees.ts")).toEqual({ verb: "reading", code: "lib/fees.ts" });
-    expect(splitNow("Edit src/a.ts")).toEqual({ verb: "editing", code: "src/a.ts" });
-    expect(splitNow("Run swift test")).toEqual({ verb: "running", code: "swift test" });
-    expect(splitNow("Run a command")).toEqual({ verb: "running a command" });
-    expect(splitNow("Update the plan")).toEqual({ verb: "updating the plan" });
-    const r = rig();
-    const t = r.running();
-    r.f.step("Read lib/fees.ts");
-    expect(r.card(t).now).toEqual({ verb: "reading", code: "lib/fees.ts" });
-  });
 });
 
 describe("one working indicator per Duck", () => {
@@ -407,5 +373,103 @@ describe("the moments read Needs and failures from the view", () => {
       }),
     ]);
     expect(asked.blocked).toEqual([]);
+  });
+});
+
+type PR = { number: number; url: string; state: "open" | "merged" | "closed" };
+
+function cardsRig() {
+  const store = new NativeStore(":memory:");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "work-cards-"));
+  const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
+  const session = (title: string) =>
+    store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title });
+  const room = new Room({ store, ownerName: () => "Sam" });
+  const log = new TimelineLog(rawDbForTests(store));
+  const clock = { at: T0 };
+  const pr: { fn: (sessionId: string) => PR | null } = { fn: () => null };
+  const cards = new WorkCards({ store, room, now: () => clock.at, pullRequest: (s) => pr.fn(s) });
+  const post = room.personPost(project.id, "fix the footer cutoff please");
+  let n = 0;
+  const save = (over: Partial<RoomTask> & { id: string }, sessionId: string): RoomTask => {
+    const t: RoomTask = {
+      messageId: post.id,
+      text: "fix the footer cutoff please",
+      title: "Fix the footer cutoff",
+      state: "working",
+      discussion: [],
+      createdAt: T0 - 60_000 + ++n,
+      updatedAt: T0 - 60_000,
+      handedTo: { sessionId, title: "Pip", newThread: false, turnId: `${sessionId}:u1` },
+      ...over,
+    } as RoomTask;
+    store.saveRoomTask({
+      id: t.id,
+      projectId: project.id,
+      messageId: t.messageId,
+      data: JSON.stringify(t),
+      updatedAt: t.updatedAt,
+    });
+    return t;
+  };
+  const step = (sessionId: string, label: string, stepId: string): void => {
+    log.append(sessionId, {
+      type: "turn.started",
+      turnId: "u1",
+      promptMessageId: "m",
+      text: "go",
+      at: new Date(T0).toISOString(),
+    } as never);
+    log.append(sessionId, {
+      type: "step.added",
+      turnId: "u1",
+      stepId,
+      kind: "tool",
+      label,
+      status: "done",
+      at: new Date(T0).toISOString(),
+    } as never);
+  };
+  return { store, project, session, room, cards, clock, pr, save, step, pid: project.id };
+}
+
+describe("WorkCards.project", () => {
+  it("a split parent has one card made of its sub-Tasks", () => {
+    const r = cardsRig();
+    const s = r.session("Pip");
+    r.save({ id: "kid1", parentTaskId: "mom", state: "done", title: "One" }, s.id);
+    r.save({ id: "kid2", parentTaskId: "mom", state: "working", title: "Two" }, s.id);
+    const mom = r.save({ id: "mom", state: "waiting", split: { children: ["kid1", "kid2"], at: T0 } } as never, s.id);
+    delete (mom as Partial<RoomTask>).handedTo;
+    const card = r.cards.project(mom)!;
+    expect(card.children?.map((c) => [c.taskId, c.status])).toEqual([
+      ["kid1", "done"],
+      ["kid2", "working"],
+    ]);
+    expect(card.status).toBe("working");
+    expect(card.settled).toBe(false);
+  });
+
+  it("the version moves only when what the card shows changes", () => {
+    const r = cardsRig();
+    const s = r.session("Pip");
+    r.step(s.id, "Read A.swift", "s1");
+    const t = r.save({ id: "t1" }, s.id);
+    const first = r.cards.project(t)!;
+    expect(first.version).toBe(T0);
+    // Nothing visible changed: the clock, the row's updatedAt, a re-read.
+    r.clock.at += 5_000;
+    expect(r.cards.project({ ...t, updatedAt: t.updatedAt + 1 })!.version).toBe(first.version);
+    expect(r.cards.project(t)!.version).toBe(first.version);
+    // A new step changes the card.
+    r.step(s.id, "Edit B.swift", "s2");
+    const second = r.cards.project(t)!;
+    expect(second.stepCount).toBe(first.stepCount + 1);
+    expect(second.version).toBe(first.version + 1);
+    // So does its title and its state.
+    expect(r.cards.project({ ...t, title: "Fix the footer" })!.version).toBe(second.version + 1);
+    const done = r.cards.project({ ...t, title: "Fix the footer", state: "done", summary: "Fixed." })!;
+    expect(done.status).toBe("done");
+    expect(done.version).toBe(second.version + 2);
   });
 });

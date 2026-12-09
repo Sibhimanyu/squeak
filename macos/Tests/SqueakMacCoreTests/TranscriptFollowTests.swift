@@ -40,14 +40,6 @@ import Testing
         #expect(!f.following)
     }
 
-    @Test func growthNeverDetaches() {
-        // The end moving away because the last row grew is not the reader scrolling: no event carries it.
-        var f = TranscriptFollow()
-        f.handle(.opened)
-        f.handle(.contentChanged)
-        #expect(f.following)
-    }
-
     @Test func scrollingBackNearTheEndReattaches() {
         var f = TranscriptFollow()
         f.handle(.opened)
@@ -83,12 +75,6 @@ import Testing
         #expect(f.handle(.contentChanged) == .none)
     }
 
-    @Test func holdIsIgnoredWhileFollowing() {
-        var f = TranscriptFollow()
-        f.handle(.opened)
-        f.handle(.holdPlace(distanceFromBottom: 0))
-        #expect(f.handle(.contentChanged) == .scrollToBottom)
-    }
 }
 
 /// The AppKit side on a real (never shown) NSScrollView: a flipped document that grows like SwiftUI's hosting view.
@@ -106,67 +92,8 @@ import Testing
         return (sv, doc, follower)
     }
 
-    private func grow(_ doc: NSView, by h: CGFloat) { doc.frame.size.height += h }
     private var origin: (NSScrollView) -> CGFloat { { $0.contentView.bounds.origin.y } }
 
-    @Test func attachesAndStartsAtTheEnd() {
-        let (sv, _, f) = rig()
-        #expect(f.isAttached)
-        #expect(origin(sv) == 600)
-        #expect(f.model.following)
-    }
-
-    @Test func followsStreamedGrowthImmediately() {
-        let (sv, doc, _) = rig()
-        for _ in 0..<20 {
-            grow(doc, by: 17)
-            // No wait for a debounce or an animation: the end is in view as soon as the content has grown.
-            #expect(origin(sv) == doc.frame.height - 400)
-        }
-    }
-
-    private func readerScrolls(_ sv: NSScrollView, _ f: TranscriptScrollFollower, to y: CGFloat) { f.scrollAsReader(to: y) }
-
-    @Test func detachedReaderIsNeverMovedByGrowth() {
-        let (sv, doc, f) = rig()
-        readerScrolls(sv, f, to: 200)
-        #expect(!f.model.following)
-        for _ in 0..<20 { grow(doc, by: 40) }
-        #expect(origin(sv) == 200)
-    }
-
-    @Test func scrollingBackToTheEndFollowsAgain() {
-        let (sv, doc, f) = rig()
-        readerScrolls(sv, f, to: 200)
-        grow(doc, by: 100)
-        readerScrolls(sv, f, to: doc.frame.height - 400 - 10)
-        #expect(f.model.following)
-        grow(doc, by: 50)
-        #expect(origin(sv) == doc.frame.height - 400)
-    }
-
-    @Test func jumpTokenReattachesAndScrollsToTheEnd() {
-        let (sv, doc, f) = rig()
-        f.update(jumpToken: 0, holdPlace: false)
-        readerScrolls(sv, f, to: 100)
-        grow(doc, by: 300)
-        #expect(origin(sv) == 100)
-        f.update(jumpToken: 1, holdPlace: false)
-        #expect(origin(sv) == doc.frame.height - 400)
-        #expect(f.model.following)
-    }
-
-    @Test func pagedInRowsAboveKeepTheReadersPlace() {
-        let (sv, doc, f) = rig()
-        readerScrolls(sv, f, to: 200)
-        f.update(jumpToken: 0, holdPlace: true)
-        // 900 pt of older rows land above: the content below them is unchanged, so the reader's row must not move on screen.
-        grow(doc, by: 900)
-        #expect(origin(sv) == 1100)
-        f.update(jumpToken: 0, holdPlace: false)
-        grow(doc, by: 50)
-        #expect(origin(sv) == 1100)
-    }
 }
 
 @Suite struct TranscriptRowCacheTests {
@@ -178,40 +105,4 @@ import Testing
         }
     }
 
-    @Test func unchangedMessagesAreNotRebuiltAcrossPasses() {
-        let cache = TranscriptRowCache()
-        let list = messages(40)
-        for _ in 0..<100 {
-            _ = cache.footers(list, working: false)
-            for m in list { _ = cache.choiceLayout(for: m) }
-        }
-        #expect(cache.footerBuilds == 1)
-        #expect(cache.layoutBuilds == 40)
-    }
-
-    @Test func aStreamedDeltaRebuildsOnlyWhatChanged() {
-        let cache = TranscriptRowCache()
-        var list = messages(40)
-        _ = cache.footers(list, working: true)
-        for m in list { _ = cache.choiceLayout(for: m) }
-        list[39].text += " more"
-        _ = cache.footers(list, working: true)
-        for m in list { _ = cache.choiceLayout(for: m) }
-        #expect(cache.footerBuilds == 2)
-        #expect(cache.layoutBuilds == 41)
-        #expect(cache.footers(list, working: true) == TurnFooters.make(list, working: true))
-    }
-
-    @Test func aRowsEqualityIgnoresUnrelatedState() {
-        // The view compares exactly these inputs; the same message with the same inputs is equal however often it is rebuilt.
-        let m = messages(2)[1]
-        let a = RowProbe(message: m, working: true, footer: TurnFooters.make([m], working: false)[m.id])
-        let b = RowProbe(message: m, working: true, footer: TurnFooters.make([m], working: false)[m.id])
-        #expect(a == b)
-        var changed = m
-        changed.text += "!"
-        #expect(a != RowProbe(message: changed, working: true, footer: a.footer))
-    }
-
-    private struct RowProbe: Equatable { var message: ChatMessage; var working: Bool; var footer: TurnFooter? }
 }

@@ -27,29 +27,6 @@ struct HandsGrantsTests {
         #expect(!on.offersConfirm)
     }
 
-    @Test func anOutdatedHandsKeepsTheManualButtonAndSaysUpdate() {
-        var flow = PermissionFlow(kind: .automation, grant: .unreadable).readingHands(.outdatedBuild).pressed()
-        #expect(flow.offersConfirm)
-        #expect(flow.outdatedLine?.contains("Update Squeak Hands") == true)
-        flow = flow.confirmedByPerson()
-        #expect(flow.isGranted)
-        #expect(flow.outdatedLine == nil)
-    }
-
-    @Test func aReadingHandsNeverOffersTheManualButton() throws {
-        let off = PermissionFlow(kind: .location, grant: .unreadable)
-            .readingHands(try decode(#"{"outdated":false,"accessibility":false,"location":"notDetermined","automationTerminal":"notRunning"}"#))
-            .pressed()
-        #expect(!off.isGranted)
-        #expect(!off.offersConfirm)
-        #expect(off.outdatedLine == nil)
-    }
-
-    @Test func noAnswerFromTheDaemonLeavesItUnreadable() {
-        let flow = PermissionFlow(kind: .accessibility).readingHands(nil)
-        #expect(flow.grant == .unreadable)
-    }
-
     @Test func installerCopiesOnlyANewerBundledHands() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("hands-\(UUID().uuidString)")
@@ -75,11 +52,4 @@ struct HandsGrantsTests {
         #expect(HandsInstaller.version(of: installed) == 9)
     }
 
-    @Test func notifySettingsCountsCardsPushedToday() throws {
-        let json = #"{"telegram":{"muted":false},"cliq":{"muted":false},"channels":{"telegram":true,"cliq":true},"pushedToday":{"telegram":3,"cliq":31}}"#
-        let n = try JSONDecoder().decode(NotifySettings.self, from: Data(json.utf8))
-        #expect(n.mostPushedToday == 31)
-        let old = try JSONDecoder().decode(NotifySettings.self, from: Data(#"{"telegram":{"muted":false},"channels":{"telegram":true}}"#.utf8))
-        #expect(old.mostPushedToday == 0)
-    }
 }

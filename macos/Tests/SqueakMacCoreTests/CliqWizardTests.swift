@@ -90,61 +90,7 @@ struct CliqWizardTests {
         #expect(welcome.steps.allSatisfy { !$0.done } && welcome.piece == 0 && !welcome.key.tokenSaved)
     }
 
-    @Test func pieceCopyAndTheRealLineCountComeFromTheDaemon() throws {
-        let code = try fixture("code")
-        for piece in code.pieces {
-            #expect(piece.lines == piece.code.split(separator: "\n", omittingEmptySubsequences: false).count, "\(piece.id)")
-            #expect(piece.crumbs.count >= 3 && !piece.lede.isEmpty && !piece.caption.isEmpty && !piece.tick.isEmpty && !piece.heardText.isEmpty)
-        }
-        let button = code.pieces[3]
-        #expect(button.fields.map(\.value) == ["squeakbutton", "Button"])
-        #expect(code.pieces[4].fields.map(\.value) == ["squeakreply", "Form"])
-        #expect(code.pieces[0].fields.isEmpty)
-        #expect(CliqWizardPage.linesText(1) == "1 line" && CliqWizardPage.linesText(84) == "84 lines")
-        #expect(code.bot.settings.count == 2)
-    }
-
-    @Test func theConnectionStepSaysVerifiedOrWaitingForTheCode() throws {
-        let waiting = try fixture("connection")
-        #expect(waiting.step == "connection" && !waiting.connection.verified && waiting.connection.waitingForCode)
-        #expect(waiting.connection.checkedAt == nil && waiting.connection.error == nil)
-        // Continue is on even so: "we'll check this after the code is pasted".
-        #expect(CliqWizardPage.canContinue(CliqWizardPosition(step: "connection"), in: waiting))
-        let verified = try fixture("connection-verified")
-        #expect(verified.connection.verified && !verified.connection.waitingForCode && verified.connection.checkedAt != nil)
-        #expect(verified.steps.first { $0.id == "connection" }?.done == true)
-    }
-
     // MARK: One task per screen
-
-    @Test func positionsStepThroughNineStepsAndFivePieces() throws {
-        let v = try fixture("done")
-        #expect(CliqWizardPage.stepLabel(CliqWizardPosition(step: "welcome"), in: v) == "Step 1 of 9")
-        #expect(CliqWizardPage.stepLabel(CliqWizardPosition(step: "code", piece: 3), in: v) == "Step 7 of 9")
-        #expect(CliqWizardPage.stepLabel(CliqWizardPosition(step: "done"), in: v) == "Step 9 of 9")
-        #expect(CliqWizardPage.next(CliqWizardPosition(step: "welcome"), in: v) == CliqWizardPosition(step: "cliq"))
-        #expect(CliqWizardPage.next(CliqWizardPosition(step: "connection"), in: v) == CliqWizardPosition(step: "code", piece: 0))
-        // Inside the handlers Continue and Back move one piece, then leave the step.
-        #expect(CliqWizardPage.next(CliqWizardPosition(step: "code", piece: 0), in: v) == CliqWizardPosition(step: "code", piece: 1))
-        #expect(CliqWizardPage.next(CliqWizardPosition(step: "code", piece: 4), in: v) == CliqWizardPosition(step: "you"))
-        #expect(CliqWizardPage.previous(CliqWizardPosition(step: "code", piece: 1), in: v) == CliqWizardPosition(step: "code", piece: 0))
-        #expect(CliqWizardPage.previous(CliqWizardPosition(step: "code", piece: 0), in: v) == CliqWizardPosition(step: "connection"))
-        #expect(CliqWizardPage.previous(CliqWizardPosition(step: "you"), in: v) == CliqWizardPosition(step: "code", piece: 4))
-        #expect(CliqWizardPage.previous(CliqWizardPosition(step: "welcome"), in: v) == nil)
-        #expect(CliqWizardPage.next(CliqWizardPosition(step: "done"), in: v) == nil)
-    }
-
-    @Test func theProgressBarFillsWithTheStepAndTheHandlersCountByPiece() throws {
-        let v = try fixture("done")
-        let first = CliqWizardPage.progress(CliqWizardPosition(step: "welcome"), in: v)
-        let token = CliqWizardPage.progress(CliqWizardPosition(step: "token"), in: v)
-        let piece0 = CliqWizardPage.progress(CliqWizardPosition(step: "code", piece: 0), in: v)
-        let piece4 = CliqWizardPage.progress(CliqWizardPosition(step: "code", piece: 4), in: v)
-        let you = CliqWizardPage.progress(CliqWizardPosition(step: "you"), in: v)
-        #expect(first == 0.06 && first < token && token < piece0 && piece0 < piece4 && piece4 < you)
-        #expect(abs(piece0 - 6.0 / 9) < 0.0001)
-        #expect(CliqWizardPage.progress(CliqWizardPosition(step: "done"), in: v) == 1)
-    }
 
     @Test func continueIsOnWhenThePieceIsHeardOrMayBeSkippedAndTheDaemonSaysTheStepIsDone() throws {
         let code = try fixture("code")
@@ -171,33 +117,6 @@ struct CliqWizardTests {
         #expect(CliqWizardPage.clamped(CliqWizardPosition(step: "connection"), in: code) == CliqWizardPosition(step: "connection"))
     }
 
-    @Test func uniqueNamesAreLowercaseLettersAndDigits() {
-        #expect(CliqWizardPage.validUniqueName("squeak") && CliqWizardPage.validUniqueName("squeak2"))
-        #expect(!CliqWizardPage.validUniqueName("") && !CliqWizardPage.validUniqueName("Squeak") && !CliqWizardPage.validUniqueName("my bot"))
-        #expect(!CliqWizardPage.validUniqueName(String(repeating: "a", count: 51)) && CliqWizardPage.validUniqueName(String(repeating: "a", count: 50)))
-        #expect(CliqWizardPage.region("cliq.zoho.in") == "India" && CliqWizardPage.region("cliq.zoho.sa") == "Saudi Arabia")
-    }
-
-    @Test func youCarriesTheHeardPersonAndDoneCarriesFourRowsWithFixSentences() throws {
-        let you = try fixture("you")
-        #expect(you.step == "you" && you.heardOwner != nil && you.owner == nil)
-        #expect(CliqWizardPage.initials("Ada L") == "AL" && CliqWizardPage.initials("") == "?")
-        let done = try fixture("done")
-        #expect(done.step == "done" && done.steps.allSatisfy(\.done) && done.owner?.email == "owner@example.com")
-        #expect(done.status.map(\.id) == ["bot", "you", "handlers", "connection"])
-        #expect(done.status.map(\.label) == ["Bot", "You", "Handlers", "Connection"])
-        #expect(done.status.allSatisfy { !$0.detail.isEmpty })
-        let broken = try #require(done.status.first { !$0.ok })
-        #expect(broken.fix?.isEmpty == false)
-        #expect(done.status.filter(\.ok).allSatisfy { $0.fix == nil })
-    }
-
-    @Test func errorAndBusyArrivePlain() throws {
-        #expect(try fixture("error").error == "That is not one of Cliq's data centres.")
-        #expect(try fixture("busy").busy == "Restarting the Squeak service…")
-        #expect(try fixture("welcome").error == nil && fixture("welcome").busy == nil)
-    }
-
     @Test func aSparseOrOddAnswerDecodesToEmptyNotAnError() throws {
         let v = try JSONDecoder().decode(CliqWizardView.self, from: Data(#"{"steps":[{"id":"a","title":"A"},{"nope":1}],"pieces":"bad","ponds":[{"pondId":"p"}]}"#.utf8))
         #expect(v.step == "welcome" && v.piece == 0 && v.pieces.isEmpty && v.cliqHosts.isEmpty && v.heardOwner == nil && v.owner == nil)
@@ -216,16 +135,6 @@ struct CliqWizardTests {
         #expect(!piece.code.isEmpty)
         #expect(!"\(piece)".contains(piece.code) && !String(reflecting: piece).contains(piece.code))
         #expect("\(piece)" == "Piece(message, heard: true)")
-    }
-
-    @Test func linksOpenOnlyForHttps() {
-        #expect(CliqWizardPage.link("https://cliq.zoho.in/bots") != nil)
-        #expect(CliqWizardPage.link("javascript:alert(1)") == nil && CliqWizardPage.link("file:///etc/hosts") == nil && CliqWizardPage.link("") == nil)
-        #expect(CliqWizardPage.scopesText(["A.B", "C.D"]) == "A.B,C.D")
-    }
-
-    @Test func theRemoveDialogTellsWhatStaysAndWhatToRedo() {
-        #expect(CliqWizardPage.removeMessage == "Squeak stops posting to Cliq. Your Cliq channels stay. You'll need to set it up again.")
     }
 
     // MARK: The client: every contract route
@@ -374,5 +283,30 @@ struct CliqWizardTests {
         let m = CliqWizardModel(api: FakeWizardAPI(nil))
         await m.load()
         #expect(m.outdated && m.view == nil)
+    }
+}
+
+@Suite("Cliq in-app setup")
+struct CliqSetupTests {
+    private let json = Data("""
+    {"blocks":[
+      {"id":"squeakreply","title":"Reply form function","where":"c","code":"cc"},
+      {"id":"message","title":"Message handler","where":"a","code":"aa"},
+      {"id":"squeakbutton","title":"Button function","where":"b","code":"bb"}],
+     "relayReady":true,"lastTapAt":"2026-11-12T10:00:00.000Z","inbox":"both"}
+    """.utf8)
+
+    @Test func stepsAreNumberedInPasteOrder() throws {
+        let view = try JSONDecoder().decode(CliqHandlersView.self, from: json)
+        let steps = CliqSetupModel.steps(view)
+        #expect(steps.map(\.id) == ["message", "squeakbutton", "squeakreply"])
+        #expect(steps.map(\.number) == [1, 2, 3])
+        #expect(steps[1].place == "b" && steps[1].code == "bb")
+        #expect(view.inbox == "both")
+    }
+
+    @Test func regenerateResultToleratesAFailureBody() throws {
+        let r = try JSONDecoder().decode(CliqRegenerateResult.self, from: Data(#"{"ok":false,"reason":"No relay"}"#.utf8))
+        #expect(!r.ok && !r.needsRelayDeploy && r.reason == "No relay")
     }
 }

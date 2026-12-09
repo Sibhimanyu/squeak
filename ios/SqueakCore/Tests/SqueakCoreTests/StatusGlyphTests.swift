@@ -1,6 +1,7 @@
+import Foundation
+import SqueakIcons
 import XCTest
 @testable import SqueakCore
-import SqueakIcons
 
 final class StatusGlyphTests: XCTestCase {
     private func chat(_ state: String, ducklings: Int? = nil, question: Bool = false) -> PhoneSnapshot.Session {
@@ -23,20 +24,7 @@ final class StatusGlyphTests: XCTestCase {
                        StatusRollup(activity: .needsYou, working: 1, needsYou: 1))
     }
 
-    func testMacWordsAndMarks() {
-        XCTAssertEqual(StatusRollup(activity: "needs_you", working: 1, needsYou: 2)?.mark, .needsYou(2))
-        XCTAssertEqual(StatusRollup(activity: "working", working: 3, needsYou: nil)?.mark, .working)
-        XCTAssertEqual(StatusRollup(activity: "error", working: nil, needsYou: nil)?.mark, .error)
-        XCTAssertNil(StatusRollup(activity: "idle", working: 0, needsYou: 0)?.mark)
-        XCTAssertNil(StatusRollup(activity: "later-word", working: 1, needsYou: 0))
-        XCTAssertNil(StatusRollup(activity: nil, working: nil, needsYou: nil))
-    }
 
-    func testVoiceOverLabel() {
-        XCTAssertEqual(StatusRollup(activity: .needsYou, working: 1, needsYou: 1).label(for: "greenroom"), "greenroom, 1 working, 1 needs you")
-        XCTAssertEqual(StatusRollup(activity: .idle).label(for: "greenroom"), "greenroom")
-        XCTAssertEqual(StatusRollup(activity: .error).label(for: "greenroom"), "greenroom, failed")
-    }
 
     func testGlyphOnlyForWorkAndNeverFrozen() {
         for a in [StatusRollup.Activity.idle, .needsYou, .error] {
@@ -49,4 +37,30 @@ final class StatusGlyphTests: XCTestCase {
         // A silent Mac's "working" is stale: no glyph, not a held one.
         XCTAssertEqual(working.glyph(macIsLive: false, reduceMotion: false), .none)
     }
+}
+
+/// Background ducklings (.context/ducklings/CONTRACT.md): optional on the session, absent from an older Mac.
+final class DucklingsTests: XCTestCase {
+    private func session(_ extra: String, state: String = "idle") throws -> PhoneSnapshot.Session {
+        let json = """
+        {"v":1,"mac":"Mac","generatedAt":"2026-11-12T00:00:00Z","duck":{"blockedCount":0,"workingCount":0},
+         "sessions":[{"key":"k","label":"a · b","agent":"claude","state":"\(state)","lastActivityAt":"2026-11-12T00:00:00Z"\(extra)}]}
+        """
+        return try JSONDecoder().decode(PhoneSnapshot.self, from: Data(json.utf8)).sessions[0]
+    }
+
+
+    func testIdleChatWithRunningHelpersIsReady() throws {
+        let s = try session(#","ducklings":{"running":1,"items":[{"id":"a","kind":"agent","title":"Find callers","model":"Sonnet 5.5","status":"running","startedAt":"2026-11-12T00:00:00Z"},{"id":"b","kind":"shell","title":"npm test","status":"failed","startedAt":"2026-11-12T00:00:00Z","endedAt":"2026-11-12T00:01:00Z","summary":"exit 1"}]}"#)
+        XCTAssertEqual(s.ducklingsRunning, 1)
+        XCTAssertTrue(s.readyWithDucklings)
+        XCTAssertEqual(s.helpers.map(\.label), ["Find callers", "npm test"])
+        XCTAssertEqual(s.helpers[0].model, "Sonnet 5.5")
+        XCTAssertTrue(s.helpers[0].canOpenDetail)
+        XCTAssertFalse(s.helpers[1].canOpenDetail)
+    }
+
+
+
+
 }

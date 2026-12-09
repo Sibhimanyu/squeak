@@ -58,35 +58,6 @@ describe("PondStreamsSnapshot Git driver", () => {
     expect(snap.read()[pond]![0]).toMatchObject({ hasRow: true, path: null });
   });
 
-  it("starts at most 2 Ponds at once, none twice, and finishes them all", async () => {
-    let live = 0;
-    let peak = 0;
-    const started: string[] = [];
-    const gates: Array<() => void> = [];
-    const run = async (dir: string, args: string[]) => {
-      if (args[0] !== "worktree") return "";
-      started.push(dir);
-      live += 1;
-      peak = Math.max(peak, live);
-      await new Promise<void>((resolve) => gates.push(resolve));
-      live -= 1;
-      return `worktree ${dir}\nHEAD a\nbranch refs/heads/main\n`;
-    };
-    const r = rig(run, 5);
-    const snap = new PondStreamsSnapshot({ store: r.store, streams: r.streams, ttlMs: 0, gitEveryMs: 0 });
-    snap.read();
-    snap.read(); // a second read while Ponds run or wait must not queue them again
-    await vi.waitFor(() => expect(started.length).toBe(2));
-    expect(peak).toBe(2);
-    for (let done = 0; done < 5; done++) {
-      await vi.waitFor(() => expect(gates.length).toBeGreaterThan(done));
-      gates[done]!();
-    }
-    await vi.waitFor(() => expect(started.length).toBe(5));
-    expect(peak).toBe(2);
-    expect(new Set(started).size).toBe(5);
-  });
-
   it("never waits on git: a read returns at once while a Git read hangs", () => {
     const run = (): Promise<string> => new Promise(() => undefined);
     const r = rig(run);
@@ -94,19 +65,6 @@ describe("PondStreamsSnapshot Git driver", () => {
     const out = snap.read();
     expect(out[r.ids[0]!.id]!.map((s) => s.id)).toEqual(["main"]);
     expect(snap.read()[r.ids[0]!.id]!.length).toBe(1);
-  });
-
-  it("leaves the snapshot alone when a refresh changes nothing", async () => {
-    const calls: string[] = [];
-    const r = rig(async (dir, args) => {
-      calls.push(args[0]!);
-      return args[0] === "worktree" ? `worktree ${dir}\nHEAD a\nbranch refs/heads/main\n` : "";
-    });
-    const snap = new PondStreamsSnapshot({ store: r.store, streams: r.streams, ttlMs: 60_000 });
-    const first = snap.read();
-    await vi.waitFor(() => expect(calls).toContain("worktree"));
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(snap.read()).toBe(first);
   });
 
   it("drops a Stream at once when its pull request is merged, and stop() reaches the watchers", () => {

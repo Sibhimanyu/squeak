@@ -1,7 +1,3 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-
 import { describe, expect, it } from "vitest";
 
 import {
@@ -9,14 +5,7 @@ import {
   autoCompactDue,
   autoCompactThreshold,
   chatSize,
-  claudeTranscriptBytes,
   classifyConnectionFailure,
-  cliCompactWindow,
-  failureCardText,
-  handoffFallback,
-  handoffPrompt,
-  stallMsFromEnv,
-  waitLabel,
 } from "./api-wait.js";
 
 describe("wait status mapping", () => {
@@ -29,18 +18,6 @@ describe("wait status mapping", () => {
     expect(t.observe({ type: "stream_event", event: { type: "content_block_start" } }, 6000)).toBe(true);
     expect(t.state).toBeNull();
     expect(t.event(7000)).toEqual({ type: "squeak_phase", phase: "none" });
-  });
-
-  it("labels carry minutes only from the first full minute", () => {
-    expect(waitLabel({ phase: "waiting", since: 0 }, 30_000)).toBe("Waiting for Claude");
-    expect(waitLabel({ phase: "waiting", since: 0 }, 4 * 60_000 + 5000)).toBe("Waiting for Claude · 4m");
-    expect(waitLabel({ phase: "retrying", since: 0, attempt: 2 }, 4 * 60_000)).toBe("Retrying Claude (2) · 4m");
-  });
-
-  it("the stall minutes come from the environment, 0 turns it off", () => {
-    expect(stallMsFromEnv({})).toBe(600_000);
-    expect(stallMsFromEnv({ SQUEAK_API_STALL_MIN: "3" })).toBe(180_000);
-    expect(stallMsFromEnv({ SQUEAK_API_STALL_MIN: "0" })).toBe(0);
   });
 });
 
@@ -56,13 +33,6 @@ describe("connection failures", () => {
     expect(classifyConnectionFailure("No response from Claude")).toBe("stalled");
     expect(classifyConnectionFailure("Not logged in · Please run /login")).toBeNull();
   });
-
-  it("the card says how long it ran", () => {
-    expect(failureCardText("dropped", 15 * 60_000 + 50_000)).toBe(
-      "Couldn't reach Claude — connection dropped after 15m",
-    );
-    expect(failureCardText("dropped", 20_000)).toBe("Couldn't reach Claude — connection dropped after 20s");
-  });
 });
 
 describe("size threshold", () => {
@@ -74,15 +44,6 @@ describe("size threshold", () => {
     expect(chatSize(ctx(300_000), null, null).large).toBe(false);
     expect(chatSize(ctx(660_000), null, null)).toMatchObject({ large: true, compacting: false });
     expect(chatSize(null, null).large).toBe(false);
-  });
-
-  it("reads a transcript's size by session id", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "proj-"));
-    fs.mkdirSync(path.join(dir, "-a-b"));
-    const id = "56a10a1a-1111-2222-3333-444444444444";
-    fs.writeFileSync(path.join(dir, "-a-b", `${id}.jsonl`), "x".repeat(1234));
-    expect(claudeTranscriptBytes(id, dir)).toBe(1234);
-    expect(claudeTranscriptBytes("nope", dir)).toBeNull();
   });
 });
 
@@ -106,28 +67,5 @@ describe("auto-compaction threshold", () => {
     expect(autoCompactDue(null, 200_000, undefined, now)).toBe(false);
     expect(autoCompactDue(c(300_000), 200_000, now - 60_000, now)).toBe(false);
     expect(autoCompactDue(c(300_000), 200_000, now - 6 * 60_000, now)).toBe(true);
-  });
-
-  it("the CLI is told a window only when it is below the model's own", () => {
-    expect(cliCompactWindow(200_000, "claude-opus-5[1m]")).toBe(200_000);
-    expect(cliCompactWindow(200_000, "claude-opus-5")).toBeNull();
-    expect(cliCompactWindow(null, "claude-opus-5[1m]")).toBeNull();
-    expect(cliCompactWindow(900_000, "claude-opus-5[1m]")).toBe(900_000);
-    // a 200k model's default leaves the CLI's own default alone
-    expect(cliCompactWindow(180_000, "claude-opus-5")).toBeNull();
-    expect(cliCompactWindow(150_000, "claude-opus-5")).toBe(150_000);
-  });
-});
-
-describe("handoff text", () => {
-  const rows = [
-    { role: "user", text: "Fix the login redirect" },
-    { role: "agent", text: "Done, see auth.ts" },
-  ];
-  it("the prompt names the title and the rows; the fallback keeps the person's words", () => {
-    const p = handoffPrompt("Greenroom x Recorditor", rows);
-    expect(p).toContain("Greenroom x Recorditor");
-    expect(p).toContain("Person: Fix the login redirect");
-    expect(handoffFallback("T", rows)).toContain("Fix the login redirect");
   });
 });

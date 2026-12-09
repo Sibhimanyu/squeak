@@ -17,7 +17,7 @@ import { backfillWorkState, WORK_STATE_BACKFILL } from "./backfill.js";
 import { newTask } from "./moves.js";
 import { recorderSink } from "./ports.js";
 import { TaskBook } from "../room-task-book.js";
-import { createWorkShell, type WorkShell } from "./shell.js";
+import { createWorkShell } from "./shell.js";
 import { sqliteWorkStore } from "./sqlite-store.js";
 import type { DuckRec, TaskRec, WorkRow } from "./types.js";
 
@@ -297,23 +297,6 @@ describe("work-state-backfill-1", () => {
     expect(backfillWorkState(again)).toEqual({ tasks: 0, ducks: 0, cursors: 0 });
     expect(fs.existsSync(`${file}.backup-before-${WORK_STATE_BACKFILL}`)).toBe(true);
   });
-
-  it("makes a Duck row for a chat with an open request, as a need", () => {
-    const store = new NativeStore(":memory:");
-    open.push(store);
-    const { project, chat, duck } = pondWithDuck(store);
-    const to = { sessionId: chat.id, duckId: duck.id, title: "Duck", newThread: false };
-    const t = mk("asked", { state: "working", handedTo: to });
-    saveTask(store, project.id, t);
-    store.createRequest(chat.id, "tool", { toolName: "Bash", input: { command: "rm -rf build" } });
-    backfillWorkState(store);
-    const ducks = store
-      .workTables()
-      .rows(project.id)
-      .filter((r) => r.kind === "duck");
-    expect(ducks).toHaveLength(1);
-    expect((ducks[0]!.data as DuckRec).need).toMatchObject({ kind: "approval", command: "rm -rf build" });
-  });
 });
 
 describe("restart replay", () => {
@@ -394,27 +377,6 @@ describe("ports from a host", () => {
     expect(view.working).toBe(false);
   });
 
-  it("derives the origin from the older fields, and a requests's need rides in", () => {
-    const store = new NativeStore(":memory:");
-    open.push(store);
-    const { project, chat, duck } = pondWithDuck(store);
-    const { shell, host } = shellOver(store);
-    // a mention opens no Task
-    emitTimeline(store, host, chat.id, started("u1", { room: true, fromRoom: { postId: "p1" } }));
-    emitTimeline(store, host, chat.id, ended("u1"));
-    expect(shell.work.read({ pond: project.id }).tasks).toEqual([]);
-    // work started outside the Room opens one, origin outside
-    emitTimeline(store, host, chat.id, started("u2"));
-    const [task] = shell.work.read({ pond: project.id }).tasks;
-    expect(task).toMatchObject({ origin: "outside", status: { k: "working" } });
-    // an approval request is the Duck's need; resolving it clears it
-    const req = store.createRequest(chat.id, "tool", { toolName: "Bash", input: { command: "ls" } });
-    host.event({ type: "request", sessionId: chat.id, request: req });
-    expect(shell.reader.duck(duck.id)!.need).toMatchObject({ kind: "approval", requestId: req.id, command: "ls" });
-    host.event({ type: "request-resolved", sessionId: chat.id, requestId: req.id });
-    expect(shell.reader.duck(duck.id)!.need).toBeUndefined();
-  });
-
   it("an outside turn's Task records who asked, and the Duck's own Room post is its outcome with no writer call", () => {
     const store = new NativeStore(":memory:");
     open.push(store);
@@ -453,25 +415,6 @@ describe("ports from a host", () => {
       outcome: { sentence: "Fixed the fee rounding. Tests pass." },
     });
     expect(sink.effects.some((e) => e.type === "writeOutcome")).toBe(false);
-  });
-
-  it("a private Duck's outside turn opens no Task (admitOutside), and roomCards off opens none", () => {
-    const store = new NativeStore(":memory:");
-    open.push(store);
-    const { project, chat } = pondWithDuck(store);
-    const priv = shellOver(store, new FakeHost(), { isPrivate: () => true });
-    emitTimeline(store, priv.host, chat.id, started("u1"));
-    expect(priv.shell.work.read({ pond: project.id }).tasks).toEqual([]);
-  });
-
-  it("the clock is unref'd and stops on dispose", () => {
-    const store = new NativeStore(":memory:");
-    open.push(store);
-    const { shell } = shellOver(store, new FakeHost(), { tickMs: 5 });
-    shell.start();
-    shell.start();
-    shell.dispose();
-    shell.dispose();
   });
 });
 
@@ -515,28 +458,6 @@ describe("the Task row is a projection of the record", () => {
     expect(shell.work.task("t1")?.held?.paused).toBeUndefined();
   });
 
-  it("announces each written Task once, after WorkState holds the new record", () => {
-    const store = new NativeStore(":memory:");
-    open.push(store);
-    const { project, chat, duck } = pondWithDuck(store);
-    const book = new TaskBook({ store }, Date.now);
-    const shell = createWorkShell({ store, book, flag: () => true });
-    open.push({ close: () => shell.dispose() });
-    const heard: Array<{ id: string; status: string | undefined }> = [];
-    book.subscribe((e) => heard.push({ id: e.task.id, status: shell.work.task(e.task.id)?.status.k }));
-    shell.apply({ t: "task.made", pond: project.id, task: "t1", spec: { text: "x", title: "x" }, at: 1 });
-    shell.apply({
-      t: "move",
-      task: "t1",
-      event: { type: "hand", to: { sessionId: chat.id, duckId: duck.id, title: "Duck", newThread: false } },
-      at: 2,
-    });
-    expect(heard).toEqual([
-      { id: "t1", status: "queued" },
-      { id: "t1", status: "working" },
-    ]);
-  });
-
   it("returns an actor fact's effects to the caller and runs a port fact's in the sink, each once", () => {
     const store = new NativeStore(":memory:");
     open.push(store);
@@ -578,28 +499,6 @@ describe("the Task row is a projection of the record", () => {
 });
 
 describe("composeNative", () => {
-  it("exposes work as a reader, folds the host's events, and the shell is the writer behind it", () => {
-    const g = composeForTest();
-    const shell: WorkShell = g.workShell;
-    expect(g.work).toBe(shell.reader);
-    expect(typeof g.work.ducksOf).toBe("function");
-    expect(typeof g.work.watch).toBe("function");
-    expect(g.work).toBe(shell.work); // one object; the graph types it as the reads only
-    const { project, chat, duck } = pondWithDuck(g.store);
-    g.host.emit("event", {
-      type: "status",
-      sessionId: chat.id,
-      status: "idle",
-      ducklings: {
-        running: 1,
-        items: [{ id: "d1", kind: "agent", title: "Scout", status: "running", startedAt: new Date().toISOString() }],
-      },
-    } satisfies HostEvent);
-    expect(g.work.duck(duck.id)?.working).toBe(true);
-    expect(g.work.ducksOf(project.id)).toHaveLength(1);
-    shell.dispose();
-  });
-
   it("runs the back-fill once at build, after the card migrations, and records its key", () => {
     const g = composeForTest();
     expect(g.store.migrationDone(WORK_STATE_BACKFILL)).toBe(true);

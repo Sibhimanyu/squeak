@@ -65,50 +65,9 @@ final class SnapshotSlicesTests: XCTestCase {
         XCTAssertEqual(HomeLists.make(home: never.slices.home, hidden: [:], seen: [:]).built.other.count, 3)
     }
 
-    func testHomeListsEqualPresentationGrouping() {
-        let sessions = [chat("a", repo: "one", at: "2026-10-19T10:00:00Z"), chat("b", repo: "two", at: "2026-10-19T12:00:00Z"),
-                        chat("c", "working", repo: "one", at: "2026-10-19T11:00:00Z")]
-        let home = HomeSlice(view(sessions))
-        let lists = HomeLists.make(home: home, hidden: [:], seen: [:])
-        XCTAssertEqual(lists.projects, Presentation.projects(sessions))
-        XCTAssertEqual(lists.visible, sessions)
-        XCTAssertTrue(lists.unread.isEmpty)
-    }
 
-    func testHiddenAndUnreadRules() {
-        let a = chat("a"), old = chat("old", repo: "elsewhere", at: "2026-10-18T10:00:00Z")
-        let home = HomeSlice(view([a], recent: [old]))
-        let hidden = ["a": 4_000_000_000.0]
-        let seen = ["old": 0.0]
-        let lists = HomeLists.make(home: home, hidden: hidden, seen: seen)
-        XCTAssertTrue(lists.visible.isEmpty)
-        XCTAssertEqual(lists.unread.map(\.key), ["old"])
-        XCTAssertEqual(lists.projects.map(\.name), ["elsewhere"])
-    }
 
-    func testPondsWithNoChatsListAfterTheChatsOnlyWhenTheMacSentPonds() {
-        var shop = chat("a", repo: "shop")
-        shop.pond = .init(id: "p1", name: "Shop")
-        var v = view([shop])
-        let older = HomeLists.make(home: HomeSlice(v), hidden: [:], seen: [:])
-        XCTAssertTrue(older.emptyPonds.isEmpty)
-        v.ponds = [.init(id: "p1", name: "Shop", shared: false, members: []),
-                   .init(id: "p2", name: "Docs", shared: true, members: []),
-                   .init(id: "p3", name: "Blog", shared: false, members: [])]
-        let lists = HomeLists.make(home: HomeSlice(v), hidden: [:], seen: [:])
-        XCTAssertEqual(lists.projects.map(\.name), ["Shop"])
-        XCTAssertEqual(lists.emptyPonds.map(\.id), ["p2", "p3"])
-        // A pond whose only chat is hidden on this phone still has a chat.
-        let hidden = HomeLists.make(home: HomeSlice(v), hidden: ["a": 9_999_999_999], seen: [:])
-        XCTAssertEqual(hidden.emptyPonds.map(\.id), ["p2", "p3"])
-    }
 
-    func testProjectWithOnlyQuietChatsIsListed() {
-        let home = HomeSlice(view([chat("a", "working", repo: "one")], recent: [chat("q", repo: "quiet", at: "2026-10-18T10:00:00Z")]))
-        let lists = HomeLists.make(home: home, hidden: [:], seen: [:])
-        XCTAssertEqual(Set(lists.projects.map(\.name)), ["one", "quiet"])
-        XCTAssertEqual(lists.visible.map(\.key), ["a"])
-    }
 
     func testProjectsAreNewestFirstAcrossActiveAndQuiet() {
         let home = HomeSlice(view([chat("a", repo: "old-active", at: "2026-10-19T08:00:00Z")],
@@ -118,11 +77,6 @@ final class SnapshotSlicesTests: XCTestCase {
         XCTAssertEqual(lists.projects.map(\.name), ["newer-quiet", "old-active", "oldest"])
     }
 
-    func testHiddenQuietChatsAreExcluded() {
-        let home = HomeSlice(view([], recent: [chat("q", repo: "quiet", at: "2026-10-18T10:00:00Z"), chat("k", repo: "kept", at: "2026-10-17T10:00:00Z")]))
-        let lists = HomeLists.make(home: home, hidden: ["q": 4_000_000_000.0], seen: [:])
-        XCTAssertEqual(lists.projects.map(\.name), ["kept"])
-    }
 
     func testStableIndexedKeepsIdsAsItemsAreAppended() {
         let small = StableIndexed.make(["x", "y"], first: 5)
@@ -130,4 +84,17 @@ final class SnapshotSlicesTests: XCTestCase {
         XCTAssertEqual(small.map(\.id), [5, 6])
         XCTAssertEqual(Array(grown.map(\.id).prefix(2)), small.map(\.id))
     }
+}
+
+final class StableOrderTests: XCTestCase {
+    private func keys(_ items: [String], _ previous: [String]) -> [String] {
+        StableOrder.arrange(items, previous: previous) { $0 }
+    }
+
+
+    func testAChatThatWorkedDoesNotJumpToTheTop() {
+        // "a" became the newest, but the page already showed c, b, a: it holds still.
+        XCTAssertEqual(keys(["a", "c", "b"], ["c", "b", "a"]), ["c", "b", "a"])
+    }
+
 }

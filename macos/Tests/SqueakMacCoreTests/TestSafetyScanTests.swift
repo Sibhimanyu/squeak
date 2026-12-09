@@ -2,8 +2,8 @@ import Foundation
 import Testing
 
 /// Tests never touch the owner's real machine (docs/agents/testing.md): no `UserDefaults.standard` (the real app's
-/// preferences), no real home directory. Use `TestSandbox.makeTempDirectory()` and `UserDefaults(suiteName:)` with a
-/// unique name (`TestSandbox.makeDefaults()`).
+/// preferences), no real home directory (no `~` expansion, `$HOME` or Application Support lookups). Use
+/// `TestSandbox.makeTempDirectory()` and `UserDefaults(suiteName:)` with a unique name (`TestSandbox.makeDefaults()`).
 @Suite struct TestSafetyScanTests {
     /// Files that may name these APIs, each with why. This file holds the patterns and the helper documents them.
     private static let allowedFiles: [String: String] = [
@@ -16,6 +16,12 @@ import Testing
         "NSHomeDirectory()",
         "homeDirectoryForCurrentUser",
         "URL.homeDirectory",
+        // A "~/..." path expanded at test time is the real home: ChatAppendBenchmarkTests read the live native.db that way.
+        "expandingTildeInPath",
+        "NSUserName()",
+        "getenv(\"HOME\")",
+        "environment[\"HOME\"]",
+        "applicationSupportDirectory",
     ]
 
     private static var testsRoot: URL {

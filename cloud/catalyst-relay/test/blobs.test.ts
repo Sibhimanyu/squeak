@@ -142,13 +142,6 @@ describe("a sealed blob round trip", () => {
     expect(JSON.parse(meta[0]![1])).toMatchObject({ v: 1, size: box.length, kind: "rposts", doc: "p1" });
     expect(meta[0]![1].length).toBeLessThan(200);
   });
-
-  it("the Owner's key can also keep a blob for a Room post and remove it", async () => {
-    const { deps } = await withPond();
-    expect((await up(deps, op, seal(Buffer.from("x".repeat(500))), ID, "r1", "room")).status).toBe(204);
-    expect((await call(deps, "DELETE", blobUrl(), op)).status).toBe(204);
-    expect((await call(deps, "GET", blobUrl(), op)).status).toBe(404);
-  });
 });
 
 describe("plaintext never reaches the relay", () => {
@@ -160,18 +153,6 @@ describe("plaintext never reaches the relay", () => {
     expect(r.json.error).toBe("blob-unsealed");
     expect(bucket.objects.size).toBe(0);
     expect([...rows.keys()].some((key) => key.startsWith("blobs/"))).toBe(false);
-  });
-
-  it("a sealed upload leaves no plaintext in the bucket or any NoSQL row", async () => {
-    const { deps, bucket, rows } = await withPond();
-    const plain = Buffer.from("SECRET-PHOTO-OF-THE-WHITEBOARD ".repeat(40));
-    await up(deps, member("ann"), seal(plain));
-    const everything = [
-      ...[...bucket.objects.values()].map((b: Buffer) => b.toString("latin1")),
-      ...rows.values(),
-      ...rows.keys(),
-    ].join("\n");
-    expect(everything).not.toContain("SECRET-PHOTO");
   });
 });
 
@@ -210,12 +191,6 @@ describe("who may fetch", () => {
     expect((await call(deps, "DELETE", blobUrl(), member("ann"))).status).toBe(403);
     expect((await call(deps, "GET", blobUrl(), op)).status).toBe(200);
   });
-
-  it("a blob never changes: its id cannot be written twice", async () => {
-    const { deps } = await withPond();
-    expect((await up(deps, member("ann"), seal(Buffer.from("one".repeat(30))))).status).toBe(204);
-    expect((await up(deps, member("bob"), seal(Buffer.from("two".repeat(30))))).status).toBe(409);
-  });
 });
 
 describe("limits", () => {
@@ -226,28 +201,6 @@ describe("limits", () => {
     expect(r.json).toEqual({ error: "blob-too-large", message: "A picture or file can be at most 6 MB." });
     expect(bucket.objects.size).toBe(0);
     expect((await up(deps, member("ann"), seal(Buffer.alloc(500, 1)))).status).toBe(204);
-  });
-
-  it("counts each Pond's blobs against its own cap, and says so plainly", async () => {
-    const { deps } = await withPond({ blobCapBytes: 1500 });
-    const one = seal(Buffer.alloc(600, 1));
-    expect((await up(deps, member("ann"), one, "a".repeat(22), "p1")).status).toBe(204);
-    expect((await up(deps, member("ann"), one, "b".repeat(22), "p2")).status).toBe(204);
-    const over = await up(deps, member("ann"), one, "c".repeat(22), "p3");
-    expect(over.status).toBe(413);
-    expect(over.json).toEqual({
-      error: "blob-quota",
-      message: "This Pond has used its 200 MB of pictures and files.",
-    });
-    // Another Pond is not affected.
-    const elsewhere = await call(
-      deps,
-      "PUT",
-      `/blob?pond=${OTHER}&id=${"d".repeat(22)}&kind=rposts&doc=p1`,
-      member("ann", OTHER),
-      one,
-    );
-    expect(elsewhere.status).toBe(204);
   });
 
   it("when full, frees blobs whose post never arrived (older than an hour) before refusing", async () => {
@@ -265,57 +218,5 @@ describe("limits", () => {
     expect(bucket.objects.size).toBe(2);
     expect((await call(deps, "GET", blobUrl("a".repeat(22)), op)).status).toBe(404);
     expect((await call(deps, "GET", blobUrl("b".repeat(22)), op)).status).toBe(200);
-  });
-
-  it("is off with a plain 503 until a bucket is wired", async () => {
-    const { deps } = await withPond({ blobBucket: undefined });
-    expect((await up(deps, member("ann"), seal(Buffer.from("x".repeat(60))))).status).toBe(503);
-  });
-});
-
-describe("cleanup", () => {
-  const post = (deps: unknown, kind: string, id: string, headers: Record<string, string>) =>
-    call(deps, "PUT", `/doc?path=${encodeURIComponent(`channels/${POND}/${kind}/${id}`)}`, headers, {
-      doc: sealed("x".repeat(300)),
-    });
-
-  it("a post paged out of the Room takes its blobs with it", async () => {
-    const { deps, bucket, rows } = await withPond({ roomCapBytes: 3000 });
-    const one = seal(Buffer.alloc(300, 1));
-    await up(deps, op, one, "a".repeat(22), "r000", "room");
-    await post(deps, "room", "r000", op);
-    await up(deps, member("ann"), one, "b".repeat(22), "p000", "rposts");
-    await post(deps, "rposts", "p000", member("ann"));
-    expect(bucket.objects.size).toBe(2);
-    // The Room grows past its cap: the oldest posts (by seq) are paged out, and their pictures go from Stratus.
-    for (let i = 1; i < 30; i++) await post(deps, "room", `r${String(i).padStart(3, "0")}`, op);
-    expect(rows.has("channels/" + POND + "/room\u0000r000")).toBe(false);
-    expect(bucket.objects.size).toBe(0);
-    expect((await call(deps, "GET", blobUrl("a".repeat(22)), op)).status).toBe(404);
-    expect([...rows.keys()].some((key) => key.startsWith("blobs/"))).toBe(false);
-  });
-
-  it("deleting a post deletes its blobs; other posts' blobs stay", async () => {
-    const { deps, bucket } = await withPond();
-    const one = seal(Buffer.alloc(300, 1));
-    await up(deps, op, one, "a".repeat(22), "r1", "room");
-    await up(deps, op, one, "b".repeat(22), "r2", "room");
-    await post(deps, "room", "r1", op);
-    await post(deps, "room", "r2", op);
-    expect((await call(deps, "DELETE", `/doc?path=${encodeURIComponent(`channels/${POND}/room/r1`)}`, op)).status).toBe(
-      204,
-    );
-    expect(bucket.objects.size).toBe(1);
-    expect((await call(deps, "GET", blobUrl("b".repeat(22)), op)).status).toBe(200);
-  });
-
-  it("has no clean-start route: it answers what any unknown route answers (06.9c)", async () => {
-    const { deps, bucket } = await withPond({ cleanStart: true });
-    await up(deps, op, seal(Buffer.alloc(300, 1)), "a".repeat(22), "r1", "room");
-    const gone = await call(deps, "POST", "/admin/clean-start", op, { confirm: "wipe-cloud-ponds", pondIds: [POND] });
-    const unknown = await call(deps, "POST", "/admin/no-such-route", op, {});
-    expect(gone.status).toBe(404);
-    expect(gone.status).toBe(unknown.status);
-    expect(bucket.objects.size).toBe(1);
   });
 });

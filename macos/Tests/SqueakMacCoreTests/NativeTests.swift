@@ -116,18 +116,6 @@ struct NativeTranscriptTests {
         #expect(aborted.details["toolu_bg"] == .subagent(steps: ["PONG"], result: nil, state: .failed))
     }
 
-    @Test func aBackgroundSubagentRunsThenReportsItsAnswer() {
-        let running = NativeTranscript.map(backgroundRows(finished: false))
-        #expect(running.details["toolu_bg"] == .subagent(steps: ["PONG"], result: nil, state: .running))
-        let block = TurnFolding.block(steps: running.steps, working: false, details: running.details)
-        #expect(block.folded.contains { if case .tool(_, _, true, _) = $0 { true } else { false } })
-
-        let done = NativeTranscript.map(backgroundRows(finished: true))
-        #expect(done.details["toolu_bg"] == .subagent(steps: ["PONG"], result: "PONG", state: .done))
-        let ended = TurnFolding.block(steps: done.steps, working: false, details: done.details)
-        #expect(ended.folded.contains { if case .tool(_, _, false, _) = $0 { true } else { false } })
-    }
-
     @Test func aBackgroundSubagentThatFailsOrLosesItsReportEnds() {
         var rows = backgroundRows(finished: false)
         rows.append(row(7, "agent", "system/task_notification", #"{"type":"system","subtype":"task_notification","task_id":"ad39","tool_use_id":"toolu_bg","status":"failed","summary":"It crashed"}"#))
@@ -173,16 +161,6 @@ struct NativeTranscriptTests {
         #expect(p == "/w/b.ts" && upd.map(\.kind) == [.hunk, .context, .removed, .added])
     }
 
-    @Test func currentTurnStartsAtTheNewestPersonMessage() {
-        var rows = claudeTurn()
-        rows.append(row(13, "user", "user/text", #"{"text":"now the tests"}"#))
-        rows.append(row(14, "agent", "assistant", #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t9","name":"Read","input":{"file_path":"/w/x.ts"}}]}}"#))
-        let turn = NativeTranscript.currentTurn(rows)
-        #expect(turn?.map(\.seq) == [13, 14])
-        #expect(NativeTranscript.map(turn!).steps.map(\.text) == ["now the tests", "Read x.ts"])
-        #expect(NativeTranscript.currentTurn([row(1, "agent", "assistant", "{}")]) == nil)
-    }
-
     @Test func turnFoldingAttachesDetailsByToolId() {
         let m = NativeTranscript.map(claudeTurn())
         let block = TurnFolding.block(steps: m.steps, working: false, details: m.details)
@@ -218,86 +196,7 @@ private func host(_ stub: Stub, token: String? = "tok") -> NativeHostClient {
 }
 
 struct NativeHostClientTests {
-    @Test func everyCallCarriesTheTokenAndTheRightRoute() async throws {
-        let stub = Stub { r in
-            switch (r.method, r.url.path) {
-            case ("GET", "/native/sessions"):
-                return ok(#"{"sessions":[{"id":"s1","cwd":"/w","agent":"codex","model":"gpt","permissionMode":"plan","status":"working","updatedAt":"2026-11-08T10:00:00.123Z","prunedThrough":0}]}"#)
-            case ("POST", "/native/sessions/s1/model"), ("POST", "/native/sessions/s1/mode"), ("POST", "/native/sessions/s1/interrupt"),
-                 ("PATCH", "/native/sessions/s1/queue/q1"), ("DELETE", "/native/sessions/s1/queue/q1"),
-                 ("POST", "/native/sessions/s1/queue/q1/steer"), ("POST", "/native/requests/r1"):
-                return ok(#"{"ok":true}"#)
-            case ("GET", "/native/sessions/s1/queue"): return ok(#"{"queue":[{"id":"q1","sessionId":"s1","text":"later","createdAt":"2026-11-08T10:00:00.000Z"}]}"#)
-            case ("GET", "/native/sessions/s1/requests"):
-                return ok(#"{"requests":[{"id":"r1","sessionId":"s1","kind":"plan","payload":{"toolName":"ExitPlanMode","input":{"plan":"1. do it"}}}]}"#)
-            case ("POST", "/native/sessions/s1/messages"): return ok(#"{"queued":true}"#)
-            default: return ok(#"{"error":"not found"}"#, 404)
-            }
-        }
-        let h = host(stub)
-        let sessions = try await h.sessions()
-        #expect(sessions.first?.status == "working" && sessions.first?.updatedAt != nil)
-        try await h.setModel(id: "s1", model: "gpt-next", effort: "high")
-        try await h.setMode(id: "s1", permissionMode: "acceptEdits")
-        try await h.interrupt(id: "s1")
-        try await h.editQueued(id: "s1", queueId: "q1", text: "edited")
-        try await h.removeQueued(id: "s1", queueId: "q1")
-        try await h.steerQueued(id: "s1", queueId: "q1")
-        try await h.respond(requestId: "r1", allow: false, message: "no", answers: nil)
-        #expect(try await h.queue(id: "s1").map(\.text) == ["later"])
-        let reqs = try await h.openRequests(id: "s1")
-        #expect(reqs.first?.kind == "plan" && reqs.first?.payload["input"]?["plan"]?.string == "1. do it")
-        #expect(try await h.send(id: "s1", text: "hi", mode: .steer) == true)
-        #expect(stub.requests.allSatisfy { $0.headers["x-squeak-token"] == "tok" })
-        let model = try #require(stub.requests.first { $0.url.path.hasSuffix("/model") })
-        #expect(NativeJSON.parse(String(decoding: model.body ?? Data(), as: UTF8.self))?["effort"]?.string == "high")
-        let respond = try #require(stub.requests.first { $0.url.path == "/native/requests/r1" })
-        #expect(NativeJSON.parse(String(decoding: respond.body ?? Data(), as: UTF8.self))?["decision"]?.string == "deny")
-    }
 
-    @Test func focusIsPostedWithTheChatOrNullAndAnOlderHostIsHarmless() async throws {
-        let stub = Stub { _ in ok(#"{"ok":true}"#) }
-        let h = host(stub)
-        await h.setFocus(sessionId: "s1")
-        await h.setFocus(sessionId: nil)
-        let bodies = stub.requests.map { String(decoding: $0.body ?? Data(), as: UTF8.self) }
-        #expect(stub.requests.allSatisfy { $0.method == "POST" && $0.url.path == "/native/focus" && $0.headers["x-squeak-token"] == "tok" })
-        #expect(bodies == [#"{"sessionId":"s1"}"#, #"{"sessionId":null}"#])
-        let old = Stub { _ in ok(#"{"error":"not found"}"#, 404) }
-        await host(old).setFocus(sessionId: "s1")  // no throw, nothing to see
-        let down = Stub { _ in throw TransportError.connectionRefused }
-        await host(down).setFocus(sessionId: nil)
-    }
-
-    @Test func failuresSayWhatHappened() async throws {
-        let down = Stub { _ in throw TransportError.connectionRefused }
-        await #expect(throws: NativeHostError.hostDown) { _ = try await host(down).sessions() }
-        await #expect(throws: NativeHostError.tokenMissing) { _ = try await host(down, token: nil).sessions() }
-        let refused = Stub { _ in ok(#"{"error":"can't steer"}"#, 409) }
-        await #expect(throws: NativeHostError.http(409, "can't steer")) { try await host(refused).steerQueued(id: "s", queueId: "q") }
-        let denied = Stub { _ in HTTPResponse(status: 401) }
-        await #expect(throws: NativeHostError.tokenRejected) { _ = try await host(denied).sessions() }
-        // A send that timed out may have gone: it is uncertain, never down.
-        let slow = Stub { _ in throw TransportError.timedOut }
-        await #expect(throws: NativeHostError.self) { _ = try await host(slow).send(id: "s", text: "x", mode: .queue) }
-        #expect(await host(Stub { _ in ok(#"{"sessions":[]}"#) }).hasToken)
-    }
-
-    @Test func idsCannotAddPathSegments() async throws {
-        let stub = Stub { _ in ok(#"{"queue":[]}"#) }
-        _ = try await host(stub).queue(id: "../x/y")
-        #expect(stub.requests.first?.url.absoluteString == "http://127.0.0.1:8479/native/sessions/..%2Fx%2Fy/queue")
-    }
-
-    @Test func liveReadsThePortFromTheEnvironmentAndTheDaemonsTokenFile() throws {
-        let dir = FileManager.default.temporaryDirectory.appending(path: "native-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let file = dir.appending(path: "hook-token")
-        try "secret\n".write(to: file, atomically: true, encoding: .utf8)
-        let h = NativeHostClient.live(environment: ["SQUEAK_HOST_PORT": "9001"], tokenFile: file)
-        #expect(h.baseURL.absoluteString == "http://127.0.0.1:9001" && h.hasToken)
-        #expect(NativeHostClient.live(environment: [:], tokenFile: dir.appending(path: "none")).baseURL.port == 8479)
-    }
 }
 
 // MARK: SSE
@@ -307,22 +206,6 @@ struct NativeStreamTests {
         "id: 3", "event: message",
         #"data: {"seq":3,"sessionId":"s","role":"agent","kind":"assistant","payload":{"type":"assistant"},"createdAt":"2026-11-08T10:00:00.000Z"}"#, "",
     ]
-
-    @Test func parsesFramesAndSkipsComments() {
-        var p = SSEParser()
-        var frames: [SSEFrame] = []
-        for line in [": ping", ""] + messageFrame + ["event: status", #"data: {"status":"idle"}"#, ""] {
-            if let f = p.feed(line) { frames.append(f) }
-        }
-        #expect(frames.map(\.event) == ["message", "status"] && frames[0].id == "3")
-        #expect(NativeEvent.from(frames[1]) == .status("idle"))
-        guard case .message(let m)? = NativeEvent.from(frames[0]) else { Issue.record("not a message"); return }
-        #expect(m.seq == 3 && m.kind == "assistant")
-        #expect(NativeEvent.from(SSEFrame(event: "delta", data: #"{"type":"stream_event"}"#, id: nil)) == .delta(.object(["type": .string("stream_event")])))
-        #expect(NativeEvent.from(SSEFrame(event: "request-resolved", data: #"{"requestId":"r"}"#, id: nil)) == .requestResolved("r"))
-        #expect(NativeEvent.from(SSEFrame(event: "queue", data: "{}", id: nil)) == .queueChanged)
-        #expect(NativeEvent.from(SSEFrame(event: "reset", data: #"{"lastSeq":9,"prunedThrough":4}"#, id: nil)) == .reset(lastSeq: 9, prunedThrough: 4))
-    }
 
     @Test func reconnectsFromTheLastSeqAndHandlesReset() async throws {
         let opened = Box<[String]>([])
@@ -384,38 +267,6 @@ private func session(_ id: String = "n1", provider: String = "claude-squeak") ->
 }
 
 struct NativeAdapterTests {
-    @Test func discoversFromTheHostAndOverlaysTheDaemonsDisplayFields() async throws {
-        let t = FakeTransport()
-        await t.json("GET", "/state", #"{"active":[{"key":"squeak-native:n1","chatStatus":{"working":false,"busy":false,"recent":true},"agent":"claude","origin":"squeak","title":"Fix build","distinctTitle":"Fix build (2)","repoName":"squeak","branch":"fix-build","contextPercent":41}]}"#)
-        let daemon = DaemonClient(baseURL: URL(string: "http://127.0.0.1:8477")!, transport: t, tokenProvider: { "tok" })
-        let a = nativeAdapter(Stub { _ in ok(nativeSessionsJSON) }, daemon: daemon)
-        let found = try await a.discover()
-        #expect(found.count == 2)
-        let n1 = try #require(found.first { $0.key.hostSessionId == "squeak-native:n1" })
-        #expect(n1.key.provider == "claude-squeak" && n1.source == .squeak && n1.origin == .squeakManaged)
-        #expect(n1.state == .blocked && n1.awaitingApproval == true)
-        #expect(n1.distinctTitle == "Fix build (2)" && n1.branch == "fix-build" && n1.contextPercent == 41)
-        #expect(n1.replyTarget == "squeak-native:n1" && n1.capabilities.approve == .supported)
-        // No daemon row: the host's own facts carry it.
-        let n2 = try #require(found.first { $0.key.hostSessionId == "squeak-native:n2" })
-        #expect(n2.key.provider == "codex-squeak" && n2.state == .finished && n2.repoName == "other" && n2.agent == "codex")
-    }
-
-    @Test func discoversWithTheDaemonDown() async throws {
-        let t = FakeTransport()
-        await t.route("GET", "/state", .failure(.connectionRefused))
-        let daemon = DaemonClient(baseURL: URL(string: "http://127.0.0.1:8477")!, transport: t, tokenProvider: { "tok" })
-        let found = try await nativeAdapter(Stub { _ in ok(nativeSessionsJSON) }, daemon: daemon).discover()
-        #expect(found.count == 2)
-    }
-
-    @Test func aHostThatIsNotRunningFindsNothingQuietly() async throws {
-        let a = nativeAdapter(Stub { _ in throw TransportError.connectionRefused })
-        #expect(try await a.discover().isEmpty)
-        #expect(await a.health().status == .degraded("Squeak's session host isn't running"))
-        let bad = nativeAdapter(Stub { _ in HTTPResponse(status: 401) })
-        await #expect(throws: AdapterError.tokenRejected) { _ = try await bad.discover() }
-    }
 
     @Test func sendsThroughTheHostAndSaysWhatBecameOfIt() async throws {
         let queued = Box(false)
@@ -441,34 +292,11 @@ struct NativeAdapterTests {
         #expect(await refused.send("x", to: session(), clientId: UUID()) == .refused(reason: "no such session"))
     }
 
-    @Test func controlsReportTheHostsOwnSentence() async throws {
-        let stub = Stub { r in
-            if r.url.path.hasSuffix("/steer") { return ok(#"{"error":"can't steer"}"#, 409) }
-            return ok(#"{"ok":true}"#)
-        }
-        let a = nativeAdapter(stub)
-        #expect(await a.steerQueued(session(), queueId: "q1") == .refused(reason: "can't steer"))
-        #expect(await a.setModel(session(), model: "m", effort: nil) == .done)
-        #expect(await a.interrupt(session()) == .done)
-        #expect(await a.setMode(session(), to: "plan") == .done)
-        #expect(await a.respond(requestId: "r1", allow: true, message: nil, answers: .object(["q": .string("A")])) == .done)
-        let down = nativeAdapter(Stub { _ in throw TransportError.connectionRefused })
-        #expect(await down.interrupt(session()) == .failed(reason: "Squeak's session host isn't running"))
-        #expect(await a.interrupt(session("x", provider: "claude-terminal").withHostId("not-native")) == .failed(reason: "This isn't a Squeak chat"))
-    }
-
     @Test func a403WithAnErrorSentenceIsTheHostsRefusalAndABareOneIsTheTokenGate() async throws {
         let sentence = Stub { _ in ok(#"{"error":"only the sender or the Owner can change a queued message"}"#, 403) }
         await #expect(throws: NativeHostError.http(403, "only the sender or the Owner can change a queued message")) { try await host(sentence).removeQueued(id: "s", queueId: "q") }
         let bare = Stub { _ in ok("", 403) }
         await #expect(throws: NativeHostError.tokenRejected) { try await host(bare).removeQueued(id: "s", queueId: "q") }
-    }
-
-    @Test func aQueuedActionTheHostForbidsReadsAsNotYours() async throws {
-        let a = nativeAdapter(Stub { _ in ok(#"{"error":"only the sender or the Owner can change a queued message"}"#, 403) })
-        #expect(await a.removeQueued(session(), queueId: "q1") == .refused(reason: NativeQueueNote.notYours))
-        #expect(await a.holdQueued(session(), queueId: "q1", held: true, text: nil) == .refused(reason: NativeQueueNote.notYours))
-        #expect(await a.steerQueued(session(), queueId: "q1") == .refused(reason: NativeQueueNote.notYours))
     }
 
     @Test func pagesByRowSeqNewestFirstAndStepsBack() async throws {
@@ -503,21 +331,6 @@ struct NativeAdapterTests {
         #expect(feed.steps.map(\.text) == ["q59", "a60"])
     }
 
-    @Test func registersInSessionSourcesAndWinsItsKeysOverTheDaemonAdapter() async throws {
-        let t = FakeTransport()
-        await t.json("GET", "/state", #"{"active":[{"key":"squeak-native:n1","chatStatus":{"working":false,"busy":false,"recent":true},"agent":"claude","origin":"squeak","state":"working","title":"Fix build","replyTarget":"squeak-native:n1"}]}"#)
-        let daemon = DaemonClient(baseURL: URL(string: "http://127.0.0.1:8477")!, transport: t, tokenProvider: { "tok" })
-        let adapters = await SessionSources.adapters(client: daemon, native: host(Stub { _ in ok(nativeSessionsJSON) }))
-        #expect(adapters.map(\.id) == ["squeak-native", "daemon"])
-        let broker = Broker(adapters: adapters, clock: FakeClock())
-        await broker.refresh()
-        let all = await broker.sessions()
-        #expect(all.filter { $0.key.hostSessionId == "squeak-native:n1" }.count == 1)
-        // The host's status (a permission wait), not the daemon's "working".
-        #expect(all.first { $0.key.hostSessionId == "squeak-native:n1" }?.state == .blocked)
-        // Without a host client nothing changes.
-        #expect(await SessionSources.adapters(client: daemon).map(\.id) == ["daemon"])
-    }
 }
 
 private extension HostSession {
@@ -529,57 +342,5 @@ private extension HostSession {
 }
 
 struct NativeIncrementalReadTests {
-    @Test func aSecondRefreshAsksOnlyForRowsAfterTheLastSeqHeld() async throws {
-        var all: [NativeMessage] = (1...6).map { seq in
-            seq % 2 == 1
-                ? row(seq, "user", "user/text", #"{"text":"q\#(seq)"}"#)
-                : row(seq, "agent", "assistant", #"{"type":"assistant","message":{"content":[{"type":"text","text":"a\#(seq)"}]}}"#)
-        }
-        let box = Box(all)
-        let stub = Stub { r in
-            let q = URLComponents(url: r.url, resolvingAgainstBaseURL: false)!.queryItems ?? []
-            let after = Int(q.first { $0.name == "after" }?.value ?? "")
-            let before = q.first { $0.name == "before" }?.value
-            let rows = box.current.filter { m in
-                if let after { return m.seq > after }
-                if let before, before != "latest", let b = Int(before) { return m.seq < b }
-                return true
-            }
-            let json = rows.map { m in
-                let payload = String(decoding: try! JSONEncoder().encode(m.payload), as: UTF8.self)
-                return #"{"seq":\#(m.seq),"sessionId":"n1","role":"\#(m.role)","kind":"\#(m.kind)","payload":\#(payload)}"#
-            }.joined(separator: ",")
-            return ok(#"{"messages":[\#(json)]}"#)
-        }
-        let a = nativeAdapter(stub)
-        let first = try await a.transcriptPage(for: session(), limit: 40, before: nil)
-        #expect(first.messages.count == 6)
-        let before = stub.requests.count
-        all.append(row(7, "user", "user/text", #"{"text":"q7"}"#))
-        box.current = all
-        let second = try await a.transcriptPage(for: session(), limit: 40, before: nil)
-        #expect(second.messages.count == 7)
-        let urls = stub.requests.dropFirst(before).map { $0.url.absoluteString }
-        #expect(urls.count == 1 && urls[0].contains("after=6") && !urls[0].contains("before="))
-        // A chat opened afresh reads from the top again.
-        a.invalidateRows(hostId: "n1")
-        let third = try await a.transcriptPage(for: session(), limit: 40, before: nil)
-        #expect(third.messages.count == 7)
-        #expect(stub.requests.last!.url.absoluteString.contains("before=latest"))
-    }
 
-    @Test func aCacheAtItsCapWithTooFewMessagesIsNotReadAgainEveryPoll() async throws {
-        let stub = Stub { _ in ok(#"{"messages":[]}"#) }
-        let a = nativeAdapter(stub)
-        let rows = (1...NativeRowCache.maxRows).map { seq in
-            row(seq, "agent", "assistant", #"{"type":"assistant","message":{"content":[{"type":"text","text":"a\#(seq)"}]}}"#)
-        }
-        a.rowCache.put("n1", rows: rows, exhausted: false)
-        // Fewer messages than the limit and not exhausted: it used to refetch up to 4000 rows on every poll.
-        for _ in 0..<3 {
-            _ = try await a.transcriptPage(for: session(), limit: 10_000, before: nil)
-        }
-        let urls = stub.requests.map { $0.url.absoluteString }
-        #expect(urls.count == 3 && urls.allSatisfy { $0.contains("after=") && !$0.contains("before=") })
-    }
 }

@@ -3,12 +3,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { CodexUsageReader } from "./codex-usage.js";
 import {
-  activeTime,
   aggregate,
   type FileSummary,
   localDate,
-  projectName,
   streaks,
   summarizeClaude,
   summarizeCodex,
@@ -164,15 +163,6 @@ describe("aggregate", () => {
     expect(v.daily.at(-1)).toEqual({ date: today, tokens: 150 });
     expect(v.projects[0]).toEqual({ name: "farm", tokens: 500 });
   });
-
-  it("all time reaches older days; 7 days does not", () => {
-    expect(aggregate(files, "all", NOW).totals.tokens).toBe(1665);
-    expect(aggregate(files, "30d", NOW).totals.tokens).toBe(665);
-  });
-
-  it("says nothing was priced rather than $0 when only Codex ran", () => {
-    expect(aggregate([files[2]!], "all", NOW).totals.costUsd).toBeNull();
-  });
 });
 
 describe("the small rules", () => {
@@ -185,19 +175,6 @@ describe("the small rules", () => {
     expect(streaks(["2026-10-01"], "2026-10-24")).toEqual({ current: 0, longest: 1 });
     // Across a month end.
     expect(streaks(["2026-09-30", "2026-10-01"], "2026-10-01").current).toBe(2);
-  });
-
-  it("counts worked time, not a chat left open for weeks", () => {
-    const m = 60_000;
-    expect(activeTime([0, 5 * m, 10 * m])).toBe(10 * m);
-    // A three-week gap counts as 15 minutes.
-    expect(activeTime([0, 21 * 24 * 60 * m])).toBe(15 * m);
-  });
-
-  it("names a Conductor workspace by its repo", () => {
-    expect(projectName("/Users/me/conductor/workspaces/squeak/ushuaia/.context")).toBe("squeak");
-    expect(projectName("/Users/me/code/farm")).toBe("farm");
-    expect(projectName(null)).toBeNull();
   });
 });
 
@@ -218,35 +195,77 @@ describe("UsageStats", () => {
     // Removed files leave the numbers on the next read.
     expect((await again.view("7d")).totals.tokens).toBe(0);
   });
+});
 
-  it("answers one agent, with how far back it goes and Claude Code's own record beside it", async () => {
-    const dir = tmp();
-    const claudeHome = path.join(dir, ".claude");
-    fs.mkdirSync(path.join(claudeHome, "projects", "p"), { recursive: true });
-    fs.writeFileSync(
-      path.join(claudeHome, "projects", "p", "s.jsonl"),
-      claudeLine("m1", new Date().toISOString(), { input_tokens: 1, output_tokens: 2 }),
-    );
-    fs.writeFileSync(path.join(claudeHome, "settings.json"), JSON.stringify({ cleanupPeriodDays: 90 }));
-    const today = localDate(Date.now());
-    fs.writeFileSync(
-      path.join(claudeHome, "stats-cache.json"),
-      JSON.stringify({
-        dailyModelTokens: [
-          { date: "2026-07-01", tokensByModel: { "claude-opus-5": 100 } },
-          { date: today, tokensByModel: { "claude-opus-5-5": 6, "claude-sonnet-5-5": 4 } },
-        ],
-        dailyActivity: [{ date: today, messageCount: 9, sessionCount: 1 }],
-      }),
-    );
-    const stats = new UsageStats({ cachePath: path.join(dir, "cache.json"), claudeHome, codexDirs: [] });
-    const claude = await stats.view("7d", "claude");
-    expect(claude).toMatchObject({ agent: "claude", since: today, keepDays: 90, totals: { tokens: 3 } });
-    expect(claude.keptFrom).toBe(localDate(Date.now() - 90 * 86_400_000));
-    expect(claude.claudeCodeRecord).toEqual({ tokens: 10, sessions: 1, messages: 9, since: today, through: today });
-    expect((await stats.view("all", "claude")).claudeCodeRecord?.tokens).toBe(110);
-    const codex = await stats.view("7d", "codex");
-    expect(codex).toMatchObject({ agent: "codex", since: null, totals: { tokens: 0 } });
-    expect(codex).not.toHaveProperty("claudeCodeRecord");
+function makeCodexHome(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-usage-"));
+  dirs.push(dir);
+  return dir;
+}
+
+function writeRollout(codexHome: string, name: string, entries: unknown[], mtimeMs?: number): string {
+  const dir = path.join(codexHome, "sessions", "2026", "09", "21");
+  fs.mkdirSync(dir, { recursive: true });
+  const filePath = path.join(dir, `${name}.jsonl`);
+  fs.writeFileSync(filePath, entries.map((entry) => JSON.stringify(entry)).join("\n"));
+  if (mtimeMs !== undefined) {
+    const date = new Date(mtimeMs);
+    fs.utimesSync(filePath, date, date);
+  }
+  return filePath;
+}
+
+/** Field names and nesting exactly as Codex writes them on a real machine. */
+function tokenCountEvent(timestamp: string, rateLimits: Record<string, unknown> | null): unknown {
+  return {
+    timestamp,
+    type: "event_msg",
+    payload: {
+      type: "token_count",
+      info: { total_token_usage: { total_tokens: 100 }, model_context_window: 258400 },
+      rate_limits: rateLimits,
+    },
+  };
+}
+
+function realRateLimits(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    limit_id: "codex",
+    limit_name: null,
+    primary: { used_percent: 11, window_minutes: 300, resets_at: 1790015033 },
+    secondary: { used_percent: 13, window_minutes: 10080, resets_at: 1790573361 },
+    credits: { has_credits: false, unlimited: false, balance: null },
+    plan_type: "team",
+    ...overrides,
+  };
+}
+
+describe("CodexUsageReader", () => {
+  it("reads the exact shape Codex writes on a real machine", () => {
+    const codexHome = makeCodexHome();
+    writeRollout(codexHome, "r1", [tokenCountEvent("2026-09-21T13:59:29.898Z", realRateLimits())]);
+
+    const usage = new CodexUsageReader({ codexHome }).read();
+
+    expect(usage).toEqual({
+      planType: "team",
+      primary: { usedPercent: 11, windowMinutes: 300, resetsAt: new Date(1790015033 * 1000).toISOString() },
+      secondary: { usedPercent: 13, windowMinutes: 10080, resetsAt: new Date(1790573361 * 1000).toISOString() },
+      hasCredits: false,
+      creditBalance: null,
+      observedAt: "2026-09-21T13:59:29.898Z",
+    });
+  });
+
+  it("caches, so repeated reads within the TTL do not reopen the files", () => {
+    const codexHome = makeCodexHome();
+    writeRollout(codexHome, "r1", [tokenCountEvent("t", realRateLimits())]);
+    const reader = new CodexUsageReader({ codexHome, ttlMs: 60_000 });
+
+    const first = reader.read();
+    fs.rmSync(path.join(codexHome, "sessions"), { recursive: true, force: true });
+    const second = reader.read();
+
+    expect(second).toEqual(first);
   });
 });

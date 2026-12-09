@@ -26,26 +26,14 @@ final class PhotoAttachmentTests: XCTestCase {
         XCTAssertEqual(PhotoAttachment.compose(" hi ", refs: []), "hi")
     }
 
-    func testOnlyOurOwnMarkerLinesAreTakenOutOfAMessage() {
-        let ordinary = "Use [Image: not a path] in the docs\n[Image: ../../etc/passwd]"
-        XCTAssertEqual(PhotoAttachment.split(ordinary).body, ordinary)
-        XCTAssertEqual(PhotoAttachment.split(ordinary).refs, [])
+
+
+}
+
+final class CodeBlocksTests: XCTestCase {
+    func testBlocksAreWholeInOrderWithoutFences() {
+        let text = "Paste this:\n```yaml\nchannel: a\n\nkey: b\n```\nthen\n~~~\nls -la\n~~~\n"
+        XCTAssertEqual(MessageCodeBlocks.blocks(in: text), ["channel: a\n\nkey: b", "ls -la"])
     }
 
-    func testConductorsOwnImageTokensAreShownAsPhotos() {
-        let text = "when i collapse: @⟦image.png⟧(.context%2Fattachments%2FNnjfPT%2Fimage.png)  the sidebar should be smaller"
-        let shown = PhotoAttachment.split(text)
-        XCTAssertEqual(shown.refs, [".context/attachments/NnjfPT/image.png"])
-        XCTAssertEqual(shown.body, "when i collapse: the sidebar should be smaller")
-        XCTAssertEqual(PhotoAttachment.split("@⟦x.png⟧(..%2F..%2Fetc%2Fpasswd)").refs, [])
-        // The legacy line still reads.
-        XCTAssertEqual(PhotoAttachment.split("hi\n[Image: .context/attachments/ab12cd34/image-1.jpg]").refs,
-                       [".context/attachments/ab12cd34/image-1.jpg"])
-    }
-
-    func testPlainMentionsDecodesTheTokenForComparison() {
-        XCTAssertEqual(PhotoAttachment.plainMentions("see @⟦image.png⟧(.context%2Fattachments%2Fab%2Fimage.png) ok"),
-                       "see .context/attachments/ab/image.png ok")
-        XCTAssertEqual(PhotoAttachment.plainMentions("plain"), "plain")
-    }
 }

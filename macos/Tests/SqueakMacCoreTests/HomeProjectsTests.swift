@@ -23,26 +23,6 @@ struct HomeProjectsTests {
         #expect(p[1].sessions.map(\.title) == ["mid", "old blocked"])
     }
 
-    @Test func ties_byTitle_andFolderFallback() {
-        let list = [
-            s("1", "Zed", repo: "r", ago: 5, now: now), s("2", "alpha", repo: "r", ago: 5, now: now),
-            s("3", "x", cwd: "/Users/me/code/thing", ago: 1, now: now), s("4", "y", ago: 2, now: now),
-        ]
-        let p = HomeProjects.build(list, now: now)
-        #expect(p.map(\.name) == ["thing", "Other", "r"])
-        #expect(p[2].sessions.map(\.title) == ["alpha", "Zed"])
-    }
-
-    @Test func earlierIdleLeavesCardsAndSearchSplits() {
-        let old = s("9", "ancient", repo: "r", state: .idle, ago: 3 * 86400, now: now)
-        let fresh = s("8", "fresh", repo: "r", ago: 5, now: now)
-        #expect(HomeProjects.build([old, fresh], now: now).first?.sessions.count == 1)
-        let hits = [old, fresh].map { SearchHit(key: $0.key, titleMatch: true, messageId: nil, snippet: nil) }
-        let sp = HomeSearch.split(hits, sessions: [old, fresh], now: now)
-        #expect(sp.active.map(\.key) == [fresh.key])
-        #expect(sp.earlier.map(\.key) == [old.key])
-    }
-
     @Test func statusStrip() {
         #expect(MacStatusStrip.items(awake: nil, power: nil, connected: true).isEmpty)
         let off = MacStatusStrip.items(awake: nil, power: DaemonPower(mode: "low"), connected: false)

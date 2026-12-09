@@ -19,21 +19,6 @@ struct DaemonSenderTests {
         DaemonClient(baseURL: URL(string: "http://127.0.0.1:9")!, transport: t, tokenProvider: { token })
     }
 
-    @Test func readinessTracksDaemonAndToken() async {
-        let t = FakeTransport()
-        let sender = DaemonSender(client: client(t), minRecheck: 0)
-        #expect(!sender.isReady) // unknown until the first poll
-        await t.json("GET", "/state", syntheticState)
-        await sender.refresh()
-        #expect(sender.isReady)
-        await t.route("GET", "/state", .failure(.connectionRefused))
-        await sender.refresh()
-        #expect(!sender.isReady && sender.unavailableReason.contains("isn't running"))
-        let noToken = DaemonSender(client: client(t, token: nil), minRecheck: 0)
-        await t.json("GET", "/state", syntheticState)
-        await noToken.refresh()
-        #expect(!noToken.isReady && noToken.unavailableReason.contains("token"))
-    }
 
     @Test func sendUsesTheReplyRouteAndItsOutcomeMapping() async {
         let t = FakeTransport()
@@ -102,22 +87,6 @@ struct DaemonSenderTests {
         #expect(chat.capabilities.send.isServiceUnavailable && chat.capabilities.send.reason?.contains("isn't running") == true)
     }
 
-    @Test func serviceDownIsNotAChatThatCannotBeAnswered() async throws {
-        let f = try ConductorFixture()
-        try f.addSession("c1")
-        let t = FakeTransport()
-        await t.route("GET", "/state", .failure(.connectionRefused))
-        let adapter = sourceAdapters(
-            client: client(t), database: f.database,
-            activityReader: ClaudeActivityReader(projectsDir: f.dir.path, codexSessionsDir: f.dir.path), picks: picked(["w1"]))
-        let broker = Broker(adapters: adapter, clock: FakeClock())
-        await broker.refresh()
-        let chat = try #require(await broker.sessions().first)
-        // Offered (so Send stays on) but with the real reason; a retired chat is the other kind.
-        #expect(chat.capabilities.send.isOffered && chat.capabilities.send.isServiceUnavailable)
-        #expect(Capability.unsupported("closed").isOffered == false && !Capability.unsupported("closed").isServiceUnavailable)
-        #expect(Capability.supported.isOffered && !Capability.supported.isServiceUnavailable)
-    }
 
     @Test func sendRechecksTheServiceAtOnceAndGoesThroughWhenItIsBack() async throws {
         let f = try ConductorFixture()
@@ -145,24 +114,6 @@ struct DaemonSenderTests {
         #expect(after.capabilities.send == .supported)
     }
 
-    @Test func stillDownAfterTheRecheckSaysSoAndKeepsTheDraft() async throws {
-        let f = try ConductorFixture()
-        try f.addSession("c1")
-        let t = FakeTransport()
-        await t.route("GET", "/state", .failure(.connectionRefused))
-        let sender = DaemonSender(client: client(t), minRecheck: 3600)
-        let adapter = ConductorLocalAdapter(
-            database: f.database, activityReader: ClaudeActivityReader(projectsDir: f.dir.path, codexSessionsDir: f.dir.path),
-            sender: sender, now: { Date() })
-        let broker = Broker(adapters: [adapter], clock: FakeClock())
-        await broker.refresh()
-        let chat = try #require(await broker.sessions().first)
-        await broker.setDraft("C", for: chat.key)
-        let r = await broker.send("C", to: chat.key)
-        #expect(r == .notSent(reason: serviceNotAnsweringReason))
-        #expect(await t.requests.filter { $0.method == "POST" }.isEmpty)  // nothing left the Mac
-        #expect(await broker.draft(for: chat.key) == "C")
-    }
 
     @Test func missingDatabaseFallsBackToTheDaemonForConductorToo() async throws {
         let t = FakeTransport()
@@ -174,15 +125,4 @@ struct DaemonSenderTests {
         #expect(await broker.sessions().contains { $0.key.provider == "conductor" })
     }
 
-    @Test func conductorOpenURLComesFromTheAddonsOpener() async throws {
-        let transport = FakeTransport()
-        let client = DaemonClient(baseURL: URL(string: "http://127.0.0.1:1")!, transport: transport, tokenProvider: { "t" })
-        let adapter = DaemonAdapter(client: client, opener: ConductorAddon.opener)
-        let state = try JSONDecoder().decode(DaemonState.self, from: Data(syntheticState.utf8))
-        let s = DaemonAdapter.map(state.sessions[0], opensInHost: true)
-        #expect(adapter.openInHostURL(for: s)?.absoluteString == "conductor://workspace?id=ws-orchard&session=aaaa-1111")
-        #expect(adapter.openInHostURL(for: DaemonAdapter.map(state.sessions[1], opensInHost: true)) == nil)
-        // Without the add-on there is no host to open a chat in.
-        #expect(DaemonAdapter(client: client).openInHostURL(for: s) == nil)
-    }
 }

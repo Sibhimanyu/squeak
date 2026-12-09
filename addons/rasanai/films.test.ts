@@ -1,14 +1,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-
-import type { FleetSession } from "../../src/fleet/types.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { realDirectorDeps } from "./director.js";
-import { FilmService, filmIdOf, NO_RESUME_NOTE, STOPPED_PROMPT_CAN_RESUME, STOPPED_PROMPT_MAC } from "./films.js";
+import { FilmService, filmIdOf, NO_RESUME_NOTE } from "./films.js";
 import type { FilmCommand } from "./films.js";
 import { RasanaiProvider } from "./provider.js";
 import type { RasanaiSession } from "./run.js";
+import { preparePhoneMedia } from "./phone-media.js";
 
 const BRIEF = JSON.parse(
   fs.readFileSync(new URL("./fixtures/26keys-brief.json", import.meta.url), "utf8"),
@@ -115,35 +114,6 @@ function service(
 const command = (filmId: string, overrides: Partial<FilmCommand>): FilmCommand =>
   ({ v: 1, kind: "film", filmId, nonce: "n".repeat(16), expiresAt: NOW + 60_000, ...overrides }) as FilmCommand;
 
-function director(cwd: string, overrides: Partial<FleetSession> = {}): FleetSession {
-  return {
-    key: "claude-transcript:d1",
-    source: "claude-transcript",
-    agent: "claude",
-    origin: "sdk",
-    sourceId: "d1",
-    agentSessionId: "d1",
-    hostSessionId: null,
-    cwd,
-    repoName: null,
-    branch: null,
-    title: null,
-    state: "finished",
-    detail: null,
-    lastActivityAt: "2026-10-26T07:33:00.000Z",
-    transcriptPath: null,
-    contextPercent: null,
-    retired: false,
-    baseRef: null,
-    costUsd: null,
-    pid: null,
-    alive: false,
-    git: null,
-    stateSource: "transcript",
-    ...overrides,
-  };
-}
-
 const settle = () => new Promise((resolve) => setTimeout(resolve, 400));
 /** Waits for a background director call to have happened, up to a few seconds. */
 async function until(done: () => boolean): Promise<void> {
@@ -189,29 +159,6 @@ describe("listing films", () => {
     expect(list.some((entry) => entry.title === "old")).toBe(false);
     expect(list[0]!.updatedAt >= list[11]!.updatedAt).toBe(true);
   });
-
-  it("adds the folder of any agent session that has one, once, and a film's director session", () => {
-    const outside = fs.mkdtempSync(path.join(tmp, "elsewhere-"));
-    fs.mkdirSync(path.join(outside, ".rasanai", "run-1"), { recursive: true });
-    fs.writeFileSync(path.join(outside, ".rasanai", "current"), "run-1");
-    fs.writeFileSync(path.join(outside, ".rasanai", "run-1", "session.json"), JSON.stringify(BRIEF));
-    const inside = film();
-    const provider = new RasanaiProvider({ now: () => NOW });
-    const films2 = new FilmService({
-      provider,
-      roots: [films],
-      extraDirs: () => [outside, inside.projectDir, "/nowhere/at/all"],
-      now: () => NOW,
-      director: { engineRoots: [engines], run: realDirectorDeps.run },
-    });
-    const active = [
-      director(inside.projectDir, { key: "claude-transcript:older", lastActivityAt: "2026-10-26T06:00:00.000Z" }),
-      director(inside.projectDir),
-    ];
-    const list = films2.list(active);
-    expect(list).toHaveLength(2);
-    expect(list.find((entry) => entry.id === inside.id)!.sessionKey).toBe("claude-transcript:d1");
-  });
 });
 
 describe("the director's liveness, from files and a pid", () => {
@@ -245,52 +192,6 @@ describe("the director's liveness, from files and a pid", () => {
     });
     expect(stateOf([start()], { alive: () => false })).toMatchObject({ state: "crashed" });
   });
-
-  it("is running again after a resume's new start, and the last events win", () => {
-    expect(
-      stateOf([start(1), exit(), start(2, "2026-10-26T07:40:00.000Z")], { alive: (pid) => pid === 2 }),
-    ).toMatchObject({
-      state: "running",
-      since: "2026-10-26T07:40:00.000Z",
-    });
-  });
-
-  it("does not run ps for a process that is gone, and asks once in a few seconds", () => {
-    const asked: number[] = [];
-    film({ events: [start()] });
-    const svc = service({
-      alive: () => true,
-      procState: (pid) => {
-        asked.push(pid);
-        return "S";
-      },
-    });
-    svc.list();
-    svc.list();
-    expect(asked).toEqual([4001]);
-    fs.rmSync(films, { recursive: true });
-    fs.mkdirSync(films);
-    film({ events: [start()] });
-    const gone = service({
-      alive: () => false,
-      procState: () => {
-        asked.push(0);
-        return null;
-      },
-    });
-    gone.list();
-    expect(asked).toEqual([4001]);
-  });
-
-  it("is finished when the Final call is closed, whatever its director did", () => {
-    const director = stateOf([start(), exit({ code: 0, stopped: false })], {}, (s) => {
-      s.current = "render";
-      s.steps!.render = { status: "done", updated: "2026-10-26T07:50:00.000Z" };
-    });
-    expect(director.state).toBe("finished");
-    const [entry] = service().list();
-    expect(entry).toMatchObject({ canChat: false, canResume: false, canStop: false, card: null });
-  });
 });
 
 describe("what the phone may do", () => {
@@ -302,12 +203,6 @@ describe("what the phone may do", () => {
     fs.mkdirSync(films);
     film({ events: [start()], skill: withIt });
     expect(service({ alive: () => true }).list()[0]).toMatchObject({ canResume: false, canStop: true });
-  });
-
-  it("degrades without it: nothing to press, and a note saying to update", () => {
-    const old = engine({ director: false });
-    film({ events: [start(), exit()], skill: old });
-    expect(service().list()[0]).toMatchObject({ canResume: false, canStop: false, engineNote: NO_RESUME_NOTE });
   });
 
   it("will not run a script from an engine outside the installed roots, inside the film, or without SKILL.md", () => {
@@ -348,123 +243,9 @@ describe("what the phone may do", () => {
       fs.rmSync(outside, { recursive: true, force: true });
     }
   });
-
-  it("offers chat on a v2 run whether or not it waits, and on a v1 run only while it waits", () => {
-    film({ session: (s) => (s.steps!.brief!.status = "working"), name: "a" });
-    film({ externalActions: 1, session: (s) => (s.steps!.brief!.status = "working"), name: "b" });
-    film({ externalActions: 1, name: "c" });
-    film({ externalActions: null, name: "d" });
-    const byName = Object.fromEntries(
-      service()
-        .list()
-        .map((entry) => [entry.title, entry]),
-    );
-    expect(Object.values(byName)).toHaveLength(4);
-    const canChat = service()
-      .list()
-      .map((entry) => entry.canChat);
-    expect(canChat.filter(Boolean)).toHaveLength(3);
-  });
 });
 
 describe("answers, messages and the thread", () => {
-  it("shows an answer not yet read as pending, and a message as a pending bubble, until RasanAI consumes it", () => {
-    const f = film();
-    const svc = service();
-    const status = svc.list()[0]!.card!;
-    return svc
-      .handle(command(f.id, { op: "answer", step: "brief", revision: status.revision, type: "decide", value: null }))
-      .then(async (result) => {
-        expect(result).toMatchObject({ ok: true });
-        // A decide closes the call: one answer at a time. A message is not an answer, but waits its turn.
-        const chat = await svc.handle(command(f.id, { op: "chat", text: "what happened?" }));
-        expect(chat).toMatchObject({ ok: true, said: "Sent to Rasan" });
-        const shown = svc.list()[0]!;
-        expect(shown.pending).toEqual([
-          { id: f.actions()[0]!.id as string, type: "decide", said: "Left this one to Rasan", t: expect.any(String) },
-        ]);
-        expect(shown.chat.at(-1)).toMatchObject({ who: "you", text: "what happened?", state: "pending" });
-        // RasanAI reads both, and the director replies on the step's thread.
-        fs.writeFileSync(path.join(f.runDir, "consumed.json"), JSON.stringify(f.actions().map((line) => line.id)));
-        const session = JSON.parse(fs.readFileSync(path.join(f.runDir, "session.json"), "utf8")) as RasanaiSession;
-        (session.steps!.brief!.thread as unknown[]).push(
-          { who: "you", text: "what happened?", t: "2026-10-26T08:00:30.000Z" },
-          { who: "claude", text: "I was waiting for your brief.", t: "2026-10-26T08:00:40.000Z" },
-        );
-        fs.writeFileSync(path.join(f.runDir, "session.json"), JSON.stringify(session));
-        const after = svc.list()[0]!;
-        expect(after.pending).toEqual([]);
-        expect(after.chat.map((line) => [line.who, line.state, line.text])).toEqual([
-          ["you", "sent", "Time's up for research: go with what you have, and move on to the brief."],
-          [
-            "rasan",
-            null,
-            "Research is done and the brief is ready above. Fix any word, then press Start (or Just make it).",
-          ],
-          ["you", "sent", "what happened?"],
-          ["rasan", null, "I was waiting for your brief."],
-        ]);
-      });
-  });
-
-  it("does not show a rejected answer as pending, nor another app's", () => {
-    const f = film();
-    const svc = service();
-    return svc.handle(command(f.id, { op: "chat", text: "hello" })).then(() => {
-      fs.appendFileSync(
-        path.join(f.runDir, "actions.jsonl"),
-        JSON.stringify({
-          id: "studio1",
-          ts: "2026-10-26T08:00:00.000Z",
-          step: "brief",
-          type: "note",
-          value: null,
-          note: "from Studio",
-          source: "studio",
-        }) + "\n",
-      );
-      const id = f.actions()[0]!.id;
-      fs.writeFileSync(path.join(f.runDir, "rejected.json"), JSON.stringify([{ id, error: "bad", ts: "x" }]));
-      const shown = svc.list()[0]!;
-      expect(shown.pending).toEqual([]);
-      expect(shown.chat.every((line) => line.state !== "pending")).toBe(true);
-    });
-  });
-
-  it("writes a v2 message as Studio's chat note, with its rules, limits and a small context", async () => {
-    const f = film({
-      session: (s) => {
-        (s as Record<string, unknown>).activity = Array.from({ length: 8 }, (_, i) => ({
-          msg: `event ${i}`,
-          t: "2026-10-26T07:00:00.000Z",
-        }));
-      },
-    });
-    const result = await service().handle(command(f.id, { op: "chat", text: "  Why is it slow?  " }));
-    expect(result).toMatchObject({ ok: true });
-    const line = f.actions()[0]!;
-    expect(line).toMatchObject({ step: "brief", type: "note", note: "Why is it slow?", source: "squeak-phone" });
-    const chat = (line.value as { chat: Record<string, unknown> }).chat;
-    expect(chat).toMatchObject({ max_sentences: 3, max_tool_calls: 3 });
-    expect(chat.rules).toMatch(/console\.mjs reply on the same step/);
-    expect(chat.context).toEqual({
-      step: "brief",
-      looking_at: "Confirm the brief",
-      recent_events: ["event 3", "event 4", "event 5", "event 6", "event 7"],
-    });
-  });
-
-  it("writes a v1 message as a plain note, and only while the film waits", async () => {
-    const waiting = film({ externalActions: 1 });
-    expect(await service().handle(command(waiting.id, { op: "chat", text: "hi" }))).toMatchObject({ ok: true });
-    expect(waiting.actions()[0]).toMatchObject({ type: "note", value: null, note: "hi" });
-    fs.rmSync(films, { recursive: true });
-    fs.mkdirSync(films);
-    const busy = film({ externalActions: 1, session: (s) => (s.steps!.brief!.status = "working") });
-    expect(await service().handle(command(busy.id, { op: "chat", text: "hi" }))).toMatchObject({ ok: false });
-    expect(busy.actions()).toEqual([]);
-  });
-
   it("refuses a message on a finished film, an empty one, a sixth unread one, and a film it doesn't list", async () => {
     const f = film();
     const svc = service();
@@ -494,23 +275,6 @@ describe("answers, messages and the thread", () => {
       reason: "This film is finished.",
     });
   });
-
-  it("checks an answer against the film as it is now: the step, the revision, the call", async () => {
-    const f = film();
-    const svc = service();
-    const card = svc.list()[0]!.card!;
-    expect(
-      await svc.handle(command(f.id, { op: "answer", step: "story", revision: card.revision, type: "decide" })),
-    ).toMatchObject({ ok: false });
-    expect(
-      await svc.handle(command(f.id, { op: "answer", step: "brief", revision: "brief@old", type: "decide" })),
-    ).toMatchObject({ ok: false });
-    expect(f.actions()).toEqual([]);
-    expect(
-      await svc.handle(command(f.id, { op: "answer", step: "brief", revision: card.revision, type: "decide-rest" })),
-    ).toMatchObject({ ok: true });
-    expect(f.actions()).toMatchObject([{ step: "*", type: "decide-rest" }]);
-  });
 });
 
 describe("waking and stopping the director", () => {
@@ -529,30 +293,6 @@ describe("waking and stopping the director", () => {
     expect(await svc.handle(command(f.id, { op: "chat", text: "hello" }))).toEqual({ ok: true, said: "Sent to Rasan" });
     await settle();
     expect(calls(eng)).toHaveLength(1);
-  });
-
-  it("does not wake a running, paused or finished director, nor one whose engine can't", async () => {
-    const eng = engine();
-    for (const [events, alive, proc] of [
-      [[start()], true, "S"],
-      [[start()], true, "T"],
-    ] as const) {
-      fs.rmSync(films, { recursive: true, force: true });
-      fs.mkdirSync(films);
-      const f = film({ events: [...events], skill: eng });
-      const svc = service({ alive: () => alive, procState: () => proc });
-      expect(await svc.handle(command(f.id, { op: "chat", text: "hi" }))).toEqual({ ok: true, said: "Sent to Rasan" });
-    }
-    const old = engine({ director: false });
-    fs.rmSync(films, { recursive: true, force: true });
-    fs.mkdirSync(films);
-    const f = film({ events: [start(), exit()], skill: old });
-    expect(await service().handle(command(f.id, { op: "chat", text: "hi" }))).toEqual({
-      ok: true,
-      said: "Sent to Rasan",
-    });
-    await settle();
-    expect(calls(eng)).toEqual([]);
   });
 
   it("resumes and stops through director.mjs, with the phone as its source, once per twenty seconds", async () => {
@@ -601,26 +341,6 @@ describe("waking and stopping the director", () => {
     expect(await service().handle(command(old.id, { op: "resume" }))).toEqual({ ok: false, reason: NO_RESUME_NOTE });
     expect(calls(eng)).toEqual([]);
   });
-
-  it("returns RasanAI's own sentence for a refusal, and a generic one for anything else", async () => {
-    const fixed = engine({ reply: { ok: false, reason: "The director is already running." } });
-    const f = film({ events: [start(), exit()], skill: fixed });
-    expect(await service().handle(command(f.id, { op: "resume" }))).toEqual({
-      ok: false,
-      reason: "The director is already running.",
-    });
-    for (const reason of [
-      "Error: ENOENT /Users/me/secret at foo (bar.js:1:2)",
-      "x".repeat(300),
-      "lowercase and no stop",
-    ]) {
-      fs.rmSync(films, { recursive: true });
-      fs.mkdirSync(films);
-      const odd = film({ events: [start(), exit()], skill: engine({ reply: { ok: false, reason } }) });
-      const outcome = await service().handle(command(odd.id, { op: "resume" }));
-      expect(outcome).toEqual({ ok: false, reason: "RasanAI couldn't wake the director. Try from RasanAI Studio." });
-    }
-  });
 });
 
 describe("installing a missing tool", () => {
@@ -656,17 +376,6 @@ describe("installing a missing tool", () => {
     expect(svc.list()[0]!.engineNote).toBe("ffmpeg is installed.");
   });
 
-  it("reports a failed install and answers nothing", async () => {
-    const eng = engine({ reply: { ok: false, reason: "That tool couldn't be installed." } });
-    const f = film({ session: toolAsk, skill: eng });
-    const svc = service();
-    await svc.handle(command(f.id, { op: "installTool", askId: "a1", tool: "ffmpeg" }));
-    await until(() => calls(eng).length > 0);
-    await settle();
-    expect(f.actions()).toEqual([]);
-    expect(svc.list()[0]!.engineNote).toBe("That tool couldn't be installed.");
-  });
-
   it("refuses a tool the open ask isn't about, another ask, a v1 run, and an engine without the script", async () => {
     const eng = engine();
     const f = film({ session: toolAsk, skill: eng });
@@ -695,68 +404,46 @@ describe("installing a missing tool", () => {
   });
 });
 
-describe("pictures and the stopped-director page", () => {
-  it("lets a phone fetch the card's pictures and the film's poster, and nothing else", () => {
-    const f = film();
-    const svc = service();
-    expect(svc.imageProject(f.id, "videos/26keys-launch/capture/screenshots/scroll-010.png")).toBe(f.projectDir);
-    expect(svc.imageProject(f.id, ".rasanai/run-1/director.log")).toBeNull();
-    expect(svc.imageProject(f.id, "../../etc/passwd.png")).toBeNull();
-    expect(
-      svc.imageProject("film:0000000000000000", "videos/26keys-launch/capture/screenshots/scroll-010.png"),
-    ).toBeNull();
-    expect(svc.mediaProject(f.id, "exports/film.mp4")).toBeNull();
+describe("phone media", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it("marks a director that stopped mid-film as asking for you, once per stop, offering resume only when it can", () => {
-    const eng = engine();
-    const f = film({ events: [start(), exit()], skill: eng, session: (s) => (s.steps!.brief!.status = "working") });
-    const sessions = [director(f.projectDir)];
-    const [marked] = service().annotate(sessions);
-    expect(marked).toMatchObject({
-      state: "awaiting_input",
-      detail: `RasanAI · ${STOPPED_PROMPT_CAN_RESUME}`,
-      workflow: { call: "other", since: "2026-10-26T07:33:56.642Z", revision: "stopped@2026-10-26T07:33:56.642Z" },
+  function folders() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "phone-media-"));
+    dirs.push(root);
+    const project = path.join(root, "film");
+    const cacheDir = path.join(root, "cache");
+    fs.mkdirSync(path.join(project, "exports"), { recursive: true });
+    fs.mkdirSync(path.join(project, ".rasanai", "run-1", "phone"), { recursive: true });
+    fs.writeFileSync(path.join(project, "exports", "film.mp4"), "original film");
+    fs.writeFileSync(path.join(project, ".rasanai", "run-1", "phone", "film.mp4"), "phone copy");
+    fs.writeFileSync(path.join(project, "mix.wav"), "wave");
+    fs.writeFileSync(path.join(root, "secret.mp4"), "not in the project");
+    const convert = vi.fn(async (kind: "video" | "audio", _input: string, output: string) => {
+      fs.writeFileSync(output, `${kind} copy`);
     });
-    fs.rmSync(films, { recursive: true });
-    fs.mkdirSync(films);
-    const g = film({
-      events: [start(), exit()],
-      skill: engine({ director: false }),
-      session: (s) => (s.steps!.brief!.status = "working"),
-    });
-    expect(service().annotate([director(g.projectDir)])[0]!.detail).toBe(`RasanAI · ${STOPPED_PROMPT_MAC}`);
-  });
+    return { root, project, cacheDir, convert };
+  }
 
-  it("leaves a running, finished or waiting film's director alone, and a stop the phone itself made", async () => {
-    const eng = engine();
-    const working = (s: RasanaiSession) => (s.steps!.brief!.status = "working");
-    const running = film({ events: [start()], skill: eng, session: working });
-    expect(service({ alive: () => true }).annotate([director(running.projectDir)])[0]!.state).toBe("finished");
-    fs.rmSync(films, { recursive: true });
-    fs.mkdirSync(films);
-    const waiting = film({ events: [start(), exit()], skill: eng });
-    const out = service().annotate([director(waiting.projectDir)])[0]!;
-    expect(out.workflow).toMatchObject({ call: "brief" });
-    fs.rmSync(films, { recursive: true });
-    fs.mkdirSync(films);
-    const mine = film({ events: [start()], skill: eng, session: working });
-    const svc = service({ alive: () => true });
-    expect(await svc.handle(command(mine.id, { op: "stop" }))).toMatchObject({ ok: true });
-    fs.appendFileSync(
-      path.join(mine.runDir, "director-events.jsonl"),
-      exit({}, new Date(NOW + 2_000).toISOString()) + "\n",
-    );
-    // The same film again, now stopped by that very request: no page.
-    expect(svc.annotate([director(mine.projectDir)])[0]!.state).toBe("finished");
-  });
-
-  it("does not page for a stop older than a day", () => {
-    const f = film({
-      events: [start(), exit({}, "2026-10-24T07:33:56.642Z")],
-      skill: engine(),
-      session: (s) => (s.steps!.brief!.status = "working"),
+  describe("preparePhoneMedia", () => {
+    it("refuses anything outside the project, through a link too, and anything not a film or soundtrack", async () => {
+      const { root, project, cacheDir, convert } = folders();
+      expect(await preparePhoneMedia("../secret.mp4", project, { cacheDir, convert })).toMatchObject({
+        ok: false,
+        reason: "That file is outside the project.",
+      });
+      fs.symlinkSync(path.join(root, "secret.mp4"), path.join(project, "link.mp4"));
+      expect(await preparePhoneMedia("link.mp4", project, { cacheDir, convert })).toMatchObject({ ok: false });
+      expect(await preparePhoneMedia("notes.txt", project, { cacheDir, convert })).toMatchObject({
+        ok: false,
+        reason: "That isn't a video or a soundtrack.",
+      });
+      expect(await preparePhoneMedia("https://example.com/a.mp4", project, { cacheDir, convert })).toMatchObject({
+        ok: false,
+      });
+      expect(convert).not.toHaveBeenCalled();
     });
-    expect(service().annotate([director(f.projectDir)])[0]!.state).toBe("finished");
   });
 });

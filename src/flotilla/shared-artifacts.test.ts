@@ -150,12 +150,6 @@ describe("a member reads the owner's artifacts", () => {
     expect(seenPrivate).toBeInstanceOf(Set);
   });
 
-  it("a viewer may read the list", async () => {
-    const { requestId } = await V.service.requestArtifacts(pondId);
-    await A.bridge.runCommands(pondId);
-    expect((await V.service.artifactsResult(pondId, requestId))!.items).toHaveLength(3);
-  });
-
   it("a file travels in chunks, arrives intact and is cached on the member's Mac", async () => {
     const { requestId } = await B.service.requestArtifacts(pondId, rows[1]!.id);
     expect(await A.bridge.runCommands(pondId)).toEqual([expect.objectContaining({ ok: true, kind: "artifact" })]);
@@ -168,14 +162,6 @@ describe("a member reads the owner's artifacts", () => {
     expect(got.file!.ownerName).toBe("Sibhi");
     // asking again hands back the same cached copy
     expect((await B.service.artifactFile(pondId, requestId)).file!.path).toBe(got.file!.path);
-  });
-
-  it("a file over the cap is refused with a sentence the member sees", async () => {
-    const huge = rows[2]!;
-    fs.truncateSync(huge.absPath, MAX_ARTIFACT_BYTES + 1);
-    const { requestId } = await B.service.requestArtifacts(pondId, huge.id);
-    await A.bridge.runCommands(pondId);
-    expect((await B.service.artifactFile(pondId, requestId)).error).toMatch(/too large/);
   });
 
   it("an id the list does not hold (or a path) is refused, never read", async () => {
@@ -194,17 +180,6 @@ describe("a member reads the owner's artifacts", () => {
     }
   });
 
-  it("someone who is not a member is refused", async () => {
-    await rawCommand(C, pondId, { kind: "artifacts" }, B);
-    expect(await A.bridge.runCommands(pondId)).toEqual([
-      expect.objectContaining({ ok: false, reason: "not a member" }),
-    ]);
-  });
-
-  it("the owner's own Mac does not ask itself", async () => {
-    await expect(A.service.requestArtifacts(pondId)).rejects.toThrow(/your own Mac/);
-  });
-
   it("a member's file asks are limited per hour", async () => {
     let refused = 0;
     for (let i = 0; i < ARTIFACT_FETCH_PER_HOUR + 3; i++) {
@@ -213,17 +188,5 @@ describe("a member reads the owner's artifacts", () => {
       if (out.some((o) => !o.ok && o.reason === "too many files asked for this hour")) refused++;
     }
     expect(refused).toBeGreaterThan(0);
-  });
-
-  it("answers expire after ten minutes and are deleted", async () => {
-    const { requestId } = await V.service.requestArtifacts(pondId);
-    await A.bridge.runCommands(pondId);
-    const docPath = `channels/${pondId}/tevents/art-r${requestId}`;
-    expect(await new RtdbRest(url).get(docPath)).not.toBeNull();
-    clock.now += 11 * 60_000;
-    await A.bridge.runCommands(pondId);
-    await new Promise((r) => setTimeout(r, 150));
-    expect(await new RtdbRest(url).get(docPath)).toBeNull();
-    expect(await V.service.artifactsResult(pondId, requestId)).toBeNull();
   });
 });

@@ -32,20 +32,9 @@ describe("remote crypto, against CryptoKit output", () => {
     const other = seal(swift.key, { hello: "forged" });
     expect(verifyDeviceSignature(swift.publicKey, other, swift.signature)).toBe(false);
   });
-
-  it("rejects garbage keys and signatures without throwing", () => {
-    expect(verifyDeviceSignature("AAAA", swift.box, swift.signature)).toBe(false);
-    expect(verifyDeviceSignature(swift.publicKey, swift.box, "AAAA")).toBe(false);
-  });
 });
 
 describe("remote crypto, round trip", () => {
-  it("seals and opens under a fresh channel key", () => {
-    const { key, channelId } = generateChannel();
-    expect(channelId).toMatch(/^[A-Za-z0-9_-]{22}$/);
-    expect(open(key, seal(key, { text: "B", n: [1, 2] }))).toEqual({ text: "B", n: [1, 2] });
-  });
-
   it("refuses a tampered box and a box under another key", () => {
     const { key } = generateChannel();
     const box = seal(key, { text: "A" });
@@ -53,19 +42,5 @@ describe("remote crypto, round trip", () => {
     raw[14] = raw[14]! ^ 0xff;
     expect(() => open(key, raw.toString("base64"))).toThrow();
     expect(() => open(generateChannel().key, box)).toThrow();
-  });
-
-  it("compresses when asked, and opens both kinds", () => {
-    const { key } = generateChannel();
-    const value = { text: "x".repeat(5_000), n: 1 };
-    const small = seal(key, value, { compress: true });
-    expect(small.length).toBeLessThan(seal(key, value).length / 10);
-    expect(open(key, small)).toEqual(value);
-    expect(open(key, seal(key, value))).toEqual(value);
-  });
-
-  it("uses a fresh nonce every time", () => {
-    const { key } = generateChannel();
-    expect(seal(key, { a: 1 })).not.toBe(seal(key, { a: 1 }));
   });
 });

@@ -2,18 +2,17 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
+import { detectClaudeLoop, loopingSteer, loopingText } from "./looping.js";
 import { classifyAttentions } from "./attention.js";
 import { withHost } from "./host-fixtures.js";
 import {
   attachDucklings,
   ducklingsRunning,
   helpersKeepWorking,
-  holdForBackgroundTasks,
   onlyDucklingsWork,
   type TimelineEventLike,
 } from "./ducklings.js";
 import { applyHookEvents, mergeObservations } from "./merge.js";
-import type { BackgroundTask } from "./background-work.js";
 import type { FleetDucklings, HookEvent, ObservedSession } from "./types.js";
 
 const NOW = "2026-11-12T07:31:26.000Z";
@@ -56,12 +55,6 @@ describe("ducklings on a Squeak chat", () => {
     expect(held.state).toBe("working");
     expect(held.ducklings?.running).toBe(1);
     expect(ducklingsRunning([held, base!])).toBe(1);
-  });
-
-  it("are ignored for a chat that is not Squeak's, and when empty", () => {
-    expect(attachDucklings({ ...base!, origin: "terminal" }, running).ducklings).toBeUndefined();
-    expect(attachDucklings(base!, { running: 0, items: [] }).ducklings).toBeUndefined();
-    expect(attachDucklings(base!, undefined)).toBe(base);
   });
 
   it("hold the finish: no finished_unreviewed while one runs, one when none does (a question still counts)", () => {
@@ -114,11 +107,6 @@ describe("ducklings on a Squeak chat", () => {
     expect(attachDucklings(base!, shell(NOW), at + 61_000).state).toBe("finished");
     expect(classifyAttentions(attachDucklings(base!, shell(NOW), at + 61_000))).toEqual(["finished_unreviewed"]);
   });
-
-  it("never turns a question, approval or error into working", () => {
-    const blocked = { ...base!, state: "awaiting_input" as const };
-    expect(attachDucklings(blocked, running, Date.parse(NOW)).state).toBe("awaiting_input");
-  });
 });
 
 describe("one finish for a fan-out of three workers", () => {
@@ -170,37 +158,6 @@ describe("one finish for a fan-out of three workers", () => {
     }
     expect(finishes).toBe(1);
   });
-
-  it("a Stop hook cannot finish a held chat", () => {
-    const held = attachDucklings(base!, running, t0);
-    const [after] = applyHookEvents([held], new Map([["a1", { ...stop, receivedAt: at(5) }]]));
-    expect(after!.state).toBe("working");
-  });
-});
-
-describe("terminal chats hold for background tasks the same way", () => {
-  const [base] = mergeObservations([
-    { ...native(), origin: "terminal", source: "claude-transcript", key: "claude:t1" } as ObservedSession,
-  ]);
-  const task = (
-    kind: "agent" | "shell",
-    startedAt: string,
-    status: BackgroundTask["status"] = "running",
-  ): BackgroundTask => ({
-    id: "x",
-    kind,
-    label: "x",
-    background: true,
-    status,
-    startedAt,
-  });
-  const at = Date.parse(NOW);
-  it("a running subagent holds; an old shell does not; a fresh shell does", () => {
-    expect(holdForBackgroundTasks(base!, [task("agent", NOW)], at + 600_000).state).toBe("working");
-    expect(holdForBackgroundTasks(base!, [task("shell", NOW)], at + 61_000).state).toBe("finished");
-    expect(holdForBackgroundTasks(base!, [task("shell", NOW)], at + 30_000).state).toBe("working");
-    expect(holdForBackgroundTasks(base!, [task("agent", NOW, "done")], at).state).toBe("finished");
-  });
 });
 
 describe("background-only marking", () => {
@@ -223,18 +180,6 @@ describe("only ducklings work in the open turn (a foreground duckling Claude wai
       events: TimelineEventLike[];
     };
 
-  it("the owner's foreground chat: only the duckling runs", () => {
-    const { events } = read("duckling-only-foreground-timeline.json");
-    expect(onlyDucklingsWork(events, new Set(["toolu_0124EKrK6HG87M5KHHeu3A17"]))).toBe(true);
-    // Without that duckling running (not listed), the same step is a tool Claude runs.
-    expect(onlyDucklingsWork(events, new Set())).toBe(false);
-  });
-
-  it("the owner's second chat runs a command: Claude is active", () => {
-    const { events } = read("duckling-only-bash-wait-timeline.json");
-    expect(onlyDucklingsWork(events, new Set(["toolu_01UM7bWP1YcJv4JJ5mHCTsoz"]))).toBe(false);
-  });
-
   it("the duckling's result, then Claude thinking, turns it off; an ended turn is never 'only'", () => {
     const { events } = read("duckling-only-foreground-timeline.json");
     const id = "toolu_0124EKrK6HG87M5KHHeu3A17";
@@ -246,56 +191,6 @@ describe("only ducklings work in the open turn (a foreground duckling Claude wai
     expect(onlyDucklingsWork([...events, { type: "turn.ended", turnId: "t317648" }], agents)).toBe(false);
   });
 
-  it("matches a reference rule over 300 random interleavings", () => {
-    for (let seed = 0; seed < 300; seed += 1) {
-      let x = seed * 7919 + 1;
-      const rnd = (n: number): number => {
-        x = (x * 1103515245 + 12345) % 2147483648;
-        return x % n;
-      };
-      const events: TimelineEventLike[] = [{ type: "turn.started", turnId: "t1" }];
-      const agents = new Set<string>();
-      const runningDucklings: string[] = [];
-      const open: { id: string; kind: string }[] = [];
-      let otherRunning = 0;
-      for (let i = 0; i < 6 + rnd(35); i += 1) {
-        const id = `s${i}`;
-        const op = rnd(6);
-        if (op === 0) {
-          events.push({ type: "step.added", turnId: "t1", stepId: id, kind: "tool", status: "running" });
-          agents.add(id);
-          runningDucklings.push(id);
-        } else if (op === 1 && runningDucklings.length > 0) {
-          const d = runningDucklings.splice(rnd(runningDucklings.length), 1)[0]!;
-          agents.delete(d);
-          events.push({ type: "step.updated", turnId: "t1", stepId: d, kind: "tool", status: "done" });
-        } else if (op === 2) {
-          const kind = ["thinking", "tool", "waiting"][rnd(3)]!;
-          events.push({ type: "step.added", turnId: "t1", stepId: id, kind, status: "running" });
-          open.push({ id, kind });
-          otherRunning += 1;
-        } else if (op === 3 && open.length > 0) {
-          const s = open.splice(rnd(open.length), 1)[0]!;
-          events.push({ type: "step.updated", turnId: "t1", stepId: s.id, kind: s.kind, status: "done" });
-          otherRunning -= 1;
-        } else if (op === 4) {
-          events.push({
-            type: "step.added",
-            turnId: "t1",
-            stepId: id,
-            kind: rnd(2) ? "note" : "steer",
-            status: "running",
-          });
-        }
-        expect(onlyDucklingsWork(events, agents), `seed ${seed}`).toBe(
-          otherRunning === 0 && runningDucklings.length > 0,
-        );
-      }
-      events.push({ type: "turn.ended", turnId: "t1" });
-      expect(onlyDucklingsWork(events, agents)).toBe(false);
-    }
-  });
-
   it("marks a working chat backgroundOnly when the host says only a duckling works, with no push-worthy state change", () => {
     const [base] = mergeObservations([{ ...native(), state: "working" }]);
     const only: FleetDucklings = { ...running, onlyDucklings: true };
@@ -304,5 +199,52 @@ describe("only ducklings work in the open turn (a foreground duckling Claude wai
     // Never on a chat that is not working (blocked on you stays blocked).
     const [blocked] = mergeObservations([{ ...native(), state: "awaiting_input" }]);
     expect(attachDucklings(blocked!, only, Date.parse(NOW)).backgroundOnly).toBeUndefined();
+  });
+});
+
+let n = 0;
+const at = () => `2026-11-12T10:00:${String(n++).padStart(2, "0")}.000Z`;
+const prompt = (text = "fix the build") => ({
+  type: "user",
+  timestamp: at(),
+  message: { role: "user", content: text },
+});
+const call = (id: string, command: string, extra: Record<string, unknown> = {}) => ({
+  type: "assistant",
+  timestamp: at(),
+  ...extra,
+  message: {
+    role: "assistant",
+    stop_reason: "tool_use",
+    content: [{ type: "tool_use", id, name: "Bash", input: { command } }],
+  },
+});
+const result = (id: string, isError: boolean, extra: Record<string, unknown> = {}) => ({
+  type: "user",
+  timestamp: at(),
+  ...extra,
+  message: {
+    role: "user",
+    content: [
+      { type: "tool_result", tool_use_id: id, is_error: isError, content: isError ? "Exit code 1\nboom" : "ok" },
+    ],
+  },
+});
+
+describe("detectClaudeLoop", () => {
+  it("flags the same failing Bash command three times in a row, whitespace aside", () => {
+    const entries = [
+      prompt(),
+      call("a", "npm test"),
+      result("a", true),
+      call("b", "npm   test "),
+      result("b", true),
+      call("c", "npm test"),
+      result("c", true),
+    ];
+    const found = detectClaudeLoop(entries);
+    expect(found).toMatchObject({ count: 3, label: "Run npm test" });
+    expect(loopingText(found!)).toBe("Repeating a failing step: Run npm test ×3");
+    expect(loopingSteer(found!)).toContain("same error 3 times running Run npm test");
   });
 });

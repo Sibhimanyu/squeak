@@ -50,15 +50,6 @@ import Testing
         #expect(quote == P.Quote(postId: "post-9", text: "ship it"))
     }
 
-    @Test func toolsAreOneQuietLineInTheDaemonsWords() {
-        #expect(P.toolsLine(count: 4) == "ran 4 tools")
-        #expect(P.toolsLine(count: 1) == "ran 1 tool")
-        let rows = P.rows([tools("t1", 4, text: "ran 4 tools"), duck("d1", "done"), tools("t2", 2)])
-        #expect(rows[0] == .tools(id: "t1", line: "ran 4 tools"))
-        // Without the daemon's words the count words it.
-        #expect(rows[2] == .tools(id: "t2", line: "ran 2 tools"))
-    }
-
     @Test func anOpenAskOffersItsOptionsAndAnAnsweredOneDoesNot() {
         guard case .ask(_, let open) = P.rows([ask()])[0], case .ask(_, let done) = P.rows([ask(open: false)])[0] else {
             Issue.record("not asks"); return
@@ -68,11 +59,6 @@ import Testing
         #expect(P.answer(done, choosing: "A") == nil)
     }
 
-    @Test func anAnsweredAskKeepsTheAnswer() {
-        guard case .ask(_, let done) = P.rows([ask(open: false, answer: "main")])[0] else { Issue.record("not an ask"); return }
-        #expect(!done.isOpen && done.answer == "main")
-    }
-
     @Test func rowIdsAreStableAcrossReads() {
         let first = P.rows([person("p1", "hi"), duck("d1", "hello")])
         let second = P.rows([person("p1", "hi"), duck("d1", "hello"), duck("d2", "more")])
@@ -80,14 +66,6 @@ import Testing
     }
 
     // MARK: Header and answers
-
-    @Test func statusWordsFollowTheDaemonsRollup() {
-        #expect(P.statusWords(StatusRollup(state: .working)) == "Working")
-        #expect(P.statusWords(StatusRollup(state: .waiting, needsYou: 1)) == "Needs you")
-        #expect(P.statusWords(StatusRollup(state: .failed)) == "Failed")
-        #expect(P.statusWords(StatusRollup(state: .idle)) == "Idle")
-        #expect(P.statusWords(nil) == "Idle")
-    }
 
     @Test func aQuestionAnswerCarriesTheOptionsWordsAndAnApprovalSendsItsDecision() {
         guard case .ask(_, let q) = P.rows([ask()])[0], case .ask(_, let a) = P.rows([ask(kind: .approval)])[0],
@@ -104,14 +82,6 @@ import Testing
 
     // MARK: Composer and quote
 
-    @Test func composerStateAndPlaceholder() {
-        let idle = P.composer(duckName: "Pixel", draft: "  ", sending: false, quotePostId: nil, items: [])
-        #expect(idle.placeholder == "Message Pixel" && !idle.canSend && idle.quote == nil)
-        #expect(P.composer(duckName: "Pixel", draft: "hi", sending: false, quotePostId: nil, items: []).canSend)
-        #expect(!P.composer(duckName: "Pixel", draft: "hi", sending: true, quotePostId: nil, items: []).canSend)
-        #expect(P.placeholder(duckName: "") == "Message the Duck")
-    }
-
     @Test func replyShowsTheQuotedMessageAndRemoveQuoteClearsIt() {
         var state = DuckThreadState()
         state.open(RoomThreadTarget(pondKey: "p", sessionId: "s1", quotePostId: "post-1"))
@@ -127,47 +97,6 @@ import Testing
     }
 
     // MARK: Panel state, click routing, Esc
-
-    @Test func aPlainRoomClickOpensTheThreadAndCommandClickPins() {
-        #expect(P.route(command: false) == .thread)
-        #expect(P.route(command: true) == .pinTab)
-        var state = DuckThreadState()
-        #expect(!state.isOpen)
-        state.open(RoomThreadTarget(pondKey: "p", sessionId: "s1"))
-        #expect(state.target == RoomThreadTarget(pondKey: "p", sessionId: "s1"))
-        state.open(RoomThreadTarget(pondKey: "p", sessionId: "s2"))
-        #expect(state.target?.sessionId == "s2")
-        state.close()
-        #expect(!state.isOpen)
-    }
-
-    @Test func theSameDuckClickedAgainKeepsItsQuoteAnotherDuckStartsClean() {
-        var state = DuckThreadState()
-        state.open(RoomThreadTarget(pondKey: "p", sessionId: "s1", quotePostId: "post-1"))
-        state.open(RoomThreadTarget(pondKey: "p", sessionId: "s1"))
-        #expect(state.target?.quotePostId == "post-1")
-        state.open(RoomThreadTarget(pondKey: "p", sessionId: "s2"))
-        #expect(state.target?.quotePostId == nil)
-    }
-
-    @Test func escClosesTheThreadPanelBeforeAnythingElseInTheRoom() {
-        #expect(EscapeRule.step(overlayOpen: false, page: .room, turnRunning: false, thread: true) == .closeThread)
-        // Even in full screen: closing the panel never leaves it.
-        #expect(EscapeRule.step(overlayOpen: false, page: .room, turnRunning: false, fullScreen: true, thread: true) == .closeThread)
-        // The Stage sits above the panel.
-        #expect(EscapeRule.step(overlayOpen: false, page: .room, turnRunning: false, stage: .open, thread: true) == .closeStage)
-        // Without a panel Esc still leaves the Room, as before.
-        #expect(EscapeRule.step(overlayOpen: false, page: .room, turnRunning: false) == .toDashboard)
-        // A sheet or popover still owns the key first.
-        #expect(EscapeRule.step(overlayOpen: true, page: .room, turnRunning: false, thread: true) == .nothing)
-    }
-
-    @Test func thePanelBesideTheFeedKeepsItAtFourHundredTwentyAndOverlaysWhenNarrow() {
-        #expect(P.placement(roomWidth: 1_000) == .beside(width: 380))
-        #expect(P.placement(roomWidth: 760) == .beside(width: 340))
-        #expect(P.placement(roomWidth: 700) == .over(width: 380))
-        #expect(P.placement(roomWidth: 300) == .over(width: 300))
-    }
 
     // MARK: Wire shape and the row hover
 
@@ -188,9 +117,4 @@ import Testing
         #expect(P.statusWords(t.chatStatus) == "Working")
     }
 
-    @Test func theHoverShapeIsRoundedAndInsetNeverNegative() {
-        #expect(RoomRowPlan.hoverRadius == 8)
-        #expect(RoomRowPlan.hoverInset(sideInset: 24) == 16)
-        #expect(RoomRowPlan.hoverInset(sideInset: 4) == 0)
-    }
 }

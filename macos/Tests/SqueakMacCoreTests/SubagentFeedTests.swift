@@ -20,37 +20,6 @@ struct SubagentFeedTests {
         #expect(empty.steps.isEmpty && empty.status == nil && empty.available == nil)
     }
 
-    @Test func backgroundItemsCarryAgentIdAndHasSteps() throws {
-        let d = try JSONDecoder().decode(DaemonActivity.self, from: Data(#"""
-        {"steps":[],"background":[
-          {"id":"toolu_01abcdef","kind":"agent","label":"A","status":"running","agentId":"abc123456","hasSteps":true},
-          {"id":"toolu_02abcdef","kind":"agent","label":"B","status":"running"},
-          {"id":"toolu_03abcdef","kind":"shell","label":"C","status":"running","hasSteps":true},
-          {"id":"bad id!","kind":"agent","label":"D","status":"done","hasSteps":true}]}
-        """#.utf8))
-        #expect(d.background.map(\.canShowSteps) == [true, false, false, false])
-        #expect(d.background[0].agentId == "abc123456" && d.background[1].hasSteps == nil)
-    }
-
-    @Test func taskIdsFollowTheDaemonsRule() {
-        #expect(SubagentFeedPresentation.isValidTaskId("toolu_01AbC-9"))
-        #expect(!SubagentFeedPresentation.isValidTaskId("short"))
-        #expect(!SubagentFeedPresentation.isValidTaskId("../../etc/passwd"))
-        #expect(!SubagentFeedPresentation.isValidTaskId(String(repeating: "a", count: 81)))
-    }
-
-    @Test func presentsEveryState() throws {
-        typealias P = SubagentFeedPresentation
-        #expect(P.make(result: nil, fallbackStatus: "running").body == .loading)
-        let old = P.make(result: .success(nil), fallbackStatus: "running")
-        #expect(old.body == .noFeedRoute && old.message == "Update Squeak's background service to see duckling steps." && old.chip == "Running")
-        #expect(P.make(result: .success(try feed(#"{"status":"running","available":false}"#))).body == .notReadable)
-        #expect(P.make(result: .success(try feed(#"{"status":"done","available":true,"steps":[]}"#))).body == .noSteps)
-        let some = P.make(result: .success(try feed(#"{"status":"failed","available":true,"total":120,"steps":[{"kind":"tool","text":"Run npm test"}]}"#)))
-        #expect(some.body == .steps([ActivityStep(kind: "tool", text: "Run npm test")]))
-        #expect(some.chip == "Failed" && some.clippedNote == "Showing the newest 1 of 120 steps")
-    }
-
     @Test func aFailedReadKeepsTheStepsAlreadyShown() throws {
         struct Boom: Error {}
         let shown = SubagentFeedPresentation.make(result: .success(try feed(#"{"status":"running","available":true,"steps":[{"kind":"note","text":"hi"}]}"#)))

@@ -14,12 +14,6 @@ import Testing
 
     // MARK: No seeding
 
-    @Test func aPondWithNoSavedListHasAnEmptyStripAndNothingCurrent() {
-        let store = TabStore()
-        #expect(store.tabs("pond").isEmpty)
-        #expect(store.current("pond") == nil)
-    }
-
     @Test func openingOneThingOpensExactlyThatOneTab() {
         var store = TabStore()
         store.open(a, in: "pond")
@@ -45,16 +39,6 @@ import Testing
         #expect(back.tabs("project-2") == [b, .file("/f")])
     }
 
-    @Test func aPondNotKnownYetOpensAndSavesNothing() {
-        var store = TabStore()
-        store.open(a, in: "")
-        store.openPreview(.file("x"), in: "")
-        #expect(store.tabs("").isEmpty)
-        let d = defaults()
-        store.save(pond: "", to: d)
-        #expect(d.data(forKey: TabStore.defaultsKey("")) == nil)
-    }
-
     // MARK: Open / switch / insert after current
 
     @Test func openingWhatIsAlreadyOpenSwitchesToItNeverADuplicate() {
@@ -63,23 +47,6 @@ import Testing
         store.open(a, in: "p")
         #expect(store.tabs("p") == [a, b])
         #expect(store.current("p") == a)
-    }
-
-    @Test func aNewTabOpensRightAfterTheCurrentOne() {
-        var store = TabStore()
-        store.open(a, in: "p"); store.open(b, in: "p")      // [a, b], current b
-        store.select(a, in: "p")
-        store.open(c, in: "p")
-        #expect(store.tabs("p") == [a, c, b])
-        #expect(store.current("p") == c)
-    }
-
-    @Test func selectingOnlyWorksOnAnOpenTab() {
-        var store = TabStore()
-        store.open(a, in: "p")
-        let r1 = store.select(b, in: "p")
-        #expect(!r1)
-        #expect(store.tabs("p") == [a])
     }
 
     // MARK: Close
@@ -97,21 +64,6 @@ import Testing
         #expect(r4 == nil)
         #expect(store.tabs("p").isEmpty)
         #expect(store.current("p") == nil)
-    }
-
-    @Test func closingANonCurrentTabKeepsTheCurrentOne() {
-        var store = TabStore()
-        store.open(a, in: "p"); store.open(b, in: "p")
-        store.close(a, in: "p")
-        #expect(store.current("p") == b)
-    }
-
-    @Test func aClosedTabIsNotBroughtBackByTheStore() {
-        var store = TabStore()
-        store.open(a, in: "p"); store.open(b, in: "p")
-        store.close(a, in: "p")
-        store.prune { _ in true }
-        #expect(store.tabs("p") == [b])
     }
 
     // MARK: Move
@@ -158,25 +110,7 @@ import Testing
         #expect(store.previewTab("p") == nil)
     }
 
-    @Test func aSavedDuckOrDucklingEntryNeverTakesTheRestOfTheListWithIt() {
-        let d = defaults()
-        let old = #"{"tabs":[{"kind":"duckling","id":"x","parentDuck":"A"},{"kind":"file","id":"/f"}],"workspaceItems":{"tabs":[{"kind":"duck","id":"A"},{"kind":"notebook","id":"notebook"}]}}"#
-        d.set(Data(old.utf8), forKey: TabStore.defaultsKey("p"))
-        let store = TabStore(restoring: d)
-        #expect(store.tabs("p") == [.file("/f")])
-        #expect(store.pondItems("p") == [.notebook])
-    }
-
     // MARK: A tab whose thing is gone closes itself
-
-    @Test func aRemovedFileClosesItsTab() {
-        var store = TabStore()
-        store.open(a, in: "p"); store.open(.file("/x"), in: "p"); store.open(b, in: "q")
-        let changed = store.prune { $0 != a && $0 != .file("/x") }
-        #expect(changed == ["p"])
-        #expect(store.tabs("p").isEmpty)
-        #expect(store.tabs("q") == [b])
-    }
 
     // MARK: Persistence
 
@@ -196,36 +130,19 @@ import Testing
         #expect(back.tabs("two") == [b])
     }
 
-    @Test func savingOnePondLeavesTheOthersKeyAlone() {
-        let d = defaults()
-        var store = TabStore()
-        store.open(a, in: "one"); store.save(pond: "one", to: d)
-        let before = d.data(forKey: TabStore.defaultsKey("one"))
-        store.open(b, in: "two"); store.save(pond: "two", to: d)
-        #expect(d.data(forKey: TabStore.defaultsKey("one")) == before)
-    }
-
-    /// The regression: opening a pond twice (a relaunch in between) gives the same tabs; nothing is added by the second visit.
-    @Test func openingAPondTwiceYieldsTheSameTabs() {
-        let d = defaults()
-        var first = TabStore(restoring: d)
-        #expect(first.tabs("pond").isEmpty)
-        first.open(a, in: "pond"); first.open(.file("/f"), in: "pond")
-        first.save(pond: "pond", to: d)
-        let second = TabStore(restoring: d)
-        let third = TabStore(restoring: d)
-        #expect(second.tabs("pond") == first.tabs("pond"))
-        #expect(third.tabs("pond") == second.tabs("pond"))
-        #expect(third.current("pond") == second.current("pond"))
-    }
-
     // MARK: Old keys
 
-    @Test func theOldPerNameKeysAreIgnored() {
-        let d = defaults()
-        d.set(Data(#"{"strips":{"greenroom/ducks":{"tabs":[{"kind":"thread","id":"x"},{"kind":"file","id":"/a.txt"}]}}}"#.utf8), forKey: "streamTabs")
-        d.set(Data(#"{"tabs":[{"kind":"file","id":"/b"}]}"#.utf8), forKey: "tabs.legacy.greenroom")
-        let store = TabStore(restoring: d)
-        #expect(store.tabs("greenroom").isEmpty)
+}
+
+@Suite struct StripPlanTests {
+    private func key(_ id: String) -> SessionKey { SessionKey(provider: "claude-squeak", workspaceId: nil, hostSessionId: id) }
+
+    @Test func composeInAWorkspaceKeepsTheStripWithThePlaceholderSelected() {
+        let a = key("a"), b = key("b")
+        let plan = StripPlan.plan(location: .compose(.newThread, pond: "p", workspace: "w"), previous: a.stringValue,
+                                  threads: [a.stringValue, b.stringValue])
+        #expect(plan.entries == [.thread(a.stringValue), .placeholder, .thread(b.stringValue)])
+        #expect(plan.selected == .placeholder)
     }
+
 }

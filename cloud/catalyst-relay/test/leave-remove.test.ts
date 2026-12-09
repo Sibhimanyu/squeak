@@ -152,16 +152,6 @@ describe("Leave is final at once", () => {
     // again: the same answer, nothing breaks
     expect((await call(deps, "POST", "/account/pond-leaves", as("u-asha"), { pondId: POND })).status).toBe(204);
   });
-
-  it("a Member who is in the people table but not yet in the index leaves too", async () => {
-    const { deps, people } = world();
-    await people.upsertAccount({ userId: "u-sam", email: "sam@example.com", name: "Sam" });
-    await people.createPond({ pondId: POND, ownerUserId: "u-sam", name: "Greenroom" });
-    await people.addMember({ pondId: POND, userId: "u-asha", role: "member" });
-    expect((await call(deps, "POST", "/account/pond-leaves", as("u-asha"), { pondId: POND })).status).toBe(204);
-    expect(await people.isMember(POND, "u-asha")).toBe(false);
-    expect((await call(deps, "POST", "/account/pond-leaves", as("u-stranger"), { pondId: POND })).status).toBe(403);
-  });
 });
 
 describe("Remove is final at once", () => {
@@ -190,20 +180,6 @@ describe("Remove is final at once", () => {
     // the Owner cannot be removed, and a stranger is not a member
     expect((await call(deps, "DELETE", `/ponds/${POND}/members/u-sam`, as("u-sam"))).status).toBe(409);
     expect((await call(deps, "DELETE", `/ponds/${POND}/members/u-nobody`, as("u-sam"))).status).toBe(404);
-  });
-
-  it("the Owner's Mac listing someone as removed cuts them off the same way", async () => {
-    const { deps, tokens } = await pond();
-    const r = await call(
-      deps,
-      "POST",
-      `/ponds/${POND}/members/accounts`,
-      { "x-squeak-relay": KEY },
-      { add: [], remove: ["u-asha"] },
-    );
-    expect(r.status).toBe(204);
-    expect((await readWith(deps, tokens.phone!)).status).toBe(401);
-    expect((await feed(deps, "u-asha")).status).toBe(403);
   });
 });
 

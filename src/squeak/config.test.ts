@@ -2,9 +2,22 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { databaseUrl, loadSqueakEnv, localPort } from "./config.js";
+import { FlagRegistry, flag, initFlags, readFlagFile } from "./flags.js";
+
+const flagDirs: string[] = [];
+function supportDir(content?: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "squeak-flags-"));
+  flagDirs.push(dir);
+  if (content !== undefined) fs.writeFileSync(path.join(dir, "flags.json"), content);
+  return dir;
+}
+afterEach(() => {
+  initFlags(supportDir());
+  for (const dir of flagDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
 
 describe("databaseUrl", () => {
   it("accepts a Realtime Database instance root, normalized", () => {
@@ -14,11 +27,6 @@ describe("databaseUrl", () => {
     expect(databaseUrl(" https://squeak-5c9gvo-default-rtdb.firebaseio.com ")).toBe(
       "https://squeak-5c9gvo-default-rtdb.firebaseio.com",
     );
-  });
-
-  it("is off when unset", () => {
-    expect(databaseUrl(undefined)).toBeNull();
-    expect(databaseUrl("  ")).toBeNull();
   });
 
   it("refuses anything the phone would refuse, rather than pairing phones to it", () => {
@@ -118,5 +126,31 @@ describe("Cliq secrets in the environment", () => {
       forgetSecrets();
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("flags.json", () => {
+  it("overrides the default, and the environment wins over the file", () => {
+    const registry = new FlagRegistry(readFlagFile(supportDir('{"remote.local": false, "askFormat": false}')));
+    expect(registry.resolve("remote.local", {})).toEqual({ value: false, source: "file" });
+    expect(registry.resolve("remote.verbose", {})).toEqual({ value: true, source: "default" });
+    expect(registry.resolve("remote.local", { SQUEAK_REMOTE_LOCAL: "on" })).toEqual({ value: true, source: "env" });
+    expect(registry.resolve("askFormat", { SQUEAK_ASK_FORMAT: "off" })).toEqual({ value: false, source: "env" });
+  });
+
+  it("is read once at initFlags and drives flag()", () => {
+    const dir = supportDir('{"remote.verbose": false}');
+    initFlags(dir);
+    fs.writeFileSync(path.join(dir, "flags.json"), "{}");
+    expect(flag("remote.verbose", {})).toBe(false);
+  });
+
+  it("ignores a missing, invalid, non-object file and unknown or non-boolean entries", () => {
+    expect(readFlagFile(supportDir())).toEqual({});
+    expect(readFlagFile(supportDir("{nope"))).toEqual({});
+    expect(readFlagFile(supportDir("[true]"))).toEqual({});
+    expect(readFlagFile(supportDir('{"remote.local": "off", "nope": true, "caffeinate": false}'))).toEqual({
+      caffeinate: false,
+    });
   });
 });

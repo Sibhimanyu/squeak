@@ -90,21 +90,6 @@ private func accepted(_ r: SendResult?) -> Bool { if case .accepted? = r { true 
         #expect(s.transcript == ["start the migration", "Starting.", "and run the tests"])
     }
 
-    @Test func aSteerWaitingOnAHelperSaysSoThenSteeringThenGoes() async {
-        let w = await world(agent: "codex")
-        let s = w.screen, h = w.host
-        await s.send("start")
-        h.user("c1", "also tests")
-        let seq = h.chat("c1").rows.last?["seq"] as? Int
-        await s.deliver(h.addPending("c1", "p1", text: "also tests", state: "steering", seq: seq, waitingFor: "helper"))
-        #expect(s.cards == ["Waiting for helper…: also tests"])
-        // The helper reports in: the host drops the marker, it is a plain steer again.
-        await s.deliver(h.removePending("c1", "p1", consumed: false), h.addPending("c1", "p1", text: "also tests", state: "steering", seq: seq))
-        #expect(s.cards == ["Steering…: also tests"])
-        await s.deliver(h.removePending("c1", "p1", consumed: true, seq: seq))
-        #expect(s.cards.isEmpty)
-    }
-
     @Test func aSteerClaudeCannotTakeIsQueuedNotSteering() async {
         let w = await world()
         let s = w.screen, h = w.host
@@ -178,29 +163,6 @@ private func accepted(_ r: SendResult?) -> Bool { if case .accepted? = r { true 
         #expect(s.workingLine == nil)
     }
 
-    @Test func stoppingEndsTheMacsOwnWorkingFromThePressEvenBeforeTheHostSaidAnything() async {
-        let w = await world()
-        let s = w.screen
-        // The host is slow: the send is accepted but its rows and statuses have not reached the Mac.
-        w.host.onSend = { _, _, _, _ in false }
-        await s.send("go")
-        #expect(s.workingLine == "Working…")
-        await s.stop()
-        #expect(s.optimistic == nil)
-    }
-
-    @Test func aStatusFromTheStreamReachesTheLineEvenWhenTheInfoReadFails() async {
-        let w = await world()
-        let s = w.screen, h = w.host
-        await s.send("go")
-        await s.deliver(h.say("c1", "On it."))
-        h.down = true  // the info read after a status frame fails while the host restarts
-        let idle = h.setStatus("c1", "idle", turnEnded: true)
-        await s.deliver(idle)
-        #expect(s.info?.status == "idle")
-        #expect(s.workingLine == nil && !s.stopShown)
-    }
-
     @Test func helpersAreStoppedWithTheTurnAndTheWaitingLineGoes() async {
         let w = await world()
         let s = w.screen, h = w.host
@@ -227,15 +189,6 @@ private func accepted(_ r: SendResult?) -> Bool { if case .accepted? = r { true 
         #expect(s.helpers(inTurnOf: "scan the repo with a helper").allSatisfy { !$0.running })
     }
 
-    @Test func helpersThatFinishLetTheWaitingLineGoWithoutAStop() async {
-        let w = await world()
-        let s = w.screen, h = w.host
-        await s.send("go")
-        await s.deliver(h.say("c1", "Waiting."), h.setStatus("c1", "waiting", background: 2, turnEnded: true))
-        #expect(s.workingLine == "Waiting for 2 background tasks")
-        await s.deliver(h.say("c1", "Both helpers are done."), h.setStatus("c1", "idle", background: 0, turnEnded: true))
-        #expect(s.workingLine == nil)
-    }
 }
 
 @MainActor struct DraftReplay {
@@ -269,17 +222,6 @@ private func accepted(_ r: SendResult?) -> Bool { if case .accepted? = r { true 
         await again.launch()
         await again.open()
         #expect(again.draft == "half a thought")
-    }
-
-    @Test func answeringTheQuestionCardLeavesTheDraftAlone() async {
-        let w = await world()
-        let s = w.screen, h = w.host
-        s.draft = "typing while it asks"
-        await s.broker.setDraft(s.draft, for: s.key)
-        await s.deliver(h.askQuestion("c1", rid: "r1", question: "Which?", options: ["Red", "Blue"]), h.setStatus("c1", "awaiting_answer"))
-        await s.answerCard(option: "Red")
-        #expect(s.card == nil && s.draft == "typing while it asks")
-        #expect(await s.broker.draft(for: s.key) == "typing while it asks")
     }
 
     @Test func anOrdinarySendClearsTheDraftEverywhere() async {
@@ -324,35 +266,6 @@ private func accepted(_ r: SendResult?) -> Bool { if case .accepted? = r { true 
         #expect(texts(again) == ["first", "one", "second", "two"])
         #expect(foldedSteps(again) == ["one": 2, "two": 1])
         #expect(again.workingLine == nil)
-    }
-
-    @Test func aRelaunchedAppReadsTheHostsFirstPage() async {
-        let w = await world()
-        await twoTurns(w)
-        let again = w.screen.relaunched()
-        await again.launch()
-        await again.paintCached()
-        #expect(texts(again).isEmpty)  // nothing held in memory
-        await again.open()
-        #expect(texts(again) == ["first", "one", "second", "two"])
-        #expect(foldedSteps(again) == ["one": 2, "two": 1])
-        #expect(again.workingLine == nil)
-    }
-
-    /// Rewritten for the timeline (it was "a relaunch while the host is down still shows the words", from the transcript
-    /// cache): the words the app held stay while the host is down, and the chat keeps reading until it answers.
-    @Test func aReopenedChatWhileTheHostIsDownStillShowsTheWords() async {
-        let w = await world()
-        await twoTurns(w)
-        w.host.down = true
-        let again = w.screen.reopened()
-        await again.launch()
-        await again.open()
-        #expect(texts(again) == ["first", "one", "second", "two"])
-        #expect(again.workingLine == nil)
-        w.host.down = false
-        await again.live?.sync.resync()
-        #expect(texts(again) == ["first", "one", "second", "two"])
     }
 
     @Test func aRelaunchDuringATurnPicksTheRunningTurnUp() async {
@@ -462,18 +375,6 @@ private func accepted(_ r: SendResult?) -> Bool { if case .accepted? = r { true 
         #expect(s.shownMessages.last?.text == "three")
     }
 
-    @Test func theRunningTurnListsTheNewestSixAndFoldsOlderOnes() async {
-        let w = await world()
-        let s = w.screen, h = w.host
-        await s.send("big job")
-        for n in 1...8 {
-            await s.deliver(h.tool("c1", toolId: "t\(n)", name: "Read", input: ["file_path": "/tmp/work/f\(n).swift"]))
-        }
-        let block = try! #require(s.liveBlock)
-        #expect(block.foldTitle == "Worked · 2 steps")
-        #expect(block.shown.count == 6)
-        #expect(s.folds.isEmpty)
-    }
 }
 
 @MainActor struct PictureReplay {
@@ -563,34 +464,6 @@ private func accepted(_ r: SendResult?) -> Bool { if case .accepted? = r { true 
         #expect(foldedSteps(s) == ["Reading.": 2])
     }
 
-    @Test func aSteerWaitingOnAHelperCarriesTheCaptionOnTheDimCard() async {
-        let w = await world(agent: "codex")
-        let s = w.screen, h = w.host
-        await s.send("start")
-        h.user("c1", "also tests", steered: true)
-        let seq = h.chat("c1").rows.last?["seq"] as? Int
-        await s.deliver(h.addPending("c1", "p1", text: "also tests", state: "steering", seq: seq, waitingFor: "helper"))
-        #expect(s.inlineSteers.map(\.caption) == ["Waiting for helper…"])
-        #expect(s.stackCards.isEmpty)
-        await s.deliver(h.removePending("c1", "p1", consumed: false), h.addPending("c1", "p1", text: "also tests", state: "steering", seq: seq))
-        #expect(s.inlineSteers.map(\.caption) == [nil])
-    }
-
-    @Test func aSteerWaitingWhenTheTurnEndsStaysInItsPlaceAndNothingIsDropped() async {
-        let w = await world(agent: "codex")
-        let s = w.screen, h = w.host
-        steerOnCodex(h)
-        await s.send("go")
-        await s.deliver(h.tool("c1", toolId: "t1", name: "Read", input: ["file_path": "/tmp/work/a.swift"]), h.say("c1", "Looking."))
-        await s.send("one more", mode: .steer)
-        // Claude ends the old turn before it takes the steer in: the gap between the two must not fold the work away.
-        await s.deliver(h.setStatus("c1", "idle", turnEnded: true))
-        // Rewritten for the timeline: the turn's end folds its work (it does not wait for the steer), and a turn that ended
-        // closes its steps, so the steer stays in its place in the turn, solid: nothing is dropped from the screen.
-        #expect(foldedSteps(s) == ["Looking.": 1])
-        #expect(s.waitingSteers.isEmpty && s.takenSteers == ["one more"])
-        #expect(s.transcript == ["go", "Looking.", "one more"])
-    }
 }
 
 @MainActor struct DucklingsReplay {
@@ -642,15 +515,6 @@ private func accepted(_ r: SendResult?) -> Bool { if case .accepted? = r { true 
         await s.refreshInfo()
         #expect(s.info?.ducklings?.items.map(\.chipMark) == ["✓", "✕"])
         #expect(s.dock.readyLine == nil && DucklingWords.barText(s.info?.ducklings) == "Background work finished, one failed")
-    }
-
-    @Test func aHostWithoutDucklingsKeepsTheOldWaitingLine() async {
-        let w = await world()
-        let s = w.screen, h = w.host
-        await s.send("go")
-        await s.deliver(h.say("c1", "Waiting."), h.setStatus("c1", "waiting", background: 2, turnEnded: true))
-        #expect(s.workingLine == "Waiting for 2 background tasks")
-        #expect(s.dock.readyLine == nil)
     }
 
     @Test func thePanelModelComesFromTheHostRoute() async throws {

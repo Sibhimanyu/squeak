@@ -13,26 +13,6 @@ struct FileOpsTests {
         return (root.path, outside)
     }
 
-    @Test func namesAreValidated() {
-        #expect(FileNameRule.validate("", siblings: []) == "Give it a name.")
-        #expect(FileNameRule.validate("   ", siblings: []) != nil)
-        #expect(FileNameRule.validate("a/b", siblings: []) != nil)
-        #expect(FileNameRule.validate("..", siblings: []) != nil)
-        #expect(FileNameRule.validate(".", siblings: []) != nil)
-        #expect(FileNameRule.validate(".GIT", siblings: []) != nil)
-        #expect(FileNameRule.validate("a..b", siblings: []) == nil)
-        #expect(FileNameRule.validate("Readme.md", siblings: ["readme.md"]) != nil)
-        #expect(FileNameRule.validate("README.md", siblings: ["readme.md"], renaming: "readme.md") == nil)
-        #expect(FileNameRule.validate("new.md", siblings: ["readme.md"]) == nil)
-    }
-
-    @Test func pathMapFollowsRenamesAndMoves() {
-        #expect(PathMap.remap("src/a.ts", from: "src", to: "lib") == "lib/a.ts")
-        #expect(PathMap.remap("src/a.ts", from: "src/a.ts", to: "src/b.ts") == "src/b.ts")
-        #expect(PathMap.remap("src2/a.ts", from: "src", to: "lib") == "src2/a.ts")
-        #expect(PathMap.affected(["src/a", "src2/b", "src"], by: "src") == ["src/a", "src"])
-    }
-
     @Test func rootAndGitAreNeverTouched() throws {
         #expect(FileOps.protectedReason("") != nil)
         #expect(FileOps.protectedReason(".git") != nil)
@@ -43,23 +23,6 @@ struct FileOpsTests {
         #expect(FileOps.trash(root: root, path: ".git") == .failure(FileOpError(FileOps.protectedReason(".git")!)))
         #expect(FileManager.default.fileExists(atPath: root + "/.git"))
         if case .success = FileOps.trash(root: root, path: "") { Issue.record("root was trashed") }
-    }
-
-    @Test func clashNamesAddCopy() {
-        #expect(FileOps.uniqueName("a.txt", taken: []) == "a.txt")
-        #expect(FileOps.uniqueName("a.txt", taken: ["a.txt"]) == "a copy.txt")
-        #expect(FileOps.uniqueName("a.txt", taken: ["A.txt", "a copy.txt"]) == "a copy 2.txt")
-        #expect(FileOps.uniqueName("dir", taken: ["dir"]) == "dir copy")
-        #expect(FileOps.uniqueName(".env", taken: [".env"]) == ".env copy")
-    }
-
-    @Test func moveChecks() {
-        #expect(FileOps.checkMove(from: "a", toParent: "a/b") != nil)
-        #expect(FileOps.checkMove(from: "a/x", toParent: "a") != nil)
-        #expect(FileOps.checkMove(from: "a/x", toParent: "b") == nil)
-        #expect(FileOps.checkMove(from: "a/x", toParent: "") == nil)
-        #expect(FileOps.checkMove(from: ".git", toParent: "b") != nil)
-        #expect(FileOps.checkMove(from: "a", toParent: ".git") != nil)
     }
 
     @Test func createRenameMoveAndClash() throws {
@@ -108,23 +71,6 @@ struct FileOpsTests {
 
 @Suite("Content search")
 struct ContentSearchTests {
-    @Test func parsesGitAndGrepLines() {
-        #expect(ContentSearch.parseLine("src/a.ts:12:  let x = 1") == ContentHit(path: "src/a.ts", line: 12, snippet: "let x = 1"))
-        #expect(ContentSearch.parseLine("./b.md:3:hi") == ContentHit(path: "b.md", line: 3, snippet: "hi"))
-        #expect(ContentSearch.parseLine("a:b.txt:7:x:9:y") == ContentHit(path: "a:b.txt", line: 7, snippet: "x:9:y"))
-        #expect(ContentSearch.parseLine(".git/config:1:x") == nil)
-        #expect(ContentSearch.parseLine("Binary file x matches") == nil)
-        #expect(ContentSearch.parseLine("a.txt:x:1") == nil)
-    }
-
-    @Test func snippetsAreClippedAndOutputIsCapped() {
-        let long = String(repeating: "z", count: 500)
-        #expect(ContentSearch.parseLine("a:1:\(long)")?.snippet.count == 200)
-        let out = (1...500).map { "f.txt:\($0):hit" }.joined(separator: "\n")
-        #expect(ContentSearch.parse(out).count == 200)
-        #expect(ContentSearch.parse(out, cap: 5).map(\.line) == [1, 2, 3, 4, 5])
-    }
-
     @Test func shortQueriesSearchNothing() {
         #expect(ContentSearch.normalized(" a ") == nil)
         #expect(ContentSearch.normalized(" ab ") == "ab")

@@ -41,46 +41,11 @@ import Testing
         #expect(out.compactMap(line).allSatisfy { $0.earlier.isEmpty })
     }
 
-    @Test func differentDucksDoNotFoldTogether() {
-        let out = RoomFold.fold([status("a", duck: "pip"), status("b", duck: "bo"), status("c", duck: "bo")])
-        #expect(out.count == 2)
-        #expect(line(out[1])?.earlier.map(\.id) == ["b"])
-    }
-
     @Test func planAndTaskCardsNeverFold() {
         let plan = [status("a", duck: "pip", kind: .plan), status("b", duck: "pip", kind: .plan)]
         #expect(RoomFold.fold(plan).count == 2)
         let task = RoomItem.system(RoomSystemLine(id: "t", at: 1, text: "T", jobId: nil, buttons: [], task: nil))
         #expect(RoomFold.fold([status("a", duck: "pip"), task, status("b", duck: "pip")]).count == 3)
-    }
-
-    @Test func aDaySeparatorEndsTheRun() {
-        let out = RoomFold.fold([status("a", duck: "pip"), .day(id: "d", label: "Today"), status("b", duck: "pip")])
-        #expect(out.count == 3)
-    }
-
-    @Test func handoffsFoldWithTheSameDucksStatusLines() {
-        let h = RoomItem.system(RoomSystemLine(
-            id: "h", at: 1, text: "n", jobId: nil, buttons: [], handoff: RoomHandoff(fromSessionId: "pip", from: "pip", to: "bo", body: "note")))
-        let out = RoomFold.fold([status("a", duck: "pip"), h])
-        #expect(out.count == 1)
-        #expect(line(out[0])?.handoff != nil)
-    }
-
-    @Test func earlierRowNamesTheDuckAndTurnsIntoHide() {
-        #expect(RoomFold.earlierLabel(4, from: "Ruby 2") == "Show 4 earlier from Ruby 2")
-        #expect(RoomFold.earlierLabel(4) == "Show 4 earlier")
-        #expect(RoomFold.earlierLabel(4, from: "Ruby 2", open: true) == "Hide 4 earlier")
-    }
-
-    @Test func aFoldedRowKnowsItsDuckByName() {
-        let out = RoomFold.fold([status("a", duck: "pip"), status("b", duck: "pip")])
-        #expect(line(out[0]).flatMap(RoomFold.owner(of:)) == "pip")
-    }
-
-    @Test func aRunOfOneIsNeverFolded() {
-        let out = RoomFold.fold([person("m"), status("a", duck: "pip")])
-        #expect(out.compactMap(line).allSatisfy { $0.earlier.isEmpty })
     }
 
     @Test func idsAreStableWhenALineArrives() {

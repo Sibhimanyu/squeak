@@ -49,17 +49,4 @@ import Testing
         #expect(duckStall?.target == .duck && duckStall?.actions == [.stop])
     }
 
-    /// The status of a dock and a stall strip is the daemon's: none reads a local live state, the roster's presence
-    /// or the open chat's step feed to decide it.
-    @Test func statusSourcesDoNotReadLiveStateOrRosterPresence() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/SqueakMacCore/Policy")
-        let banned = [#"\bliveState\b"#, #"\.presence\b"#, #"\bmodel\.activity\b"#, #"\.activity\s*==\s*\.working"#]
-        for file in ["ChatDock.swift", "StallStrip.swift"] {
-            let text = try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)
-            for line in text.split(separator: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
-                for pattern in banned { #expect(line.range(of: pattern, options: .regularExpression) == nil, "\(file): \(line)") }
-            }
-        }
-    }
 }

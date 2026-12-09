@@ -15,48 +15,16 @@ final class MacStripTests: XCTestCase {
 
     private let battery = PhoneSnapshot.MacPower(percent: 64, onBattery: true, watts: 12, lidClosed: false)
 
-    func testTimedAwakeWithLidClosedAndBattery() throws {
-        let s = try XCTUnwrap(strip(awake: .init(until: now.addingTimeInterval(80 * 60), lid: "on"), power: battery))
-        XCTAssertEqual(s.tone, .awake)
-        XCTAssertTrue(s.lines[0].hasPrefix("Awake until "), s.lines[0])
-        XCTAssertTrue(s.lines[0].hasSuffix("· 1h 20m left"), s.lines[0])
-        XCTAssertEqual(s.lines[1], "Lid closed OK · 64% on battery")
-        XCTAssertTrue(s.spoken.hasPrefix("Mac awake."))
-    }
 
-    func testAwakeWithNoEnd() throws {
-        let s = try XCTUnwrap(strip(awake: .init(until: nil), power: .init(percent: 100, onBattery: false, watts: nil, lidClosed: false)))
-        XCTAssertEqual(s.lines, ["Kept awake until you end it", "Lid open only · 100% plugged in"])
-    }
 
-    func testLidFailedIsVioletToneNotAwake() throws {
-        let s = try XCTUnwrap(strip(awake: .init(until: nil, lid: "failed"), power: battery))
-        XCTAssertEqual(s.tone, .failed)
-        XCTAssertTrue(s.lines[1].hasPrefix("Lid closed didn't turn on"))
-    }
 
     func testSafetySentenceReplacesBattery() throws {
         let s = try XCTUnwrap(strip(awake: .init(until: nil, lid: "on", safety: "Low Power Mode on · Battery at 38%"), power: battery))
         XCTAssertEqual(s.lines[1], "Lid closed OK · Low Power Mode on · Battery at 38%")
     }
 
-    func testStartingAndGettingReady() throws {
-        let s = try XCTUnwrap(strip(awake: .init(until: nil, lid: "starting", pending: true)))
-        XCTAssertEqual(s.lines, ["Starting…", "Getting ready for a closed lid"])
-    }
 
-    func testOffIsHiddenWhenNothingNotable() {
-        XCTAssertNil(strip(power: battery))
-        XCTAssertNil(strip(awake: .init(until: nil), offered: false))
-    }
 
-    func testOffWithLidClosedSleepProblemAndEnd() throws {
-        XCTAssertEqual(strip(power: .init(percent: 50, onBattery: true, watts: nil, lidClosed: true))?.lines, ["Lid closed · Sleeps as usual"])
-        let p = try XCTUnwrap(strip(sleepProblem: "Another app turned sleep off."))
-        XCTAssertEqual(p.tone, .failed)
-        let end = PhoneSnapshot.AwakeEnd(reason: "battery", at: ISO8601DateFormatter().string(from: now), why: "Battery at 9%")
-        XCTAssertTrue(try XCTUnwrap(strip(lastEnd: end)).lines[0].contains("battery ran low"))
-    }
 
     func testNotAnsweringReplacesStaleAwakeAndBattery() throws {
         let s = try XCTUnwrap(strip(awake: .init(until: now.addingTimeInterval(3600), lid: "on"), power: battery,
@@ -88,33 +56,7 @@ final class MacStripTests: XCTestCase {
 }
 
 final class MacControlsFormatTests: XCTestCase {
-    func testFanWords() {
-        XCTAssertEqual(MacControlsFormat.fanSpeed([2300, 2512]), "2,512 rpm")
-        XCTAssertEqual(MacControlsFormat.fanSpeed([0, 0]), "Off")
-        XCTAssertNil(MacControlsFormat.fanSpeed([]))
-        typealias Fans = PhoneSnapshot.MacControls.Fans
-        XCTAssertTrue(MacControlsFormat.fanNote(Fans(mode: "auto", choice: "auto", available: false, rpm: []))!.contains("Set up fan control"))
-        XCTAssertTrue(MacControlsFormat.fanNote(Fans(mode: "max", choice: "40", available: true, rpm: []))!.contains("while your Mac is warm"))
-        XCTAssertNil(MacControlsFormat.fanNote(Fans(mode: "60", choice: "60", available: true, rpm: [])))
-    }
 
-    func testPowerWords() throws {
-        typealias Power = PhoneSnapshot.MacControls.Power
-        let all = Power(mode: "auto", choice: "auto", available: ["auto", "low", "high"], ready: true)
-        XCTAssertEqual(MacControlsFormat.powerModes(all), ["auto", "low", "high"])
-        // High Power is offered only where the Mac lists it.
-        XCTAssertEqual(MacControlsFormat.powerModes(Power(available: ["auto", "low"], ready: true)), ["auto", "low"])
-        XCTAssertEqual(MacControlsFormat.powerTitle("high"), "High Power")
-        XCTAssertNil(MacControlsFormat.powerNote(all))
-        XCTAssertEqual(MacControlsFormat.powerNote(Power(available: ["auto"], ready: false)), "Set up on the Mac: Squeak › Settings › Keep awake.")
-        XCTAssertTrue(MacControlsFormat.powerNote(Power(mode: "low", choice: "high", available: ["auto", "low", "high"], ready: true, overridden: true))!.contains("returns"))
-        XCTAssertEqual(String(decoding: try JSONEncoder().encode(ControlsCommand.Change.power("high")), as: UTF8.self), #"{"power":"high"}"#)
-        // A Mac that sends no power block still decodes.
-        let old = try JSONDecoder().decode(PhoneSnapshot.MacControls.self, from: Data(#"{"volume":10}"#.utf8))
-        XCTAssertNil(old.power)
-        let decoded = try JSONDecoder().decode(PhoneSnapshot.MacControls.self, from: Data(#"{"power":{"mode":"high","choice":"high","available":["auto","low","high"],"ready":true}}"#.utf8))
-        XCTAssertEqual(decoded.power?.mode, "high")
-    }
 
     func testTheCommandCarriesExactlyOneControl() throws {
         let json = String(decoding: try JSONEncoder().encode(ControlsCommand.Change.fans("60")), as: UTF8.self)

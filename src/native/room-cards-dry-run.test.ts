@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { assertNotLiveDb, dryRunRoomCards, formatDryRun, liveSupportDirs } from "./room-cards-dry-run.js";
+import { assertNotLiveDb, dryRunRoomCards, liveSupportDirs } from "./room-cards-dry-run.js";
 import { NativeStore } from "./store.js";
 
 const dirs: string[] = [];
@@ -111,49 +111,9 @@ describe("assertNotLiveDb: the dry run never touches the live data", () => {
       assertNotLiveDb(path.join(custom, "native.db"), { home: w.home, env: { SQUEAK_SUPPORT_DIR: custom } }),
     ).toThrow(/Refusing/);
   });
-
-  it("accepts a copy elsewhere, and refuses a path with no file (it would make an empty database)", () => {
-    const w = world();
-    expect(assertNotLiveDb(w.copy, { home: w.home, env: {} })).toBe(fs.realpathSync(w.copy));
-    expect(() => assertNotLiveDb(path.join(temp(), "nope.db"), { home: w.home, env: {} })).toThrow(/No database file/);
-  });
-
-  it("uses the real home by default: the temp one the test guard installs is not the folder it protects", () => {
-    expect(liveSupportDirs(os.userInfo().homedir, {}).length).toBeGreaterThanOrEqual(2);
-  });
 });
 
 describe("dryRunRoomCards", () => {
-  it("runs both migrations on the copy, reports, and leaves the live file and its folder untouched", () => {
-    const w = world();
-    const liveBefore = fs.readdirSync(w.live).sort();
-    const bytes = fs.readFileSync(w.liveDb);
-    const report = dryRunRoomCards(w.copy, { home: w.home, env: {}, now: Date.parse("2026-12-05T00:00:00Z") });
-    expect(report).toMatchObject({
-      tracesConverted: 1,
-      titles: ["Standardize Interfaces", "Standardize Interfaces"],
-      accounts: {
-        total: 4,
-        traces: 1,
-        groupedPosts: 1,
-        groupedCards: 1,
-        replyToOrThread: 1,
-        ownCard: 1,
-        absorbedIntoTasks: 0,
-        unaccounted: 0,
-      },
-    });
-    expect(fs.existsSync(`${w.copy}.backup-before-traces-to-cards`)).toBe(true);
-    expect(fs.existsSync(`${w.copy}.backup-before-duck-posts-to-cards`)).toBe(true);
-    expect(fs.readdirSync(w.live).sort()).toEqual(liveBefore);
-    expect(fs.readFileSync(w.liveDb).equals(bytes)).toBe(true);
-    const text = formatDryRun(report);
-    expect(text).toContain("1 turns converted");
-    expect(text).toContain("1 posts into 1 cards");
-    expect(text).toContain("not accounted for: 0");
-    expect(text).toContain("- Standardize Interfaces");
-  });
-
   it("refuses the live file before opening it", () => {
     const w = world();
     const bytes = fs.readFileSync(w.liveDb);

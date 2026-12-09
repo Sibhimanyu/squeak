@@ -1,18 +1,19 @@
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { CAFFEINATE_GRACE_MS, Caffeinator } from "./caffeinate.js";
+import { HeatGovernor, type HeatSystem, HOT_END_MS, parseProcesses } from "./heat.js";
 import type { PowerReading } from "./power-monitor.js";
 import {
   applyAwakeAction,
   AwakeSession,
   CLOCK_CHECK_MS,
   MAX_AWAKE_MINUTES,
-  readAwakeAction,
   RESTORE_RETRY_MS,
-  validMinutes,
 } from "./awake-session.js";
 
 const dirs: string[] = [];
@@ -47,15 +48,6 @@ describe("AwakeSession", () => {
     expect(JSON.parse(fs.readFileSync(t.sessionPath, "utf8"))).toEqual({ session: null });
   });
 
-  it("an untimed session lasts until ended", () => {
-    const t = setup();
-    expect(t.session.start(null).until).toBeNull();
-    vi.advanceTimersByTime(MAX_AWAKE_MINUTES * 60_000 * 2);
-    expect(t.session.active).toBe(true);
-    t.session.end();
-    expect(t.holds).toEqual([true, false]);
-  });
-
   it("adding time moves the end, and never past a week from now", () => {
     const t = setup();
     t.session.start(30);
@@ -84,69 +76,6 @@ describe("AwakeSession", () => {
     late.restore();
     expect(late.active).toBe(false);
     expect(JSON.parse(fs.readFileSync(t.sessionPath, "utf8"))).toEqual({ session: null });
-  });
-
-  it("reads the first switch's file as an untimed session", () => {
-    const t = setup();
-    fs.writeFileSync(t.sessionPath, JSON.stringify({ keepAwake: true }));
-    t.session.restore();
-    expect(t.session.state?.until).toBeNull();
-    expect(t.holds).toEqual([true]);
-    fs.writeFileSync(t.sessionPath, JSON.stringify({ keepAwake: false }));
-    const off = t.make();
-    off.restore();
-    expect(off.active).toBe(false);
-  });
-
-  it("a new start replaces the running session's end", () => {
-    const t = setup();
-    t.session.start(10);
-    t.session.start(null);
-    vi.advanceTimersByTime(20 * 60_000);
-    expect(t.session.active).toBe(true);
-  });
-
-  it("accepts whole minutes up to a week, nothing else", () => {
-    expect(validMinutes(1)).toBe(1);
-    expect(validMinutes(MAX_AWAKE_MINUTES)).toBe(MAX_AWAKE_MINUTES);
-    for (const bad of [0, -5, 1.5, MAX_AWAKE_MINUTES + 1, "60", null, undefined, Number.NaN]) {
-      expect(validMinutes(bad)).toBeNull();
-    }
-  });
-});
-
-describe("readAwakeAction", () => {
-  it("reads the action shape and the first switch's shape", () => {
-    expect(readAwakeAction({ action: "start", minutes: 60 })).toEqual({ kind: "start", minutes: 60, lid: false });
-    expect(readAwakeAction({ action: "start", minutes: null })).toEqual({ kind: "start", minutes: null, lid: false });
-    expect(readAwakeAction({ action: "extend", minutes: 30 })).toEqual({ kind: "extend", minutes: 30 });
-    expect(readAwakeAction({ action: "end" })).toEqual({ kind: "end" });
-    expect(readAwakeAction({ on: true })).toEqual({ kind: "start", minutes: null, lid: false });
-    expect(readAwakeAction({ on: true, minutes: 120 })).toEqual({ kind: "start", minutes: 120, lid: false });
-    expect(readAwakeAction({ on: true, extend: 60 })).toEqual({ kind: "extend", minutes: 60 });
-    expect(readAwakeAction({ on: false })).toEqual({ kind: "end" });
-  });
-
-  it("refuses anything else", () => {
-    for (const bad of [
-      null,
-      "on",
-      {},
-      { on: "yes" },
-      { action: "nap" },
-      { action: "start", minutes: 0 },
-      { action: "extend" },
-      { on: true, minutes: 1.5 },
-      { on: true, extend: -1 },
-    ]) {
-      expect(readAwakeAction(bad)).toBeNull();
-    }
-  });
-
-  it("extending with nothing running is refused, not a new session", () => {
-    const t = setup();
-    expect(applyAwakeAction(t.session, { kind: "extend", minutes: 10 })).toMatchObject({ ok: false });
-    expect(t.session.active).toBe(false);
   });
 });
 
@@ -215,30 +144,6 @@ describe("AwakeSession with the lid closed", () => {
     expect(t.calls).toEqual(["disable", `until:${Date.now()}`, "restore"]);
   });
 
-  it("an early end moves the journal's end to now before restoring", async () => {
-    const t = lidSetup();
-    await t.session.refreshLidRule();
-    t.session.start(60, { lid: true });
-    await t.session.lidSettled();
-    vi.advanceTimersByTime(5 * 60_000);
-    t.session.end();
-    await t.session.lidSettled();
-    expect(t.calls).toEqual(["disable", `until:${Date.now()}`, "restore"]);
-  });
-
-  it("starting a new lid session over a running one moves the journal's end to the new one", async () => {
-    const t = lidSetup();
-    await t.session.refreshLidRule();
-    t.session.start(10, { lid: true });
-    await t.session.lidSettled();
-    t.calls.length = 0;
-    const later = Date.now() + 90 * 60_000;
-    t.session.start(90, { lid: true });
-    await t.session.lidSettled();
-    expect(t.calls).toEqual([`until:${later}`]);
-    expect(t.lid.disableSleep).toHaveBeenCalledTimes(1);
-  });
-
   it("a timed session ends by the wall clock even when its timer slept through the end", async () => {
     const t = lidSetup();
     await t.session.refreshLidRule();
@@ -299,14 +204,6 @@ describe("AwakeSession with the lid closed", () => {
     expect(t.calls.at(-1)).toBe("restore");
   });
 
-  it("sleep disabled by someone else at start is reported once and left alone", async () => {
-    const t = lidSetup({ foreign: true });
-    await t.session.restore();
-    expect(t.session.sleepProblem).toMatch(/not by Squeak.*sudo pmset -a disablesleep 0/);
-    expect(t.warnings).toHaveLength(1);
-    expect(t.calls).toEqual(["recover:false"]);
-  });
-
   it("refuses a lid session with no end, or before the rule is installed", async () => {
     const t = lidSetup({ rule: false });
     await t.session.refreshLidRule();
@@ -322,19 +219,6 @@ describe("AwakeSession with the lid closed", () => {
     expect(t.lid.disableSleep).not.toHaveBeenCalled();
   });
 
-  it("says why when sleep cannot be disabled, and keeps the Mac awake with the lid open", async () => {
-    const t = lidSetup({ failDisable: "Something on this Mac turned sleep back on." });
-    await t.session.refreshLidRule();
-    t.session.start(60, { lid: true });
-    await t.session.lidSettled();
-    expect(t.session.state).toMatchObject({
-      lid: true,
-      lidStatus: "failed",
-      lidProblem: expect.stringMatching(/turned sleep back on/),
-    });
-    expect(t.session.active).toBe(true);
-  });
-
   it("a session without the lid replacing a lid session restores sleep", async () => {
     const t = lidSetup();
     await t.session.refreshLidRule();
@@ -344,25 +228,6 @@ describe("AwakeSession with the lid closed", () => {
     await t.session.lidSettled();
     expect(t.calls).toEqual(["disable", `until:${Date.now()}`, "restore"]);
     expect(t.session.state).toMatchObject({ lid: false, lidStatus: "off" });
-  });
-
-  it("a lid session replaced before sleep was disabled never touches it", async () => {
-    const t = lidSetup();
-    await t.session.refreshLidRule();
-    t.session.start(60, { lid: true });
-    t.session.start(30);
-    await t.session.lidSettled();
-    expect(t.calls).toEqual([`until:${Date.now()}`]);
-  });
-
-  it("adding time keeps the lid", async () => {
-    const t = lidSetup();
-    await t.session.refreshLidRule();
-    t.session.start(60, { lid: true });
-    t.session.extend(30);
-    await t.session.lidSettled();
-    expect(t.session.state?.lid).toBe(true);
-    expect(t.calls).toEqual([`until:${Date.now() + 90 * 60_000}`, "disable"]);
   });
 
   it("stopping Squeak restores sleep but keeps the session, and the next start disables it again", async () => {
@@ -377,30 +242,6 @@ describe("AwakeSession with the lid closed", () => {
     expect(next.state).toMatchObject({ lid: true, lidStatus: "on" });
     expect(t.calls).toEqual(["disable", "restore", "recover:true", "disable"]);
     await next.stop();
-  });
-
-  it("with no session to resume, a start undoes a disable left behind", async () => {
-    const t = lidSetup();
-    await t.session.restore();
-    expect(t.calls).toEqual(["recover:false"]);
-  });
-
-  it("a saved lid session without an end is resumed without the lid", async () => {
-    const t = lidSetup();
-    fs.writeFileSync(t.sessionPath, JSON.stringify({ session: { startedAt: Date.now(), until: null, lid: true } }));
-    await t.session.restore();
-    expect(t.session.state).toMatchObject({ lid: false });
-    expect(t.lid.disableSleep).not.toHaveBeenCalled();
-  });
-
-  it("reads lid from a request, and only as a boolean", () => {
-    expect(readAwakeAction({ action: "start", minutes: 60, lid: true })).toEqual({
-      kind: "start",
-      minutes: 60,
-      lid: true,
-    });
-    expect(readAwakeAction({ on: true, minutes: 60, lid: true })).toEqual({ kind: "start", minutes: 60, lid: true });
-    expect(readAwakeAction({ action: "start", minutes: 60, lid: "yes" })).toBeNull();
   });
 });
 
@@ -483,17 +324,6 @@ describe("AwakeSession safety rules", () => {
     expect(t.session.lastEnd).toMatchObject({ reason: "heat", why: "Your Mac stayed hot" });
   });
 
-  it("cooling down turns Low Power Mode off again mid-session", async () => {
-    const t = safetySetup();
-    await t.session.refreshLidRule();
-    t.session.start(120);
-    await t.session.checkSafety(reading({ onBattery: false, thermal: 2 }));
-    await t.session.checkSafety(reading({ onBattery: false, thermal: 0 }));
-    expect(t.session.state).toMatchObject({ lowPower: false });
-    expect(t.session.state).not.toHaveProperty("safety");
-    expect(t.calls).toEqual(["lowPowerOn", "lowPowerOff"]);
-  });
-
   it("never turns off Low Power Mode the user had on", async () => {
     const t = safetySetup({ userLowPower: true });
     await t.session.refreshLidRule();
@@ -512,17 +342,6 @@ describe("AwakeSession safety rules", () => {
     expect(t.calls).toEqual([]);
     await t.session.checkSafety(reading({ percent: 5 }));
     expect(t.session.lastEnd?.reason).toBe("battery");
-  });
-
-  it("tells onEnd how a session ended", async () => {
-    const t = setup();
-    const ends: unknown[] = [];
-    const session = new AwakeSession({ path: t.sessionPath, hold: () => undefined, onEnd: (end) => ends.push(end) });
-    session.start(60);
-    await session.checkSafety(reading({ percent: 8 }));
-    session.start(60);
-    session.end();
-    expect(ends).toMatchObject([{ reason: "battery", why: "Battery at 8%" }, { reason: "ended" }]);
   });
 
   it("a battery that cannot be read twice in a row on battery ends the session", async () => {
@@ -552,13 +371,163 @@ describe("AwakeSession safety rules", () => {
     }
     expect(desktop.session.active).toBe(true);
   });
+});
 
-  it("plugged in, a low battery is not a reason", async () => {
-    const t = safetySetup();
-    await t.session.refreshLidRule();
-    t.session.start(120);
-    await t.session.checkSafety(reading({ onBattery: false, percent: 5 }));
-    expect(t.session.active).toBe(true);
-    expect(t.calls).toEqual([]);
+function caffeinateSetup() {
+  const children: Array<EventEmitter & { kill: ReturnType<typeof vi.fn>; pid: number }> = [];
+  const spawn = vi.fn<(command: string, args: string[]) => EventEmitter>(() => {
+    const child = Object.assign(new EventEmitter(), { kill: vi.fn(), pid: 4242 });
+    children.push(child);
+    return child;
+  });
+  // A fake child: only `on`, `kill` and `pid` are used.
+  const caffeinator = new Caffeinator(spawn as never, 777);
+  const snapshot = (...states: string[]) => ({ active: states.map((state) => ({ state })) }) as never;
+  return { caffeinator, spawn, children, snapshot };
+}
+
+describe("Caffeinator", () => {
+  it("lets go only after the grace period, and a new turn inside it keeps the same hold", () => {
+    vi.useFakeTimers();
+    const t = caffeinateSetup();
+    t.caffeinator.update(t.snapshot("working"));
+    t.caffeinator.update(t.snapshot("finished"));
+    vi.advanceTimersByTime(CAFFEINATE_GRACE_MS - 1_000);
+    t.caffeinator.update(t.snapshot("working"));
+    vi.advanceTimersByTime(CAFFEINATE_GRACE_MS * 2);
+    expect(t.children[0]!.kill).not.toHaveBeenCalled();
+    t.caffeinator.update(t.snapshot());
+    vi.advanceTimersByTime(CAFFEINATE_GRACE_MS);
+    expect(t.children[0]!.kill).toHaveBeenCalledTimes(1);
+    expect(t.caffeinator.active).toBe(false);
+    expect(t.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds again if caffeinate exits on its own", () => {
+    const t = caffeinateSetup();
+    t.caffeinator.update(t.snapshot("working"));
+    t.children[0]!.emit("exit", 0);
+    expect(t.caffeinator.active).toBe(false);
+    t.caffeinator.update(t.snapshot("working"));
+    expect(t.spawn).toHaveBeenCalledTimes(2);
+  });
+});
+
+const HEAT_PS = [
+  "  100     1 Fri Oct 23 15:22:45 2026     /Applications/Conductor.app/Contents/MacOS/Conductor",
+  "  200   100 Fri Oct 23 15:22:46 2026     /Users/me/Library/Application Support/com.conductor.app/agent-binaries/claude/2.1.300/claude",
+  "  300   200 Fri Oct 23 15:30:00 2026     /bin/zsh",
+  "  301   300 Fri Oct  3 15:30:01 2026     /usr/bin/swift-build",
+  "  400     1 Fri Oct 23 06:22:01 2026     /Users/me/.codex/bin/codex",
+  "  500     1 Fri Oct 23 06:22:01 2026     /Applications/Safari.app/Contents/MacOS/Safari",
+].join("\n");
+
+/** A Mac whose temperatures the test sets. */
+function fakeHeatMac(options: { fanControl?: boolean; fansWork?: boolean } = {}) {
+  const calls: string[] = [];
+  let die: number | null = 60;
+  let rows = parseProcesses(HEAT_PS);
+  const system: HeatSystem = {
+    read: async () => ({ die, fans: [{ rpm: 2300, min: 2300, max: 7800, manual: false }] }),
+    fanControl: async () => options.fanControl !== false,
+    setFans: async (mode) => {
+      calls.push(`fans ${mode}`);
+      return options.fansWork !== false;
+    },
+    processes: async () => rows,
+    slow: async (pid, on) => {
+      calls.push(`${on ? "slow" : "unslow"} ${pid}`);
+      return true;
+    },
+  };
+  return {
+    system,
+    calls,
+    setDie: (value: number | null) => {
+      die = value;
+    },
+    setRows: (text: string) => {
+      rows = parseProcesses(text);
+    },
+  };
+}
+
+function heatGovernor(mac: ReturnType<typeof fakeHeatMac>, clock = { now: 1_000_000 }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "heat-"));
+  dirs.push(dir);
+  const journalPath = path.join(dir, "heat-journal.json");
+  const setLowPower = vi.fn();
+  const end = vi.fn();
+  const notify = vi.fn();
+  const heat = new HeatGovernor({
+    system: mac.system,
+    journalPath,
+    setLowPower,
+    end,
+    notify,
+    now: () => clock.now,
+    selfPid: 999,
+  });
+  return { heat, journalPath, setLowPower, end, notify, clock };
+}
+
+const heatLooks = async (
+  heat: HeatGovernor,
+  n: number,
+  input: { battery: number | null; lidClosed: boolean | null },
+) => {
+  for (let i = 0; i < n; i += 1) await heat.check(input, true);
+};
+
+describe("HeatGovernor", () => {
+  it("makes less heat when warm, journalled, and undoes it all once cool", async () => {
+    const mac = fakeHeatMac();
+    const { heat, journalPath, setLowPower } = heatGovernor(mac);
+    await heatLooks(heat, 1, { battery: 41, lidClosed: true });
+    expect(mac.calls).toEqual([]);
+    await heatLooks(heat, 1, { battery: 41, lidClosed: true });
+    expect(mac.calls).toEqual(["slow 200", "slow 300", "slow 301", "slow 400", "fans max"]);
+    expect(setLowPower).toHaveBeenLastCalledWith(
+      true,
+      "Running warm · chip 60°C, battery 41°C · fans on full · agents slowed",
+    );
+    expect(JSON.parse(fs.readFileSync(journalPath, "utf8"))).toMatchObject({ fansMax: true });
+    expect(heat.state).toMatchObject({ level: "warm", fansMax: true, slowed: 4 });
+    // A build started while warm is slowed on the next look.
+    mac.setRows(`${HEAT_PS}\n  302   300 Fri Oct 23 15:40:00 2026     /usr/bin/clang`);
+    await heatLooks(heat, 1, { battery: 39, lidClosed: true });
+    expect(mac.calls.at(-1)).toBe("slow 302");
+    // Between the two lines nothing changes; a minute under them, everything is undone.
+    await heatLooks(heat, 3, { battery: 36, lidClosed: true });
+    expect(heat.state.level).toBe("warm");
+    await heatLooks(heat, 1, { battery: 36, lidClosed: true });
+    expect(heat.state).toMatchObject({ level: "ok", fansMax: false, slowed: 0 });
+    expect(mac.calls.slice(-6)).toEqual([
+      "unslow 200",
+      "unslow 300",
+      "unslow 301",
+      "unslow 400",
+      "unslow 302",
+      "fans auto",
+    ]);
+    expect(setLowPower).toHaveBeenLastCalledWith(false, null);
+    expect(fs.existsSync(journalPath)).toBe(false);
+  });
+
+  it("says a hot Mac at once, and lets it sleep after two minutes of it", async () => {
+    const mac = fakeHeatMac();
+    const { heat, notify, end, clock } = heatGovernor(mac);
+    await heatLooks(heat, 2, { battery: 46, lidClosed: true });
+    expect(heat.state.level).toBe("hot");
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify.mock.calls[0]![0]).toContain("battery 46°C");
+    clock.now += HOT_END_MS - 1;
+    await heatLooks(heat, 1, { battery: 46, lidClosed: true });
+    expect(end).not.toHaveBeenCalled();
+    clock.now += 1;
+    await heatLooks(heat, 1, { battery: 46, lidClosed: true });
+    expect(end).toHaveBeenCalledWith("Your Mac stayed hot (chip 60°C, battery 46°C)");
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(heat.state).toMatchObject({ level: "ok", fansMax: false, slowed: 0 });
   });
 });

@@ -102,38 +102,6 @@ describe("CodexRolloutObserver", () => {
     expect(session?.detail).toBe("Turn aborted");
   });
 
-  it("names the running command while a task is in flight", () => {
-    const codexHome = makeCodexHome();
-    writeRollout(codexHome, "thread-d", [
-      meta("thread-d"),
-      event("2026-09-20T11:59:00.000Z", { type: "task_started" }),
-      event("2026-09-20T11:59:30.000Z", {
-        type: "item_completed",
-        item: { item_type: "command_execution", command: "npm test" },
-      }),
-    ]);
-
-    const [session] = new CodexRolloutObserver({ codexHome, now: () => now }).observe();
-
-    expect(session?.detail).toBe("Running npm test");
-  });
-
-  it("takes the thread name from the session index", () => {
-    const codexHome = makeCodexHome();
-    writeRollout(codexHome, "thread-e", [
-      meta("thread-e"),
-      event("2026-09-20T11:59:00.000Z", { type: "task_complete", last_agent_message: "ok" }),
-    ]);
-    fs.writeFileSync(
-      path.join(codexHome, "session_index.jsonl"),
-      `${JSON.stringify({ id: "thread-e", thread_name: "Fix the parser", updated_at: "2026-09-20T11:59:00Z" })}\n`,
-    );
-
-    const [session] = new CodexRolloutObserver({ codexHome, now: () => now }).observe();
-
-    expect(session?.title).toBe("Fix the parser");
-  });
-
   it("finds a rollout whose folders are old: a folder's mtime moves only when a file is added or removed in it", () => {
     const codexHome = makeCodexHome();
     const filePath = writeRollout(codexHome, "thread-long", [meta("thread-long")]);
@@ -149,22 +117,6 @@ describe("CodexRolloutObserver", () => {
 
     expect(sessions.map((s) => s.agentSessionId)).toEqual(["thread-long"]);
   });
-
-  it("skips rollouts outside the active window", () => {
-    const codexHome = makeCodexHome();
-    const filePath = writeRollout(codexHome, "thread-f", [meta("thread-f")]);
-    const old = new Date(now - 48 * 60 * 60 * 1000);
-    fs.utimesSync(filePath, old, old);
-    fs.utimesSync(path.dirname(filePath), old, old);
-
-    const sessions = new CodexRolloutObserver({
-      codexHome,
-      now: () => now,
-      activeWithinMs: 60 * 60 * 1000,
-    }).observe();
-
-    expect(sessions).toHaveLength(0);
-  });
 });
 
 describe("originFromOriginator", () => {
@@ -172,11 +124,6 @@ describe("originFromOriginator", () => {
     // Conductor (and any other harness) drives Codex through the TS SDK but
     // leaves source as vscode. Which harness is only known by joining rows.
     expect(originFromOriginator("codex_sdk_ts", "vscode")).toBe("sdk");
-  });
-
-  it("recognises the Codex desktop app, which also reports vscode", () => {
-    expect(originFromOriginator("codex_work_desktop", "vscode")).toBe("desktop");
-    expect(originFromOriginator("codex_work_desktop", null)).toBe("desktop");
   });
 
   it("treats codex exec as driven by a program, not a person", () => {

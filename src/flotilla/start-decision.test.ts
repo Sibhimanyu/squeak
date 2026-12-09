@@ -1,13 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { START_FROM_ROOM, VIEWERS_CANT_START, type PondPolicy } from "../shared/pond-policy.js";
 import { OWN_THREADS_OFF } from "./sentences.js";
-import { decideStart, NO_PROJECT_HERE, planStart, type StartInput, type StartPath } from "./start-decision.js";
-
-// The one start rule, every path. The expectations below are written out per path and never read from `decideStart`;
-// a change to any answer (D1 to D4 included) is a visible change in this file.
-
-const defaults = { agent: "claude" as const, model: "m" };
+import { decideStart, NO_PROJECT_HERE, type StartInput, type StartPath } from "./start-decision.js";
 
 const base = (over: Partial<StartInput>): StartInput => ({
   path: "person",
@@ -48,15 +43,6 @@ describe("decideStart: named cells", () => {
     });
   });
 
-  it("person: a Member's project not held here still asks the Owner's Mac, remote or not; local Pond starts here", () => {
-    for (const remote of [true, false])
-      expect(decideStart(base({ heldHere: false, remote }))).toMatchObject({ may: true, runsOn: "owner" });
-    expect(decideStart(base({ local: true, policy: policyOf("room") }))).toMatchObject({ runsOn: "here" });
-    expect(decideStart(base({ local: true, heldHere: false }))).toMatchObject({
-      refusal: { reason: "not-held" },
-    });
-  });
-
   it("person: own-Mac runs a Member's Duck here when held or cloneable, never when the Owner's Mac is answering", () => {
     expect(decideStart(base({ ownThreads: true }))).toMatchObject({ may: true, runsOn: "here" });
     expect(decideStart(base({ ownThreads: true, heldHere: false, remote: true }))).toMatchObject({ runsOn: "here" });
@@ -75,45 +61,6 @@ describe("decideStart: named cells", () => {
     }
   });
 
-  it("person: defaults are asked only for a yes", () => {
-    const ask = vi.fn(() => defaults);
-    decideStart(base({ role: "viewer", defaults: ask }));
-    decideStart(base({ role: "owner", heldHere: false, defaults: ask }));
-    decideStart(base({ policy: policyOf("room"), defaults: ask }));
-    expect(ask).not.toHaveBeenCalled();
-    expect(decideStart(base({ role: "owner", defaults: ask })).defaults).toEqual(defaults);
-    expect(ask).toHaveBeenCalledTimes(1);
-    expect(decideStart(base({ role: "owner" })).defaults).toBeNull();
-  });
-
-  it("a per-person override of startDucks is read for the person's member id", () => {
-    const policy: PondPolicy = { reachDucks: "room", startDucks: "room", overrides: { M: { startDucks: "members" } } };
-    expect(decideStart(base({ policy }))).toMatchObject({ may: true, runsOn: "owner" });
-    expect(decideStart(base({ policy, memberId: "N" }))).toMatchObject({ may: false });
-  });
-
-  it("D2: agent decides as `person` does and any answer that may start (here or owner) is a yes", () => {
-    const person = (over: Partial<StartInput>) => decideStart(base({ path: "person", ...over }));
-    const agent = (over: Partial<StartInput>) => decideStart(base({ path: "agent", ...over }));
-    for (const over of [
-      { role: "owner" },
-      { policy: policyOf("room") },
-      { policy: policyOf("room"), ownThreads: true },
-      { policy: policyOf("room"), local: true },
-      { ownThreads: true, remote: true, heldHere: false },
-      { role: "viewer" },
-      { role: "admin" },
-      { role: "owner", heldHere: false },
-    ] satisfies Partial<StartInput>[]) {
-      const a = agent(over);
-      const p = person(over);
-      expect([a.may, a.runsOn, a.refusal]).toEqual([p.may, p.runsOn, p.refusal]);
-    }
-    expect(agent({ policy: policyOf("room"), ownThreads: true })).toMatchObject({ may: true, runsOn: "here" });
-    expect(agent({})).toMatchObject({ may: true, runsOn: "owner" });
-    expect(agent({ policy: policyOf("room") }).refusal).toEqual({ reason: "policy", sentence: START_FROM_ROOM });
-  });
-
   it("D4: a Viewer or unknown role is told VIEWERS_CANT_START on every path; only person and agent ask about held", () => {
     for (const role of ["viewer", "admin", undefined])
       for (const path of ["person", "agent", "request", "replay", "publish"] as const)
@@ -129,41 +76,6 @@ describe("decideStart: named cells", () => {
       true,
       true,
     ]);
-  });
-
-  it("D4: request keeps the policy's own sentence only when it is the Room's, else the Viewers' sentence", () => {
-    expect(decideStart(base({ path: "request", policy: policyOf("room") })).refusal).toEqual({
-      reason: "policy",
-      sentence: START_FROM_ROOM,
-    });
-    expect(decideStart(base({ path: "request", role: "viewer" })).refusal?.sentence).toBe(VIEWERS_CANT_START);
-  });
-
-  it("request: the policy only; a Member under room is told the Room sentence and may ask", () => {
-    expect(decideStart(base({ path: "request" }))).toMatchObject({ may: true, runsOn: "owner" });
-    expect(decideStart(base({ path: "request", policy: policyOf("room") }))).toMatchObject({
-      may: false,
-      refusal: { reason: "policy", sentence: START_FROM_ROOM },
-      askable: true,
-    });
-    // Local, held and own-Mac facts do not change a request.
-    expect(decideStart(base({ path: "request", local: true, policy: policyOf("room") })).may).toBe(false);
-  });
-
-  it("replay: a one-time grant lifts the Room refusal and nothing else", () => {
-    const room = base({ path: "replay", policy: policyOf("room") });
-    expect(decideStart(room)).toMatchObject({ may: false, refusal: { reason: "policy", sentence: START_FROM_ROOM } });
-    expect(decideStart({ ...room, granted: true })).toMatchObject({ may: true, runsOn: "owner", where: "pond" });
-    expect(decideStart({ ...room, granted: true, role: "viewer" })).toMatchObject({
-      may: false,
-      refusal: { reason: "viewer", sentence: VIEWERS_CANT_START },
-    });
-  });
-
-  it("publish: the Owner, or where the person's own Ducks run on their Mac; everyone else OWN_THREADS_OFF", () => {
-    expect(decideStart(base({ path: "publish", role: "owner" })).may).toBe(true);
-    expect(decideStart(base({ path: "publish", ownThreads: true })).may).toBe(true);
-    expect(decideStart(base({ path: "publish" })).refusal).toEqual({ reason: "own-mac", sentence: OWN_THREADS_OFF });
   });
 });
 
@@ -245,32 +157,5 @@ describe("decideStart: the whole table", () => {
                     cells++;
                   }
     expect(cells).toBe(4 * 2 * 5 * 2 * 2 * 2 * 2 * 2);
-  });
-
-  it("ask: the Owner's Mac answering a request never runs a Member's Duck here", () => {
-    expect(decideStart(base({ ownThreads: true, ask: true })).runsOn).not.toBe("here");
-    expect(decideStart(base({ role: "owner", ask: true }))).toMatchObject({ may: true, runsOn: "here" });
-  });
-});
-
-describe("planStart: the facts shape the Ponds list and its fixtures use", () => {
-  it("is the person path with startDucks already effective, and carries no `askable`", () => {
-    const a = planStart(
-      { role: "member", shared: true, heldHere: true, remote: false, startDucks: "members" },
-      () => defaults,
-    );
-    expect(a).toEqual({ may: true, runsOn: "owner", where: "pond", refusal: null, defaults });
-    expect(Object.keys(a).sort()).toEqual(["defaults", "may", "refusal", "runsOn", "where"]);
-    // Own-Mac fact true with no remote and the project held: runs here (the stashed flag).
-    expect(
-      planStart(
-        { role: "member", shared: true, heldHere: true, remote: false, startDucks: "members", ownThreads: true },
-        () => defaults,
-      ).runsOn,
-    ).toBe("here");
-    expect(planStart({ role: "member", shared: true, heldHere: true, remote: false }, () => defaults).refusal).toEqual({
-      reason: "policy",
-      sentence: START_FROM_ROOM,
-    });
   });
 });

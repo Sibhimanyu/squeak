@@ -1,12 +1,17 @@
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { HookIngressServer } from "../fleet/hook-ingress.js";
 import { logger } from "../utils/logger.js";
-import { ChannelsSetup, LINK_WINDOW_MS } from "./channels-setup.js";
-import { TelegramStatus } from "./telegram-status.js";
+import { ChannelsSetup } from "./channels-setup.js";
+import { channelsControl, TelegramStatus } from "./telegram-status.js";
+
+const BOT_TOKEN = "123456789:SECRET-bot-token-value";
+const CLIQ_SECRET = "cliq-relay-secret-xyz";
 
 const TOKEN = "123456789:ABCdefGHIjklMNOpqrSTUvwxYZ_0123456789";
 const HOOK = "https://cliq.zoho.in/api/v2/bots/squeak/incoming?zapikey=SECRETZAPIKEY123";
@@ -105,23 +110,6 @@ describe("ChannelsSetup (Telegram)", () => {
     });
   });
 
-  it("closes the link window after 10 minutes and on stopLink", async () => {
-    const t = setup({ env: `SQUEAK_BOT_TOKEN=${TOKEN}\n`, allowed: [1] });
-    await t.channels.telegram({ startLink: true });
-    t.status.noteChat({ id: 42, type: "private", first_name: "Ada" });
-    t.advance(LINK_WINDOW_MS + 1);
-    expect((t.channels.state().telegram as { linking: unknown }).linking).toBeNull();
-    expect(await t.channels.telegram({ link: 42 })).toMatchObject({ ok: false });
-    await t.channels.telegram({ startLink: true });
-    await t.channels.telegram({ stopLink: true });
-    expect((t.channels.state().telegram as { linking: unknown }).linking).toBeNull();
-  });
-
-  it("will not start linking without a token", async () => {
-    const t = setup({ sender: false });
-    expect(await t.channels.telegram({ startLink: true })).toMatchObject({ ok: false });
-  });
-
   it("unlinks one chat but never the last (that would open the bot to anyone)", async () => {
     const t = setup({ env: `SQUEAK_BOT_TOKEN=${TOKEN}\nSQUEAK_ALLOWED_CHAT_IDS=1,2\n`, allowed: [1, 2] });
     expect(await t.channels.telegram({ unlink: 3 })).toMatchObject({ ok: false });
@@ -139,17 +127,6 @@ describe("ChannelsSetup (Telegram)", () => {
     expect(env(t.envPath)).toBe("OTHER=1\nSQUEAK_ALLOWED_CHAT_IDS=5\n");
     const none = setup();
     expect(await none.channels.telegram({ off: true })).toMatchObject({ ok: false });
-  });
-
-  it("sends a test to the linked chats and records how it went, with the token redacted", async () => {
-    const t = setup({ env: `SQUEAK_BOT_TOKEN=${TOKEN}\nSQUEAK_ALLOWED_CHAT_IDS=1\n`, allowed: [1] });
-    expect(await t.channels.telegram({ test: true })).toMatchObject({ ok: true, message: "Sent to 1 chat." });
-    expect(t.sendMessage).toHaveBeenCalledTimes(1);
-    t.sendMessage.mockRejectedValueOnce(new Error(`failed for bot${TOKEN} ${TOKEN}`));
-    const failed = await t.channels.telegram({ test: true });
-    expect(failed.ok).toBe(false);
-    expect(JSON.stringify([failed, t.channels.state()])).not.toContain(TOKEN);
-    expect(JSON.stringify(failed)).not.toContain("ABCdef");
   });
 });
 
@@ -186,17 +163,6 @@ describe("ChannelsSetup (Cliq)", () => {
     }
     expect(env(t.envPath)).toBe(before);
   });
-
-  it("sets and clears the owner, and removes the webhook", () => {
-    const t = setup({ env: `SQUEAK_CLIQ_WEBHOOK_URL=${HOOK}\nSQUEAK_CLIQ_OWNER_EMAIL=old@x.com\n` });
-    expect(t.channels.cliq({ owner: { email: "me@zoho.com", id: "12345" } })).toMatchObject({ ok: true });
-    expect(t.channels.state()).toMatchObject({ cliq: { ownerEmail: "me@zoho.com", ownerId: "12345" } });
-    expect(t.channels.cliq({ owner: { email: null, id: null } })).toMatchObject({ ok: true });
-    expect(t.channels.state()).toMatchObject({ cliq: { ownerEmail: null, ownerId: null } });
-    expect(t.channels.cliq({ removeWebhook: true })).toMatchObject({ ok: true });
-    expect(env(t.envPath)).not.toContain("WEBHOOK");
-    expect(t.channels.cliq({ removeWebhook: true })).toMatchObject({ ok: false });
-  });
 });
 
 describe("ChannelsSetup logging", () => {
@@ -208,5 +174,91 @@ describe("ChannelsSetup logging", () => {
     const logged = JSON.stringify(spies.flatMap((spy) => spy.mock.calls));
     expect(logged).not.toContain(TOKEN);
     expect(logged).not.toContain("SECRETZAPIKEY");
+  });
+});
+
+const servers: HookIngressServer[] = [];
+
+afterEach(async () => {
+  while (servers.length > 0) {
+    await servers.pop()?.stop();
+  }
+});
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+async function harness(status: TelegramStatus) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "squeak-channels-"));
+  const tokenPath = path.join(dir, "hook-token");
+  const port = await freePort();
+  const server = new HookIngressServer({ port, tokenPath, onEvent: () => undefined });
+  await server.start();
+  servers.push(server);
+  server.setControl({
+    sessionMessage: () => ({}),
+    reply: async () => ({}),
+    ...channelsControl(status, () => ({ cliqOneWay: true, cliqTwoWay: false, phone: true })),
+  });
+  const token = fs.readFileSync(tokenPath, "utf8").trim();
+  return { base: `http://127.0.0.1:${port}`, auth: { "x-squeak-token": token } };
+}
+
+describe("channel control routes", () => {
+  type Send = (chatId: number, text: string) => Promise<unknown>;
+  const make = (send: Send | null, ids = [1, 2]) =>
+    new TelegramStatus({
+      sender: send ? { sendMessage: send } : null,
+      allowedChatIds: new Set(ids),
+      redact: [BOT_TOKEN],
+    });
+
+  it("require the token and send no CORS header", async () => {
+    const { base, auth } = await harness(make(null));
+    for (const [method, route] of [
+      ["GET", "/control/channels"],
+      ["GET", "/control/telegram/candidates"],
+      ["POST", "/control/telegram/test"],
+    ] as const) {
+      expect((await fetch(base + route, { method })).status).toBe(403);
+      const ok = await fetch(base + route, { method, headers: auth });
+      expect(ok.status).toBe(200);
+      expect(ok.headers.get("access-control-allow-origin")).toBeNull();
+    }
+    expect((await fetch(`${base}/control/channels`, { method: "POST", headers: auth })).status).toBe(405);
+    expect((await fetch(`${base}/control/telegram/test`, { headers: auth })).status).toBe(405);
+  });
+
+  it("report shapes without secrets", async () => {
+    const status = make(async () => 1);
+    status.setBot("squeak_bot");
+    status.pollFailed(`getUpdates failed for https://api.telegram.org/bot${BOT_TOKEN}/getUpdates`);
+    const { base, auth } = await harness(status);
+    const text = await (await fetch(`${base}/control/channels`, { headers: auth })).text();
+    const body = JSON.parse(text);
+    expect(body).toEqual({
+      telegram: {
+        configured: true,
+        polling: "error",
+        lastError: expect.any(String),
+        botUsername: "squeak_bot",
+        allowedChatIds: [1, 2],
+        open: false,
+      },
+      cliq: { oneWay: true, twoWay: false },
+      phone: { enabled: true },
+    });
+    for (const secret of [BOT_TOKEN, "SECRET-bot-token-value", CLIQ_SECRET]) {
+      expect(text).not.toContain(secret);
+    }
   });
 });

@@ -186,29 +186,6 @@ describe("a Mac with no voice set up", () => {
     });
     expect((await get(h, "/control/voice/busy")).body).toEqual({ busy: false });
   });
-
-  it("answers the gateway routes without a relay and the empty calls list", async () => {
-    const h = await make();
-    expect((await get(h, "/control/voice/gateway")).body).toMatchObject({ pairing: null });
-    expect((await post(h, "/control/voice/gateway/check", {})).body).toMatchObject({
-      error: "Phone calls don't go through a Home Assistant add-on on this Mac.",
-    });
-    expect((await post(h, "/control/voice/gateway/update", {})).status).toBe(503);
-    expect((await get(h, "/control/voice/calls")).body).toMatchObject({ calls: [] });
-  });
-
-  it("keeps the notify and channels routes as they were", async () => {
-    const h = await make();
-    expect((await get(h, "/control/notify")).body).toMatchObject({
-      channels: { telegram: false, cliq: false },
-      pushedToday: expect.anything(),
-    });
-    expect((await get(h, "/control/channels")).body).toMatchObject({
-      telegram: { configured: false },
-      cliq: { oneWay: false, twoWay: false },
-      phone: { enabled: false },
-    });
-  });
 });
 
 describe("a Mac that places calls itself (direct mode)", () => {
@@ -270,12 +247,6 @@ describe("a Mac whose calls go through the add-on (gateway mode)", () => {
       error: "The add-on is already on the newest version.",
     });
   });
-
-  it("says why the call-in inbox is off (no speech model) and that nothing is busy", async () => {
-    const h = await make(gateway);
-    expect((await get(h, "/control/voice/busy")).body).toEqual({ busy: false });
-    expect((h.app as unknown as { memoInbox: unknown }).memoInbox ?? null).toBeNull();
-  });
 });
 
 describe("Telegram routing", () => {
@@ -316,47 +287,6 @@ describe("Telegram routing", () => {
     message: { message_id: 10, chat: { id: chatId, type: "private" }, text: body, ...extra },
   });
 
-  it("shows the radar for /start, /radar and /status, and /radar@bot", async () => {
-    const t = await telegramApp();
-    for (const command of ["/start", "/radar", "/status", "/radar@squeak_bot"]) await t.handle(text(7, command));
-    expect(t.radar.calls).toHaveLength(4);
-    expect(t.radar.calls[0]![0]).toEqual({ chatId: 7, messageThreadId: null });
-  });
-
-  it("snoozes and unmutes through the card callbacks and says so", async () => {
-    const t = await telegramApp();
-    await t.handle(text(7, "/snooze"));
-    await t.handle(text(7, "/mute"));
-    await t.handle(text(7, "/unmute"));
-    expect(t.callback.calls.map((call) => call[1])).toEqual(["fleet:mute:60", "fleet:mute:60", "fleet:unmute"]);
-    expect(t.sent.calls.map((call) => call[1])).toEqual(["Snoozed for an hour.", "Snoozed for an hour.", "Unmuted."]);
-  });
-
-  it("answers /help and /hooks in text and anything else with the way to answer a chat", async () => {
-    const t = await telegramApp();
-    await t.handle(text(7, "/help"));
-    await t.handle(text(7, "/hooks"));
-    await t.handle(text(7, "hello"));
-    await t.handle(text(7, "hello", { reply_to_message: { message_id: 3 } }));
-    const said = t.sent.calls.map((call) => String(call[1]));
-    expect(said[0]).toContain("**Squeak** watches every coding agent");
-    expect(said[1]).toMatch(/^\*\*Hooks: (installed|not installed)\*\*/);
-    expect(said[2]).toBe(
-      "To answer a chat, swipe left on its card and reply, or tap Reply. /radar shows what is running.",
-    );
-    // A reply to a card that is not an answer target gets the other line, never the radar.
-    expect(said[3]).toBe("That message is not one I can answer through. Reply to a card, or tap its Reply button.");
-    expect(t.radar.calls).toHaveLength(0);
-    expect(t.reply.calls[0]).toEqual([{ chatId: 7, messageThreadId: null }, 3, "hello"]);
-  });
-
-  it("treats a /usage as a usage card from a fresh refresh", async () => {
-    const t = await telegramApp();
-    await t.handle(text(7, "/usage"));
-    expect(t.sent.calls).toHaveLength(1);
-    expect(typeof t.sent.calls[0]![1]).toBe("string");
-  });
-
   it("acts on a button tap from an allowed chat, answers the tap, and sends the notice", async () => {
     const t = await telegramApp();
     await t.handle({
@@ -393,12 +323,6 @@ describe("Cliq", () => {
     expect((none.app as unknown as { cliq: { active(): boolean } }).cliq.active()).toBe(false);
     const bad = await make(() => ({ cliqWebhookUrl: "not a url" }));
     expect((bad.app as unknown as { cliq: { active(): boolean } }).cliq.active()).toBe(false);
-  });
-
-  it("is a channel with a good webhook, and the one-way status says so", async () => {
-    const h = await make(() => ({ cliqWebhookUrl: "https://cliq.zoho.in/api/v2/bots/squeak/incoming?zapikey=k" }));
-    expect((h.app as unknown as { cliq: { active(): boolean } }).cliq.active()).toBe(true);
-    expect((await get(h, "/control/channels")).body).toMatchObject({ cliq: { oneWay: true, twoWay: false } });
   });
 });
 

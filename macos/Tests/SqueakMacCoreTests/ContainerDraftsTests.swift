@@ -22,20 +22,6 @@ final class ContainerDraftsTests: XCTestCase {
         XCTAssertEqual(ContainerDrafts(defaults: d).draft(for: "r"), "hello")
     }
 
-    func testFlushWritesWhatWaitsAndClearIsAtOnce() {
-        let d = defaults()
-        let store = ContainerDrafts(defaults: d, persistDelay: .seconds(30))
-        store.set("kept", for: "r")
-        XCTAssertEqual(ContainerDrafts(defaults: d).draft(for: "r"), "")
-        store.flush()
-        XCTAssertEqual(ContainerDrafts(defaults: d).draft(for: "r"), "kept")
-        store.set("more", for: "r")
-        store.clear("r")   // a send: gone from disk at once, and the waiting write does not bring it back
-        XCTAssertEqual(ContainerDrafts(defaults: d).draft(for: "r"), "")
-        store.flush()
-        XCTAssertEqual(ContainerDrafts(defaults: d).draft(for: "r"), "")
-    }
-
     func testKeysNeverCollideAcrossContainers() {
         let keys = [
             ContainerDrafts.pond("p", thread: "t"), ContainerDrafts.pond("p", thread: "u"), ContainerDrafts.room("p"),
@@ -65,22 +51,13 @@ final class ContainerDraftsTests: XCTestCase {
         XCTAssertNil(d.data(forKey: "squeak.composerDrafts"))
     }
 
-    func testFallbackOnlyWhenThereIsNoDraft() {
-        let store = ContainerDrafts(defaults: defaults())
-        XCTAssertEqual(store.draft(for: "k", fallback: "queued words"), "queued words")
-        store.set("my edit", for: "k")
-        XCTAssertEqual(store.draft(for: "k", fallback: "queued words"), "my edit")
+    func testChoosingAnOptionLeavesTheDraft() {
+        XCTAssertFalse(DraftPolicy.clearsDraft(answering: true, requested: true))
     }
-
-    func testOnlyTheNewestDraftsAreKept() {
-        let store = ContainerDrafts(defaults: defaults(), capacity: 2)
-        store.set("1", for: "a")
-        Thread.sleep(forTimeInterval: 0.01)
-        store.set("2", for: "b")
-        Thread.sleep(forTimeInterval: 0.01)
-        store.set("3", for: "c")
-        XCTAssertEqual(store.count, 2)
-        XCTAssertEqual(store.draft(for: "a"), "")
-        XCTAssertEqual(store.draft(for: "c"), "3")
+    func testAnOrdinarySendClearsIt() {
+        XCTAssertTrue(DraftPolicy.clearsDraft(answering: false, requested: true))
+    }
+    func testASendThatAsksToKeepItKeepsIt() {
+        XCTAssertFalse(DraftPolicy.clearsDraft(answering: false, requested: false))
     }
 }

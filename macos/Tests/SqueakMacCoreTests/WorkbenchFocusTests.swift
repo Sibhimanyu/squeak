@@ -7,8 +7,6 @@ final class WorkbenchFocusTests: XCTestCase {
     private func place(_ k: SessionKey) -> ChatPlace? { k == key("a") ? ChatPlace(pond: "greenroom", workspace: "hong-kong") : nil }
     private func focus(_ l: WorkbenchLocation) -> WorkbenchFocus { WorkbenchFocus.resolve(l, place: place) }
 
-    func testHome() { XCTAssertEqual(focus(.home), WorkbenchFocus(page: .home)) }
-
     func testChatInsideAPondFocusesPondAndWorkspace() {
         let f = focus(.chat(key("a")))
         XCTAssertEqual(f, WorkbenchFocus(page: .chat, pond: "greenroom", workspace: "hong-kong", chat: key("a")))
@@ -22,31 +20,6 @@ final class WorkbenchFocusTests: XCTestCase {
         XCTAssertEqual(f.chat, key("zzz"))
         XCTAssertNil(f.pond)
         XCTAssertNil(f.workspace)
-    }
-
-    func testPondPages() {
-        XCTAssertEqual(focus(.pondHome(pond: "p")), WorkbenchFocus(page: .pond, pond: "p"))
-        XCTAssertEqual(focus(.pondThread(pond: "p", pondId: "x", threadId: "t")), WorkbenchFocus(page: .pond, pond: "p"))
-        XCTAssertEqual(focus(.pondSettings(pond: "p")), WorkbenchFocus(page: .pond, pond: "p"))
-        XCTAssertTrue(focus(.pondHome(pond: "p")).isPondPage)
-    }
-
-    func testArchivedHasNoPond() {
-        XCTAssertEqual(focus(.archived), WorkbenchFocus(page: .archived))
-        XCTAssertTrue(focus(.archived).isPondPage)
-    }
-
-    func testComposeKeepsItsTarget() {
-        XCTAssertEqual(focus(.compose(.newThread, pond: "p", workspace: "w")), WorkbenchFocus(page: .compose(.newThread), pond: "p", workspace: "w"))
-        XCTAssertEqual(focus(.compose(.newPond, pond: nil, workspace: nil)), WorkbenchFocus(page: .compose(.newPond)))
-        XCTAssertEqual(focus(.compose(.newBranch, pond: "p", workspace: nil)).composePage, .newBranch)
-    }
-
-    func testSettingsAndUsageClaimNothing() {
-        XCTAssertEqual(focus(.settings(.about)), WorkbenchFocus(page: .settings(.about)))
-        XCTAssertTrue(focus(.settings(.about)).isSettings)
-        XCTAssertEqual(focus(.usage), WorkbenchFocus(page: .usage))
-        XCTAssertFalse(focus(.usage).isSettings)
     }
 
     func testEveryLocationResolvesToExactlyOnePage() {

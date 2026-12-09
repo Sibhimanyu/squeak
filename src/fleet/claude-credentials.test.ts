@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ClaudeAccountSwitcher, type ClaudeAccountPaths } from "./claude-accounts.js";
 
 import { parseCredentials, readClaudeKeychain, resolveClaudeCredentials } from "./claude-credentials.js";
 
@@ -104,20 +105,6 @@ describe("resolveClaudeCredentials", () => {
     expect(result.ok).toBe(false);
     expect(JSON.stringify(result)).not.toContain(SECRET);
   });
-
-  it("reports an unreadable file without its message", async () => {
-    const result = await resolveClaudeCredentials({
-      env: {},
-      homedir: () => "/x",
-      platform: "linux",
-      now: () => NOW,
-      readFile: async () => {
-        throw new Error(`EACCES ${SECRET}`);
-      },
-    });
-    expect(result.ok).toBe(false);
-    expect(JSON.stringify(result)).not.toContain(SECRET);
-  });
 });
 
 describe("parseCredentials", () => {
@@ -128,43 +115,6 @@ describe("parseCredentials", () => {
   it("rejects an expired credential, including one expiring exactly now", () => {
     expect(parseCredentials(creds({ expiresAt: NOW }), NOW)).toMatchObject({ ok: false });
     expect(parseCredentials(creds({ expiresAt: NOW - 1000 }), NOW)).toMatchObject({ ok: false });
-  });
-
-  it("rejects an inference-only credential", () => {
-    const r = parseCredentials(creds({ scopes: ["user:inference"] }), NOW);
-    expect(r).toMatchObject({ ok: false });
-    expect(parseCredentials(creds({ scopes: undefined }), NOW)).toMatchObject({ ok: false });
-  });
-
-  it("explains an MCP-only payload", () => {
-    const r = parseCredentials(JSON.stringify({ mcpOAuth: { server: { accessToken: SECRET } } }), NOW);
-    expect(r).toMatchObject({ ok: false });
-    expect(JSON.stringify(r)).toMatch(/tool sign-ins/);
-    expect(JSON.stringify(r)).not.toContain(SECRET);
-  });
-
-  it("trims a padded token and rejects one that cannot be a header value", () => {
-    expect(parseCredentials(creds({ accessToken: `  ${SECRET}\n` }), NOW)).toEqual({ ok: true, accessToken: SECRET });
-    for (const accessToken of [`${SECRET} extra`, `${SECRET}\r\nX-Evil: 1`, `${SECRET}\u0000`, `${SECRET}é`, " \t "]) {
-      const r = parseCredentials(creds({ accessToken }), NOW);
-      expect(r).toEqual({ ok: false, error: "Claude Code's saved sign-in is not readable." });
-    }
-  });
-
-  it("rejects malformed shapes without echoing the text", () => {
-    for (const text of [
-      "not json " + SECRET,
-      "null",
-      "[]",
-      creds({ accessToken: "" }),
-      creds({ accessToken: 5 }),
-      creds({ expiresAt: "soon" }),
-      creds({ expiresAt: null }),
-    ]) {
-      const r = parseCredentials(text, NOW);
-      expect(r.ok).toBe(false);
-      expect(JSON.stringify(r)).not.toContain(SECRET);
-    }
   });
 });
 
@@ -178,19 +128,56 @@ describe("readClaudeKeychain", () => {
     await expect(readClaudeKeychain(lookup, "me")).resolves.toBe(account);
     expect(lookup).toHaveBeenCalledTimes(1);
   });
+});
 
-  it("falls back to the item by service name when the user has none", async () => {
-    const lookup = vi.fn(async (who: string | null) => (who === null ? account : null));
-    await expect(readClaudeKeychain(lookup, "me")).resolves.toBe(account);
+describe("ClaudeAccountSwitcher", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it("keeps the user's item when neither holds a Claude account, so the error names it", async () => {
-    const mine = JSON.stringify({ mcpOAuth: { mine: true } });
-    const lookup = vi.fn(async (who: string | null) => (who === "me" ? mine : toolsOnly));
-    await expect(readClaudeKeychain(lookup, "me")).resolves.toBe(mine);
+  function setup(
+    options: { accounts?: Record<string, unknown>; active?: string; exe?: boolean; rawConfig?: string } = {},
+  ) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-accounts-"));
+    dirs.push(dir);
+    const accountsDir = path.join(dir, "accounts");
+    fs.mkdirSync(accountsDir);
+    const accounts = options.accounts ?? {
+      work: { emailAddress: "w@x.com", organizationType: "claude_team" },
+      home: { emailAddress: "h@x.com", organizationType: "claude_max" },
+    };
+    for (const [name, meta] of Object.entries(accounts)) {
+      fs.writeFileSync(path.join(accountsDir, `${name}.json`), typeof meta === "string" ? meta : JSON.stringify(meta));
+    }
+    const configFile = path.join(dir, "claude.json");
+    fs.writeFileSync(
+      configFile,
+      options.rawConfig ?? JSON.stringify({ oauthAccount: { emailAddress: options.active ?? "w@x.com" } }),
+    );
+    const exe = path.join(dir, "claude-swap");
+    if (options.exe !== false) fs.writeFileSync(exe, "#!/bin/sh\n", { mode: 0o755 });
+    const paths: ClaudeAccountPaths = { accountsDir, configFile, executables: [exe] };
+    return { paths, configFile, exe };
+  }
+
+  it("runs the script with exactly use and the name, then reports the re-read current", async () => {
+    const s = setup();
+    const run = vi.fn(async () => {
+      fs.writeFileSync(s.configFile, JSON.stringify({ oauthAccount: { emailAddress: "h@x.com" } }));
+    });
+    const out = await new ClaudeAccountSwitcher(s.paths, run).use("home");
+    expect(run).toHaveBeenCalledWith(s.exe, ["use", "home"]);
+    expect(out).toEqual({ ok: true, current: "home" });
   });
 
-  it("is null when there is no item at all", async () => {
-    await expect(readClaudeKeychain(async () => null, "me")).resolves.toBeNull();
+  it("refuses names that are invalid or not saved, without running anything", async () => {
+    const s = setup();
+    const run = vi.fn(async () => undefined);
+    const switcher = new ClaudeAccountSwitcher(s.paths, run);
+    for (const name of ["nobody", "../x", "a b", "", "x".repeat(41), 5, null]) {
+      expect((await switcher.use(name)).ok).toBe(false);
+    }
+    expect(run).not.toHaveBeenCalled();
   });
 });

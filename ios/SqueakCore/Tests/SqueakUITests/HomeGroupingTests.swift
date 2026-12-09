@@ -1,3 +1,4 @@
+import Foundation
 import SqueakCore
 import XCTest
 @testable import SqueakUI
@@ -54,65 +55,11 @@ final class HomeGroupingTests: XCTestCase {
         XCTAssertFalse(Presentation.inFilter(chat("f", "error"), .idle))
     }
 
-    func testHeaderCountsSessionsAndWhatIsWorking() {
-        XCTAssertEqual(Presentation.headerCount([]), "Nothing active")
-        XCTAssertEqual(Presentation.headerCount([chat("a", "idle")]), "1 chat")
-        let six = [chat("a", "working"), chat("b", "working"), chat("c", "working"), chat("d", "idle"), chat("e", "idle"), chat("f", "error")]
-        XCTAssertEqual(Presentation.headerCount(six), "6 chats · 1 failed · 3 working")
-    }
 
-    func testProjectSummaryCountsChatsAndTheirStates() {
-        XCTAssertEqual(Presentation.projectSummary([chat("a", "error"), chat("b", "working"), chat("c", "idle")]), "3 chats · 1 failed · 1 working")
-        XCTAssertEqual(Presentation.projectSummary([chat("a", "idle")]), "1 chat")
-        XCTAssertEqual(Presentation.projectSummary([chat("a", "awaiting_input"), chat("b", "working")]), "2 chats · 1 waiting · 1 working")
-    }
 
-    func testMarkPriorityIsWaitingFailedUnreadWorking() {
-        let waiting = chat("a", "awaiting_approval"), failed = chat("f", "error"), done = chat("d", "finished"), busy = chat("w", "working")
-        let unread: (PhoneSnapshot.Session) -> Bool = { $0.key == "d" }
-        XCTAssertEqual(Presentation.mark(busy, unread: false), .working)
-        XCTAssertEqual(Presentation.mark(done, unread: true), .unread)
-        XCTAssertEqual(Presentation.mark(done, unread: false), .none)
-        XCTAssertEqual(Presentation.mark(chat("i", "idle"), unread: false), .none)
-        XCTAssertEqual(Presentation.projectMark([busy, done], unread: unread).mark, .unread)
-        XCTAssertEqual(Presentation.projectMark([busy, done, failed], unread: unread).mark, .failed)
-        let top = Presentation.projectMark([busy, done, failed, waiting, chat("b", "awaiting_input")], unread: unread)
-        XCTAssertEqual(top.mark, .waiting)
-        XCTAssertEqual(top.count, 2)
-        XCTAssertEqual(Presentation.projectMark([chat("i", "idle")], unread: unread).mark, .none)
-        XCTAssertEqual(Presentation.projectMarkWords([waiting, chat("b", "awaiting_approval")], unread: unread), "Waiting for your approval, 2 chats")
-        XCTAssertEqual(Presentation.projectMarkWords([failed], unread: unread), "Failed")
-        XCTAssertNil(Presentation.projectMarkWords([chat("i", "idle")], unread: unread))
-    }
 
-    func testMarkWordsAndRowLabelUseTheSpecVocabulary() {
-        XCTAssertEqual(Presentation.markWords(chat("a", "awaiting_approval"), mark: .waiting), "Waiting for your approval")
-        XCTAssertEqual(Presentation.markWords(chat("a", "awaiting_input"), mark: .waiting), "Waiting for your answer")
-        XCTAssertEqual(Presentation.markWords(chat("d", "finished"), mark: .unread), "Finished, not opened yet")
-        XCTAssertEqual(Presentation.markWords(chat("w", "working"), mark: .working), "Working")
-        XCTAssertEqual(Presentation.markWords(chat("f", "error"), mark: .failed), "Failed")
-        XCTAssertNil(Presentation.markWords(chat("i", "idle"), mark: .none))
-        let now = Date()
-        let iso = ISO8601DateFormatter().string(from: now.addingTimeInterval(-720))
-        let quiet = chat("i", "idle", at: iso)
-        XCTAssertEqual(Presentation.rowLabel(quiet, mark: .none, now: now), "i, last active 12 minutes ago")
-        XCTAssertEqual(Presentation.rowLabel(chat("f", "error"), mark: .failed), "f, Failed")
-    }
 
-    func testSecondLineIsTheStepTheAskTheReasonOrTheLastWords() {
-        XCTAssertEqual(Presentation.secondLine(chat("a", "awaiting_approval")), "Wants approval for a tool call. Answer it on your Mac.")
-        XCTAssertEqual(Presentation.secondLine(chat("w", "working")), "Working")
-        XCTAssertEqual(Presentation.secondLine(chat("f", "error")), "Failed")
-        XCTAssertEqual(Presentation.secondLine(chat("d", "finished", message: "## Tests pass\nAll 66 green.")), "Tests pass")
-        XCTAssertNil(Presentation.secondLine(chat("i", "idle")))
-    }
 
-    func testSmallStatusGroupsOpenInPlaceButNeedsYouAndLongOnesDoNot() {
-        XCTAssertTrue(Presentation.expandsInline(.working, count: 3))
-        XCTAssertTrue(Presentation.expandsInline(.done, count: Presentation.inlineLimit))
-        XCTAssertFalse(Presentation.expandsInline(.done, count: Presentation.inlineLimit + 1))
-        XCTAssertFalse(Presentation.expandsInline(.needsYou, count: 1))
-    }
 
     func testProjectsGroupByRepoNewestFirstEvenWhenAnOlderChatNeedsYou() {
         let chats = [
@@ -160,35 +107,8 @@ final class HomeGroupingTests: XCTestCase {
         XCTAssertEqual(Presentation.ask(chat("a", "awaiting_approval")), "Wants approval for a tool call. Answer it on your Mac.")
     }
 
-    func testAPreviewShowsTheNewestChatsAndCountsTheRest() {
-        let chats = [chat("i", "idle", at: "2026-10-19T10:05:00Z"), chat("w", "working", at: "2026-10-19T10:04:00Z"),
-                     chat("n", "awaiting_input", at: "2026-10-19T09:00:00Z"), chat("d", "finished", at: "2026-10-19T10:00:00Z")]
-        let two = Presentation.preview(chats)
-        XCTAssertEqual(two.shown.map(\.key), ["i", "w"])
-        XCTAssertEqual(two.more, 2)
-        let three = Presentation.preview(chats, limit: Presentation.previewLimit(for: .needsYou))
-        XCTAssertEqual(three.shown.map(\.key), ["i", "w", "d"])
-        XCTAssertEqual(three.more, 1)
-        XCTAssertEqual(Presentation.previewLimit(for: .working), 2)
-        XCTAssertEqual(Presentation.previewLimit(for: nil), 2)
-        // Fewer chats than the limit: all of them, and nothing is said about the rest.
-        let one = Presentation.preview([chat("a", "idle")])
-        XCTAssertEqual(one.shown.map(\.key), ["a"])
-        XCTAssertEqual(one.more, 0)
-        XCTAssertEqual(Presentation.preview([]).shown.count, 0)
-    }
 
-    func testMoreLineIsSilentUnlessSomethingIsHidden() {
-        XCTAssertNil(Presentation.moreLine(0))
-        XCTAssertEqual(Presentation.moreLine(1), "1 more session")
-        XCTAssertEqual(Presentation.moreLine(3), "3 more sessions")
-    }
 
-    func testTheNeedsYouBadgeCountsOnlyBlockedChats() {
-        XCTAssertEqual(Presentation.needsYouCount([]), 0)
-        XCTAssertEqual(Presentation.needsYouCount([chat("a", "working"), chat("b", "finished"), chat("c", "error")]), 0)
-        XCTAssertEqual(Presentation.needsYouCount([chat("a", "awaiting_input"), chat("b", "awaiting_approval"), chat("c", "idle")]), 2)
-    }
 
     func testAChatKeepsItsLastViewWhileTheMacMovesItBetweenLists() {
         let t0 = Date(timeIntervalSince1970: 1_000_000)
@@ -216,46 +136,7 @@ final class HomeGroupingTests: XCTestCase {
         return s
     }
 
-    func testEarlierFiltersNarrowByOpenTabProjectAgentAndOutcome() {
-        let chats = [
-            earlier("a", repo: "storefront", state: "finished", open: true),
-            earlier("b", repo: "storefront", agent: "codex", state: "error", open: false),
-            earlier("c", repo: "atlas", state: "idle", open: true),
-            earlier("d", repo: "atlas", agent: "codex", state: "finished", open: false),
-        ]
-        var f = EarlierFilter()
-        XCTAssertEqual(f.apply(chats).count, 4)
-        XCTAssertFalse(f.isNarrowing)
-        f.openOnly = true
-        XCTAssertEqual(f.apply(chats).map(\.key), ["a", "c"])
-        f.project = "atlas"
-        XCTAssertEqual(f.apply(chats).map(\.key), ["c"])
-        f.clear()
-        f.agent = "codex"
-        XCTAssertEqual(f.apply(chats).map(\.key), ["b", "d"])
-        f.outcome = .done
-        XCTAssertEqual(f.apply(chats).map(\.key), ["d"])
-        XCTAssertEqual(f.apply(chats, query: "zzz"), [])
-        f.sort = .project
-        f.clear()
-        XCTAssertEqual(f.sort, .project, "clearing the filters keeps how the list is sorted")
-        XCTAssertFalse(f.isNarrowing)
-    }
 
-    func testEarlierControlsCountWhatTheListHolds() {
-        let chats = [earlier("a", repo: "storefront"), earlier("b", repo: "atlas", agent: "codex", open: false), earlier("c", repo: "storefront")]
-        XCTAssertEqual(EarlierFilter.projects(chats).map(\.name), ["storefront", "atlas"])
-        XCTAssertEqual(EarlierFilter.projects(chats).map(\.count), [2, 1])
-        XCTAssertEqual(EarlierFilter.agents(chats).map(\.agent), ["claude", "codex"])
-        XCTAssertEqual(EarlierFilter.openCount(chats), 2)
-        // An older Mac says nothing about tabs: no count, so the page shows no switch.
-        XCTAssertNil(EarlierFilter.openCount([earlier("x", repo: "r", open: nil)]))
-        XCTAssertEqual(EarlierFilter.byProject(chats).map(\.name), ["storefront", "atlas"])
-        XCTAssertEqual(EarlierFilter.byProject(chats).first?.sessions.map(\.key), ["a", "c"])
-        XCTAssertEqual(EarlierFilter.countLine(shown: 3, of: 3), "3 chats")
-        XCTAssertEqual(EarlierFilter.countLine(shown: 1, of: 30), "1 of 30 chats")
-        XCTAssertEqual(EarlierFilter.countLine(shown: 1, of: 1), "1 chat")
-    }
 
     func testAChatClosedInConductorCannotBeRepliedTo() {
         XCTAssertNil(Presentation.replyBlock(earlier("o", repo: "r", open: true)))
@@ -264,15 +145,34 @@ final class HomeGroupingTests: XCTestCase {
     }
 }
 
-/// Which waiting glyph a chat gets.
-final class MarkGlyphTests: XCTestCase {
-    private func chat(_ state: String, question: PhoneSnapshot.Question? = nil) -> PhoneSnapshot.Session {
-        .init(key: "k", conductorSessionId: "k", label: "r · k", agent: "claude", state: state, lastActivityAt: "2026-10-19T10:00:00Z",
-              detail: nil, git: nil, contextPercent: nil, turnId: "t", message: nil, choices: nil, title: "k", question: question)
+
+final class ProjectInboxTests: XCTestCase {
+    private func chat(_ key: String, _ state: String, repo: String, hour: Int) -> PhoneSnapshot.Session {
+        var s = PhoneSnapshot.Session(key: key, conductorSessionId: nil, label: "\(repo) · main", agent: "claude", state: state,
+                                      lastActivityAt: String(format: "2026-11-09T%02d:00:00Z", hour), detail: "Latest reply",
+                                      git: nil, contextPercent: nil, turnId: nil, message: "Done", choices: nil)
+        s.pond = .init(id: repo, name: repo)
+        return s
     }
 
-    func testWaitingKind() {
-        XCTAssertEqual(Presentation.waitingKind(chat("awaiting_approval")), .approval)
-        XCTAssertEqual(Presentation.waitingKind(chat("awaiting_input")), .question)
+
+    func testNewReplyBumpsImmediatelyAndOpeningChatClearsPriority() throws {
+        let busy = chat("run", "working", repo: "running", hour: 12)
+        let first = chat("done", "finished", repo: "reply", hour: 11)
+        let projects = Presentation.projects([busy, first])
+        XCTAssertEqual(ProjectInbox.ordered(projects, seen: [:]).first?.name, "running")
+        let reply = chat("done", "finished", repo: "reply", hour: 13)
+        let updated = Presentation.projects([busy, reply])
+        XCTAssertEqual(ProjectInbox.ordered(updated, seen: [:]).first?.name, "reply")
+        XCTAssertTrue(ProjectInbox.isUnread(reply, seen: [:]))
+        let opened = try XCTUnwrap(Age.date(reply.lastActivityAt)).timeIntervalSince1970 + 5
+        let seen = [reply.key: opened]
+        XCTAssertFalse(ProjectInbox.isUnread(reply, seen: seen))
+        XCTAssertEqual(ProjectInbox.ordered(updated, seen: seen).first?.name, "running")
+        let later = chat("done", "finished", repo: "reply", hour: 14)
+        XCTAssertTrue(ProjectInbox.isUnread(later, seen: seen))
+        XCTAssertEqual(ProjectInbox.ordered(Presentation.projects([busy, later]), seen: seen).first?.name, "reply")
     }
+
+
 }

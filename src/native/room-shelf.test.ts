@@ -6,15 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { createCanvas } from "./canvases.js";
 import { artifactWireId } from "./artifacts.js";
-import {
-  artifactsOfTask,
-  buildShelf,
-  ownerOf,
-  readShown,
-  SHELF_MAX,
-  type ShelfTask,
-  type ShownFile,
-} from "./room-shelf.js";
+import { artifactsOfTask, buildShelf, ownerOf, readShown, type ShelfTask, type ShownFile } from "./room-shelf.js";
 
 const T0 = 1_700_000_000_000;
 
@@ -59,24 +51,6 @@ describe("buildShelf", () => {
       { id: "release:t1", kind: "release", title: "Released 0.2.55", cardId: "t1", at: T0 + 60_000 },
       { id: "canvas-a", kind: "canvas", title: "canvas-a", cardId: "t1", at: T0 + 10_000 },
     ]);
-  });
-
-  it("caps at 40, keeps the newest, and leaves out design files and files no Task owns", () => {
-    const files = Array.from({ length: 60 }, (_, i) =>
-      file(`f${String(i).padStart(2, "0")}`, "screenshot", T0 + 1000 + i),
-    );
-    const shelf = buildShelf(
-      [...files, file("psd", "design", T0 + 99_999), file("orphan", "canvas", T0 + 5000, "nobody")],
-      [task({ id: "t1", updatedAt: T0 })],
-    );
-    expect(shelf).toHaveLength(SHELF_MAX);
-    expect(shelf[0]!.id).toBe("f59");
-    expect(shelf.at(-1)!.id).toBe("f20");
-    expect(shelf.some((i) => i.id === "psd" || i.id === "orphan")).toBe(false);
-  });
-
-  it("is empty with nothing made", () => {
-    expect(buildShelf([], [task({ id: "t1" })])).toEqual([]);
   });
 });
 

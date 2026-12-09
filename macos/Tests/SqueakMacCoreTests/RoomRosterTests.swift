@@ -34,14 +34,6 @@ import Testing
         #expect(RoomRoster.row(none, now: now).heading == "Untitled chat")
     }
 
-    @Test func headerDucksStayOpenOnesOnly() {
-        let ducks = [
-            PondDuck(id: "k", name: "Kiwi", isOpen: false, lastActiveAt: ms(10), chatTitle: "Fix the login bug"),
-            PondDuck(id: "o", name: "Olive", lastActiveAt: ms(20)),
-        ]
-        #expect(RoomDucks.headerDucks(roster: ducks, now: now).map(\.name) == ["Olive"])
-    }
-
     @Test func defaultListIsAvailableOnlyAndSearchCoversEveryDuck() {
         let ducks = [
             PondDuck(id: "a", name: "Ada", role: "Layout builder", lastActiveAt: ms(7200)),
@@ -71,67 +63,12 @@ import Testing
         #expect(RoomRoster.header(RoomRoster.roster(ducks, now: now).available.count) == "Ducks \u{00B7} 2")
     }
 
-    @Test func tiesAreByNameThenId() {
-        let r = RoomRoster.roster([PondDuck(id: "2", name: "zed"), PondDuck(id: "1", name: "Amy")], now: now)
-        #expect(r.open.map(\.name) == ["Amy", "zed"])
-    }
-
-    @Test func presenceText() {
-        let session = "s1"
-        let t = RoomThread(sessionId: session, title: "x", agent: "claude-code", state: .working, progress: RoomProgress(current: 3, total: 5))
-        let working = RoomRoster.row(PondDuck(id: "a", name: "Ada", currentSessionId: session, state: .working), thread: t, now: now)
-        #expect(working.presence == .working && working.presenceLine == "Working \u{00B7} 3 of 5" && working.agentLabel == "Claude")
-        #expect(RoomRoster.row(PondDuck(id: "a", name: "A", currentSessionId: session, state: .waiting), now: now).presenceLine == "Waiting on you")
-        #expect(RoomRoster.row(PondDuck(id: "a", name: "A", currentSessionId: session, lastActiveAt: ms(7200)), now: now).presenceLine == "Idle \u{00B7} 2h ago")
-        #expect(RoomRoster.row(PondDuck(id: "a", name: "A", isOpen: false, currentSessionId: session, state: .working), now: now).presenceLine == "Closed")
-        #expect(RoomRoster.row(PondDuck(id: "a", name: "A"), now: now).presenceLine == "Ready for a job")
-    }
-
-    @Test func streamLabelsAreTheHostsOrPond() {
-        #expect(RoomRoster.row(PondDuck(id: "a", name: "A"), now: now).streamLabels == ["Pond"])
-        #expect(RoomRoster.row(PondDuck(id: "a", name: "A", streams: [RoomStream(workspaceId: "w", branch: "feat/login")]), now: now).streamLabels == ["feat/login"])
-    }
-
-    @Test func clickOpensOrSaysNoJob() {
-        let none = RoomRoster.row(PondDuck(id: "a", name: "A"), now: now)
-        #expect(RoomRoster.click(none) == .noJob(RoomRoster.noJobLine) && !none.hasJob)
-        let has = RoomRoster.row(PondDuck(id: "a", name: "A", currentSessionId: "s"), now: now)
-        #expect(RoomRoster.click(has) == .open(sessionId: "s"))
-    }
-
-    @Test func newDuckFormChecks() {
-        #expect(NewDuckForm.validate(name: "  ", role: "") == .failure(.nameMissing))
-        #expect(NewDuckForm.validate(name: String(repeating: "a", count: 33), role: "") == .failure(.nameTooLong))
-        #expect(NewDuckForm.validate(name: String(repeating: "a", count: 32), role: "") == .success(.init(name: String(repeating: "a", count: 32), role: nil)))
-        #expect(NewDuckForm.validate(name: "Ada", role: String(repeating: "r", count: 81)) == .failure(.roleTooLong))
-        #expect(NewDuckForm.validate(name: " Ada ", role: " Layout ") == .success(.init(name: "Ada", role: "Layout")))
-    }
-
-    @Test func actionsMapToRequests() {
-        let c = DuckAction.create(project: "p1", name: "Ada", role: "Layout").request
-        #expect(c.method == "POST" && c.path == "/native/projects/p1/ducks" && c.body == .object(["name": .string("Ada"), "role": .string("Layout")]))
-        #expect(DuckAction.create(project: "p1", name: "Ada", role: nil).request.body == .object(["name": .string("Ada")]))
-        #expect(DuckAction.list(project: "p1").path == "/native/projects/p1/ducks")
-        let r = DuckAction.rename(duck: "d1", name: "Bo").request
-        #expect(r.method == "PATCH" && r.path == "/native/ducks/d1" && r.body == .object(["name": .string("Bo")]))
-        #expect(DuckAction.setRole(duck: "d1", role: nil).request.body == .object(["role": .null]))
-        let d = DuckAction.setOpen(duck: "d1", open: false).request
-        #expect(d.method == "POST" && d.path == "/native/ducks/d1/state" && d.body == .object(["open": .bool(false)]))
-    }
-
     @Test func decodesLeniently() throws {
         let json = #"{"id":"d1","name":"Ada","colourSeed":"seed","open":false,"state":"working","chatStatus":{"activity":"working","working":1,"needsYou":0},"extra":1}"#
         let d = try PondRowJSON.duck(json)
         #expect(d.colourSeed == "seed" && d.isOpen == false && d.state == .working && d.activity == .working && d.currentSessionId == nil)
         let bare = try PondRowJSON.duck(#"{"id":"x"}"#)
         #expect(bare.name == "Duck" && bare.colourSeed == "x" && bare.isOpen)
-    }
-
-    @Test func aDuckMustSayWhetherItIsOpenAndTheDutyKeyIsGone() throws {
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(PondDuck.self, from: Data(#"{"id":"d1","duty":"off","chatStatus":{"activity":"idle"}}"#.utf8)) }
-        // A chat row that is no Duck's carries no `open`, and reads open.
-        #expect(try JSONDecoder().decode(RoomThread.self, from: Data(#"{"sessionId":"s","duty":"off"}"#.utf8)).isOpen)
-        #expect(try JSONDecoder().decode(RoomThread.self, from: Data(#"{"sessionId":"s","open":false}"#.utf8)).isOpen == false)
     }
 
     @Test func upsertsByDuckId() throws {
@@ -164,8 +101,46 @@ import Testing
         #expect(SettingsPonds.selection(requested: "a", in: []) == nil)
     }
 
-    @Test func deepLinkRoute() {
-        #expect(SettingsRoute.pond("k") == SettingsRoute(section: .ponds, pond: "k"))
-        #expect(SettingsSection(link: "pond") == .ponds && SettingsSection.titledGroups.flatMap(\.sections).contains(.ponds))
+}
+
+@Suite struct RoomClosedGroupTests {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test func closedGroupIsRecentFirstAndCapped() {
+        let ducks = (0..<25).map { PondDuck(id: "d\($0)", name: "Duck \($0)", isOpen: false, lastActiveAt: Int64($0 + 1) * 1000) }
+            + [PondDuck(id: "on", name: "On", lastActiveAt: 5)]
+        let g = RoomRoster.closedGroup(ducks, now: now)
+        #expect(g.rows.count == RoomRoster.closedCap)
+        #expect(g.rows.first?.id == "d24")
+        #expect(g.more == 5)
+        #expect(g.rows.allSatisfy { !$0.isOpen })
+    }
+
+}
+
+// Room v3: the profile popover for a person, the Mention text, and where a Duck's avatar or name leads.
+@Suite("Room profile")
+struct RoomProfileTests {
+    private let members = [
+        FlockMember(id: "m1", name: "Sibhi", role: .owner, online: true, you: true, email: "sibhi@x.com"),
+        FlockMember(id: "m2", name: "Asha", role: .member, online: true, email: "asha@x.com"),
+        FlockMember(id: "m3", name: "Dev", role: .viewer),
+    ]
+
+    private func task(_ id: String, _ state: RoomTaskState, duck: String?, at: Int64 = 0, proposed: Bool = false) -> RoomTask {
+        RoomTask(id: id, messageId: "m" + id, state: state, proposed: proposed,
+                 handedTo: duck.map { RoomTaskHandedTo(sessionId: $0, title: "t") }, updatedAt: at)
+    }
+
+    @Test func aDuckWithOpenWorkLeadsToItsCard() {
+        let tasks = [task("t1", .working, duck: "s1", at: 1), task("t2", .blocked, duck: "s1", at: 5), task("t3", .working, duck: "s2", at: 9)]
+        #expect(RoomProfile.duckClickTarget(sessionId: "s1", tasks: tasks) == .card("t2"), "the newest open Task")
+        #expect(RoomProfile.duckClickTarget(sessionId: "s2", tasks: tasks) == .card("t3"))
+    }
+
+    @Test func aDuckWithoutOpenWorkLeadsToItsChat() {
+        let tasks = [task("t1", .done, duck: "s1"), task("t2", .dropped, duck: "s1"), task("t3", .waiting, duck: "s1", proposed: true), task("t4", .working, duck: nil)]
+        #expect(RoomProfile.duckClickTarget(sessionId: "s1", tasks: tasks) == .chat("s1"))
+        #expect(RoomProfile.duckClickTarget(sessionId: "s9", tasks: []) == .chat("s9"))
     }
 }

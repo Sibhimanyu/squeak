@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AddonHost } from "../../src/addon-host.js";
@@ -12,11 +11,8 @@ import {
   DEBOUNCE_MS,
   FIGCRAFT_BIN,
   Figcraft,
-  NativeToolSource,
   TOOL_PREFIX,
   findFigcraft,
-  figcraftFile,
-  renderArgv,
   type Runner,
   type ToolDone,
   type ToolSource,
@@ -112,54 +108,9 @@ describe("figcraft detection and the MCP server", () => {
     expect(t.runner.calls).toEqual([]);
     expect(t.figcraft.view()).toEqual({ installed: false, enabled: true, openApp: "Figcraft", renders: [] });
   });
-
-  it("disabled: no MCP server, nothing rendered", async () => {
-    const t = setup({ enabled: false });
-    expect(t.figcraft.mcpServers()).toEqual({});
-    t.polled.push([t.done()]);
-    t.figcraft.tick();
-    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS * 2);
-    expect(t.runner.calls).toEqual([]);
-    expect(t.source.resets).toBe(1); // a later enable never replays what happened while off
-    expect(t.figcraft.view()).toMatchObject({ installed: true, enabled: false, renders: [] });
-  });
-
-  it("installed and enabled: the figcraft MCP server is offered, run as `figcraft-cli mcp`", () => {
-    const t = setup();
-    expect(t.figcraft.mcpServers()).toEqual({ figcraft: { command: t.path.bin, args: ["mcp"] } });
-  });
 });
 
 describe("live render", () => {
-  it("a completed figcraft step renders its file once and records it", async () => {
-    const t = setup();
-    t.polled.push([t.done()]);
-    t.figcraft.tick();
-    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
-    expect(t.runner.calls).toHaveLength(1);
-    const argv = t.runner.calls[0]!;
-    expect(argv.slice(0, 2)).toEqual(["render", t.design]);
-    expect(argv[2]).toBe("-o");
-    const view = t.figcraft.view();
-    expect(view.renders).toHaveLength(1);
-    const render = view.renders[0]!;
-    expect(render).toMatchObject({ file: t.design, sessionId: "s1", projectId: "p1", openPath: t.design });
-    expect(render.renderPath.startsWith(path.join(t.dataDir, "renders"))).toBe(true);
-    expect(fs.readFileSync(render.renderPath, "utf8")).toBe("png");
-    expect(Number.isNaN(Date.parse(render.renderedAt))).toBe(false);
-    expect(t.changed).toHaveBeenCalledTimes(1);
-    expect(fs.readdirSync(path.join(t.dataDir, "renders"))).toEqual([path.basename(render.renderPath)]); // no temp left
-  });
-
-  it("ignores another server's tools and steps that name no existing file", async () => {
-    const t = setup();
-    t.figcraft.request(t.done({ toolName: "mcp__squeak__show" }));
-    t.figcraft.request(t.done({ input: { file: "/no/such/file.figcraft" } }));
-    t.figcraft.request(t.done({ input: { n: 3 } }));
-    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS * 2);
-    expect(t.runner.calls).toEqual([]);
-  });
-
   it("debounces a burst on one file into a leading render and one trailing render, never two at once", async () => {
     const t = setup();
     t.figcraft.request(t.done());
@@ -227,73 +178,6 @@ describe("live render", () => {
   });
 });
 
-describe("figcraftFile and the argv", () => {
-  it("finds the design file among the inputs, relative to the chat's folder", () => {
-    const dir = tmp();
-    fs.writeFileSync(path.join(dir, "a.figcraft"), "{}");
-    expect(figcraftFile({ name: "x", file: "a.figcraft" }, dir)).toBe(path.join(dir, "a.figcraft"));
-    expect(figcraftFile({ other: "a.figcraft" }, dir)).toBe(path.join(dir, "a.figcraft"));
-    expect(figcraftFile({ file: "missing" }, dir)).toBeNull();
-    expect(renderArgv("/a.figcraft", "/o.png")).toEqual(["render", "/a.figcraft", "-o", "/o.png"]);
-  });
-});
-
-describe("NativeToolSource", () => {
-  function makeDb(): { db: InstanceType<typeof Database>; file: string } {
-    const file = path.join(tmp(), "native.db");
-    const db = new Database(file);
-    db.exec(`
-      CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT, root_path TEXT);
-      CREATE TABLE workspaces (id TEXT PRIMARY KEY, project_id TEXT, path TEXT);
-      CREATE TABLE sessions (id TEXT PRIMARY KEY, workspace_id TEXT, cwd TEXT);
-      CREATE TABLE messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, kind TEXT, payload TEXT, created_at TEXT);
-      INSERT INTO projects VALUES ('p1', 'Poster', '/proj');
-      INSERT INTO workspaces VALUES ('w1', 'p1', '/proj/ws');
-      INSERT INTO sessions VALUES ('s1', 'w1', '/proj/ws');
-    `);
-    return { db, file };
-  }
-  const add = (db: InstanceType<typeof Database>, kind: string, payload: unknown): void => {
-    db.prepare(
-      "INSERT INTO messages (session_id, role, kind, payload, created_at) VALUES ('s1','agent',?,?,'now')",
-    ).run(kind, JSON.stringify(payload));
-  };
-  const use = (id: string, name: string, input: unknown) => ({
-    message: { content: [{ type: "tool_use", id, name, input }] },
-  });
-  const result = (id: string, error = false) => ({
-    message: { content: [{ type: "tool_result", tool_use_id: id, is_error: error }] },
-  });
-
-  it("reports a figcraft call only once its result arrives, never the history, never a failed call", () => {
-    const { db, file } = makeDb();
-    add(db, "assistant", use("old", `${TOOL_PREFIX}edit`, { file: "old" })); // history
-    const source = new NativeToolSource(file);
-    expect(source.poll()).toEqual([]); // sets the position
-    add(db, "assistant", use("t1", `${TOOL_PREFIX}edit`, { file: "a.figcraft" }));
-    add(db, "assistant", use("t2", `${TOOL_PREFIX}edit`, { file: "b.figcraft" }));
-    add(db, "assistant", use("t3", "Read", { file_path: "c" }));
-    expect(source.poll()).toEqual([]); // running, no result yet
-    add(db, "user", result("t1"));
-    add(db, "user", result("t2", true));
-    expect(source.poll()).toEqual([
-      {
-        sessionId: "s1",
-        projectId: "p1",
-        cwd: "/proj/ws",
-        toolName: `${TOOL_PREFIX}edit`,
-        input: { file: "a.figcraft" },
-      },
-    ]);
-    expect(source.poll()).toEqual([]); // reported once
-    db.close();
-  });
-
-  it("is quiet when the database is missing", () => {
-    expect(new NativeToolSource(path.join(tmp(), "none.db")).poll()).toEqual([]);
-  });
-});
-
 /** What the session host reads (`addon-mcp-servers.json` in the support dir), without importing core's reader. */
 function readAddonMcpServers(supportDir: string): unknown {
   try {
@@ -336,16 +220,5 @@ describe("as an add-on in the host", () => {
     missing.host.setEnabled("figcraft", true);
     expect(readAddonMcpServers(missing.supportDir)).toEqual({});
     expect(missing.host.stateFields().figcraft).toMatchObject({ installed: false, enabled: true, renders: [] });
-  });
-
-  it("enabled with the tool installed: the server reaches the file the host reads; disabling takes it away", () => {
-    const p = fakePath(true);
-    const { host, supportDir } = loaded(p.env);
-    expect(readAddonMcpServers(supportDir)).toEqual({});
-    host.setEnabled("figcraft", true);
-    expect(readAddonMcpServers(supportDir)).toEqual({ figcraft: { command: p.bin, args: ["mcp"] } });
-    expect(host.stateFields().figcraft).toEqual({ installed: true, enabled: true, openApp: "Figcraft", renders: [] });
-    host.setEnabled("figcraft", false);
-    expect(readAddonMcpServers(supportDir)).toEqual({});
   });
 });

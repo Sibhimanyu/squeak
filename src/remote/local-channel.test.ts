@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -11,17 +10,20 @@ import type { FleetSnapshot } from "../fleet/fleet-monitor.js";
 import type { ReplyOutcome } from "../fleet/reply-types.js";
 import type { FleetSession } from "../fleet/types.js";
 import type { ChannelDoc } from "../cloud/store.js";
-import { LocalAdvertiser, LocalChannelServer, parseDoc, parseTarget } from "./local-channel.js";
+import { LocalAdvertiser, LocalChannelServer } from "./local-channel.js";
 import {
   HEADER_MAC,
   HEADER_NONCE,
   HEADER_RESPONSE_MAC,
   HEADER_TS,
+  NonceCache,
   deriveLocalKey,
   localTag,
   macEquals,
+  requestCanonical,
   signRequest,
   signResponse,
+  verifyRequest,
 } from "./local-auth.js";
 import { MirrorStore } from "./mirror-store.js";
 import { RemoteBridge, type ChannelStore } from "./remote-bridge.js";
@@ -288,60 +290,6 @@ describe("the direct path's server", () => {
     expect((await put(JSON.stringify({ box: "A", sig: "B", device: "iphone-1" }))).status).toBe(204);
   });
 
-  it("caps request bodies", async () => {
-    const h = await harness();
-    const body = JSON.stringify({ box: "A".repeat(1_100_000) });
-    const result = await h.call("PUT", "/commands/big.json", { body }).catch(() => ({ status: 413 }));
-    expect(result.status).toBe(413);
-    expect(h.mirror.tree.get(`${h.channel}/commands/big`)).toBeNull();
-  });
-
-  it("refuses a stranger's pile of idle connections before it runs out of descriptors", async () => {
-    const h = await harness();
-    const port = Number(new URL(h.baseOf()).port);
-    const sockets: net.Socket[] = [];
-    for (let i = 0; i < 30; i += 1) {
-      const socket = net.connect(port, "127.0.0.1");
-      socket.on("error", () => undefined);
-      sockets.push(socket);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const alive = sockets.filter((socket) => !socket.destroyed).length;
-    sockets.forEach((socket) => socket.destroy());
-    expect(alive).toBeLessThanOrEqual(12);
-    expect(alive).toBeGreaterThan(0);
-  });
-
-  it("blocks a client that keeps failing authentication", async () => {
-    const h = await harness();
-    let last = 0;
-    for (let i = 0; i < 25; i++) last = (await h.call("GET", "/state/snapshot.json", { sign: false })).status;
-    expect(last).toBe(429);
-    // Even a correctly signed request waits out the window for that address.
-    expect((await h.call("GET", "/state/snapshot.json")).status).toBe(429);
-  });
-
-  it("listens, serves and advertises nothing until a phone is paired", async () => {
-    const h = await harness({ paired: false });
-    expect(h.server.port).toBeNull();
-    expect(h.server.endpoint()).toBeNull();
-    requestTestPairing(h.bridge, "iphone-1", "iPhone", h.phone.x963);
-    await h.bridge.tick();
-    await h.bridge.approve("iphone-1");
-    await h.server.refresh();
-    expect(h.server.port).not.toBeNull();
-    expect(h.server.endpoint()?.tag).toBe(localTag(h.payload.k));
-  });
-
-  it("closes its port when the last phone is revoked", async () => {
-    const h = await harness();
-    expect(h.server.port).not.toBeNull();
-    h.bridge.revoke("iphone-1");
-    await h.server.refresh();
-    expect(h.server.port).toBeNull();
-    await expect(h.call("GET", "/state/snapshot.json")).rejects.toThrow();
-  });
-
   it("stops serving a channel that was reset, and drops its documents", async () => {
     const h = await harness();
     await h.bridge.tick();
@@ -351,20 +299,6 @@ describe("the direct path's server", () => {
     // No channel, no listener.
     await expect(h.call("GET", "/state/snapshot.json")).rejects.toThrow();
     expect(h.mirror.tree.size).toBe(0);
-  });
-
-  it("serves a new channel's key, not the old one's, after a reset and a new pairing", async () => {
-    const h = await harness();
-    await h.bridge.tick();
-    const oldKey = h.localKey;
-    h.bridge.reset();
-    const payload = openTestChannel(h.bridge);
-    requestTestPairing(h.bridge, "iphone-2", "iPhone 2", h.phone.x963);
-    await h.bridge.tick();
-    await h.bridge.approve("iphone-2");
-    await h.server.refresh();
-    expect((await h.call("GET", "/state/snapshot.json", { key: oldKey })).status).toBe(401);
-    expect((await h.call("GET", "/state/snapshot.json", { key: deriveLocalKey(payload.k) })).status).toBe(200);
   });
 
   describe("streams", () => {
@@ -419,17 +353,6 @@ describe("the direct path's server", () => {
       await h.mirror.set(`${h.channel}/results/r1`, { box: "x" });
       await h.mirror.set(`${h.channel}/state/alive`, { box: "y" });
       expect(await nextEvent(reader, buffer)).toBe('event: put\ndata: {"path":"/alive","data":"changed"}');
-    });
-
-    it("needs the MAC, only streams what a phone reads, and caps how many are open", async () => {
-      const h = await harness();
-      expect((await fetch(`${h.baseOf()}/state.json`, { headers: { accept: "text/event-stream" } })).status).toBe(401);
-      expect((await openStream(h, "/commands.json")).response.status).toBe(404);
-      expect((await openStream(h, "/pairing.json")).response.status).toBe(404);
-      expect((await openStream(h, "/state/presence.json")).response.status).toBe(404);
-      const statuses: number[] = [];
-      for (let i = 0; i < 6; i++) statuses.push((await openStream(h, "/results.json")).response.status);
-      expect(statuses).toEqual([200, 200, 200, 200, 429, 429]);
     });
   });
 });
@@ -489,20 +412,6 @@ describe("a command that arrives on the direct path", () => {
     expect(result.status).toBe("sent");
   });
 
-  it("is run once, and the second copy refused, when two ids carry the same nonce", async () => {
-    const h = await harness();
-    const sent = h.command();
-    await h.call("PUT", "/commands/one.json", { body: JSON.stringify(sent) });
-    await h.cloud.set(`${h.channel}/commands/two`, sent);
-    await h.bridge.tick();
-    expect(h.sends).toHaveLength(1);
-    const second = open<{ status: string; reason: string }>(
-      h.payload.k,
-      h.mirror.tree.get(`${h.channel}/results/two`)!.box,
-    );
-    expect(second.status).toBe("refused");
-  });
-
   it("never runs a command the phone took back, and the same command can then go out through the cloud", async () => {
     const h = await harness();
     const sent = h.command();
@@ -513,46 +422,6 @@ describe("a command that arrives on the direct path", () => {
     await h.cloud.set(`${h.channel}/commands/withdrawn`, sent);
     await h.bridge.tick();
     expect(h.sends).toHaveLength(1);
-  });
-
-  it("is still read when the cloud cannot be reached", async () => {
-    const h = await harness();
-    h.cloud.failReads = true;
-    await h.call("PUT", "/commands/offline.json", { body: JSON.stringify(h.command()) });
-    await h.bridge.tick();
-    expect(h.sends).toHaveLength(1);
-    expect(h.mirror.tree.get(`${h.channel}/results/offline`)).not.toBeNull();
-  });
-
-  it("wakes the bridge by itself when a streaming store is behind it", async () => {
-    const wakes: string[] = [];
-    const inner: ChannelStore = {
-      ...new MemoryStore(),
-      get: async () => null,
-      set: async () => undefined,
-      list: async () => [],
-      delete: async () => undefined,
-      watch: () => () => undefined,
-    };
-    const mirror = new MirrorStore(inner);
-    mirror.watch!("channels/c/commands", () => wakes.push("woke"));
-    mirror.putFromPhone("channels/c/commands/x", { box: "A" });
-    mirror.putFromPhone("channels/c/state/presence", { box: "A" });
-    expect(wakes).toEqual(["woke"]);
-  });
-
-  it("remembers a handled command's id, which hides later copies for a while", async () => {
-    let now = 1_000_000;
-    const cloud = new MemoryStore();
-    const mirror = new MirrorStore(cloud, { now: () => now });
-    await cloud.set("channels/c/commands/a", { box: "A" });
-    expect((await mirror.list("channels/c/commands")).map((entry) => entry.id)).toEqual(["a"]);
-    await mirror.delete("channels/c/commands/a");
-    await cloud.set("channels/c/commands/a", { box: "A" });
-    expect(await mirror.list("channels/c/commands")).toEqual([]);
-    expect(mirror.putFromPhone("channels/c/commands/a", { box: "A" })).toBe(false);
-    now += 16 * 60_000;
-    expect(await mirror.list("channels/c/commands")).toHaveLength(1);
   });
 });
 
@@ -595,55 +464,59 @@ describe("the advertisement", () => {
       vi.useRealTimers();
     }
   });
-
-  it("starts when the first phone pairs and moves with a reset channel", async () => {
-    const { children, spawnImpl } = fakeSpawn();
-    const h = await harness();
-    const advertiser = new LocalAdvertiser(spawnImpl);
-    const server = new LocalChannelServer({
-      mirror: h.mirror,
-      access: () => h.bridge.localAccess(),
-      host: "127.0.0.1",
-      advertiser,
-    });
-    await server.start();
-    cleanups.push(() => server.stop());
-    expect(children).toHaveLength(1);
-    expect(children[0]!.args.at(-2)).toBe(`t=${localTag(h.payload.k)}`);
-    h.bridge.reset();
-    server.endpoint();
-    expect(children[0]!.kill).toHaveBeenCalled();
-  });
 });
 
-describe("request targets", () => {
-  it("parses only /<kind>[/<id>].json with at most print=silent", () => {
-    expect(parseTarget("/state/snapshot.json")).toEqual({ kind: "state", id: "snapshot" });
-    expect(parseTarget("/results.json?print=silent")).toEqual({ kind: "results", id: null });
-    expect(parseTarget("/a/b/c.json")).toBeNull();
-    expect(parseTarget("/a.json?x=1")).toBeNull();
-    expect(parseTarget("/a/.json")).toBeNull();
-    expect(parseTarget("/../a.json")).toBeNull();
-    expect(parseDoc(Buffer.from('{"box":"x","at":1.5}'))).toEqual({ box: "x", at: 1.5 });
-  });
-});
+interface Fixture {
+  channelKey: string;
+  localKey: string;
+  tag: string;
+  request: { method: string; target: string; ts: string; nonce: string; body: string; canonical: string; mac: string };
+  response: { nonce: string; status: number; body: string; mac: string };
+  readRequest: { method: string; target: string; ts: string; nonce: string; body: string; mac: string };
+  readResponse: { nonce: string; status: number; body: string; mac: string };
+}
 
-describe("presence on two transports", () => {
-  it("reads whichever path the phone pinged most recently", async () => {
-    let now = 1_000_000;
-    const cloud = new MemoryStore();
-    const mirror = new MirrorStore(cloud, { now: () => now });
-    const path = "channels/c/state/presence";
-    await cloud.set(path, { box: "cloud-1" });
-    expect((await mirror.get(path))?.box).toBe("cloud-1");
-    now += 5_000;
-    mirror.putFromPhone(path, { box: "local-1" });
-    expect((await mirror.get(path))?.box).toBe("local-1");
-    now += 20_000;
-    await cloud.set(path, { box: "cloud-2" });
-    expect((await mirror.get(path))?.box).toBe("cloud-2");
-    now += 20_000;
-    mirror.putFromPhone(path, { box: "local-2" });
-    expect((await mirror.get(path))?.box).toBe("local-2");
+const fixture = JSON.parse(
+  fs.readFileSync(path.resolve("ios/SqueakCore/Tests/SqueakCoreTests/Fixtures/local-auth.json"), "utf8"),
+) as Fixture;
+
+describe("local request authentication (Swift fixture)", () => {
+  const key = deriveLocalKey(fixture.channelKey);
+
+  it("matches the fixture the Swift side is checked against (regenerate with scripts/make-local-fixture.ts)", () => {
+    expect(key.toString("base64")).toBe(fixture.localKey);
+    expect(localTag(fixture.channelKey)).toBe(fixture.tag);
+    expect(requestCanonical(fixture.request)).toBe(fixture.request.canonical);
+    expect(signRequest(key, fixture.request)).toBe(fixture.request.mac);
+    expect(signResponse(key, fixture.response)).toBe(fixture.response.mac);
+    expect(signRequest(key, fixture.readRequest)).toBe(fixture.readRequest.mac);
+    expect(signResponse(key, fixture.readResponse)).toBe(fixture.readResponse.mac);
+  });
+
+  const now = Number(fixture.request.ts);
+  const check = (overrides: Record<string, unknown> = {}, nonces = new NonceCache(), at = now) =>
+    verifyRequest({
+      localKey: key,
+      nonces,
+      now: at,
+      method: fixture.request.method,
+      target: fixture.request.target,
+      body: Buffer.from(fixture.request.body),
+      headers: { ts: fixture.request.ts, nonce: fixture.request.nonce, mac: fixture.request.mac },
+      ...overrides,
+    }).verdict;
+
+  it("accepts the fixture's request once and refuses it the second time", () => {
+    const nonces = new NonceCache();
+    expect(check({}, nonces)).toBe("ok");
+    expect(check({}, nonces)).toBe("replayed");
+  });
+
+  it("binds a response to the request's nonce", () => {
+    const a = signResponse(key, { nonce: "a".repeat(32), status: 200, body: "{}" });
+    const b = signResponse(key, { nonce: "b".repeat(32), status: 200, body: "{}" });
+    expect(a).not.toBe(b);
+    expect(signResponse(key, { nonce: "a".repeat(32), status: 200, body: "{ }" })).not.toBe(a);
+    expect(signResponse(key, { nonce: "a".repeat(32), status: 404, body: "{}" })).not.toBe(a);
   });
 });

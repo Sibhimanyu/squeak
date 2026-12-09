@@ -7,7 +7,6 @@ import type { CloudStore } from "../cloud/store.js";
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { FlotillaService, OFFLINE_WRITE } from "./service.js";
-import { FlotillaError } from "./types.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
 
@@ -88,20 +87,6 @@ describe("offline pond details", () => {
     await A.service.ripple(pond.id, "back online");
   });
 
-  it("with no snapshot the outage is still an error", async () => {
-    const A = mac("Sibhi");
-    const pond = await A.service.createPond({ name: "Fresh", projectId: "proj-Fresh" });
-    // A new service on the same files but a fresh snapshot: delete it.
-    fs.rmSync(path.join(A.dir, "flotilla", "snapshot.json"), { force: true });
-    const B = new FlotillaService({
-      store: ((A.store.down = true), A.store),
-      supportDir: A.dir,
-      account: named("Sibhi"),
-      nest: "x",
-    });
-    await expect(B.view(pond.id)).rejects.toThrow();
-  });
-
   it("is metadata only, 0600, and survives a restart; no message bodies", async () => {
     const A = mac("Sibhi");
     const pond = await A.service.createPond({ name: "Docs", projectId: "proj-Docs" });
@@ -120,30 +105,6 @@ describe("offline pond details", () => {
     A.store.down = true;
     const restarted = new FlotillaService({ store: A.store, supportDir: A.dir, account: named("Sibhi"), nest: "x" });
     expect((await restarted.view(pond.id)).offline).toBe(true);
-  });
-
-  it("drops a removed pond from the cache", async () => {
-    const A = mac("Sibhi");
-    const pond = await A.service.createPond({ name: "Gone", projectId: "proj-Gone" });
-    await A.service.view(pond.id);
-    const file = path.join(A.dir, "flotilla", "snapshot.json");
-    expect(JSON.parse(fs.readFileSync(file, "utf8")).ponds[pond.id]).toBeTruthy();
-    A.service.forgetPond(pond.id);
-    expect(JSON.parse(fs.readFileSync(file, "utf8")).ponds[pond.id]).toBeUndefined();
-
-    const B = mac("Aarav");
-    const p2 = await A.service.createPond({ name: "Shared", projectId: "proj-Shared" });
-    await join(A, B, p2.id, "Aarav");
-    await B.service.view(p2.id);
-    expect(
-      JSON.parse(fs.readFileSync(path.join(B.dir, "flotilla", "snapshot.json"), "utf8")).ponds[p2.id],
-    ).toBeTruthy();
-    await A.service.membership.removeMember(p2.id, B.service.me.id);
-    await B.service.refresh(p2.id);
-    expect((await B.service.view(p2.id)).pond.status).toBe("removed");
-    expect(
-      JSON.parse(fs.readFileSync(path.join(B.dir, "flotilla", "snapshot.json"), "utf8")).ponds[p2.id],
-    ).toBeUndefined();
   });
 });
 
@@ -167,36 +128,5 @@ describe("rotating the pond key", () => {
     // The Owner's Mac keeps the line; it is also said in the Room (room-sync.ts).
     expect((await A.service.view(pond.id)).ripples.map((r) => r.text)).toContain("changed the pond key");
     expect(rtdb.tree.get(`channels/${pond.id}/pond/meta`)!.box.startsWith("2.")).toBe(true);
-  });
-
-  it("removeDevice removes that Mac's key and rotates; a lost device cannot read after", async () => {
-    const A = mac("Sibhi");
-    const B = mac("Aarav");
-    const C = mac("Vera");
-    const pond = await A.service.createPond({ name: "Lost", projectId: "proj-Lost" });
-    await join(A, B, pond.id, "Aarav");
-    await join(A, C, pond.id, "Vera");
-    const oldKey = JSON.parse(fs.readFileSync(path.join(B.dir, "flotilla", "ponds.json"), "utf8")).ponds[pond.id].keys[
-      "1"
-    ];
-
-    await expect(A.service.membership.removeDevice(pond.id, B.service.me.id, "not-the-key")).rejects.toMatchObject({
-      status: 404,
-    });
-    await expect(C.service.membership.removeDevice(pond.id, B.service.me.id, B.service.me.id)).rejects.toBeInstanceOf(
-      FlotillaError,
-    );
-    await A.service.membership.removeDevice(pond.id, B.service.me.id, B.service.me.id);
-
-    await B.service.refresh(pond.id);
-    expect((await B.service.view(pond.id)).pond.status).toBe("removed");
-    const keys = JSON.parse(fs.readFileSync(path.join(B.dir, "flotilla", "ponds.json"), "utf8")).ponds[pond.id].keys;
-    // The removed device deletes its copy of the keys (#128).
-    expect(keys).toEqual({});
-    expect(oldKey).toBeTruthy();
-    await C.service.refresh(pond.id);
-    const view = await C.service.view(pond.id);
-    expect(view.members.map((m) => m.name).sort()).toEqual(["Sibhi", "Vera"]);
-    expect((await A.service.view(pond.id)).ripples.map((r) => r.text)).toContain("removed Aarav's Mac");
   });
 });

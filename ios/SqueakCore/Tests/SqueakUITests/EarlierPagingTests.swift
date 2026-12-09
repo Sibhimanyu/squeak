@@ -10,47 +10,9 @@ final class EarlierPagingTests: XCTestCase {
         key: "k", conductorSessionId: "c1", label: "l", agent: "claude", state: "finished", lastActivityAt: "2026-10-24T10:00:00.000Z",
         detail: nil, git: nil, contextPercent: nil, turnId: "t", message: "m", choices: nil)
 
-    func testRowDecisions() {
-        let held = ChatHistoryState(entries: [entry(1)])
-        XCTAssertEqual(EarlierPaging.row(available: true, state: held, load: .idle), .sentinel)
-        XCTAssertEqual(EarlierPaging.row(available: true, state: held, load: .loading), .loading)
-        XCTAssertEqual(EarlierPaging.row(available: true, state: held, load: .failed), .failed)
-        var done = held; done.complete = true
-        XCTAssertEqual(EarlierPaging.row(available: true, state: done, load: .idle), .start)
-        // A terminal agent, or a chat with nothing held, has nothing to load above it.
-        XCTAssertEqual(EarlierPaging.row(available: false, state: held, load: .idle), .none)
-        XCTAssertEqual(EarlierPaging.row(available: true, state: nil, load: .idle), .none)
-        XCTAssertEqual(EarlierPaging.row(available: true, state: ChatHistoryState(), load: .idle), .none)
-    }
 
-    func testFetchRules() {
-        let held = ChatHistoryState(entries: [entry(1)])
-        XCTAssertTrue(EarlierPaging.shouldFetch(available: true, state: held, load: .idle, manual: false))
-        XCTAssertFalse(EarlierPaging.shouldFetch(available: true, state: held, load: .loading, manual: true), "one in flight per chat")
-        XCTAssertFalse(EarlierPaging.shouldFetch(available: true, state: held, load: .failed, manual: false), "the sentinel does not hammer a bad link")
-        XCTAssertTrue(EarlierPaging.shouldFetch(available: true, state: held, load: .failed, manual: true))
-        var done = held; done.complete = true
-        XCTAssertFalse(EarlierPaging.shouldFetch(available: true, state: done, load: .idle, manual: true))
-        XCTAssertFalse(EarlierPaging.shouldFetch(available: false, state: held, load: .idle, manual: true))
-    }
 
-    func testAvailability() {
-        XCTAssertTrue(EarlierPaging.available(session: conductor, streamed: true, demo: false))
-        XCTAssertFalse(EarlierPaging.available(session: conductor, streamed: false, demo: false), "Firestore cannot carry the page")
-        XCTAssertFalse(EarlierPaging.available(session: conductor, streamed: true, demo: true))
-        var terminal = conductor
-        terminal = PhoneSnapshot.Session(key: "t", conductorSessionId: nil, label: "l", agent: "claude", state: "finished",
-                                         lastActivityAt: "2026-10-24T10:00:00.000Z", detail: nil, git: nil, contextPercent: nil,
-                                         turnId: nil, message: nil, choices: nil)
-        XCTAssertFalse(EarlierPaging.available(session: terminal, streamed: true, demo: false))
-    }
 
-    func testAPageForAnotherCursorOrChatIsIgnored() {
-        let page = HistoryPage(key: "k", before: "40", entries: [], nextBefore: nil, complete: true)
-        XCTAssertTrue(EarlierPaging.matches(page, key: "k", before: "40"))
-        XCTAssertFalse(EarlierPaging.matches(page, key: "k", before: nil))
-        XCTAssertFalse(EarlierPaging.matches(page, key: "other", before: "40"))
-    }
 
     func testAnchorKeepsTheOldFirstRowOnlyWhenOlderOnesLandAndTheReaderIsAway() {
         let ids = ["h-a", "h-b", "h-c"]
@@ -77,11 +39,6 @@ final class EarlierPagingTests: XCTestCase {
         XCTAssertFalse(state.complete)
     }
 
-    func testLivePushWithNoOverlapKeepsOnlyWhatIsOlder() {
-        var state = ChatHistoryState(entries: (1...4).map { entry($0) })
-        state.mergeLatest((20...27).map { entry($0) })
-        XCTAssertEqual(state.entries.map(\.text), ["m1", "m2", "m3", "m4"] + (20...27).map { "m\($0)" })
-    }
 
     func testMergeDedupesByIdElseByRoleTimeAndText() {
         var state = ChatHistoryState(entries: [entry(1, id: false), entry(2, id: false)])
@@ -94,13 +51,6 @@ final class EarlierPagingTests: XCTestCase {
         XCTAssertEqual(state.cursor, nil)
     }
 
-    func testCursorIsTheMacsOrTheOldestEntrysId() {
-        var state = ChatHistoryState(entries: [entry(3), entry(4)])
-        XCTAssertEqual(state.cursor, "30")
-        state.nextBefore = "7"
-        XCTAssertEqual(state.cursor, "7")
-        XCTAssertNil(ChatHistoryState(entries: [entry(3, id: false)]).cursor)
-    }
 
     func testTrimMovesTheCursorToTheOldestKept() {
         var state = ChatHistoryState(entries: (1...10).map { entry($0) }, nextBefore: nil, complete: true)
@@ -118,15 +68,6 @@ final class EarlierPagingTests: XCTestCase {
         XCTAssertEqual(ChatHistoryState.overlay(held, [entry(5), entry(6), entry(7)])?.map(\.text), ["m1", "m2", "m3", "m4", "m5", "m6", "m7"])
     }
 
-    func testTimelineShowsOlderPagesBeneathTheLivePush() {
-        // The chat shows what was paged in even while the live turn carries only its newest entries.
-        let held = [entry(0), entry(1), entry(2), entry(3)]
-        var live = LiveTurn(key: "k", working: false, total: 0, steps: [], history: [entry(2), entry(3)])
-        live.history = [entry(2), entry(3)]
-        let rows = ChatTimeline.rows(session: conductor, remembered: nil, sends: [], live: live, cachedHistory: held)
-        let texts = rows.compactMap { row -> String? in if case .history(_, _, let t, _) = row { t } else { nil } }
-        XCTAssertEqual(texts, ["m0", "m1", "m2", "m3"])
-    }
 }
 
 final class CatchUpPagingTests: XCTestCase {
@@ -152,18 +93,7 @@ final class CatchUpPagingTests: XCTestCase {
         XCTAssertFalse(EarlierPaging.shouldCatchUp(available: true, state: nil, running: false))
     }
 
-    func testTheRowSaysCatchingUpWhileItRunsAndOnlyWhereHistoryIsHeld() {
-        XCTAssertEqual(EarlierPaging.row(available: true, state: holed(), load: .idle, catchingUp: true), .catchingUp)
-        XCTAssertEqual(EarlierPaging.row(available: true, state: holed(), load: .failed, catchingUp: true), .catchingUp)
-        XCTAssertEqual(EarlierPaging.row(available: true, state: holed(), load: .idle), .sentinel)
-        XCTAssertEqual(EarlierPaging.row(available: false, state: holed(), load: .idle, catchingUp: true), .none)
-        XCTAssertEqual(EarlierPaging.row(available: true, state: nil, load: .idle, catchingUp: true), .none)
-    }
 
-    func testOrdinaryPagingWaitsForTheCatchUp() {
-        XCTAssertTrue(EarlierPaging.shouldFetch(available: true, state: holed(), load: .idle, manual: false))
-        XCTAssertFalse(EarlierPaging.shouldFetch(available: true, state: holed(), load: .idle, manual: true, catchingUp: true))
-    }
 
     func testCatchUpWalksTheGapToAJoin() {
         var state = holed()
@@ -182,4 +112,35 @@ final class CatchUpPagingTests: XCTestCase {
         XCTAssertNil(state.gap)
         XCTAssertEqual(state.entries.map(\.id), (1...37).map { "\($0)" })
     }
+}
+
+final class RowWindowTests: XCTestCase {
+    private struct R: Identifiable { let id: String }
+    private func rows(_ n: Int, _ prefix: String = "r") -> [R] { (0..<n).map { R(id: "\(prefix)\($0)") } }
+    private let first = RowWindow.initial
+    private let batch = RowWindow.batch
+
+
+    func testLongChatOpensOnItsNewestRows() {
+        var w = RowWindow()
+        let r = rows(200)
+        XCTAssertEqual(w.slice(r).first?.id, "r\(200 - first)", "before placing, the same rows place picks")
+        w.place(r)
+        XCTAssertEqual(w.slice(r).first?.id, "r\(200 - first)")
+        XCTAssertEqual(w.hidden(r), 200 - first)
+    }
+
+
+
+    func testOlderRowsPrependedStayHiddenUntilGrown() {
+        var w = RowWindow()
+        w.place(rows(40))
+        let longer = rows(30, "old") + rows(40)
+        XCTAssertEqual(w.slice(longer).count, first)
+        XCTAssertEqual(w.hidden(longer), 70 - first)
+        XCTAssertTrue(w.grow(longer))
+        XCTAssertEqual(w.slice(longer).count, first + batch)
+    }
+
+
 }

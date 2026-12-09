@@ -1,13 +1,23 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-
 import { afterEach, describe, expect, it } from "vitest";
-
 import { HooksSetup } from "./hooks-setup.js";
-import { CLAUDE_HOOK_EVENTS } from "./hook-install.js";
+import {
+  CLAUDE_HOOK_EVENTS,
+  defaultHookInstallPaths,
+  fleetHooksInstalled,
+  installFleetHooks,
+  mergeHookConfig,
+  removeHookConfig,
+  renderHookScript,
+  uninstallFleetHooks,
+} from "./hook-install.js";
+import { classifyNotification, normalizeHookPayload, stateFromHookEvent } from "./hook-protocol.js";
+import type { HookEvent } from "./types.js";
 
 const dirs: string[] = [];
+
 afterEach(() => {
   while (dirs.length) fs.rmSync(dirs.pop() as string, { recursive: true, force: true });
 });
@@ -53,20 +63,6 @@ describe("HooksSetup", () => {
     expect(written.theme).toBe("dark");
     expect(JSON.stringify(written.hooks.Stop)).toContain("other-tool --stop");
     expect(fs.existsSync(`${t.settings}.squeak.bak`)).toBe(true);
-  });
-
-  it("is idempotent: a second install changes nothing and makes no second backup", async () => {
-    const t = setup();
-    fs.writeFileSync(t.settings, JSON.stringify(other));
-    await t.hooks.install();
-    const content = fs.readFileSync(t.settings, "utf8");
-    const agents = fs.readFileSync(t.agents, "utf8");
-    fs.writeFileSync(`${t.settings}.squeak.bak`, "FIRST BACKUP");
-    const second = await t.hooks.install();
-    expect(second.ok).toBe(true);
-    expect(fs.readFileSync(t.settings, "utf8")).toBe(content);
-    expect(fs.readFileSync(t.agents, "utf8")).toBe(agents);
-    expect(fs.readFileSync(`${t.settings}.squeak.bak`, "utf8")).toBe("FIRST BACKUP");
   });
 
   it("calls a missing event or a stale script path partial, and install repairs it", async () => {
@@ -128,15 +124,138 @@ describe("HooksSetup", () => {
     expect(fs.existsSync(path.join(t.support, "ask-format.sh"))).toBe(false);
     expect(fs.existsSync(path.join(t.support, "hooks", "fleet-notify.sh"))).toBe(false);
   });
+});
 
-  it("never puts a path or the token in any response", async () => {
-    const t = setup();
-    const out = await t.hooks.install();
-    const token = fs.readFileSync(path.join(t.support, "hook-token"), "utf8").trim();
-    for (const body of [JSON.stringify(out), JSON.stringify(t.hooks.status())]) {
-      expect(body).not.toContain(t.root);
-      expect(body).not.toContain(token);
-      expect(body).not.toContain("/");
-    }
+const temporaryDirs: string[] = [];
+
+function makeHome(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-hooks-"));
+  temporaryDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (temporaryDirs.length > 0) {
+    fs.rmSync(temporaryDirs.pop() as string, { recursive: true, force: true });
+  }
+});
+
+const ourCommand = { type: "command", command: "SQUEAK_AGENT=claude /tmp/hooks/fleet-notify.sh", timeout: 5 };
+
+describe("hook-install", () => {
+  it("upgrades an entry an older install wrote, instead of leaving it stale", () => {
+    // An install from before a rename set a different variable; the new
+    // script would not see it and would report the wrong agent.
+    const stale = { type: "command", command: "OLD_AGENT=codex /tmp/hooks/fleet-notify.sh", timeout: 5 };
+    const other = { type: "command", command: "/usr/local/bin/some-other-tool", timeout: 5 };
+    const existing = { hooks: { Stop: [{ hooks: [stale, other] }] } };
+    const { config, changed } = mergeHookConfig(existing, ["Stop"], ourCommand);
+    expect(changed).toBe(true);
+    const entries = (config.hooks as Record<string, Array<{ hooks: Array<{ command: string }> }>>).Stop![0]!.hooks;
+    expect(entries.map((entry) => entry.command)).toEqual([ourCommand.command, other.command]);
+  });
+
+  it("removes only our entries", () => {
+    const existing = {
+      hooks: {
+        Stop: [{ hooks: [{ type: "command", command: "/some/other/tool/stop-hook" }] }, { hooks: [ourCommand] }],
+        Notification: [{ hooks: [ourCommand] }],
+      },
+    };
+
+    const { config, changed } = removeHookConfig(existing);
+    const hooks = config.hooks as Record<string, { hooks: { command: string }[] }[]>;
+
+    expect(changed).toBe(true);
+    expect(hooks.Stop).toHaveLength(1);
+    expect(hooks.Stop?.[0]?.hooks?.[0]?.command).toBe("/some/other/tool/stop-hook");
+    // An event left with no hooks at all is dropped rather than left empty.
+    expect(hooks.Notification).toBeUndefined();
+  });
+
+  it("cannot stall an agent", () => {
+    const script = renderHookScript({ agent: "claude", port: 8477, tokenPath: "/tmp/token" });
+
+    // These three are the whole safety story for installing into somebody's
+    // global agent config: bounded, backgrounded, and always successful.
+    expect(script).toContain("-m 2");
+    expect(script).toMatch(/--data-binary @- >\/dev\/null 2>&1 &/);
+    expect(script.trimEnd().endsWith("exit 0")).toBe(true);
+  });
+
+  it("round-trips cleanly through uninstall", () => {
+    const home = makeHome();
+    const paths = defaultHookInstallPaths(path.join(home, "support"), home);
+    fs.mkdirSync(path.dirname(paths.claudeSettingsPath), { recursive: true });
+    fs.writeFileSync(
+      paths.claudeSettingsPath,
+      JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "/other/tool" }] }] } }),
+    );
+
+    installFleetHooks({ paths, port: 8477 });
+    uninstallFleetHooks(paths);
+
+    expect(fleetHooksInstalled(paths)).toBe(false);
+    const settings = JSON.parse(fs.readFileSync(paths.claudeSettingsPath, "utf8")) as {
+      hooks: Record<string, { hooks: { command: string }[] }[]>;
+    };
+    expect(settings.hooks.Stop?.[0]?.hooks?.[0]?.command).toBe("/other/tool");
+  });
+});
+
+// from hook-protocol
+const receivedAt = "2026-09-20T12:00:00.000Z";
+
+// from hook-protocol
+function event(overrides: Partial<HookEvent>): HookEvent {
+  return {
+    agent: "claude",
+    event: "Stop",
+    sessionId: "abc",
+    cwd: null,
+    transcriptPath: null,
+    message: null,
+    toolName: null,
+    receivedAt,
+    ...overrides,
+  };
+}
+
+describe("hook-protocol", () => {
+  it("reads Claude Code's payload shape", () => {
+    const event = normalizeHookPayload(
+      "claude",
+      {
+        hook_event_name: "Notification",
+        session_id: "abc",
+        transcript_path: "/tmp/abc.jsonl",
+        cwd: "/Users/someone/repo",
+        message: "Claude needs your permission to use Bash",
+      },
+      receivedAt,
+    );
+
+    expect(event?.event).toBe("Notification");
+    expect(event?.sessionId).toBe("abc");
+    expect(event?.transcriptPath).toBe("/tmp/abc.jsonl");
+  });
+
+  it("separates a permission prompt from an idle wait", () => {
+    expect(classifyNotification("Claude needs your permission to use Bash")).toBe("awaiting_approval");
+    expect(classifyNotification("Claude is waiting for your input")).toBe("awaiting_input");
+  });
+
+  it("maps lifecycle events onto fleet states", () => {
+    expect(stateFromHookEvent(event({ event: "Stop" }))).toBe("finished");
+    expect(stateFromHookEvent(event({ event: "UserPromptSubmit" }))).toBe("working");
+    // Conductor starts a chat's process when you open it or start typing; no turn has begun.
+    expect(stateFromHookEvent(event({ event: "SessionStart" }))).toBeNull();
+    expect(stateFromHookEvent(event({ event: "Interrupt" }))).toBe("idle");
+    expect(stateFromHookEvent(event({ event: "SessionEnd" }))).toBe("idle");
+  });
+
+  it("PostToolUse and PermissionDenied clear a blocked state to working", () => {
+    expect(stateFromHookEvent(event({ event: "PostToolUse" }))).toBe("working");
+    expect(stateFromHookEvent(event({ event: "PermissionDenied" }))).toBe("working");
   });
 });

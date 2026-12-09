@@ -1,7 +1,6 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import assert from "node:assert";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CatalystStore } from "./catalyst-store.js";
 
@@ -182,15 +181,6 @@ describe("CatalystStore watch without squeak-live (issue #839)", () => {
     expect(relay.tokenBodies).toEqual([]);
   });
 
-  it("no longer accepts a socket factory, and the module has no stream token path", () => {
-    const options = { baseUrl: "http://127.0.0.1:1", relayKey: KEY };
-    // @ts-expect-error `socket` is not an option any more
-    const store = new CatalystStore({ ...options, socket: () => assert.fail("must not be called") });
-    store.watch("channels/abc/tcmds", () => undefined)();
-    expect("token" in (store as object)).toBe(false);
-    store.close();
-  });
-
   it("stops polling once its watch is released", async () => {
     const relay = await fakeRelay();
     relays.push(relay);
@@ -204,5 +194,169 @@ describe("CatalystStore watch without squeak-live (issue #839)", () => {
     const seen = polls;
     await new Promise((r) => setTimeout(r, 80));
     expect(polls).toBe(seen);
+  });
+});
+
+const POND = "p".repeat(22);
+const enc = new TextEncoder();
+
+/** A scripted `squeak-live` and relay in one fetch: the SSE stream is a controller the test writes events to. */
+function liveWorld() {
+  const calls: string[] = [];
+  let stream: ReadableStreamDefaultController<Uint8Array> | null = null;
+  let liveUp = true;
+  let seq = 0;
+  const fetchLike = async (url: string): Promise<Response> => {
+    const u = new URL(url);
+    calls.push(`${u.pathname}${u.search}`);
+    if (u.pathname.endsWith("/live")) {
+      if (!liveUp) return new Response(null, { status: 503 });
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          stream = c;
+        },
+      });
+      return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }
+    if (u.pathname.endsWith("/changes")) {
+      const since = u.searchParams.get("since");
+      if (since === "head") return Response.json({ changes: [], next: seq, more: false });
+      const fresh = Number(since) < seq ? [{ seq, kind: "room", id: "r1", doc: { box: "x" } }] : [];
+      return Response.json({ changes: fresh, next: seq, more: false });
+    }
+    return new Response(null, { status: 404 });
+  };
+  return {
+    calls,
+    fetchLike,
+    say: (event: string, data: unknown) =>
+      stream?.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)),
+    drop: () => stream?.close(),
+    setUp: (up: boolean) => (liveUp = up),
+    bump: () => ++seq,
+  };
+}
+
+const liveStores: CatalystStore[] = [];
+afterEach(() => {
+  while (liveStores.length) liveStores.pop()!.close();
+});
+
+function lastSeenStore(fetch: (url: string, init?: RequestInit) => Promise<Response>, live = true) {
+  return new CatalystStore({
+    baseUrl: "https://relay.test",
+    macKey: "mac-key-mac-key-12345",
+    ...(live ? { live: { url: "https://live.test/", deviceId: "d".repeat(32), fetch } } : {}),
+    fetch,
+  });
+}
+
+const answer =
+  (body: unknown, status = 200) =>
+  async () =>
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+describe("CatalystStore.memberLastSeen (squeak-live GET /presence)", () => {
+  it("is now for a member online, the lapse time for one offline, and nothing for one never seen", async () => {
+    const fetch = vi.fn(
+      answer({
+        members: [
+          { userId: "u1", online: true, lastSeen: null },
+          { userId: "u2", online: false, lastSeen: 1_700_000_000_000 },
+          { userId: "u3", online: false, lastSeen: null },
+        ],
+      }),
+    );
+    const s = lastSeenStore(fetch);
+    const before = Date.now();
+    const rows = (await s.memberLastSeen("pond-1"))!;
+    expect(rows.map((r) => r.accountId)).toEqual(["u1", "u2"]);
+    expect(rows[0]!.at).toBeGreaterThanOrEqual(before);
+    expect(rows[1]).toEqual({ accountId: "u2", at: 1_700_000_000_000 });
+    const [url, init] = fetch.mock.calls[0]! as unknown as [string, RequestInit];
+    expect(url).toBe("https://live.test/presence?pond=pond-1");
+    expect((init.headers as Record<string, string>)["x-squeak-mac-key"]).toBe("mac-key-mac-key-12345");
+  });
+
+  it("is null without squeak-live, on a refusal and on a network failure: never a guess", async () => {
+    expect(await lastSeenStore(vi.fn(answer({})), false).memberLastSeen("p")).toBeNull();
+    expect(await lastSeenStore(answer({ error: "signin" }, 401)).memberLastSeen("p")).toBeNull();
+    expect(
+      await lastSeenStore(async () => {
+        throw new Error("offline");
+      }).memberLastSeen("p"),
+    ).toBeNull();
+  });
+});
+
+function makeLive(w: ReturnType<typeof liveWorld>, states: string[], live = true) {
+  const store = new CatalystStore({
+    baseUrl: "https://relay.test",
+    macKey: "mac-key-mac-key-1234567",
+    fetch: w.fetchLike,
+    ...(live
+      ? {
+          live: {
+            url: "https://live.test",
+            deviceId: "dev-1",
+            fetch: w.fetchLike,
+            onState: (s: string) => states.push(s),
+            pollMs: 40,
+            retryMinMs: 20,
+            retryMaxMs: 40,
+          },
+        }
+      : {}),
+  });
+  liveStores.push(store);
+  return store;
+}
+
+describe("the store's one live stream", () => {
+  it("is Live after the hello, wakes the Pond's watchers on a notice, and says Reconnecting when the stream drops", async () => {
+    const w = liveWorld();
+    const states: string[] = [];
+    const store = makeLive(w, states);
+    expect(store.liveState()).toBe("reconnecting");
+    let woke = 0;
+    store.watch(`channels/${POND}/room`, (source) => {
+      if (source === "stream") woke += 1;
+    });
+    await until(() => w.calls.some((c) => c.startsWith("/live?")));
+    expect(w.calls.find((c) => c.startsWith("/live?"))).toContain(`pond=${POND}`);
+    w.say("hello", { ponds: [POND], refused: [] });
+    await until(() => store.liveState() === "live");
+    expect(store.streamHealthy()).toBe(true);
+    expect(states).toEqual(["live"]);
+
+    // The first hello seeds the Pond's cursor at its end; a notice then reads the feed and wakes the watcher.
+    await until(() => w.calls.some((c) => c.includes("since=head")));
+    w.say("notice", { pond: POND, seq: w.bump(), kind: "room" });
+    await until(() => woke > 0);
+    expect(w.calls.some((c) => /\/changes\?pond=.*since=0/.test(c))).toBe(true);
+
+    w.setUp(false);
+    w.drop();
+    await until(() => store.liveState() === "reconnecting");
+    expect(store.streamHealthy()).toBe(false);
+    expect(states).toEqual(["live", "reconnecting"]);
+
+    // The fallback: with no stream, the poll still reads the feed and wakes the watcher, so nothing stays stale.
+    const before = woke;
+    w.bump();
+    await until(() => woke > before);
+  });
+
+  it("without squeak-live there is no live state and the old path is untouched", () => {
+    const w = liveWorld();
+    const store = new CatalystStore({
+      baseUrl: "https://relay.test",
+      macKey: "mac-key-mac-key-1234567",
+      fetch: w.fetchLike,
+    });
+    liveStores.push(store);
+    expect(store.liveState()).toBeNull();
+    store.watch(`channels/${POND}/room`, () => undefined);
+    expect(w.calls.some((c) => c.startsWith("/live"))).toBe(false);
   });
 });

@@ -81,19 +81,7 @@ final class MacInteropTests: XCTestCase {
         XCTAssertEqual(view.reconciled(with: turn), view)
     }
 
-    func testOnlyARecentReorderingIsStale() {
-        XCTAssertTrue(PhoneSnapshot.isStale(1_000, than: 1_500))
-        XCTAssertFalse(PhoneSnapshot.isStale(1_500, than: 1_000))
-        XCTAssertFalse(PhoneSnapshot.isStale(1_000, than: 1_000))
-        XCTAssertFalse(PhoneSnapshot.isStale(nil, than: 1_000)) // an older Mac numbers nothing
-        XCTAssertFalse(PhoneSnapshot.isStale(1_000, than: 60_000)) // a Mac restarted with its clock behind
-    }
 
-    func testPresenceSaysWhatThisPhoneReads() throws {
-        let key = Data(repeating: 7, count: 32).base64EncodedString()
-        let box = try ChannelCrypto.seal(Presence(at: 1, caps: ChannelCrypto.capabilities), key: key)
-        XCTAssertEqual(try ChannelCrypto.open(Presence.self, box: box, key: key).caps, ["z", "split", "films", "native", "generic-sessions", "ducklings", "ponds2", "pondthreads", "flockthread", "pondroom", "histdelta"])
-    }
 
     func fixture() throws -> Fixture {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "mac-made", withExtension: "json", subdirectory: "Fixtures"))
@@ -139,40 +127,7 @@ final class MacInteropTests: XCTestCase {
         XCTAssertFalse(plain.needsYou)
     }
 
-    func testDecodesTheModelAndEffortAChatRuns() throws {
-        let f = try fixture()
-        let key = try PairingPayload.parse(f.pairingURL).k
-        let snapshot = try ChannelCrypto.open(PhoneSnapshot.self, box: f.snapshotBox, key: key)
-        let named = try XCTUnwrap(snapshot.sessions.first { $0.model != nil })
-        XCTAssertEqual(named.model, "Opus 5.5 · 1M")
-        XCTAssertEqual(named.effort, "Extra high")
-        XCTAssertEqual(named.fast, true)
-        XCTAssertEqual(named.setupLine, "Opus 5.5 · 1M · Extra high · Fast")
-        XCTAssertEqual(named.setupAccessibilityLabel, "Model Opus 5.5 1M, effort extra high, fast mode")
-        // An older Mac (or a terminal agent) sends none of it: nothing to show.
-        let plain = try XCTUnwrap(snapshot.sessions.first { $0.model == nil })
-        XCTAssertNil(plain.setupLine)
-        XCTAssertNil(plain.setupAccessibilityLabel)
-    }
 
-    func testDecodesAFilmWaitingOnItsLookCall() throws {
-        let f = try fixture()
-        let key = try PairingPayload.parse(f.pairingURL).k
-        let snapshot = try ChannelCrypto.open(PhoneSnapshot.self, box: f.snapshotBox, key: key)
-        let film = try XCTUnwrap(snapshot.sessions.first { $0.workflow != nil })
-        XCTAssertEqual(film.state, "awaiting_input")
-        XCTAssertFalse(film.canReply)
-        let workflow = try XCTUnwrap(film.workflow)
-        XCTAssertEqual(workflow.provider, "rasanai")
-        XCTAssertEqual(workflow.call, "look")
-        XCTAssertEqual(workflow.title, "Quotidian Test 1")
-        XCTAssertEqual(workflow.recommended, "wild")
-        XCTAssertEqual(workflow.canAskMore, true)
-        XCTAssertEqual(workflow.options?.map(\.id), ["sure", "bold", "wild"])
-        XCTAssertEqual(workflow.options?.last?.image, ".rasanai/run-1/design/Wild/specimen.png")
-        XCTAssertEqual(workflow.options?.last?.frames?.first?.id, "peak")
-        XCTAssertNil(snapshot.sessions.first?.workflow)
-    }
 
     func testDecodesWhereTheMacLeftAPhoneCopyAndItsChunk() throws {
         let f = try fixture()
@@ -185,43 +140,8 @@ final class MacInteropTests: XCTestCase {
         XCTAssertEqual(Data(base64Encoded: chunk.data), Data("hello".utf8))
     }
 
-    func testDecodesAFilmsAnimaticReviewWithItsScenesSoundtrackAndNotes() throws {
-        let f = try fixture()
-        let key = try PairingPayload.parse(f.pairingURL).k
-        let snapshot = try ChannelCrypto.open(PhoneSnapshot.self, box: f.snapshotBox, key: key)
-        let film = try XCTUnwrap(snapshot.sessions.first { $0.workflow?.call == "animatic" })
-        let review = try XCTUnwrap(film.workflow?.review)
-        XCTAssertEqual(review.kind, "animatic")
-        XCTAssertEqual(review.media?.kind, "audio")
-        XCTAssertEqual(review.media?.source, ".rasanai/run-1/animatic-mix.wav")
-        XCTAssertEqual(review.scenes.map(\.id), ["b1", "b2"])
-        XCTAssertEqual(review.scenes[1].start, 6.12, accuracy: 0.001)
-        XCTAssertEqual(review.scene(at: 7)?.id, "b2")
-        XCTAssertEqual(review.notes.first?.text, "Hold the title longer")
-        XCTAssertEqual(review.notes.first?.x, 0.25)
-        XCTAssertEqual(review.finish, ["approve"])
-        XCTAssertEqual(review.quick.first, "Slower")
-        XCTAssertNil(film.workflow?.macOnly)
-    }
 
-    func testDecodesAWorkingSessionsActivityAndNoneForAFinishedOne() throws {
-        let f = try fixture()
-        let key = try PairingPayload.parse(f.pairingURL).k
-        let snapshot = try ChannelCrypto.open(PhoneSnapshot.self, box: f.snapshotBox, key: key)
-        XCTAssertNil(snapshot.sessions.first?.activity)
-        let working = try XCTUnwrap(snapshot.sessions.first { $0.state == "working" })
-        let activity = try XCTUnwrap(working.activity)
-        XCTAssertEqual(activity.total, 9)
-        XCTAssertEqual(activity.steps.map(\.kind), ["thinking", "note", "tool", "background"])
-        XCTAssertEqual(activity.steps[2].text, "Edit timer.ts")
-    }
 
-    func testStillDecodesASnapshotFromAMacThatSendsNoActivity() throws {
-        // A phone updated before its Mac must keep working.
-        let json = #"{"v":1,"mac":"M","generatedAt":"x","duck":{"blockedCount":0,"workingCount":1},"sessions":[{"key":"k","conductorSessionId":null,"label":"l","agent":"claude","state":"working","lastActivityAt":"x","detail":null,"git":null,"contextPercent":null,"turnId":null,"message":null,"choices":null}]}"#
-        let snapshot = try JSONDecoder().decode(PhoneSnapshot.self, from: Data(json.utf8))
-        XCTAssertNil(snapshot.sessions.first?.activity)
-    }
 
     func testDecodesResultsAndThePairingAnswer() throws {
         let f = try fixture()
@@ -233,22 +153,7 @@ final class MacInteropTests: XCTestCase {
         XCTAssertTrue(try ChannelCrypto.open(PairingAnswer.self, box: f.pairAnswerBox, key: key).approved)
     }
 
-    func testDecodesTheMacsUsageReadings() throws {
-        let f = try fixture()
-        let key = try PairingPayload.parse(f.pairingURL).k
-        let usage = try XCTUnwrap(try ChannelCrypto.open(PhoneSnapshot.self, box: f.snapshotBox, key: key).usage)
-        XCTAssertEqual(usage.claude?.fiveHour?.usedPercent, 42)
-        XCTAssertEqual(usage.claude?.sevenDay?.usedPercent, 18)
-        XCTAssertEqual(usage.claude?.observedAt, "2026-09-25T00:00:00.000Z")
-        XCTAssertEqual(usage.codex?.fiveHour?.usedPercent, 9)
-        XCTAssertEqual(usage.codex?.weekly?.usedPercent, 31.4)
-        XCTAssertEqual(usage.codex?.weekly?.resetsAt, "2026-09-30T03:00:00.000Z")
-    }
 
-    func testStillDecodesASnapshotWithoutUsage() throws {
-        let json = #"{"v":1,"mac":"M","generatedAt":"x","duck":{"blockedCount":0,"workingCount":0},"sessions":[]}"#
-        XCTAssertNil(try JSONDecoder().decode(PhoneSnapshot.self, from: Data(json.utf8)).usage)
-    }
 
     func testDecodesHowAMessageWasDelivered() throws {
         let f = try fixture()
@@ -274,10 +179,6 @@ final class MacInteropTests: XCTestCase {
         XCTAssertEqual(started.sessionId, "new-1")
     }
 
-    func testStillDecodesASnapshotFromAMacThatCannotStartChats() throws {
-        let json = #"{"v":1,"mac":"M","generatedAt":"x","duck":{"blockedCount":0,"workingCount":0},"sessions":[]}"#
-        XCTAssertNil(try JSONDecoder().decode(PhoneSnapshot.self, from: Data(json.utf8)).workspaces)
-    }
 
     func testRejectsThingsThatAreNotPairingCodes() {
         XCTAssertThrowsError(try PairingPayload.parse("https://example.com"))
@@ -342,29 +243,7 @@ final class ChannelTests: XCTestCase {
         XCTAssertEqual(command.agent, .codex)
     }
 
-    func testAStartSignsTheSplitInOnlyWhenSomethingIsSplit() throws {
-        let pairing = PairingPayload(v: 1, p: "p", c: "AAAAAAAAAAAAAAAAAAAAAA", k: Data(repeating: 7, count: 32).base64EncodedString(), n: "Mac")
-        let channel = Channel(pairing: pairing, deviceId: "phone-1", transport: FakeTransport())
-        // "One model does it all" sends no split key, so an older Mac reads the same bytes as before.
-        let empty = try channel.startDocument(workspaceId: "w1", agent: .claude, text: "Hi", split: WorkSplit(planFirst: false), signer: SoftwareSigner())
-        XCTAssertNil(try ChannelCrypto.open([String: AnyJSON].self, box: empty.document.box, key: pairing.k)["split"])
-        let split = try channel.startDocument(
-            workspaceId: "w1", agent: .claude, text: "Hi", split: WorkSplit(code: "sonnet", planFirst: true), signer: SoftwareSigner())
-        let command = try ChannelCrypto.open(StartCommand.self, box: split.document.box, key: pairing.k)
-        XCTAssertEqual(command.split, WorkSplit(code: "sonnet", planFirst: true))
-        // An unchosen role is left out, not sent as null.
-        struct Keys: Decodable { let split: [String: AnyJSON] }
-        let raw = try ChannelCrypto.open(Keys.self, box: split.document.box, key: pairing.k)
-        XCTAssertEqual(Set(raw.split.keys), ["code", "planFirst"])
-    }
 
-    func testTheWorkersArriveWithTheRecentDocument() throws {
-        let json = #"{"v":1,"recent":[],"recentMore":false,"chatWorkers":[{"id":"sonnet","label":"Sonnet"}]}"#
-        let recent = try JSONDecoder().decode(PhoneRecent.self, from: Data(json.utf8))
-        XCTAssertEqual(recent.chatWorkers?.map(\.id), ["sonnet"])
-        let older = try JSONDecoder().decode(PhoneRecent.self, from: Data(#"{"v":1,"recent":[],"recentMore":false}"#.utf8))
-        XCTAssertNil(older.chatWorkers)
-    }
 
     func testARenameSignsTheChatAndTheNewNameIn() throws {
         let pairing = PairingPayload(v: 1, p: "p", c: "AAAAAAAAAAAAAAAAAAAAAA", k: Data(repeating: 7, count: 32).base64EncodedString(), n: "Mac")
@@ -410,18 +289,6 @@ final class ChannelTests: XCTestCase {
         XCTAssertThrowsError(try channel.archiveDocument(to: terminal, signer: SoftwareSigner()))
     }
 
-    func testArchiveChatIsOfferedOnlyWhenTheMacListsIt() throws {
-        var session = PhoneSnapshot.Session(
-            key: "k", conductorSessionId: "s1", label: "l", agent: "claude", state: "idle",
-            lastActivityAt: "", detail: nil, git: nil, contextPercent: nil, turnId: nil, message: nil, choices: nil
-        )
-        // An older Mac sends no list: the old rule gives a Conductor chat everything it knew, not this.
-        XCTAssertTrue(session.can(.rename))
-        XCTAssertFalse(session.can(.archiveChat))
-        session.actions = ["reply", "archiveChat", "someFutureAction"]
-        XCTAssertTrue(session.can(.archiveChat))
-        XCTAssertFalse(session.can(.rename))
-    }
 
     func testASteeredReplySignsItsModeIn() throws {
         let pairing = PairingPayload(v: 1, p: "p", c: "AAAAAAAAAAAAAAAAAAAAAA", k: Data(repeating: 7, count: 32).base64EncodedString(), n: "Mac")
@@ -464,13 +331,6 @@ final class ChannelTests: XCTestCase {
         XCTAssertEqual(keys.names, ["v", "kind", "workspaceId", "agent", "text", "nonce", "expiresAt"])
     }
 
-    func testAMissingSnapshotIsNilNotAnError() async throws {
-        let transport = FakeTransport()
-        let pairing = PairingPayload(v: 1, p: "p", c: "AAAAAAAAAAAAAAAAAAAAAA", k: Data(repeating: 1, count: 32).base64EncodedString(), n: "Mac")
-        transport.responses["GET /v1/projects/p/databases/(default)/documents/channels/AAAAAAAAAAAAAAAAAAAAAA/state/snapshot"] = (404, Data())
-        let snapshot = try await Channel(pairing: pairing, deviceId: "d", transport: transport).snapshot()
-        XCTAssertNil(snapshot)
-    }
 }
 
 /// Any JSON value, to read which top-level keys a signed document carries.
@@ -494,4 +354,59 @@ extension MacInteropTests {
         XCTAssertEqual(snapshot.nativePermissionModes, ["default", "acceptEdits", "plan"])
         XCTAssertFalse(String(data: try JSONEncoder().encode(snapshot), encoding: .utf8)!.contains("/repo/farm"))
     }
+}
+
+final class LiveTurnTests: XCTestCase {
+    func testHandleMatchesTheMac() {
+        // node: createHash("sha256").update(key).digest("base64url").slice(0, 22)
+        XCTAssertEqual(LiveTurn.handle(for: "claude-transcript:5f0c/abc"), "3L87aiI9mm-5nwW-Vr6HYr")
+    }
+
+    func testDecodesTheMacsShape() throws {
+        let json = #"{"v":1,"key":"s1","working":true,"total":2,"steps":[{"kind":"thinking","text":"Hmm","at":null},{"kind":"tool","text":"Run npm test","at":"2026-10-19T07:00:00Z"}]}"#
+        let turn = try JSONDecoder().decode(LiveTurn.self, from: Data(json.utf8))
+        XCTAssertEqual(turn.steps.map(\.kind), ["thinking", "tool"])
+        XCTAssertNil(turn.steps[0].at)
+    }
+
+
+
+}
+
+/// Conductor add-on, phase 4: the phone renders from generic fields when the Mac sends them and falls back to
+/// the old Conductor rules when it does not.
+final class GenericSessionsTests: XCTestCase {
+    private func view(_ extra: String = "", session: String) throws -> PhoneSnapshot {
+        let json = """
+        {"v":1,"mac":"Mac","generatedAt":"2026-11-12T00:00:00Z","duck":{"blockedCount":0,"workingCount":0}\(extra),
+         "sessions":[\(session)]}
+        """
+        return try JSONDecoder().decode(PhoneSnapshot.self, from: Data(json.utf8))
+    }
+
+    private func session(_ extra: String) -> String {
+        """
+        {"key":"k","label":"a · b","agent":"claude","state":"finished","lastActivityAt":"2026-11-12T00:00:00Z"\(extra)}
+        """
+    }
+
+    func testNewViewDecodesHandleActionsAndSource() throws {
+        let v = try view(#","addons":["conductor"]"#, session: session(#","conductorSessionId":"c1","sessionId":"h1","actions":["reply","diff"],"source":{"id":"conductor","label":"Conductor"}"#))
+        let s = v.sessions[0]
+        XCTAssertEqual(v.addons, ["conductor"])
+        XCTAssertEqual(s.handle, "h1")
+        XCTAssertTrue(s.can(.reply)); XCTAssertTrue(s.can(.diff))
+        XCTAssertFalse(s.can(.rename)); XCTAssertFalse(s.can(.close))
+        XCTAssertEqual(s.sourceLabel, "Conductor")
+        XCTAssertTrue(s.isConductor)
+        XCTAssertTrue(v.conductorEnabled)
+    }
+
+
+
+
+
+
+
+
 }

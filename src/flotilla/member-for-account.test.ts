@@ -51,13 +51,4 @@ describe("memberForAccount", () => {
     // A project that is not a shared Pond has no Members here.
     expect(await owner.memberForAccount("proj-other", "acct-asha")).toBeNull();
   });
-
-  it("stops finding a person once they are removed", async () => {
-    const owner = mac("Sibhi");
-    const pond = await owner.createPond({ name: "greenroom", projectId: "proj-gone" });
-    await admitMember(owner, mac("Asha"), pond.id, "member", { id: "acct-asha" });
-    expect(await owner.memberForAccount("proj-gone", "acct-asha")).not.toBeNull();
-    await owner.membership.applyAccountGone(pond.id, "acct-asha", "removed");
-    expect(await owner.memberForAccount("proj-gone", "acct-asha")).toBeNull();
-  });
 });

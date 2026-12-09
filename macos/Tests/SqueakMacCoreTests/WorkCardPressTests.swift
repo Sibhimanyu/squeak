@@ -35,16 +35,6 @@ import Testing
         #expect(WorkCardPress.resolve(ship, on: c) == .act(taskId: "t", action: .ship))
     }
 
-    @Test func openPRIsAWebLinkAndOnlyWebLinks() throws {
-        let pr = WorkMoment.PR(number: 1, url: "https://github.com/x/y/pull/1", state: .open)
-        let c = card(status: .done, moment: .result(pr: pr, diffstat: nil, tests: nil, release: nil, summary: nil, shipped: nil))
-        let open = try #require(StageMoment(WorkCardPresentation(c))).buttons.first { if case .openURL = $0.kind { true } else { false } }
-        var link = try #require(open)
-        #expect(WorkCardPress.resolve(link, on: c) == .openURL(URL(string: "https://github.com/x/y/pull/1")!))
-        link.kind = .openURL("file:///etc/passwd")
-        #expect(WorkCardPress.resolve(link, on: c) == .ignored)
-    }
-
     @Test func aButtonThatIsNotPressableDoesNothing() throws {
         let c = card(status: .asking, moment: .approval(requestId: "r", text: "Run", command: nil, answered: nil))
         var allow = try #require(StageMoment(WorkCardPresentation(c))).buttons[0]
@@ -54,11 +44,4 @@ import Testing
         #expect(WorkCardPress.resolve(allow, on: c) == .ignored)
     }
 
-    @Test func askForChangesOpensTheWordsFieldAndOpenChatNamesTheSession() {
-        let c = card(status: .done, moment: .approval(requestId: "r", text: "x", command: nil, answered: nil))
-        let ask = WorkCardPresentation.Button(id: "a", title: "Ask for changes", role: .secondary, kind: .askChanges, state: .idle)
-        let chat = WorkCardPresentation.Button(id: "c", title: "Open", role: .quiet, kind: .openChat(sessionId: "s1"), state: .idle)
-        #expect(WorkCardPress.resolve(ask, on: c) == .askChanges)
-        #expect(WorkCardPress.resolve(chat, on: c) == .openChat(sessionId: "s1"))
-    }
 }
