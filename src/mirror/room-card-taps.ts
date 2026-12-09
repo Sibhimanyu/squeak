@@ -38,11 +38,19 @@ export interface CardKey {
   ref: string;
 }
 
+/**
+ * A key part may itself hold a colon (a Task id is `task:<uuid>`), so parts are escaped: `%` → `%25`, `:` → `%3A`.
+ * The family and action are this seam's own letters and never need it.
+ */
+const escapePart = (part: string): string => part.replaceAll("%", "%25").replaceAll(":", "%3A");
+const unescapePart = (part: string): string => part.replaceAll("%3A", ":").replaceAll("%25", "%");
+
 export function encodeCardKey(k: CardKey): string {
   for (const part of [k.family, k.action, k.taskId, k.ref]) {
-    if (!part || part.includes(":")) throw new Error("a card key part is empty or has a colon");
+    if (!part) throw new Error("a card key part is empty");
   }
-  const key = `${CARD_KEY_PREFIX}:${k.family}:${k.action}:${k.taskId}:${k.ref}`;
+  if (k.family.includes(":") || k.action.includes(":")) throw new Error("a card key family or action has a colon");
+  const key = `${CARD_KEY_PREFIX}:${k.family}:${k.action}:${escapePart(k.taskId)}:${escapePart(k.ref)}`;
   if (key.length > CARD_KEY_MAX) throw new Error("a card key is too long for the platform");
   return key;
 }
@@ -51,7 +59,9 @@ export function parseCardKey(key: string): CardKey | null {
   const parts = key.split(":");
   if (parts.length !== 5 || parts[0] !== CARD_KEY_PREFIX || key.length > CARD_KEY_MAX) return null;
   const [, family, action, taskId, ref] = parts as [string, string, string, string, string];
-  return family && action && taskId && ref ? { family, action, taskId, ref } : null;
+  return family && action && taskId && ref
+    ? { family, action, taskId: unescapePart(taskId), ref: unescapePart(ref) }
+    : null;
 }
 
 /** True for a button id this seam owns. */

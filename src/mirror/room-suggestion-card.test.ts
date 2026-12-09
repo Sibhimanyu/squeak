@@ -39,7 +39,7 @@ const MEMBER_ZUID = "z-member";
 const STRANGER_ZUID = "z-stranger";
 
 const facts = (version: number, over: Partial<SuggestionFacts> = {}): SuggestionFacts => ({
-  taskId: "t1",
+  taskId: "task:t1",
   pondId: POND,
   version,
   title: "Fix the footer cutoff",
@@ -58,7 +58,7 @@ const facts = (version: number, over: Partial<SuggestionFacts> = {}): Suggestion
 function fakeTasks() {
   const calls: string[] = [];
   const row = {
-    id: "t1",
+    id: "task:t1",
     messageId: "p1",
     text: "Fix the footer cutoff",
     title: "Fix the footer cutoff",
@@ -76,7 +76,7 @@ function fakeTasks() {
     suggestion: { name: "Pixel", title: "Pixel", sessionId: "s1", reason: "", pitch: "", state: "idle" },
   } as unknown as RoomTask;
   const tasks: SuggestionTasks = {
-    get: (id) => (id === "t1" ? { task: row, projectId: POND } : null),
+    get: (id) => (id === "task:t1" ? { task: row, projectId: POND } : null),
     act: async (_p, _id, body) => {
       calls.push(`act:${String(body.action)}`);
       if (body.action === "drop") row.state = "dropped";
@@ -153,7 +153,7 @@ function setup(o: { policy?: PondPolicy; threadsOn?: boolean } = {}) {
     say: (to) => mirror.say(to),
   });
   const changed = () => {
-    for (const fn of listeners) fn({ kind: "task", pond: POND, id: "t1", version: 1 });
+    for (const fn of listeners) fn({ kind: "task", pond: POND, id: "task:t1", version: 1 });
   };
   /** The Suggestion moves: the Task's fields change and WorkState tells the mirror. */
   const revise = (version: number, over: Partial<RoomTask> = {}) => {
@@ -168,7 +168,7 @@ function setup(o: { policy?: PondPolicy; threadsOn?: boolean } = {}) {
   ): CardTap => ({
     platform: "cliq",
     recordId: `rec${++n}`,
-    key: encodeCardKey({ family: "s", action, taskId: "t1", ref: "1" }),
+    key: encodeCardKey({ family: "s", action, taskId: "task:t1", ref: "1" }),
     messageId: "ext1",
     user: { orgId: "org", ...who },
     ...over,
@@ -196,7 +196,7 @@ describe("the Suggested Task card", () => {
     expect(card.buttons?.map((b) => b.label)).toEqual(["Go", "New Duck", "Drop"]);
     for (const b of card.buttons ?? []) {
       expect(b.key.length).toBeLessThanOrEqual(CARD_KEY_MAX);
-      expect(parseCardKey(b.key)).toMatchObject({ family: "s", taskId: "t1", ref: "1" });
+      expect(parseCardKey(b.key)).toMatchObject({ family: "s", taskId: "task:t1", ref: "1" });
     }
   });
 
@@ -359,7 +359,7 @@ describe("a tap on the Suggested card", () => {
     const family = suggestionFamily(suggestionPort(t.tasks));
     const reply = await family.handle({
       pondId: POND,
-      taskId: "t1",
+      taskId: "task:t1",
       action: "g",
       ref: "1",
       who: { kind: "member", accountId: "a", memberId: "m-ravi", name: "Ravi", canMakeTask: true, canStart: false },
@@ -382,7 +382,7 @@ describe("a tap on the Suggested card", () => {
     // Taken up on the Mac meanwhile: the live card's own tap is outdated too.
     delete s.t.row.proposed;
     const gone = await s.taps.handle(
-      s.tap("g", OWNER, { key: encodeCardKey({ family: "s", action: "g", taskId: "t1", ref: "2" }) }),
+      s.tap("g", OWNER, { key: encodeCardKey({ family: "s", action: "g", taskId: "task:t1", ref: "2" }) }),
     );
     expect(gone.status).toBe("refused");
     expect(s.t.calls).toEqual([]);
@@ -457,7 +457,15 @@ describe("card keys", () => {
       taskId: "3f9c1c6e-1b7a-4d5e-8c2a-9f0e1d2c3b4a",
       ref: "12",
     });
-    expect(() => encodeCardKey({ family: "s", action: "g", taskId: "a:b", ref: "1" })).toThrow();
+    // A real Task id carries a colon (`task:<uuid>`), and so may an ask's request id: both round-trip (2.54.0 dropped
+    // every Suggested card because the key refused them).
+    const real = { family: "q", action: "r", taskId: "task:3f9c1c6e-1b7a-4d5e-8c2a-9f0e1d2c3b4a", ref: "req:7%1" };
+    const realKey = encodeCardKey(real);
+    expect(realKey.length).toBeLessThanOrEqual(CARD_KEY_MAX);
+    expect(realKey.split(":")).toHaveLength(5);
+    expect(parseCardKey(realKey)).toEqual(real);
+    expect(() => encodeCardKey({ family: "s", action: "g", taskId: "", ref: "1" })).toThrow();
+    expect(() => encodeCardKey({ family: "s:x", action: "g", taskId: "t", ref: "1" })).toThrow();
     expect(parseCardKey("rc:s:g:t1")).toBeNull();
     expect(parseCardKey("room:approve:3")).toBeNull();
   });
