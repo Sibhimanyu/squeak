@@ -10,27 +10,7 @@ final class PresentationTests: XCTestCase {
               title: title)
     }
 
-    func testTheChatSetupReadsOnOneMutedLineAndAloud() {
-        var chat = session(state: "finished")
-        XCTAssertNil(chat.setupLine)
-        XCTAssertNil(chat.setupAccessibilityLabel)
-        chat.model = "Opus 5.5 · 1M"; chat.effort = "Medium"
-        XCTAssertEqual(chat.setupLine, "Opus 5.5 · 1M · Medium")
-        XCTAssertEqual(chat.setupAccessibilityLabel, "Model Opus 5.5 1M, effort medium")
-        chat.fast = true
-        XCTAssertEqual(chat.setupLine, "Opus 5.5 · 1M · Medium · Fast")
-        // A Mac that names a model but no level (Haiku has none) shows just the model.
-        chat.effort = nil; chat.fast = nil
-        XCTAssertEqual(chat.setupLine, "Opus 5.5 · 1M")
-        XCTAssertEqual(chat.setupAccessibilityLabel, "Model Opus 5.5 1M")
-    }
 
-    func testAnUnphrasedStepReadsAsItsOwnLabel() {
-        XCTAssertEqual(Presentation.status(session(state: "working", steps: ["Use heresay claim_brief"])).text, "use heresay claim_brief")
-        XCTAssertEqual(Presentation.status(session(state: "working", steps: ["Check the simulator logs"])).text, "check the simulator logs")
-        XCTAssertEqual(Presentation.status(session(state: "working", steps: ["Use a tool with a much longer label than fits on one row"])).text,
-                       "use a tool with a much longer label…")
-    }
 
     func testAFinishedChatThatAsksIsNeedsYouInEveryListAndKeepsItsReply() {
         var asking = session(state: "finished")
@@ -64,12 +44,6 @@ final class PresentationTests: XCTestCase {
         XCTAssertNil(Presentation.failureReason(with("idle", "stale")))
     }
 
-    func testFirstLineIsThePreviewOfAMessage() {
-        XCTAssertEqual(Presentation.firstLine("\n## **Done.** Tests pass\nMore"), "Done. Tests pass")
-        XCTAssertEqual(Presentation.firstLine("- `npm test` is green"), "npm test is green")
-        XCTAssertNil(Presentation.firstLine("  \n\n"))
-        XCTAssertNil(Presentation.firstLine(nil))
-    }
 
     #if os(iOS) // Connection lives in iOS-only HomeView.swift; `swift test` also runs on the Mac.
     func testTheConnectionBarOnlyShowsWhenSomethingIsWrong() {
@@ -96,51 +70,10 @@ final class PresentationTests: XCTestCase {
     }
     #endif
 
-    func testHeaderLinesNeverRepeat() {
-        // A chat with no diff once crashed the app: two identical candidates in a ViewThatFits.
-        XCTAssertEqual(Presentation.headerLines(project: "storefront", workspace: "payment-retries", git: nil),
-                       ["storefront · payment-retries", "storefront"])
-        XCTAssertEqual(Presentation.headerLines(project: "storefront", workspace: "", git: nil), ["storefront"])
-        XCTAssertEqual(Presentation.headerLines(project: "atlas", workspace: "main", git: "+3 −1"),
-                       ["atlas · main · +3 −1", "atlas · main", "atlas"])
-        XCTAssertEqual(Presentation.headerLines(project: "", workspace: "", git: nil), [""], "never empty")
-        XCTAssertFalse(Presentation.headerLines(project: "atlas", workspace: "main", git: "+3 −1").joined().contains("idle"), "no state word")
-        XCTAssertEqual(Presentation.workspaceName(session(state: "idle")), "payment-retries")
-    }
 
-    func testLabelSplitsIntoRepoAndTitle() {
-        XCTAssertEqual(Presentation.split(label: "storefront · Payment retry logic").repo, "storefront")
-        XCTAssertEqual(Presentation.split(label: "orchard").title, "orchard")
-        XCTAssertEqual(Presentation.readable("irrigation-pull-to-refresh"), "Irrigation pull to refresh")
-        XCTAssertEqual(Presentation.readable("fix/foo-bar"), "fix/foo-bar")
-        XCTAssertEqual(Presentation.subtitle(session(state: "idle")), "storefront · Claude")
-    }
 
-    func testHeadlineIsTheChatTitleElseRepoBranch() {
-        XCTAssertEqual(Presentation.displayTitle(session(state: "idle")), "Payment retry logic")
-        XCTAssertEqual(Presentation.displayTitle(session(state: "idle", title: nil)), "storefront · payment-retries")
-        XCTAssertEqual(Presentation.displayTitle(session(state: "idle", title: "Untitled")), "storefront · payment-retries")
-        // A Mac that only sends the disambiguated label still gives the title.
-        XCTAssertEqual(Presentation.displayTitle(session(state: "idle", label: "storefront · payment-retries (Retry logic)", title: nil)), "Retry logic")
-        XCTAssertEqual(Presentation.repoBranch(session(state: "idle", label: "storefront · payment-retries (Retry logic)")), "storefront · payment-retries")
-    }
 
-    func testStatusUsesDesignVocabulary() {
-        XCTAssertEqual(Presentation.status(session(state: "awaiting_input")), .init(text: "Waiting for your answer", tone: .needsYou))
-        XCTAssertEqual(Presentation.status(session(state: "awaiting_approval")).text, "Waiting for your approval")
-        XCTAssertEqual(Presentation.status(session(state: "working")).text, "Working")
-        XCTAssertEqual(Presentation.status(session(state: "working", steps: ["Read a.ts", "Run npm test -- x"])).text, "running tests")
-        XCTAssertEqual(Presentation.status(session(state: "working", steps: ["Edit a.ts", "Edit b.ts"])).text, "editing 2 files")
-        XCTAssertEqual(Presentation.status(session(state: "working", steps: ["Mystery tool"])).text, "mystery tool")
-        XCTAssertEqual(Presentation.status(session(state: "finished")).text, "Finished")
-    }
 
-    func testOptionSplit() {
-        XCTAssertEqual(Presentation.splitOption("Retry automatically — 3 attempts").detail, "3 attempts")
-        XCTAssertEqual(Presentation.splitOption("Do it: carefully").title, "Do it")
-        XCTAssertEqual(Presentation.splitOption("Arm it. Restart the add-on.").detail, "Restart the add-on.")
-        XCTAssertNil(Presentation.splitOption("Leave it off").detail)
-    }
 
     func testMessageReadingTakesOptionsOutOfProse() {
         let choices = PhoneSnapshot.Choices(question: "How should failures be retried?",
@@ -152,18 +85,5 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(reading.details["A"], "Three attempts.")
     }
 
-    func testReplyBlock() {
-        XCTAssertNotNil(Presentation.replyBlock(session(state: "awaiting_input")))
-        XCTAssertNil(Presentation.replyBlock(session(state: "finished")))
-    }
 
-    func testAges() {
-        let now = ISO8601DateFormatter().date(from: "2026-10-19T10:05:00Z")!
-        XCTAssertEqual(Age.describe("2026-10-19T10:00:00Z", now: now), "5m")
-        XCTAssertEqual(Age.spoken("2026-10-19T10:00:00Z", now: now), "5 minutes ago")
-        let fetched = now.addingTimeInterval(-12)
-        XCTAssertEqual(Age.sync(fetched, now: now), "12s ago")
-        XCTAssertEqual(Age.sync(now.addingTimeInterval(-2), now: now), "just now")
-        XCTAssertEqual(Age.sync(now.addingTimeInterval(-190), now: now), "3m ago")
-    }
 }

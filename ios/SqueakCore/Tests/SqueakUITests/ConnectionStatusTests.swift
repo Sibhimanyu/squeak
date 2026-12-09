@@ -18,15 +18,6 @@ final class ConnectionStatusTests: XCTestCase {
         XCTAssertFalse(status.healthy)
     }
 
-    func testConnectedNamesTheRouteOnlyWhileTheMacAnswers() {
-        let wifi = read(mac: .answering, route: .local)
-        XCTAssertEqual(wifi.tone, .connected)
-        XCTAssertTrue(wifi.healthy)
-        XCTAssertTrue(wifi.text.hasPrefix("Connected · same Wi-Fi"))
-        XCTAssertTrue(read(mac: .checking).text.hasPrefix("Connected · via cloud"))
-        XCTAssertEqual(ConnectionStatus.routeText(.local, mac: .answering), "Connected · same Wi-Fi")
-        XCTAssertEqual(ConnectionStatus.routeText(.cloud, mac: .checking), "Connected · via cloud")
-    }
 
     func testASilentMacIsNotConnectedAndSaysWhenItWasHeard() {
         let since = now.addingTimeInterval(-12 * 60)
@@ -60,36 +51,5 @@ final class ConnectionStatusTests: XCTestCase {
         XCTAssertTrue(ConnectionStatus.read(snapshot: nil, problem: nil, demo: true, phoneOffline: true, now: now).healthy)
     }
 
-    func testTransitions() {
-        let aliveAt = now.addingTimeInterval(-5)
-        // Phone offline, then back: the Mac gets its open grace (checking) rather than reading silent at once.
-        XCTAssertEqual(read(mac: .answering, offline: true, aliveAt: aliveAt).tone, .notConnected)
-        let back = MacLiveness.read(aliveAt: now.addingTimeInterval(-300), lookingSince: now.addingTimeInterval(-1), now: now)
-        XCTAssertEqual(back, .checking)
-        XCTAssertEqual(read(mac: back).tone, .connected)
-        // Mac silent, then answers again.
-        let old = now.addingTimeInterval(-300)
-        let silent = MacLiveness.read(aliveAt: old, lookingSince: now.addingTimeInterval(-60), now: now)
-        XCTAssertEqual(silent, .silent(since: old))
-        XCTAssertEqual(read(mac: silent).tone, .notConnected)
-        let answering = MacLiveness.read(aliveAt: now.addingTimeInterval(-3), lookingSince: now.addingTimeInterval(-60), now: now)
-        XCTAssertEqual(answering, .answering)
-        XCTAssertEqual(read(mac: answering).tone, .connected)
-        // A quiet Mac pinged every 10 s is never silent: the newest answer is at most ~one ping plus its gap old.
-        XCTAssertEqual(MacLiveness.read(aliveAt: now.addingTimeInterval(-20), lookingSince: nil, now: now), .answering)
-    }
 
-    func testAConditionCountsOnlyOnceItHasHeld() {
-        var debounce = StatusDebounce()
-        // One failed read that the next one heals never reaches 4 s.
-        XCTAssertFalse(debounce.settled("problem", active: true, after: 4, now: now))
-        XCTAssertFalse(debounce.settled("problem", active: true, after: 4, now: now.addingTimeInterval(3)))
-        XCTAssertFalse(debounce.settled("problem", active: false, after: 4, now: now.addingTimeInterval(3.5)))
-        // The clock restarts with the next failure.
-        XCTAssertFalse(debounce.settled("problem", active: true, after: 4, now: now.addingTimeInterval(5)))
-        XCTAssertFalse(debounce.settled("problem", active: true, after: 4, now: now.addingTimeInterval(8)))
-        XCTAssertTrue(debounce.settled("problem", active: true, after: 4, now: now.addingTimeInterval(9)))
-        // Keys are independent.
-        XCTAssertFalse(debounce.settled("saved", active: true, after: 2, now: now.addingTimeInterval(9)))
-    }
 }

@@ -126,3 +126,14 @@ final class HistoryCloudTests: XCTestCase {
         XCTAssertTrue(HistoryCloud.isNewer("10", than: "9"))
     }
 }
+
+final class HistoryPagingCoreTests: XCTestCase {
+
+
+    func testPageDocumentIdMatchesTheMacs() {
+        let handle = LiveTurn.handle(for: "claude-transcript:d1")
+        XCTAssertEqual(LiveTurn.historyPageDoc(for: "claude-transcript:d1", before: nil), handle + "-hlatest")
+        XCTAssertEqual(LiveTurn.historyPageDoc(for: "claude-transcript:d1", before: "4821"), handle + "-h4821")
+    }
+
+}

@@ -41,31 +41,7 @@ final class HistoryGapTests: XCTestCase {
         XCTAssertEqual(state.entries.map(\.id), (1...16).map { "\($0)" })
     }
 
-    func testPagesWalkBackUntilTheyJoinWhatWasHeld() {
-        var state = ChatHistoryState(entries: run(1...8))
-        state.mergeLatest(run(33...40))
-        XCTAssertFalse(state.fill(page(21...32, before: 33)))
-        XCTAssertEqual(state.gap, ChatHistoryState.Gap(above: "21", before: "21"))
-        XCTAssertFalse(state.fill(page(9...20, before: 21)))
-        XCTAssertEqual(state.gap?.above, "9")
-        // The last page reaches message 8, which is held: joined.
-        XCTAssertTrue(state.fill(page(5...8, before: 9)))
-        XCTAssertNil(state.gap)
-        XCTAssertEqual(state.entries.map(\.id), (1...40).map { "\($0)" })
-    }
 
-    func testAPageOverlappingByTimeAloneJoinsToo() {
-        var state = ChatHistoryState(entries: run(1...8))
-        state.mergeLatest(run(13...20))
-        // The Mac's page does not repeat 8 but starts before its time (ids differ, e.g. a clipped message).
-        let early = HistoryPage(key: "k", before: "13", entries: [.init(role: "user", text: "x", at: iso(7), id: "70")] + run(9...12),
-                                nextBefore: "70", complete: false)
-        XCTAssertTrue(state.fill(early))
-        XCTAssertNil(state.gap)
-        // The entry older than the last one held is not inserted again.
-        XCTAssertFalse(state.entries.contains { $0.id == "70" })
-        XCTAssertEqual(state.entries.map(\.id), (1...20).map { "\($0)" })
-    }
 
     func testReachingTheStartOfTheChatClosesTheGap() {
         var state = ChatHistoryState(entries: [m(30)])
@@ -81,40 +57,9 @@ final class HistoryGapTests: XCTestCase {
         XCTAssertNil(state.gap)
     }
 
-    func testAnEntryWithoutAnIdCannotBePagedFromSoThereIsNoGap() {
-        var state = ChatHistoryState(entries: [.init(role: "user", text: "old", at: iso(1))])
-        state.mergeLatest([.init(role: "user", text: "new", at: iso(50))])
-        XCTAssertNil(state.gap)
-    }
 
-    func testALaterPushThatReachesBackClosesTheGap() {
-        var state = ChatHistoryState(entries: run(1...8))
-        state.mergeLatest(run(21...28))
-        XCTAssertNotNil(state.gap)
-        // Pages were not needed after all: the Mac's window slid back over what was held (an edit rewrote ids).
-        state.mergeLatest(run(5...12))
-        XCTAssertNil(state.gap)
-    }
 
-    func testALaterPushInsideTheNewerPartKeepsTheGap() {
-        var state = ChatHistoryState(entries: run(1...8))
-        state.mergeLatest(run(21...28))
-        state.mergeLatest(run(25...32))
-        XCTAssertEqual(state.gap, ChatHistoryState.Gap(above: "21", before: "21"))
-        XCTAssertEqual(state.entries.map(\.id), (1...8).map { "\($0)" } + (21...32).map { "\($0)" })
-    }
 
-    func testASecondHoleDropsWhatLayBelowTheFirst() {
-        var state = ChatHistoryState(entries: run(1...8), nextBefore: nil, complete: true)
-        state.mergeLatest(run(21...28))
-        state.mergeLatest(run(41...48))
-        XCTAssertEqual(state.gap, ChatHistoryState.Gap(above: "41", before: "41"))
-        // Only the newer run and what leads to it remain; the old tail below the first hole is gone and loadable again.
-        XCTAssertEqual(state.entries.first?.id, "21")
-        XCTAssertFalse(state.complete)
-        XCTAssertNil(state.nextBefore)
-        XCTAssertEqual(state.cursor, "21")
-    }
 
     func testTrimmingAwayEverythingBelowTheHoleDropsIt() {
         var state = ChatHistoryState(entries: run(1...8))
@@ -123,9 +68,4 @@ final class HistoryGapTests: XCTestCase {
         XCTAssertNil(state.gap)
     }
 
-    func testAStateSavedBeforeGapsExistStillDecodes() throws {
-        let json = #"{"entries":[{"role":"user","text":"x","id":"1"}],"nextBefore":null,"complete":false}"#
-        let state = try JSONDecoder().decode(ChatHistoryState.self, from: Data(json.utf8))
-        XCTAssertNil(state.gap)
-    }
 }

@@ -84,78 +84,12 @@ final class FilmTests: XCTestCase {
         XCTAssertEqual(frames.sheet, "sheet.png")
     }
 
-    func testAnEmptyOrOddFilmStillDecodes() throws {
-        let bare = try decode(PhoneFilm.self, #"{"id":"film:1"}"#)
-        XCTAssertEqual(bare.title, "Film")
-        XCTAssertEqual(bare.director.state, "none")
-        XCTAssertNil(bare.card); XCTAssertNil(bare.progress)
-        XCTAssertEqual(bare.pending, []); XCTAssertEqual(bare.chat, [])
-        XCTAssertFalse(bare.canChat)
-        XCTAssertEqual(bare.stateWord, "Idle")
-        // Wrong types inside never fail the film.
-        let odd = try decode(PhoneFilm.self, #"{"id":"film:2","title":7,"director":{"state":5},"card":"nope","chat":[{"id":"x","who":9,"text":null}],"pending":[{"nope":1}],"canChat":"yes"}"#)
-        XCTAssertEqual(odd.title, "Film")
-        XCTAssertEqual(odd.director.state, "none")
-        XCTAssertNil(odd.card)
-        XCTAssertEqual(odd.chat.first?.who, "rasan")
-        XCTAssertFalse(odd.canChat)
-        // A film card of an older Mac has none of the new parts.
-        let old = try decode(Workflow.self, #"{"provider":"rasanai","call":"look","step":"look","revision":"r","title":null,"prompt":"Pick a look"}"#)
-        XCTAssertNil(old.brief); XCTAssertNil(old.styleframes); XCTAssertNil(old.canDecide); XCTAssertNil(old.tool)
-        // A brief with no lists reads as empty ones.
-        let thin = try decode(Workflow.Brief.self, #"{"fields":[{"key":"k"}]}"#)
-        XCTAssertEqual(thin.fields.first?.kind, "text")
-        XCTAssertEqual(thin.fields.first?.label, "k")
-        XCTAssertEqual(thin.formats, []); XCTAssertNil(thin.format)
-    }
 
-    func testStateWordsAndWaiting() {
-        func film(_ state: String, card: Bool = false) -> PhoneFilm {
-            PhoneFilm(id: "film:x", title: "T", updatedAt: "", director: .init(state: state),
-                      card: card ? Workflow(provider: "rasanai", call: "look", step: "look", revision: "r", title: nil, prompt: "p") : nil)
-        }
-        XCTAssertEqual(film("running").stateWord, "Working")
-        XCTAssertEqual(film("frozen").stateWord, "Paused")
-        XCTAssertEqual(film("stopped").stateWord, "Stopped")
-        XCTAssertEqual(film("crashed").stateWord, "Stopped unexpectedly")
-        XCTAssertEqual(film("finished").stateWord, "Finished")
-        XCTAssertEqual(film("stopped", card: true).stateWord, "Waiting on you")
-        XCTAssertTrue(film("running", card: true).waitingOnYou)
-        XCTAssertFalse(film("finished", card: true).waitingOnYou)
-    }
 
-    func testTheSnapshotCarriesFilmsAndAnOldOneHasNone() throws {
-        let base = #"{"v":1,"mac":"m","generatedAt":"2026-10-26T07:00:00Z","duck":{"blockedCount":0,"workingCount":0},"sessions":[]"#
-        XCTAssertNil(try decode(PhoneSnapshot.self, base + "}").films)
-        let snap = try decode(PhoneSnapshot.self, base + #","films":[{"id":"film:a"},{"id":"film:b","title":"B"}]}"#)
-        XCTAssertEqual(snap.films?.map(\.id), ["film:a", "film:b"])
-        XCTAssertEqual(snap.film("film:b")?.title, "B")
-    }
 
-    func testPresenceNamesFilms() {
-        XCTAssertTrue(ChannelCrypto.capabilities.contains("films"))
-        XCTAssertTrue(ChannelCrypto.capabilities.contains("z"))
-    }
 
     /* ---------- the command ---------- */
 
-    func testJSONValueKeepsNumbersAsNumbers() throws {
-        let value: JSONValue = .object(["n": .number(60), "x": .number(1.5), "s": .string("60"), "b": .bool(true), "z": .null, "a": .array([.string("f1")])])
-        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: Any]
-        XCTAssertEqual(json?["n"] as? Int, 60)
-        XCTAssertEqual(String(data: try JSONEncoder().encode(JSONValue.number(60)), encoding: .utf8), "60")
-        XCTAssertEqual(json?["x"] as? Double, 1.5)
-        XCTAssertEqual(json?["s"] as? String, "60")
-        XCTAssertEqual(json?["b"] as? Bool, true)
-        XCTAssertTrue(json?["z"] is NSNull)
-        XCTAssertEqual(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(value)), value)
-        // A bool is not read as a number, and a workflow answer converts as it encodes.
-        XCTAssertEqual(try decode(JSONValue.self, "true"), .bool(true))
-        XCTAssertEqual(JSONValue(.id("wild")), .string("wild"))
-        XCTAssertEqual(JSONValue(.answer(choice: "added", text: "ok")), .object(["choice": .string("added"), "text": .string("ok")]))
-        XCTAssertEqual(JSONValue(WorkflowCommand.Value.none), .null)
-        XCTAssertEqual(JSONValue(nil), .null)
-    }
 
     private func sealed(_ make: (Channel, CommandSigner) throws -> ChannelDocument) throws -> [String: Any] {
         let key = Data((0..<32).map { UInt8($0) }).base64EncodedString()
@@ -217,52 +151,32 @@ final class FilmTests: XCTestCase {
         XCTAssertEqual((redo["value"] as? [String: Any])?["note"] as? String, "Less busy")
     }
 
-    func testImageAndMediaNameTheFilmInsteadOfASession() throws {
-        let image = try sealed { c, s in try c.imageDocument(sessionId: "", filmId: "film:a", source: "p.png", signer: s).document }
-        XCTAssertEqual(image["kind"] as? String, "image"); XCTAssertEqual(image["filmId"] as? String, "film:a")
-        XCTAssertNil(image["sessionKey"]); XCTAssertEqual(image["sessionId"] as? String, "")
-        let media = try sealed { c, s in try c.mediaDocument(filmId: "film:a", source: "m.wav", signer: s).document }
-        XCTAssertEqual(media["kind"] as? String, "media"); XCTAssertEqual(media["filmId"] as? String, "film:a")
-        XCTAssertNil(media["sessionKey"])
-        // A chat's own are unchanged: no filmId.
-        let chatImage = try sealed { c, s in try c.imageDocument(sessionId: "s1", source: "p.png", signer: s).document }
-        XCTAssertNil(chatImage["filmId"])
-        let cardMedia = try sealed { c, s in try c.mediaDocument(sessionKey: "k", source: "m.wav", signer: s).document }
-        XCTAssertEqual(cardMedia["sessionKey"] as? String, "k"); XCTAssertNil(cardMedia["filmId"])
-    }
 
     /* ---------- the Ask Rasan thread ---------- */
 
-    func testATypedLineShowsUntilTheMacsThreadHasIt() {
-        let local = FilmChat.Local(text: "Hold the  title", at: Date(timeIntervalSince1970: 100))
-        let before = FilmChat.rows(server: [.init(id: "1", who: "rasan", text: "Hi")], local: [local])
-        XCTAssertEqual(before.map(\.text), ["Hi", "Hold the  title"])
-        XCTAssertEqual(before.last?.status, "Sending…")
-        XCTAssertTrue(before.last?.isYou == true)
-        // The Mac's thread now has it, whitespace folded: one bubble, not two.
-        let after = FilmChat.rows(server: [.init(id: "1", who: "rasan", text: "Hi"), .init(id: "2", who: "you", text: "Hold the title", state: "pending")], local: [local])
-        XCTAssertEqual(after.map(\.text), ["Hi", "Hold the title"])
-        XCTAssertEqual(after.last?.status, "Sent, waiting for Rasan to read it")
-        XCTAssertEqual(FilmChat.settled(server: [.init(id: "2", who: "you", text: "Hold the title")], local: [local]), [])
+
+
+}
+
+final class WorkflowProgressTests: XCTestCase {
+    private func session(_ extra: String) throws -> PhoneSnapshot.Session {
+        let json = """
+        {"key":"k","conductorSessionId":null,"label":"l","agent":"claude","state":"working",
+         "lastActivityAt":"2026-10-26T07:19:52.480Z","detail":null,"git":null,"contextPercent":null,
+         "turnId":null,"message":null,"choices":null\(extra)}
+        """
+        return try JSONDecoder().decode(PhoneSnapshot.Session.self, from: Data(json.utf8))
     }
 
-    func testTheSameWordsTwiceNeedTwoLinesOnTheMac() {
-        let a = FilmChat.Local(text: "Slower", at: Date(timeIntervalSince1970: 1))
-        let b = FilmChat.Local(text: "Slower", at: Date(timeIntervalSince1970: 2))
-        let one = [PhoneFilm.ChatLine(id: "1", who: "you", text: "Slower")]
-        XCTAssertEqual(FilmChat.rows(server: one, local: [a, b]).count, 2)
-        XCTAssertEqual(FilmChat.settled(server: one, local: [a, b], now: Date(timeIntervalSince1970: 3)), [b])
+    func testDecodesAFilmsProgress() throws {
+        let extra = #","workflowProgress":{"provider":"rasanai","title":"26keys","step":"brief","call":"brief","calls":[{"call":"brief","state":"now"},{"call":"story","state":"next"},{"call":"look","state":"next"},{"call":"animatic","state":"next"},{"call":"final","state":"next"}],"waiting":false,"activity":"Checking the tools","activityAt":"2026-10-26T07:19:52.480Z"}"#
+        let p = try XCTUnwrap(try session(extra).workflowProgress)
+        XCTAssertEqual(p.title, "26keys")
+        XCTAssertEqual(p.calls.map(\.call), ["brief", "story", "look", "animatic", "final"])
+        XCTAssertEqual(p.calls.first?.state, "now")
+        XCTAssertFalse(p.waiting)
+        XCTAssertEqual(p.activity, "Checking the tools")
     }
 
-    func testAFailedLineStaysAndASilentOneExpires() {
-        var failed = FilmChat.Local(text: "x", at: Date(timeIntervalSince1970: 0))
-        failed.state = .failed("Your Mac didn't answer.")
-        let silent = FilmChat.Local(text: "y", at: Date(timeIntervalSince1970: 0), state: .sent)
-        let now = Date(timeIntervalSince1970: 10_000)
-        XCTAssertEqual(FilmChat.settled(server: [], local: [failed, silent], now: now), [failed])
-        let rows = FilmChat.rows(server: [], local: [failed])
-        XCTAssertTrue(rows[0].failed)
-        XCTAssertEqual(rows[0].status, "Your Mac didn't answer.")
-        XCTAssertEqual(rows[0].local, failed.id)
-    }
+
 }

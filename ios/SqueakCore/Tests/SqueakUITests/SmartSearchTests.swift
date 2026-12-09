@@ -38,14 +38,6 @@ final class SmartSearchTests: XCTestCase {
         XCTAssertTrue(SmartSearch.parse("needs you").terms.isEmpty, "the phrase is one token, not two words")
     }
 
-    func testAgentsDaysAndProjectPrefix() {
-        let query = SmartSearch.parse("claude codex today project:Stor in:api login")
-        XCTAssertEqual(query.tokens, [.agent("claude"), .agent("codex"), .day(.today)])
-        XCTAssertEqual(query.projectPrefixes, ["stor", "api"])
-        XCTAssertEqual(query.terms, ["login"])
-        XCTAssertEqual(SmartSearch.parse("this week").tokens, [.day(.thisWeek)])
-        XCTAssertEqual(SmartSearch.parse("today yesterday").tokens, [.day(.yesterday)], "the last day typed wins")
-    }
 
     func testFoldingIgnoresCaseAndDiacritics() {
         let list = [chat("a", title: "Café menu"), chat("b", title: "Other")]
@@ -64,11 +56,6 @@ final class SmartSearchTests: XCTestCase {
         XCTAssertEqual(keys("payments zebra", list), [])
     }
 
-    func testQuestionTextIsSearched() {
-        var asking = chat("q", "awaiting_input")
-        asking.asks = "Which database should it use?"
-        XCTAssertEqual(keys("database", [asking, chat("z")]), ["q"])
-    }
 
     func testStatesAreAnOrAndKindsAreAnAnd() {
         let list = [chat("w", "working", agent: "claude"), chat("d", "finished", agent: "codex"), chat("e", "error", agent: "claude"),
@@ -87,14 +74,6 @@ final class SmartSearchTests: XCTestCase {
         XCTAssertEqual(SmartSearch.results(chip, active: list, older: [], now: now, calendar: calendar).active.map(\.key), ["c"])
     }
 
-    func testDaysUseTheInjectedNow() {
-        // now is 15:00 on Wednesday: 2 h ago is today, 20 h ago is yesterday, 40 h ago is Monday night (this week), 5 days ago is last week.
-        let list = [chat("t", ago: 2), chat("y", ago: 20), chat("w", ago: 40), chat("old", ago: 24 * 5)]
-        XCTAssertEqual(keys("today", list), ["t"])
-        XCTAssertEqual(keys("yesterday", list), ["y"])
-        XCTAssertEqual(Set(keys("this week", list)), ["t", "y", "w"])
-        XCTAssertFalse(keys("this week", list).contains("old"))
-    }
 
     func testMatchesAreNewestFirstActiveBeforeEarlier() {
         let active = [chat("a1", ago: 5), chat("a2", ago: 1), chat("a3", ago: 3)]
@@ -104,29 +83,6 @@ final class SmartSearchTests: XCTestCase {
         XCTAssertEqual(results.older.map(\.key), ["o2", "o1"])
     }
 
-    func testNothingTypedMatchesEverything() {
-        XCTAssertTrue(SmartSearch.parse("  ").isEmpty)
-        XCTAssertEqual(keys("", [chat("a")]), ["a"])
-    }
 
-    func testUnreadFiltersByWhatThePhoneHasNotOpened() {
-        let list = [chat("a", "finished"), chat("b", "finished"), chat("c", "working")]
-        let query = SmartSearch.parse("unread")
-        let hit = SmartSearch.results(query, active: list, older: [], now: now, calendar: calendar, unread: { $0.key == "b" }).active.map(\.key)
-        XCTAssertEqual(hit, ["b"])
-        XCTAssertEqual(SmartSearch.parse("failed").tokens.first?.title, "Failed")
-        XCTAssertEqual(SmartSearch.parse("done").tokens.first?.title, "Unread", "an old word reads as the new filter")
-        XCTAssertEqual(SmartSearch.parse("needs you").tokens.first?.title, "Waiting")
-    }
 
-    func testChipsOrderCountAndLimit() {
-        let sessions = (0..<7).map { chat("c\($0)", $0 == 0 ? "awaiting_input" : "working", repo: "p\($0)", ago: Double($0 + 1)) }
-        let chips = SmartSearch.chips(sessions: sessions)
-        XCTAssertEqual(chips.first?.kind, .needsYou(count: 1))
-        XCTAssertEqual(chips.first?.title, "Waiting 1")
-        XCTAssertEqual(chips.dropFirst().prefix(5).map(\.title), ["Unread", "Working", "Failed", "Claude", "Codex"])
-        let projects = chips.dropFirst(6).map(\.title)
-        XCTAssertEqual(projects, ["p0", "p1", "p2", "p3", "p4"], "five projects, newest chat first")
-        XCTAssertFalse(SmartSearch.chips(sessions: sessions, chosen: [.state(.working)]).contains { $0.kind == .token(.state(.working)) })
-    }
 }

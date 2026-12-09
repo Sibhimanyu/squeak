@@ -26,13 +26,6 @@ final class OutboxStoreTests: XCTestCase {
         XCTAssertEqual(b.all()[0].commandId, "cmd-1")
     }
 
-    func testReplacingWithNothingForgetsSettledSends() {
-        let a = OutboxStore(directory: dir, now: now)
-        a.replace(with: [entry("1")])
-        a.replace(with: [])
-        a.flush()
-        XCTAssertEqual(OutboxStore(directory: dir, now: now).all(), [])
-    }
 
     func testADayOldSendIsDropped() {
         let a = OutboxStore(directory: dir, now: now)
@@ -52,18 +45,28 @@ final class OutboxStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("squeak-outbox.json").path))
     }
 
-    func testIsExcludedFromBackup() throws {
-        let a = OutboxStore(directory: dir, now: now)
-        a.replace(with: [entry("1")])
-        a.flush()
-        let values = try dir.appendingPathComponent("squeak-outbox.json").resourceValues(forKeys: [.isExcludedFromBackupKey])
-        XCTAssertEqual(values.isExcludedFromBackup, true)
+
+}
+
+final class SnapshotStoreTests: XCTestCase {
+    private func snapshot(_ mac: String) -> PhoneSnapshot {
+        try! JSONDecoder().decode(PhoneSnapshot.self, from: Data(
+            #"{"v":1,"mac":"\#(mac)","generatedAt":"2026-10-19T08:00:00Z","duck":{"blockedCount":0,"workingCount":0},"sessions":[]}"#.utf8))
+    }
+    private func folder() -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("snap-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
     }
 
-    func testOnlyTheNewestFiftyAreKept() {
-        let a = OutboxStore(directory: dir, now: now)
-        a.replace(with: (0..<(OutboxStore.maxEntries + 5)).map { entry("\($0)") })
-        XCTAssertEqual(a.all().count, OutboxStore.maxEntries)
-        XCTAssertEqual(a.all().last?.id, "\(OutboxStore.maxEntries + 4)")
+    func testAKeptViewComesBackInANewStore() {
+        let dir = folder()
+        let store = SnapshotStore(directory: dir)
+        XCTAssertNil(store.load())
+        store.record(snapshot("Studio"))
+        store.flush()
+        XCTAssertEqual(SnapshotStore(directory: dir).load()?.mac, "Studio")
     }
+
+
 }

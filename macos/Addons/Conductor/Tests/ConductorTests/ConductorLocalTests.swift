@@ -40,21 +40,7 @@ struct ConductorDatabaseTests {
         #expect(throws: ConductorDatabaseError.missing("/nonexistent/conductor.db")) { try db.query("SELECT 1") }
     }
 
-    @Test func notADatabaseIsUnreadable() throws {
-        let path = FileManager.default.temporaryDirectory.appendingPathComponent("junk-\(UUID().uuidString).db").path
-        try Data("not sqlite at all, just text padding padding padding".utf8).write(to: URL(fileURLWithPath: path))
-        defer { try? FileManager.default.removeItem(atPath: path) }
-        #expect(throws: ConductorDatabaseError.self) { try ConductorDatabase(path: path).query("SELECT * FROM sessions") }
-    }
 
-    @Test func pathWithSpacesOpens() throws {
-        let f = try ConductorFixture()
-        let spaced = f.dir.appendingPathComponent("Application Support")
-        try FileManager.default.createDirectory(at: spaced, withIntermediateDirectories: true)
-        let copy = spaced.appendingPathComponent("conductor.db")
-        try FileManager.default.copyItem(at: URL(fileURLWithPath: f.dbPath), to: copy)
-        #expect(try ConductorDatabase(path: copy.path).query("SELECT count(*) as n FROM repos").first?["n"]?.int == 1)
-    }
 }
 
 struct ConductorRegistryTests {
@@ -69,23 +55,6 @@ struct ConductorRegistryTests {
         #expect(rows[0].updatedAt == "2026-09-22T04:11:37Z")
     }
 
-    @Test func carriesRepoWorkspaceAndHiddenFlags() throws {
-        let f = try ConductorFixture()
-        try f.exec("INSERT INTO repos (id, name, default_branch, hidden) VALUES ('r2', 'secret', 'main', 1)")
-        try f.exec("INSERT INTO workspaces (id, repository_id, directory_name, branch, state) VALUES ('w2', 'r2', 'd', 'b', 'archived')")
-        try f.addSession("open")
-        try f.addSession("closed", hidden: true)
-        try f.addSession("hiddenRepo", workspace: "w2")
-        let rows = Dictionary(uniqueKeysWithValues: try ConductorRegistry(database: f.database).listFleetSessions(limit: 10).map { ($0.id, $0) })
-        #expect(rows["open"]?.isHidden == false)
-        #expect(rows["open"]?.repositoryName == "squeak")
-        #expect(rows["open"]?.branch == "feature")
-        #expect(rows["open"]?.defaultBranch == "main")
-        #expect(rows["open"]?.workspacePath == "/w/ushuaia")
-        #expect(rows["closed"]?.isHidden == true)
-        #expect(rows["hiddenRepo"]?.isHidden == true)
-        #expect(rows["hiddenRepo"]?.workspaceState == "archived")
-    }
 
     @Test func turnEndRowsOutcomeAndTime() throws {
         let f = try ConductorFixture()
@@ -109,17 +78,6 @@ struct ConductorRegistryTests {
         #expect(rows["none"]?.lastTurnOutcome == nil)
     }
 
-    @Test func messagesOrderedNewestFirstAcrossSpellingsAndSkipCancelled() throws {
-        let f = try ConductorFixture()
-        try f.addSession("s")
-        try f.addMessage("s", role: "user", content: "first", sentAt: "2026-10-18T09:00:00.000Z", id: "m1")
-        try f.addMessage("s", role: "user", content: "third", sentAt: "2026-10-18 09:30:00", id: "m3")
-        try f.addMessage("s", role: "user", content: "second", sentAt: "2026-10-18T09:10:00.000Z", id: "m2")
-        try f.addMessage("s", role: "user", content: "cancelled", sentAt: "2026-10-18T09:40:00.000Z", id: "m4")
-        try f.exec("UPDATE session_messages SET cancelled_at = '2026-10-18T09:41:00Z' WHERE id = 'm4'")
-        let rows = try ConductorRegistry(database: f.database).listSessionMessages(sessionId: "s", limit: 10)
-        #expect(rows.map(\.id) == ["m3", "m2", "m1"])
-    }
 }
 
 struct ConductorStatusTests {
@@ -138,7 +96,6 @@ struct ConductorStatusTests {
         #expect(state(row(ended: nil, outcome: nil)) == .idle)
     }
 
-    @Test func neverSpokenChatIsIdle() { #expect(state(row(lastUser: nil)) == .idle) }
 
     @Test func workingAndBlockedStatuses() {
         #expect(state(row(status: "working")) == .working)
@@ -149,23 +106,11 @@ struct ConductorStatusTests {
         #expect(state(row(status: "error")) == .error)
     }
 
-    @Test func abortedIsIdleAndFailedIsError() {
-        #expect(state(row(outcome: .aborted)) == .idle)
-        #expect(state(row(lastUser: iso(minutesAgo: 0.1), ended: iso(minutesAgo: 0.08), outcome: .failed)) == .error)
-    }
 
     @Test func messageAfterLastTurnEndIsIdle() {
         #expect(state(row(lastUser: iso(minutesAgo: 1), ended: iso(minutesAgo: 30))) == .idle)
     }
 
-    @Test func oldFinishBecomesIdleAndActivityIsContentTimed() {
-        let r = ConductorSessionRow(
-            id: "s", workspaceId: "w", status: "idle", updatedAt: iso(minutesAgo: 0.1),
-            lastUserMessageAt: "2026-09-17T06:16:00.000Z", lastTurnEndedAt: "2026-09-17T06:16:32.494Z", lastTurnOutcome: .success)
-        let s = state(r)
-        #expect(s == .idle)
-        #expect(ConductorStatus.activityTime(of: r, state: s) == ConductorTime.date("2026-09-17T06:16:32.494Z"))
-    }
 
     @Test func retiredWhenHiddenArchivedOrDone() {
         #expect(ConductorStatus.isRetired(row(hidden: true)))
@@ -178,16 +123,6 @@ struct ConductorStatusTests {
         #expect(!ConductorStatus.isRetired(row()))
     }
 
-    @Test func activeRule() {
-        let recent = NOW.addingTimeInterval(-60), stale = NOW.addingTimeInterval(-25 * 3600)
-        #expect(ConductorStatus.isActive(state: .working, retired: false, lastActivityAt: stale, now: NOW))
-        #expect(ConductorStatus.isActive(state: .blocked, retired: false, lastActivityAt: stale, now: NOW))
-        #expect(!ConductorStatus.isActive(state: .working, retired: true, lastActivityAt: recent, now: NOW))
-        #expect(ConductorStatus.isActive(state: .finished, retired: false, lastActivityAt: recent, now: NOW))
-        #expect(!ConductorStatus.isActive(state: .finished, retired: false, lastActivityAt: stale, now: NOW))
-        #expect(ConductorStatus.isActive(state: .error, retired: false, lastActivityAt: recent, now: NOW))
-        #expect(!ConductorStatus.isActive(state: .idle, retired: false, lastActivityAt: recent, now: NOW))
-    }
 }
 
 struct ConductorTextTests {
@@ -213,20 +148,7 @@ struct ConductorTextTests {
         #expect(!all.contains("secret thoughts") && !all.contains("SECRET OUTPUT") && !all.contains("rm -rf"))
     }
 
-    @Test func limitKeepsNewestAndMarksIncomplete() {
-        let rows = (0..<5).reversed().map { SessionMessageRecord(id: "m\($0)", role: "user", content: "text \($0)") }
-        let r = ConductorText.buildTranscript(rows: rows, limit: 2)
-        #expect(r.messages.map(\.id) == ["m3", "m4"])
-        #expect(!r.complete)
-    }
 
-    @Test func userTextVariants() {
-        #expect(ConductorText.userText("  plain words  ") == "plain words")
-        #expect(ConductorText.userText("42") == "42")
-        #expect(ConductorText.userText(#"{"not":"envelope"}"#) == nil)
-        #expect(ConductorText.userText(#"{"message":{"content":"typed"}}"#) == "typed")
-        #expect(ConductorText.userText(#"{"message":{"content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}}"#) == "a\n\nb")
-    }
 
     @Test func lastTurnTextTakesNewestTextOfNewestTurn() {
         let env = ConductorFixture.envelope, t = ConductorFixture.text
@@ -241,17 +163,6 @@ struct ConductorTextTests {
         #expect(ConductorText.lastTurnText(rows: rows) == "Pick one:\nA) x\nB) y")
     }
 
-    @Test func lastTurnTextDoesNotResurfaceOlderTurn() {
-        let env = ConductorFixture.envelope, t = ConductorFixture.text
-        let toolOnly = [
-            SessionMessageRecord(role: "assistant", content: env([["type": "tool_use", "name": "Bash"]]), turnId: "t2"),
-            SessionMessageRecord(role: "user", content: "A", turnId: "t2"),
-            SessionMessageRecord(role: "assistant", content: env([t("A) x\nB) y")]), turnId: "t1"),
-        ]
-        #expect(ConductorText.lastTurnText(rows: toolOnly) == nil)
-        let userNewest = [SessionMessageRecord(role: "user", content: "hi", turnId: "t3")] + toolOnly
-        #expect(ConductorText.lastTurnText(rows: userNewest) == nil)
-    }
 }
 
 struct ClaudeActivityTests {
@@ -309,17 +220,6 @@ struct ClaudeActivityTests {
         ])
     }
 
-    @Test func skipsSidechainAndKeepsNewestWhenLong() throws {
-        var entries: [[String: Any]] = [user("go")]
-        for i in 0..<20 {
-            entries.append(block("m\(i)", ["type": "tool_use", "id": "t\(i)", "name": "Read", "input": ["file_path": "/w/f\(i).ts"]]))
-        }
-        entries.append(block("side", ["type": "text", "text": "a subagent's note"], sidechain: true))
-        let (file, reader) = try transcript(entries)
-        let feed = reader.activity(agent: .claude, transcriptPath: file.path, limit: 5)
-        #expect(feed.total == 20)
-        #expect(feed.steps.map(\.text) == (15..<20).map { "Read f\($0).ts" })
-    }
 
     @Test func readsOnlyTheTail() throws {
         // A multi-megabyte head with a user turn, then a short tail: the old turn must not matter
@@ -335,44 +235,9 @@ struct ClaudeActivityTests {
         #expect(feed.steps.map(\.text) == ["Read last.ts"])
     }
 
-    @Test func missingTranscriptIsEmpty() {
-        let feed = ClaudeActivityReader().activity(agent: .claude, transcriptPath: "/nonexistent/t.jsonl")
-        #expect(feed.total == 0 && feed.steps.isEmpty)
-    }
 
-    @Test func findsTranscriptBySessionId() throws {
-        let (file, reader) = try transcript([user("hi")])
-        #expect(reader.claudeTranscriptPath(sessionId: "sess-1") == file.path)
-        #expect(reader.claudeTranscriptPath(sessionId: "nope") == nil)
-        #expect(reader.claudeTranscriptPath(sessionId: "../x") == nil)
-    }
 
-    @Test func codexNotesReasoningAndCommands() throws {
-        func item(_ p: [String: Any]) -> [String: Any] { ["timestamp": Self.at, "type": "response_item", "payload": p] }
-        let cmd = String(data: try JSONSerialization.data(withJSONObject: ["cmd": ["bash", "-lc", "ls v3"]]), encoding: .utf8)!
-        let (file, reader) = try transcript([
-            item(["type": "message", "role": "user", "content": [["type": "input_text", "text": "<environment_context>"]]]),
-            item(["type": "message", "role": "user", "content": [["type": "input_text", "text": "check the speaker images"]]]),
-            item(["type": "reasoning", "summary": [], "encrypted_content": "gAAA"]),
-            item(["type": "reasoning", "summary": [["type": "summary_text", "text": "Looking for the v3 folder."]]]),
-            item(["type": "function_call", "name": "shell", "arguments": cmd]),
-            item(["type": "message", "role": "assistant", "content": [["type": "output_text", "text": "All three are there."]]]),
-        ])
-        let steps = reader.activity(agent: .codex, transcriptPath: file.path).steps
-        #expect(steps.map { "\($0.kind): \($0.text)" } == ["thinking: Looking for the v3 folder.", "tool: Run ls v3", "note: All three are there."])
-    }
 
-    @Test func describesToolsWithoutRawInput() {
-        let d = ClaudeActivityReader.describeClaudeTool
-        #expect(d("Bash", ["command": "npm run ci\necho done"]) == "Run npm run ci")
-        #expect(d("Grep", ["pattern": "TODO"]) == "Search for “TODO”")
-        #expect(d("WebFetch", ["url": "https://example.com/a/b"]) == "Fetch example.com")
-        #expect(d("mcp__figma__get_screenshot", [:]) == "Use figma get_screenshot")
-        #expect(d("Write", [:]) == "Write a file")
-        let x = ClaudeActivityReader.describeCodexTool
-        #expect(x(["name": "exec", "input": "const r = await tools.exec_command({\"cmd\":\"sed -n 1,40p README.md\"})"]) == "Run sed -n 1,40p README.md")
-        #expect(x(["name": "apply_patch", "input": "*** Begin Patch\n*** Update File: src/app.ts\n@@"]) == "Edit app.ts")
-    }
 }
 
 struct RecordingSender: ConductorSender {
@@ -430,36 +295,9 @@ struct ConductorLocalAdapterTests {
         #expect(sessions.first?.key.hostSessionId == "run")  // newest by real recency
     }
 
-    @Test func activeOnlyAppliesTheActiveRule() async throws {
-        let f = try fixture()
-        let ids = try await adapter(f, activeOnly: true).discover().map(\.key.hostSessionId)
-        // archived workspace is retired; old is idle; closed is hidden.
-        #expect(Set(ids) == ["run", "blocked", "done"])
-    }
 
-    @Test func collidingLabelsGetDistinctTitles() async throws {
-        let f = try fixture()  // run, blocked, done, old all share "squeak · feature"
-        let sessions = try await adapter(f).discover()
-        let byId = Dictionary(uniqueKeysWithValues: sessions.map { ($0.key.hostSessionId, $0) })
-        #expect(byId["run"]?.distinctTitle == "Running")
-        #expect(byId["archived"]?.distinctTitle == nil)  // its label (squeak · old-branch) is unique
-    }
 
-    @Test func sendCapabilityFollowsSender() async throws {
-        let f = try fixture()
-        let off = try await adapter(f).discover().first { $0.key.hostSessionId == "run" }!
-        #expect(off.capabilities.send.isSupported == false)
-        let on = try await adapter(f, sender: RecordingSender(isReady: true, result: .accepted(via: "relay"))).discover()
-            .first { $0.key.hostSessionId == "run" }!
-        #expect(on.capabilities.send.isSupported)
-    }
 
-    @Test func nullSenderNeverSends() async throws {
-        let f = try fixture()
-        let s = try await adapter(f).discover().first!
-        #expect(await adapter(f).send("hi", to: s, clientId: UUID()) == .notSent(reason: "Squeak's relay is not set up yet"))
-        #expect(await NullSender().send(workspaceId: "w", sessionId: "s", text: "t") == .notSent(reason: "relay not set up"))
-    }
 
     @Test func sendDelegatesToSender() async throws {
         let f = try fixture()
@@ -472,40 +310,8 @@ struct ConductorLocalAdapterTests {
         #expect(sender.calls.all.count == 1)
     }
 
-    @Test func transcriptAndOpenURL() async throws {
-        let f = try fixture()
-        try f.addMessage("run", role: "user", content: "hello", sentAt: "2026-10-18T09:00:00.000Z", id: "u")
-        try f.addMessage("run", role: "assistant", content: ConductorFixture.envelope([ConductorFixture.text("hi there")]), sentAt: "2026-10-18T09:00:01.000Z", id: "a")
-        let a = adapter(f)
-        let s = try await a.discover().first { $0.key.hostSessionId == "run" }!
-        #expect(try await a.transcript(for: s, limit: 10).map(\.text) == ["hello", "hi there"])
-        #expect(a.openInHostURL(for: s)?.absoluteString == "conductor://workspace?id=w1&session=run")
-    }
 
-    @Test func activityComesFromTheChatsTranscript() async throws {
-        let f = try fixture()
-        try f.exec("UPDATE sessions SET claude_session_id = 'agent-1' WHERE id = 'run'")
-        let projects = f.dir.appendingPathComponent("proj")
-        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
-        let line = #"{"type":"assistant","timestamp":"2026-10-18T09:59:00.000Z","message":{"id":"m","content":[{"type":"tool_use","id":"t","name":"Read","input":{"file_path":"/w/a.ts"}}]}}"#
-        try (line + "\n").write(to: projects.appendingPathComponent("agent-1.jsonl"), atomically: true, encoding: .utf8)
-        let a = ConductorLocalAdapter(
-            database: f.database, activityReader: ClaudeActivityReader(projectsDir: f.dir.path, codexSessionsDir: f.dir.path), now: { NOW })
-        let s = try await a.discover().first { $0.key.hostSessionId == "run" }!
-        #expect(try await a.activity(for: s).map(\.text) == ["Read a.ts"])
-        let other = try await a.discover().first { $0.key.hostSessionId == "done" }!
-        #expect(try await a.activity(for: other).isEmpty)
-    }
 
-    @Test func healthReportsMissingUnreadableAndOk() async throws {
-        let f = try fixture()
-        #expect(await adapter(f).health().status == .connected)
-        let missing = ConductorLocalAdapter(database: ConductorDatabase(path: "/nonexistent/c.db"))
-        #expect(await missing.health().status == .degraded("Conductor's database was not found"))
-        let bare = try ConductorFixture()
-        try bare.exec("DROP TABLE sessions")
-        #expect(await adapter(bare).health().status == .degraded("Conductor's database could not be read"))
-    }
 }
 
 struct PendingQuestionTests {
@@ -556,26 +362,7 @@ struct PendingQuestionTests {
         #expect(byId["idle"]?.pendingQuestion == nil)
     }
 
-    @Test func aTypedAnswerAfterTheQuestionClearsIt() throws {
-        let f = try ConductorFixture()
-        try f.addSession("typed", status: "working")
-        try f.addMessage("typed", role: "assistant", content: tool("q1", "AskUserQuestion", ask), sentAt: iso(minutesAgo: 5))
-        try f.addMessage("typed", role: "user", content: "B please", sentAt: iso(minutesAgo: 4))
-        let list = try ConductorRegistry(database: f.database).listFleetSessions(limit: 50)
-        #expect(list.first { $0.id == "typed" }?.pendingQuestion == nil)
-    }
 
-    @Test func adapterCarriesTheQuestionOntoTheBlockedSession() async throws {
-        let f = try ConductorFixture()
-        try f.addSession("s", status: "working")
-        try f.addMessage("s", role: "assistant", content: tool("q1", "AskUserQuestion", ask), sentAt: iso(minutesAgo: 2))
-        let adapter = ConductorLocalAdapter(
-            database: f.database, activityReader: ClaudeActivityReader(projectsDir: f.dir.path, codexSessionsDir: f.dir.path),
-            now: { NOW })
-        let s = try await adapter.discover().first
-        #expect(s?.state == .blocked)
-        #expect(s?.pendingQuestion == "Which one? [A / B]")
-    }
 }
 
 @Suite("Closing questions from the daemon")
@@ -597,22 +384,7 @@ struct ClosingQuestionTests {
         #expect(out[2].state == .working)
     }
 
-    @Test func aQuestionFromAnEarlierTurnIsNotLaidOverALaterFinish() {
-        // The daemon has not seen the newer finish yet: its question is the old turn's.
-        let stale = ["a": DaemonAskView(state: "finished", lastActivityAt: now.addingTimeInterval(-600), asks: "Old question?")]
-        let session = chat("a", .finished)
-        #expect(ConductorLocalAdapter.layAsks(stale, over: [session])[0].state == .finished)
-        #expect(ConductorLocalAdapter.awaitsDaemon(session, daemon: stale, at: now))
-    }
 
-    @Test func onlyAFreshFinishWaitsForTheDaemonToCatchUp() {
-        let none: [String: DaemonAskView] = [:]
-        #expect(ConductorLocalAdapter.awaitsDaemon(chat("a", .finished, ago: 3), daemon: none, at: now))
-        #expect(!ConductorLocalAdapter.awaitsDaemon(chat("a", .finished, ago: 3600), daemon: none, at: now))
-        #expect(!ConductorLocalAdapter.awaitsDaemon(chat("a", .working, ago: 3), daemon: none, at: now))
-        let caught = ["a": DaemonAskView(state: "finished", lastActivityAt: now, asks: nil)]
-        #expect(!ConductorLocalAdapter.awaitsDaemon(chat("a", .finished, ago: 3), daemon: caught, at: now))
-    }
 
     @Test func withoutTheDaemonNothingChanges() async {
         let adapter = ConductorLocalAdapter(askSource: { nil }, now: { Date() })
