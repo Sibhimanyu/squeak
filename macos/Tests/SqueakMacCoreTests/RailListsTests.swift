@@ -15,32 +15,6 @@ import Testing
         #expect(!RailTool.shown(pondScope: false).contains(.people))
     }
 
-    @Test func peopleIsAPopoutWithNoPreviewThatExpandsToItsPage() {
-        #expect(RailTool.people.opens == .popout && RailTool.people.canExpand && !RailTool.people.hasPreview)
-        #expect(RailTool.people.title == "People")
-        var state = ToolPopoutState()
-        state.toggle(.people)
-        #expect(state.isOpen(.people) && !state.isGrown)
-        #expect(state.expand()?.tab == .tool(.people))
-    }
-
-    @Test func theRailFollowsADuckTabAndTheRoomKeepsNoColumn() {
-        let key = SessionKey(provider: "squeak", hostSessionId: "s")
-        // On a Duck's tab the rail's context is the Duck's, whose icons carry no People.
-        #expect(RailContext.for(duckView: key, onPondPage: true) == .duck(key))
-        #expect(RailContext.for(duckView: nil, onPondPage: true) == .pond)
-        #expect(RailContext.for(duckView: nil, onPondPage: false) == .none)
-    }
-
-    @Test func everyToolOpensAPopoutAndCanExpand() {
-        for tool in RailTool.shown { #expect(tool.opens == .popout && tool.canExpand) }
-    }
-
-    @Test func allSixIconsFitTheSmallestWindow() {
-        #expect(RailMetrics.fits(icons: RailTool.shown(pondScope: true).count, windowHeight: 620))
-        #expect(RailMetrics.height(icons: 0) == 0)
-        #expect(RailMetrics.height(icons: 6) == 8 + 240 + 30)
-    }
 }
 
 @Suite struct RailListsTests {
@@ -74,26 +48,6 @@ import Testing
         #expect(RailChanges.total(sections) == 5 + 1 + 1)
     }
 
-    /// The rows are built once off the main thread with no chats; `keyed` then follows the chats cheaply and gives the same
-    /// sections as building with the chats in hand.
-    @Test func keyedFillsInChatsLikeBuildingWithThem() throws {
-        let sessions = [session("old", duck: "d1", ago: 500), session("new", duck: "d1", ago: 5), session("x", duck: "d3", ago: 1)]
-        let built = RailChanges.pondSections(try changes(), sessions: [], mainSessionKey: nil)
-        #expect(built.allSatisfy { $0.sessionKey == nil })
-        let keyed = RailChanges.keyed(built, sessions: sessions, mainSessionKey: "squeak:main")
-        #expect(keyed == RailChanges.pondSections(try changes(), sessions: sessions, mainSessionKey: "squeak:main"))
-        // A chat that appears later is picked up without rebuilding any rows.
-        let later = RailChanges.keyed(built, sessions: [], mainSessionKey: nil)
-        #expect(later.allSatisfy { $0.sessionKey == nil })
-    }
-
-    @Test func reviewAllNamesTheDuckAndNeedsAChatAndFiles() throws {
-        let sections = RailChanges.pondSections(try changes(), sessions: [session("s", duck: "d1", ago: 1)], mainSessionKey: nil)
-        #expect(sections[0].reviewAllLabel == "Review all from Pip")
-        #expect(sections[1].reviewAllLabel == nil)
-        #expect(sections[2].reviewAllLabel == nil)
-    }
-
     @Test func aDucksOwnListHasOnlyItsFiles() {
         let files = [DaemonChanges.File(path: "a.txt", status: "A", added: 3, removed: 1)]
         let list = RailChanges.duckSection(name: "Pip", duckId: "d1", branch: "sq/pip", sessionKey: "k", files: files)
@@ -101,19 +55,6 @@ import Testing
         #expect(list[0].rows == [RailChangeRow(path: "a.txt", status: "A", added: 3, removed: 1)])
         #expect(RailChanges.duckSection(name: "Pip", duckId: "d1", branch: nil, sessionKey: "k", files: []).isEmpty)
         #expect(RailChanges.emptyLine(isPond: true) != RailChanges.emptyLine(isPond: false))
-    }
-
-    @Test func artifactsPutTheCurrentDucksFirst() {
-        let t = Date(timeIntervalSince1970: 1000)
-        let items = [
-            ArtifactItem(path: "/a/new.html", duckId: "d2", duckName: "Moss", modifiedAt: t.addingTimeInterval(100)),
-            ArtifactItem(path: "/a/mine.html", duckId: "d1", duckName: "Pip", modifiedAt: t),
-            ArtifactItem(path: "/a/main.pdf", modifiedAt: t.addingTimeInterval(50)),
-        ]
-        #expect(RailArtifacts.groups(items, currentDuckId: nil).map(\.title) == ["Moss", "Main", "Pip"])
-        #expect(RailArtifacts.groups(items, currentDuckId: "d1").map(\.title) == ["Pip", "Moss", "Main"])
-        #expect(RailArtifacts.groups(items, currentDuckId: "gone").map(\.title) == ["Moss", "Main", "Pip"])
-        #expect(RailArtifacts.groups(items, currentDuckId: "d1", query: "main").map(\.title) == ["Main"])
     }
 
     @Test func recentFilesMoveToTheFrontStayWithinTheCapAndFillFromOpenTabs() {

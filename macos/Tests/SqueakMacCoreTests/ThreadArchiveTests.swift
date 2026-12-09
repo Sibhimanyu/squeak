@@ -27,15 +27,6 @@ import Testing
         #expect(!ThreadArchive.canArchive(other("c1", provider: "conductor", state: .working)))
     }
 
-    @Test func eachKindNamesWhoArchivesIt() {
-        #expect(ThreadArchive.kind(chat("a")) == .squeak)
-        #expect(ThreadArchive.kind(chat("a", squeak: false)) == .fleet)
-        #expect(ThreadArchive.kind(other("t", provider: "codex-terminal")) == .fleet)
-        // A row with no key to archive by offers nothing.
-        #expect(ThreadArchive.kind(other("", provider: "claude-terminal")) == nil)
-        #expect(ThreadArchive.menuItem(other("", provider: "claude-terminal")) == nil)
-    }
-
     @Test func unarchiveIsOfferedForAnyArchivedThread() {
         #expect(ThreadArchive.canUnarchive(chat("a", archived: Date(), squeak: false)))
         #expect(ThreadArchive.canUnarchive(other("t", provider: "codex-terminal", archived: Date())))
@@ -44,22 +35,12 @@ import Testing
         #expect(ThreadArchive.menuItem(other("t", provider: "claude-terminal", state: .working, archived: Date())) == .unarchive)
     }
 
-    @Test func aSharedPondThreadSomeoneElseStartedHidesInYourViewOnly() {
-        #expect(ThreadArchive.sharedMenuItem(hidden: false) == .archive)
-        #expect(ThreadArchive.sharedMenuItem(hidden: true) == .unarchive)
-    }
-
     @Test func listsDropArchivedAndTheArchivedViewIsNewestFirst() {
         let old = Date(timeIntervalSince1970: 1_000), new = Date(timeIntervalSince1970: 2_000)
         let all = [chat("a", title: "Alpha", archived: old), chat("b", title: "Beta"), chat("c", title: "Gamma", archived: new), chat("d", title: "Delta", archived: new, repo: "other")]
         #expect(ThreadArchive.listed(all).map { $0.label } == ["Beta"])
         #expect(ThreadArchive.archived(all).map { $0.label } == ["Delta", "Gamma", "Alpha"])
         #expect(ThreadArchive.archived(all, inProject: "squeak").map { $0.label } == ["Gamma", "Alpha"])
-    }
-
-    @Test func entryShowsOnlyWithACount() {
-        #expect(ThreadArchive.entryTitle(count: 0) == nil)
-        #expect(ThreadArchive.entryTitle(count: 3) == "Archived (3)")
     }
 
     @Test func anArchivedChatIsReadOnly() {

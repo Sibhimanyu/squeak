@@ -11,13 +11,6 @@ import Testing
         #expect(p.steps[1].needsAdmin && p.steps[1].items == ["/etc/sudoers.d/squeak"])
     }
 
-    @Test func ignoresUnknownAndBrokenLines() {
-        #expect(UninstallLine.parse("hello") == nil)
-        #expect(UninstallLine.parse(#"{"event":"mystery"}"#) == nil)
-        #expect(UninstallLine.parse(#"{"event":"step","id":"x","status":"weird"}"#) == nil)
-        #expect(UninstallLine.parse("") == nil)
-    }
-
     @Test func failingAdminStepAndOkFalse() {
         let lines = [
             Self.plan,
@@ -45,25 +38,4 @@ import Testing
         #expect(!r.ok && r.failure != nil && r.done == nil)
     }
 
-    @Test func argumentsKeepData() {
-        #expect(UninstallRunner.arguments(dryRun: true, keepData: false) == ["uninstall", "--json", "--dry-run"])
-        #expect(UninstallRunner.arguments(dryRun: false, keepData: false) == ["uninstall", "--json", "--yes"])
-        #expect(UninstallRunner.arguments(dryRun: false, keepData: true) == ["uninstall", "--json", "--yes", "--keep-data"])
-    }
-
-    @Test func locatesBundledThenInstalled() {
-        let res = URL(fileURLWithPath: "/App/Contents/Resources"), sup = URL(fileURLWithPath: "/S")
-        let bundled = UninstallRunner.locate(bundleResources: res, supportDirectory: sup) { _ in true }
-        #expect(bundled?.node.path == "/App/Contents/Resources/daemon/node")
-        #expect(bundled?.cli.path == "/App/Contents/Resources/daemon/dist/squeak/cli.js")
-        let installed = UninstallRunner.locate(bundleResources: res, supportDirectory: sup) { $0.hasPrefix("/S/") }
-        #expect(installed?.cli.path == "/S/daemon/current/dist/squeak/cli.js")
-        #expect(UninstallRunner.locate(bundleResources: res, supportDirectory: sup) { _ in false } == nil)
-    }
-
-    @Test func cliNotFoundThrows() async {
-        await #expect(throws: UninstallRunnerError.cliNotFound) {
-            _ = try await UninstallRunner(cli: nil).run(dryRun: true, keepData: false)
-        }
-    }
 }

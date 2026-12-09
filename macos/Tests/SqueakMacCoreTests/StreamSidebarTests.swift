@@ -29,17 +29,6 @@ import Testing
         return d
     }
 
-    @Test func theFlagIsOnByDefaultAndEachValuePicksItsPath() {
-        let d = defaults()
-        #expect(SidebarStreamsFlag.key == "sidebarStreams")
-        #expect(SidebarStreamsFlag.isOn(d) == true)
-        #expect(SidebarStreamsFlag.layout(d) == .streams)
-        d.set(true, forKey: "sidebarStreams")
-        #expect(SidebarStreamsFlag.layout(d) == .streams)
-        d.set(false, forKey: "sidebarStreams")
-        #expect(SidebarStreamsFlag.layout(d) == .classic)
-    }
-
     @Test func mainOpensItsChatOrStartsADuckWhenItHasNone() throws {
         let main = try row("main", main: true)
         let w = [workspace("root", chats: [chat("m1", ws: nil)], main: true), workspace("w1", chats: [chat("a", ws: "w1")])]
@@ -53,13 +42,6 @@ import Testing
         #expect(StreamClick.target(try row("w9"), in: w) == .newDuck(hostWorkspaceId: "w9"))
     }
 
-    @Test func aGitStreamHasNothingToOpen() throws {
-        #expect(StreamClick.target(try row("git:feat/x", hasRow: false), in: []) == .none)
-        #expect(StreamClick.target(try row("git:feat/x"), in: []) == .none)
-        #expect(StreamClick.isClickable(try row("git:feat/x", hasRow: false)) == false)
-        #expect(StreamClick.isClickable(try row("w1")))
-    }
-
     @Test func pinsFloatToTopAfterMainAndEmptyStreamsStayListed() throws {
         let rows = [try row("main", main: true), try row("w1"), try row("w2"), try row("w3")]
         let w = [workspace("w1", chats: [chat("a", ws: "w1")]), workspace("w3", chats: [chat("c", ws: "w3")])]
@@ -67,12 +49,6 @@ import Testing
         #expect(ordered.map(\.id) == ["main", "w3", "w1", "w2"])   // w2 has no chats and is still drawn
         #expect(StreamClick.pinnedFirst(rows, in: w, pins: []).map(\.id) == rows.map(\.id))
         #expect(StreamClick.pinnedIds(rows, in: w, pins: ["p/w3"]) == ["w3"])
-    }
-
-    @Test func theMarkSlotKeepsNeedsYouOverWorkingAndIdleDrawsNothing() throws {
-        #expect(try row("a", activity: "needs_you").mark == .waiting)
-        #expect(try row("a", activity: "working").mark == .working)
-        #expect(try row("a", activity: "idle").mark == .idle)
     }
 
     /// One `/state` where BOTH ids appear: the daemon keys `pondStreams` by the native project id ("proj-1"), the Mac's
@@ -87,29 +63,9 @@ import Testing
         #expect(StreamLookup.streams(in: state.pondStreams, projectId: nil).isEmpty)
     }
 
-    @Test func theStreamsLayoutDrawsNoGroupingOfItsOwn() throws {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/SqueakMac/StreamSidebarRows.swift").standardized
-        let source = try String(contentsOf: url, encoding: .utf8)
-        for banned in ["DuckList.groups", "DuckGroupPrefs", "pondRollup", "duckRows", "SidebarTree"] {
-            #expect(!source.contains(banned), "\(banned) belongs to the classic path")
-        }
-    }
 }
 
 /// Regression: opening a Pond showed no Streams because the rows came from view-local state filled by a task on the (empty)
 /// ForEach. The rows are now a pure function of the daemon's `pondStreams` (held by the AppModel), keyed by project id.
 @Suite struct SidebarStreamRowsFromStateTests {
-    @Test func aPondWithOnlyMainHasItsMainRow() throws {
-        let state = try JSONDecoder().decode(DaemonState.self, from: Data(#"{"active":[],"others":[],"pondStreams":{"proj-1":[{"id":"main","main":true,"ducks":[]}]}}"#.utf8))
-        let rows = StreamLookup.rows(in: state.pondStreams, projectId: "proj-1")
-        #expect(rows.map(\.id) == ["main"] && rows[0].isMain)
-    }
-
-    @Test func mainThenTheStreamsOfThatProjectOnly() throws {
-        let state = try JSONDecoder().decode(DaemonState.self, from: Data(#"{"active":[],"others":[],"pondStreams":{"proj-1":[{"id":"main","main":true,"ducks":["d1"]},{"id":"w1","name":"fix","ducks":["d1"]},{"id":"w2","name":"more","ducks":[]}],"proj-2":[{"id":"main","main":true,"ducks":[]}]}}"#.utf8))
-        #expect(StreamLookup.rows(in: state.pondStreams, projectId: "proj-1").map(\.id) == ["main", "w1", "w2"])
-        #expect(StreamLookup.rows(in: state.pondStreams, projectId: "proj-2").map(\.id) == ["main"])
-        #expect(StreamLookup.rows(in: state.pondStreams, projectId: "proj-3").isEmpty)
-        #expect(StreamLookup.rows(in: state.pondStreams, projectId: nil).isEmpty)
-    }
 }

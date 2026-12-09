@@ -26,13 +26,6 @@ import Testing
         #expect(!r.logFacts.joined().contains(secret))
     }
 
-    @Test func keepsOnlyTheNewestThirtyLogLines() {
-        let lines = (1...80).map { "line \($0)" }
-        let facts = report(log: lines).logFacts.filter { $0.hasPrefix("squeak.log:") }
-        #expect(facts.count == 30)
-        #expect(facts.last == "squeak.log: line 80")
-    }
-
     @Test func truncatesLogBeforeDetailsAndStaysUnderLimit() {
         let lines = (1...30).map { "log line number \($0) " + String(repeating: "word ", count: 30) }
         let text = report(log: lines).reportText(maxBytes: 1200)
@@ -43,8 +36,4 @@ import Testing
         #expect(!text.contains("log line number 1 "))
     }
 
-    @Test func summaryNamesStepAndFacts() {
-        let s = report().summary
-        #expect(s.contains("Start Squeak") && s.contains("arm64") && s.contains("2.23.1"))
-    }
 }

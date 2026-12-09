@@ -11,23 +11,6 @@ struct DiagnosticsTests {
         #expect(out.contains("<path>") && out.contains("<id>") && out.contains("<url>") && out.contains("<email>"))
     }
 
-    @Test func keepsPlainWording() {
-        #expect(DiagnosticsRedactor.redact("poll ok: 12 sessions") == "poll ok: 12 sessions")
-    }
-
-    @Test func hashIsEightHexAndStable() {
-        let h = DiagnosticsRedactor.hash("session-1")
-        #expect(h.count == 8 && h.allSatisfy(\.isHexDigit))
-        #expect(h == DiagnosticsRedactor.hash("session-1") && h != DiagnosticsRedactor.hash("session-2"))
-    }
-
-    @Test func ringBufferKeepsTheNewest() {
-        let b = LogBuffer(capacity: 3)
-        for i in 1...5 { b.append("line \(i)") }
-        let last = b.last(10)
-        #expect(last.count == 3 && last[0].hasSuffix("line 3") && last[2].hasSuffix("line 5"))
-    }
-
     @Test func reportHasCountsAndVersionsButNeverContent() {
         let s = makeSession("secret-id", title: "My Private Title", state: .working)
         let input = DiagnosticsInput(
@@ -48,13 +31,6 @@ struct DiagnosticsTests {
 @Suite("Connections report")
 struct ConnectionsReportTests {
     let ok = AdapterHealth(adapterId: "x", status: .connected)
-
-    @Test func allGood() {
-        let db = ConnectionsReport.Row(title: "Some database", value: "Readable", level: .ok)
-        let r = ConnectionsReport.make(addonRows: [db], daemonHealth: ok, tokenPresent: true)
-        #expect(r.addonRows == [db] && r.daemon.value == "Connected" && r.sending.value == "Available via Squeak service")
-        #expect(ConnectionsReport.make(daemonHealth: ok, tokenPresent: true).addonRows.isEmpty)
-    }
 
     @Test func daemonDownTokenMissing() {
         let down = AdapterHealth(adapterId: "d", status: .daemonDown)

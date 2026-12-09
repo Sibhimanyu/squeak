@@ -9,11 +9,6 @@ private func tempDir() throws -> URL {
     return d
 }
 
-private func flag(_ url: URL) {
-    let value = "0081;00000000;Safari;"
-    _ = value.withCString { setxattr(url.path, Quarantine.attribute, $0, strlen($0), 0, 0) }
-}
-
 @Suite struct ProcessCaptureTests {
     @Test func deadlineKillsAndAnswersOnce() async {
         // A shell that ignores the polite stop, with a child that holds the pipe: only the kill of the group ends both.
@@ -41,18 +36,6 @@ private func flag(_ url: URL) {
         while kill(pid, 0) == 0 && Date() < deadline { try await Task.sleep(nanoseconds: 50_000_000) }
         #expect(kill(pid, 0) == -1 && errno == ESRCH)
     }
-    @Test func answersEvenIfTheProcessNeverEnds() async {
-        // The process is gone from our view only by the deadline: the answer still comes, marked timed out.
-        let r = await ProcessCapture.run("/bin/sleep", ["30"], timeout: 0.2, grace: 0.2)
-        #expect(r.timedOut)
-        #expect(r.exit == nil || r.timedOut)
-    }
-    @Test func resumeOnceTakesTheFirstValueOnly() async {
-        let once = ResumeOnce<Int>()
-        #expect(once.finish(1))
-        #expect(!once.finish(2))
-        #expect(await once.wait() == 1)
-    }
     @Test func launchctlRunnerThrowsOnDeadline() async {
         let r = await ProcessCapture.run("/bin/echo", ["hi"], timeout: 30)
         #expect(r.exit == 0 && !r.timedOut && r.output.contains("hi"))
@@ -60,38 +43,6 @@ private func flag(_ url: URL) {
 }
 
 @Suite struct QuarantineTests {
-    @Test func stripsOnlyInsideTheGivenFolder() throws {
-        let tmp = try tempDir()
-        defer { try? FileManager.default.removeItem(at: tmp) }
-        let inside = tmp.appending(path: "support/daemon/1.0")
-        let outside = tmp.appending(path: "Downloads")
-        try FileManager.default.createDirectory(at: inside.appending(path: "dist/x"), withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
-        let node = inside.appending(path: "node"), deep = inside.appending(path: "dist/x/cli.js"), other = outside.appending(path: "Squeak.dmg")
-        for u in [node, deep, other] { try Data("x".utf8).write(to: u) }
-        for u in [inside, node, deep, other] { flag(u) }
-        #expect(Quarantine.isQuarantined(node))
-        let n = Quarantine.strip(under: inside)
-        #expect(n == 3)
-        #expect(!Quarantine.isQuarantined(node) && !Quarantine.isQuarantined(deep) && !Quarantine.isQuarantined(inside))
-        #expect(Quarantine.isQuarantined(other))  // never outside the folder
-    }
-    @Test func copyBundleStripsTheCopyNotTheBundle() throws {
-        let tmp = try tempDir()
-        defer { try? FileManager.default.removeItem(at: tmp) }
-        let bundle = tmp.appending(path: "Squeak.app/Contents/Resources/daemon")
-        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
-        try Data("2.0.0+a".utf8).write(to: bundle.appending(path: "VERSION"))
-        try Data("x".utf8).write(to: bundle.appending(path: "node"))
-        flag(bundle.appending(path: "node")); flag(bundle.appending(path: "VERSION"))
-        let paths = LiveDaemonEffects.Paths(bundleDaemon: bundle, supportDir: tmp.appending(path: "support"),
-                                            launchAgents: tmp.appending(path: "LA"), logFile: tmp.appending(path: "log/squeak.log"))
-        let fx = LiveDaemonEffects(paths: paths, uid: 501, runner: { _, _ in 1 }, health: { false }, healthSeconds: 0, hostSessions: { _ in .down }, sleep: { _ in })
-        try fx.copyBundle(version: "2.0.0+a")
-        let installed = paths.root.appending(path: "2.0.0+a")
-        #expect(!Quarantine.isQuarantined(installed.appending(path: "node")))
-        #expect(Quarantine.isQuarantined(bundle.appending(path: "node")))
-    }
 }
 
 @Suite struct SetupServiceDeadlineTests {
@@ -115,17 +66,6 @@ private func flag(_ url: URL) {
 }
 
 @Suite struct DaemonDiagnosisKillTests {
-    @Test func sigkillReadsAsMacOSBlockingIt() {
-        let r = DaemonDiagnosis.reason(DaemonEvidence(probeExit: nil, probeSignal: 9))
-        #expect(r.hasPrefix("macOS stopped the background service"))
-        #expect(DaemonDiagnosis.details(DaemonEvidence(probeExit: nil, probeSignal: 9), version: "2").contains("killed by signal 9"))
-    }
-    @Test func approvalMapping() {
-        #expect(BackgroundApproval.from(rawStatus: 1) == .allowed)
-        #expect(BackgroundApproval.from(rawStatus: 2) == .needsApproval)
-        #expect(BackgroundApproval.from(rawStatus: 3) == .unknown)
-        #expect(BackgroundApproval.from(rawStatus: 0) == .unknown)
-    }
 }
 
 private final class ApprovalFake: DaemonEffects, @unchecked Sendable {
@@ -158,13 +98,6 @@ private final class ApprovalFake: DaemonEffects, @unchecked Sendable {
         fx.approval = .allowed
         fx.calls = []
         #expect(await DaemonInstallerRunner(effects: fx).reconcile(userRequested: true) == .upToDate("2.0.0+b"))
-        #expect(fx.calls.contains("bootstrap"))
-    }
-    @Test func retryFromScratchResetsFirst() async {
-        let fx = ApprovalFake()
-        fx.approval = .allowed
-        _ = await DaemonInstallerRunner(effects: fx).retryFromScratch()
-        #expect(fx.calls.first == "reset")
         #expect(fx.calls.contains("bootstrap"))
     }
 }

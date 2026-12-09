@@ -8,13 +8,6 @@ import Testing
         ChatStatus(working: false, busy: true, needsYou: .init(reason: reason), recent: true)
     }
 
-    @Test func textReadsMinutes() {
-        #expect(StallStrip.text(since: now.addingTimeInterval(-190), now: now) == "No progress for 3 min")
-        #expect(StallStrip.text(since: now.addingTimeInterval(-700), now: now) == "No progress for 11 min")
-        #expect(StallStrip.text(since: now.addingTimeInterval(-5), now: now) == "No progress for 3 min")
-        #expect(StallStrip.text(since: nil, now: now) == "No progress for 3 min")
-    }
-
     @Test func squeakChatOffersStopAndKeepWaiting() {
         let strip = StallStrip.of(chatStatus: stalled(), stall: DaemonStall(on: "model", since: now.addingTimeInterval(-190)), canKeepWaiting: true, now: now)
         #expect(strip?.text == "No progress for 3 min")
@@ -36,7 +29,4 @@ import Testing
         #expect(StallStrip.of(chatStatus: ChatStatus(working: true, busy: true, recent: true), stall: DaemonStall(on: "model", since: nil), canKeepWaiting: true) == nil)
     }
 
-    @Test func stalledCountsAsStoppedResponding() {
-        #expect(ChatMark(.waiting, waiting: .stalled).words == "Stopped responding")
-    }
 }

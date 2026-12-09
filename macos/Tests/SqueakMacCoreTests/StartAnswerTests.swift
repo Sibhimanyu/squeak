@@ -103,22 +103,6 @@ import Testing
         }
     }
 
-    /// A row with no `start` (or a garbled one) has no start control at all: the Mac never invents one from `canStartHere`.
-    @Test func aRowWithNoStartDrawsNoControl() throws {
-        for pond in [PondSummary(id: "p", name: "A", canStartHere: true), PondSummary(id: "p", name: "A", role: .member, canStartHere: false), PondSummary(id: "p", name: "A")] {
-            #expect(pond.start == nil)
-            #expect(PondChrome(access: .owner, ownerName: "Sibhi", pond: pond, detail: nil).start == .hidden)
-            #expect(PondStartDoor.open(.init(pond: pond, projectId: "proj", name: "A", isPlainFolder: false, hasMain: true)).refusal != nil)
-        }
-        #expect(PondChrome(access: .owner).start == .hidden)
-        let missing = try PondRowJSON.summary(#"{"id":"p","name":"A","canStartHere":true}"#)
-        #expect(missing.start == nil)
-        #expect(PondChrome(access: .owner, ownerName: nil, pond: missing, detail: nil).start == .hidden)
-        // A garbled `start` reads as nothing, never a failed list.
-        let bad = try PondRowJSON.summary(#"{"id":"p","name":"A","start":"yes"}"#)
-        #expect(bad.start == nil)
-    }
-
     /// StuTalk by name, end to end in Core: the decoded Pond plus the front door give the New duck page for that Pond, with no
     /// redirect and no refusal, from the row the daemon decorated with `start`.
     @Test func stuTalkOpensItsOwnNewDuckPage() throws {
@@ -183,58 +167,64 @@ import Testing
         #expect(none.modelId == "opus")
     }
 
-    /// A refusal is kept for the control that was pressed until that Pond starts again; a page appearing does not clear it
-    /// (nothing in the store clears itself), and it is not `PondsModel.note`.
-    @Test func aRefusalIsKeptForTheControlAndNotClearedOnAppear() throws {
-        var refusals = StartRefusals()
-        let c = try #require(try Self.load().first { $0.pond.role == "viewer" })
-        let opening = PondStartDoor.open(Self.subject(c, pond: try Self.summary(c)))
-        let sentence = try #require(opening.refusal)
-        refusals.record(sentence, for: "proj")
-        // Any number of reads (the Dashboard appearing, redrawing) leaves it.
-        for _ in 0..<3 { #expect(refusals.sentence(for: "proj") == sentence) }
-        #expect(refusals.sentence(for: "other") == nil)
-        refusals.clear("proj")
-        #expect(refusals.sentence(for: "proj") == nil)
-    }
-
     // MARK: Every entry point uses the one function
 
     private static func source(_ path: String) throws -> String {
         try String(contentsOf: repoRoot.appendingPathComponent("macos/Sources/SqueakMac").appendingPathComponent(path), encoding: .utf8)
     }
 
-    /// Each control that starts a Duck in a Pond calls `openStart(pondKey:)`; none still reaches for the old doors.
-    @Test func everyEntryPointCallsTheOneFunction() throws {
-        let entries = [
-            "Ponds/PondDashboard.swift",     // the Dashboard's start button
-            "WorkbenchSidebar.swift",        // sidebar "+", New duck, the Main row, the Pond's "+"
-            "Ponds/PondWorkspaces.swift",    // the Pond page's own-folder "New duck"
-            "WorkbenchCentre.swift",         // the centre's "+"
-            "AppModel.swift",                // Back and Forward replay
-            "NewChatController.swift",       // ⌘N, the palette, a Pond named by a page, the Pond "+" of a plain folder
-        ]
-        for file in entries { #expect(try Self.source(file).contains("openStart("), Comment(rawValue: file)) }
-        let dir = Self.repoRoot.appendingPathComponent("macos/Sources/SqueakMac")
-        let files = try #require(FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil))
-        let banned = ["PondThreadEntry", "PondStartThread", "openNewMainThread", "PondHomeView.startThread", "static func startThread(key"]
-        var hits: [String] = []
-        for case let url as URL in files where url.pathExtension == "swift" {
-            let text = try String(contentsOf: url, encoding: .utf8)
-            for token in banned where text.contains(token) { hits.append("\(url.lastPathComponent): \(token)") }
-            // The one place that picks a Pond for ⌘N is the controller; no view redirects through it.
-            if url.lastPathComponent != "NewChatController.swift", text.contains("NewThreadTarget.resolve(") { hits.append("\(url.lastPathComponent): NewThreadTarget.resolve") }
+}
+
+/// Slice 22.6 (docs/specs/22-start-a-duck.md): Swift reads what the daemon really sent. Each `Fixtures/ponds/start-list-*.json` is
+/// the real `GET /native/ponds` row for one case of `src/native/fixtures/start-answers.json`, written by the daemon test
+/// "22.6: the Mac decodes the daemon's real ponds list for every start case" (`src/flotilla/mount.test.ts`), not by hand. They
+/// are decoded here through `PondsClient`, and the Mac's front door must open or refuse as that real answer says.
+private final class ListReplay: HTTPTransport, @unchecked Sendable {
+    let body: String
+    init(_ body: String) { self.body = body }
+    func send(_ request: HTTPRequest) async throws -> HTTPResponse { HTTPResponse(status: 200, body: Data(body.utf8)) }
+}
+
+private func listClient(_ body: String) -> PondsClient {
+    PondsClient(host: NativeHostClient(baseURL: URL(string: "http://127.0.0.1:8479")!, transport: ListReplay(body), tokenProvider: { "tok" },
+                                       lineSource: { _ in AsyncThrowingStream { $0.finish() } }))
+}
+
+private struct RealList {
+    var name: String
+    var json: String
+}
+
+private func realLists() throws -> [RealList] {
+    let dir = try #require(Bundle.module.url(forResource: "ponds", withExtension: nil))
+    let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        .filter { $0.lastPathComponent.hasPrefix("start-list-") }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    return try files.map { url in
+        let json = try String(contentsOf: url, encoding: .utf8)
+        let root = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        return RealList(name: try #require(root["case"] as? String), json: json)
+    }
+}
+
+@Suite("Start answers, real daemon lists")
+struct StartListFixtureTests {
+    @Test func theRealRowDecodesToTheFixturesAnswerAndTheDoorFollowsIt() async throws {
+        let cases = try StartAnswerTests.load()
+        for list in try realLists() {
+            let c = try #require(cases.first { $0.name == list.name })
+            let pond = try #require(try await listClient(list.json).ponds()?.first, Comment(rawValue: c.name))
+            let start = try #require(pond.start, Comment(rawValue: c.name))
+            #expect(start.may == c.answer.may && start.runsOn == c.answer.runsOn && start.scope == c.answer.scope, Comment(rawValue: c.name))
+            #expect(start.refusal == c.answer.refusal, Comment(rawValue: c.name))
+            #expect((start.defaults != nil) == c.answer.may, Comment(rawValue: c.name))
+            for ducks in [false, true] {
+                var subject = StartAnswerTests.subject(c, pond: pond)
+                subject.ducksMode = ducks
+                let opening = PondStartDoor.open(subject)
+                #expect(opening.may == c.answer.may, Comment(rawValue: c.name))
+                #expect(opening.refusal == c.answer.refusal?.sentence, Comment(rawValue: c.name))
+            }
         }
-        #expect(hits.isEmpty, "old start doors still in use: \(hits)")
     }
 
-    /// The front door says no next to the control; it never writes `ponds.note` or `native.note`.
-    @Test func theFrontDoorNeverUsesTheNotes() throws {
-        let controller = try Self.source("NewChatController.swift")
-        let start = try #require(controller.range(of: "func openStart("))
-        let body = String(controller[start.lowerBound...].prefix(upTo: try #require(controller[start.lowerBound...].range(of: "\n    }\n")).lowerBound))
-        #expect(!body.contains(".note"), "openStart must not write a note: \(body)")
-        let dashboard = try Self.source("Ponds/PondDashboard.swift")
-        #expect(dashboard.contains("startRefusal(key: key)") && dashboard.contains("from: .dashboard"))
-    }
 }

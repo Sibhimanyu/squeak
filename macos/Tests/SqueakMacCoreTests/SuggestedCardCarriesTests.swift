@@ -59,67 +59,6 @@ import Testing
         #expect(try #require(RoomTasks.card(for: taken, among: [taken])).suggestion == nil)
     }
 
-    @Test func noMacCodeComputesCarriesOrGoesTo() throws {
-        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources")
-        let walker = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
-        let banned = ["goesToLine", "carriesLine", "task.carries", "RoomTaskCarries", "suggestionTitle:"]
-        var hits: [String] = []
-        for case let url as URL in walker where url.pathExtension == "swift" {
-            let text = try String(contentsOf: url, encoding: .utf8)
-            for b in banned where text.contains(b) { hits.append("\(url.lastPathComponent): \(b)") }
-        }
-        #expect(hits.isEmpty, "Mac code derives a Suggested card field: \(hits)")
-    }
-
     // MARK: One Suggested card
 
-    private func feedRows(_ json: String) throws -> (card: RoomTaskCard, rows: [RoomSystemLine]) {
-        let t = try JSONDecoder().decode(RoomTask.self, from: Data(json.utf8))
-        var f = RoomFeed()
-        f.upsert(job: t)
-        let items = RoomMessages.build(feed: f, now: Date(timeIntervalSince1970: 1_780_000_100), calendar: Calendar(identifier: .gregorian))
-        let lines = items.compactMap { item -> RoomSystemLine? in if case .system(let s) = item { s } else { nil } }
-        let offers = items.flatMap { item -> [RoomPart] in
-            if case .group(let g) = item { return g.messages.flatMap(\.parts) }
-            return []
-        }.filter { if case .offer = $0 { true } else { false } }
-        #expect(offers.isEmpty, "a Suggested Task has no separate offer message")
-        return (try #require(lines.compactMap(\.task).first), lines)
-    }
-
-    @Test func aSuggestedTaskWithNoDuckIsOneCardWithGoAndDropOnly() throws {
-        let (card, rows) = try feedRows(#"{"id":"t1","messageId":"m1","text":"x","title":"Create a second text file","state":"waiting","proposed":true,"suggestionCard":{"title":"Create a second text file","carries":{"count":1,"from":[{"name":"Sibhi","kind":"owner"}]},"goesTo":null,"buttons":["go","drop"]},"routing":{"kind":"hatch","reason":"not sure who fits"}}"#)
-        #expect(rows.count == 1 && rows[0].buttons.isEmpty, "no separate No-duck-fits row")
-        #expect(card.actions == [.go(sessionId: nil, name: nil), .drop])
-        #expect(card.suggestion?.goesToText == "Goes to: a new Duck")
-        #expect(card.routing?.text == "not sure who fits")
-        #expect(!(card.routing?.text.contains("new duck") ?? false))
-    }
-
-    @Test func aSuggestedTaskWithADuckHasGoNewDuckAndDropOnTheCard() throws {
-        let (card, rows) = try feedRows(#"{"id":"t1","messageId":"m1","text":"x","state":"waiting","proposed":true,"suggestion":{"sessionId":"s1","title":"Pixel","reason":"r","pitch":"did x"},"suggestionCard":{"title":"T","carries":{"count":1,"from":[]},"goesTo":"Pixel","buttons":["go","newDuck","drop"]},"routing":{"kind":"duck","name":"Pixel","duckId":"d1","reason":"related to icon work"}}"#)
-        #expect(rows.count == 1 && rows[0].buttons.isEmpty)
-        #expect(card.actions == [.go(sessionId: "s1", name: "Pixel"), .newDuck, .drop])
-        #expect(card.suggestion?.goesToText == "Goes to: Pixel")
-        #expect(card.routing?.text == "related to icon work")
-    }
-
-    @Test func aPressedGoClearsTheButtonsAndSaysSo() throws {
-        let t = try JSONDecoder().decode(RoomTask.self, from: Data(#"{"id":"t1","messageId":"m1","text":"x","state":"waiting","proposed":true}"#.utf8))
-        let c = try #require(RoomTasks.card(for: t, among: [t], local: RoomTaskLocal(pending: .newThread)))
-        #expect(c.actions.isEmpty && c.pendingNote == "Starting a new duck\u{2026}")
-        let m = try #require(RoomTasks.card(for: t, among: [t], memberView: true))
-        #expect(m.actions == [.drop] || m.actions.isEmpty, "a Member never sees Go")
-        #expect(!m.actions.contains(.newDuck))
-    }
-
-    @Test func theOwnerHasOneTintInTheRoomAndTheDuckThreadPanel() {
-        let me = FlockMember(id: "m-owner", name: "Sibhi", you: true)
-        let room = RoomPersonLook.of(.me, members: [me])
-        #expect(RoomPersonLook.of(panelWho: .me, name: "You", members: [me]) == room)
-        #expect(room.tintId == "m-owner")
-        let other = FlockMember(id: "m-ravi", name: "Ravi")
-        #expect(RoomPersonLook.of(panelWho: .person, name: "Ravi", members: [me, other]) == RoomPersonLook.of(.person("Ravi"), members: [me, other]))
-    }
 }

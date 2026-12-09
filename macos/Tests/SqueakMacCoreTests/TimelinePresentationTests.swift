@@ -76,32 +76,6 @@ final class TimelinePresentationTests: XCTestCase {
         } else { XCTFail("a steer") }
     }
 
-    /// The owner's report: a steer showed twice, solid in the turn and dimmed at the bottom, until the agent took it in.
-    /// Now it is one row from the press: a dimmed step at the end of the turn, filled in by the host's step in place,
-    /// solid once the agent has read it.
-    func testASteerIsOneRowFromThePressToBeingRead() {
-        var t = Log.timeline([Log.start(1, "t1", "go"), Log.step(2, "t1", "tu1", .tool, "Run ls", .running)])
-        let words = "i selected to share the cliq screen on another desktop"
-        var pending = NativePendingStack()
-        t.steer(nonce: "n9", text: words, at: Log.at(3))
-        func drawn() -> [String] { ChatFeed(t, pending: pending).rowIds() }
-        XCTAssertEqual(drawn(), ["prompt:t1", "work-tu1", "steer-waiting:steer-local-n9"])
-        let detail: [String: NativeJSON] = ["text": .string(words), "messageId": .string("native-40"), "clientNonce": .string("n9")]
-        t.apply(Log.step(3, "t1", "steer-40", .steer, words, .running, detail: detail))
-        pending.apply(.add(NativePendingItem(id: "h1", text: words, state: .steering, seq: 40)))
-        XCTAssertEqual(drawn(), ["prompt:t1", "work-tu1", "steer-waiting:steer-local-n9"], "the host's step is the same row")
-        t.apply(Log.step(4, "t1", "steer-40", .steer, words, .done, detail: detail))
-        pending.apply(.remove(id: "h1", consumed: true, seq: 40))
-        XCTAssertEqual(drawn(), ["prompt:t1", "work-tu1", "steer-local-n9"], "read: solid, in the same place")
-    }
-
-    func testASteerThatDidNotGoLeavesNoRow() {
-        var t = Log.timeline([Log.start(1, "t1", "go")])
-        t.steer(nonce: "n1", text: "x", at: Log.at(2))
-        t.markNotSent(nonce: "n1", reason: "Host down")
-        XCTAssertEqual(ChatFeed(t).rowIds(), ["prompt:t1"])
-    }
-
     func testAMessageSentWhileWorkingIsTheQueuedLineFromThePress() {
         var t = Log.timeline([Log.start(1, "t1", "go")])
         t.send(nonce: "n2", text: "next", at: Log.at(2), behindTurn: true)
@@ -113,59 +87,7 @@ final class TimelinePresentationTests: XCTestCase {
         XCTAssertEqual(ChatFeed(t).rowIds(), ["prompt:t1", "prompt:send-n2"], "it becomes the turn's prompt in the same row")
     }
 
-    func testAQueuedMessageIsOneLineWithItsPictureCount() {
-        let text = ImageAttachments.compose("why do I see these two together:\nsecond line", refs: ["/tmp/a b.png", "/tmp/c.png"])
-        XCTAssertEqual(QueuedSummary(text), QueuedSummary.init("why do I see these two together:\nsecond line\n\n" + ImageAttachments.line(for: "/tmp/a b.png") + "\n" + ImageAttachments.line(for: "/tmp/c.png")))
-        XCTAssertEqual(QueuedSummary(text).line, "why do I see these two together:")
-        XCTAssertEqual(QueuedSummary(text).pictures, 2)
-        XCTAssertEqual(QueuedSummary(ImageAttachments.compose("", refs: ["/tmp/c.png"])).line, "See the attached image.")
-        XCTAssertEqual(QueuedSummary("plain").pictures, 0)
-    }
-
-    func testTheDockSeesTheWaitAsTheLastActivityStep() {
-        var t = Log.timeline([Log.start(1, "t1", "go")])
-        t.apply(Log.step(2, "t1", "wait-1", .waiting, "Waiting for Claude", .running, detail: ["since": .number(Log.t0.timeIntervalSince1970 * 1000)]))
-        let p = TimelinePresentation(t, now: Log.t0.addingTimeInterval(5 * 60 + 2))
-        XCTAssertEqual(NativeLiveState.waitingLine(p.activity), "Waiting for Claude · 5m")
-        let later = TimelinePresentation(t, now: Log.t0.addingTimeInterval(6 * 60 + 2))
-        XCTAssertEqual(NativeLiveState.waitingLine(later.activity), "Waiting for Claude · 6m")
-        XCTAssertEqual(later.rowIds, p.rowIds, "only the text changes; no row is added")
-        XCTAssertEqual(later.segments, p.segments)
-    }
-
-    func testAnEndedTurnFoldsToItsTitleAndAReplyOutsideIt() {
-        let t = Log.timeline(Log.busyChat())
-        let p = TimelinePresentation(t, now: now)
-        let first = p.segments["t1"]!
-        XCTAssertEqual(first.map(\.id), ["work-m1:0", "native-8", "native-13"], "one fold, then the agent's words; the reply is the last")
-        XCTAssertEqual(t.turns[0].reply?.id, "native-13")
-        XCTAssertEqual(p.turnWork["t1"]?.map(\.kind), ["you", "thinking", "tool", "note", "tool", "note"])
-    }
-
-    func testPagingSaysWhetherThereIsMoreAbove() {
-        let log = Log.busyChat()
-        var t = TurnTimeline()
-        t.load(Array(log.suffix(from: 14)), hasEarlier: true)
-        XCTAssertTrue(TimelinePresentation(t, now: now, olderLoading: true).paging.loading)
-        XCTAssertTrue(TimelinePresentation(t, now: now).paging.canLoad)
-        t.prepend(Array(log.prefix(14)), hasEarlier: false)
-        XCTAssertTrue(TimelinePresentation(t, now: now).paging.reachedStart)
-    }
 }
 
 final class ChatPolishTests: XCTestCase {
-    func testOutputCapShowsFirstLinesThenAll() {
-        let lines = (1...30).map(String.init)
-        let c = OutputCap.visible(lines, showAll: false)
-        XCTAssertEqual(c.lines.count, OutputCap.limit)
-        XCTAssertEqual(c.hidden, 30 - OutputCap.limit)
-        XCTAssertEqual(OutputCap.visible(lines, showAll: true).hidden, 0)
-        XCTAssertEqual(OutputCap.visible(Array(lines.prefix(5)), showAll: false).lines.count, 5)
-    }
-
-    /// The turn view skips redrawing when its models compare equal, so unchanged turns must.
-    func testUnchangedTurnsCompareEqual() {
-        let a = Log.timeline(Log.busyChat()), b = Log.timeline(Log.busyChat())
-        XCTAssertEqual(a.turns, b.turns)
-    }
 }

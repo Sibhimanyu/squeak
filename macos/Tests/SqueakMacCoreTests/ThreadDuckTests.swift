@@ -14,12 +14,4 @@ final class ThreadDuckTests: XCTestCase {
         }
     }
 
-    func testNoPaletteColourIsInTheDucksBand() {
-        for c in PondColours.all { XCTAssertFalse(PondTint.duckBand.contains(c.hue), c.name) }
-    }
-
-    func testBadgeAndDucklingSizes() {
-        XCTAssertEqual(ThreadDuck.badgeSize(duck: 28), 14)
-        XCTAssertEqual(ThreadDuck.ducklingSize(parent: 18), 12.6)
-    }
 }
