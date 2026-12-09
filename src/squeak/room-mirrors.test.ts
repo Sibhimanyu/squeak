@@ -6,10 +6,19 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MirrorStore } from "../mirror/mirror-store.js";
+import { Room } from "../native/room.js";
 import { NativeStore } from "../native/store.js";
 
 import { DEFAULT_POLICY } from "../shared/pond-policy.js";
-import { cliqThreadsOn, manageRoomMirrors, memberPort, type MirrorLink } from "./room-mirrors.js";
+import {
+  cliqThreadsOn,
+  manageRoomMirrors,
+  startRoomMirrors,
+  memberPort,
+  publicHttpsImage,
+  squeakNameOf,
+  type MirrorLink,
+} from "./room-mirrors.js";
 
 describe("memberPort", () => {
   const source = (found: { memberId: string; role: "member" | "viewer" } | null) => ({
@@ -42,6 +51,27 @@ describe("memberPort", () => {
     await prime("p", "u-x");
     expect(port.memberOf("p", "u-x")).toBeNull();
     expect(port.policyOf("p")).toEqual(DEFAULT_POLICY);
+  });
+});
+
+describe("Member identity", () => {
+  it("names a linked Member by the Pond's Member documents and the Owner by the Room, never by Cliq", async () => {
+    const { prime, nameOf } = memberPort({
+      memberFor: async () => ({ memberId: "m1", role: "member" as const, policy: DEFAULT_POLICY, name: "Ann Lee" }),
+    });
+    await prime("p", "acct");
+    expect(nameOf("p", "acct")).toBe("Ann Lee");
+    const base = { ownerId: "zo", ownerName: () => "Sibhi" };
+    expect(squeakNameOf({ ...base, userId: "zo", memberName: null })).toBe("Sibhi");
+    expect(squeakNameOf({ ...base, userId: "zx", memberName: nameOf("p", "acct") })).toBe("Ann Lee");
+    expect(squeakNameOf({ ...base, userId: "zy", memberName: null })).toBeNull();
+  });
+
+  it("sends a person's picture only when it is a public https address", () => {
+    expect(publicHttpsImage("https://img.example.com/a.png")).toBe("https://img.example.com/a.png");
+    expect(publicHttpsImage("http://img.example.com/a.png")).toBeUndefined();
+    expect(publicHttpsImage("file:///etc/passwd")).toBeUndefined();
+    expect(publicHttpsImage(null)).toBeUndefined();
   });
 });
 
@@ -157,4 +187,78 @@ describe("cliqThreadsOn", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+it("seeds linked Member mentions and recovers their missed posts and an undiscovered thread from old history", async () => {
+  const store = new NativeStore(":memory:");
+  const pond = store.createProject({ name: "App", rootPath: os.tmpdir(), defaultBranch: "main", kind: "folder" });
+  const mirror = new MirrorStore(store.sharedDb());
+  mirror.setBinding({ pondId: pond.id, platform: "cliq", target: "squeakapp|CT_1", enabled: true });
+  const room = new Room({ store, ownerName: () => "Owner", deliver: () => {} });
+  const link: MirrorLink = { inbound: null };
+  const twoDaysAgo = Date.now() - 2 * 86_400_000;
+  // A newer live message cannot move history past the missed channel post.
+  const running = startRoomMirrors({
+    store,
+    room,
+    link,
+    settings: {
+      cliqWebhookUrl: "https://cliq.zoho.in/api/v2/bots/squeakbot/message?zapikey=KEY123",
+      cliqTwoWay: { relaySecret: "s".repeat(64), ownerId: "9001" },
+    },
+    sharedPondOfProject: () => "sharedPond",
+    linkedMembers: async () => [{ accountId: "acct-ren", cliqUserId: "9002", name: "Ren Li" }],
+    members: {
+      memberFor: async (_pond, account) =>
+        account === "acct-ren" ? { memberId: "ren", role: "member", policy: DEFAULT_POLICY, name: "Ren Li" } : null,
+    },
+    transport: {
+      async execute(command) {
+        const { chat, discover, fromtime, totime } = JSON.parse(command.box) as Record<string, string>;
+        const time = (at: number) => Number(fromtime) <= at && at <= Number(totime);
+        if (discover) return { ok: true, historyThreads: [{ chatId: "CT_1-T-7", parentMessageId: "1900 1" }] };
+        const thread = chat === "CT_1-T-7";
+        const at = twoDaysAgo + (thread ? 1_000 : 0);
+        return {
+          ok: true,
+          history: time(at)
+            ? [
+                {
+                  id: thread ? "1900 2" : "1900 1",
+                  time: String(at),
+                  senderType: "user",
+                  senderId: thread ? "9002" : "9001",
+                  senderName: thread ? "Zoho Nick" : "Owner",
+                  text: thread ? "I saw this" : "{@9002} please review",
+                  chatType: thread ? "thread" : "channel",
+                  parentMessageId: thread ? "1900 1" : "",
+                },
+              ]
+            : [],
+        };
+      },
+    },
+  })!;
+  try {
+    await link.inbound!({
+      kind: "room",
+      chatId: "CT_1",
+      messageId: "2000_9",
+      userId: "9001",
+      orgId: "o1",
+      name: "Owner",
+      text: "newer live post",
+      sentAt: Date.now(),
+    });
+    expect(await running.reconciler.trigger("manual")).toMatchObject({ imported: 2, failed: 0 });
+    const root = store.roomPostById("mx:cliq:1900_1");
+    expect(root).toMatchObject({ at: twoDaysAgo, text: "@Ren Li please review" });
+    expect(store.roomThreadPosts(pond.id, root!.id).filter((p) => p.id !== root!.id)).toMatchObject([
+      { id: "mx:cliq:1900_2", authorId: "ren", authorName: "Ren Li", text: "I saw this" },
+    ]);
+    expect(await running.reconciler.trigger("manual")).toMatchObject({ imported: 0, failed: 0 });
+  } finally {
+    running.stop();
+    store.close();
+  }
 });

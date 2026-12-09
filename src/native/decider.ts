@@ -327,8 +327,7 @@ export class Decider {
     if (top.score >= W.give) return { kind: "duck", duckId: top.duckId, reason: top.reason, ranked };
     if (top.score < W.hatch) return { kind: "hatch", reason: "nothing here is related", ranked };
     // Unsure: the nearest few go to the model, which may still say it is not sure.
-    if (!this.model || opts.useModel === false)
-      return { kind: "hatch", reason: "not sure who fits, so a fresh Duck", ranked };
+    if (!this.model || opts.useModel === false) return { kind: "hatch", reason: "not sure who fits", ranked };
     const near = ranked.filter((r) => r.score >= W.hatch).slice(0, 3);
     const byId = new Map(ducks.map((d) => [d.id, d]));
     let choice: ModelChoice | null = null;
@@ -349,7 +348,7 @@ export class Decider {
       if (hit) return { kind: "duck", duckId: hit.duckId, reason: hit.reason, ranked };
     }
     if (choice?.kind === "wait") return { kind: "wait", reason: "better to wait a moment", ranked };
-    return { kind: "hatch", reason: "not sure who fits, so a fresh Duck", ranked };
+    return { kind: "hatch", reason: "not sure who fits", ranked };
   }
 }
 

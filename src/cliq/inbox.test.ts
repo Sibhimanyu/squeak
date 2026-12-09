@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { canonicalMessageId, CliqRelayInbox, signCliqBox } from "./inbox.js";
+import { canonicalMessageId, CliqRelayInbox, cliqWireId, signCliqBox } from "./inbox.js";
 
 const SECRET = "a".repeat(64);
 const RELAY = "r".repeat(43);
@@ -24,6 +24,18 @@ function setup(docs: Array<{ id: string; doc: { box: string; sig?: string; at?: 
   });
   return { inbox, store, seen };
 }
+
+describe("cliqWireId", () => {
+  it("is the inverse of canonicalMessageId: Cliq's space form, percent-encoded only in a URL", () => {
+    for (const raw of ["1796693689711%2061526902127", "1796693689711 61526902127", "1796693689711_61526902127"]) {
+      const stored = canonicalMessageId(raw)!;
+      expect(stored).toBe("1796693689711_61526902127");
+      expect(cliqWireId(stored)).toBe("1796693689711 61526902127");
+      expect(encodeURIComponent(cliqWireId(stored))).toBe("1796693689711%2061526902127");
+      expect(canonicalMessageId(cliqWireId(stored))).toBe(stored);
+    }
+  });
+});
 
 describe("canonicalMessageId", () => {
   it("reads Cliq's three spellings of one id as the same card", () => {
@@ -69,6 +81,13 @@ describe("CliqRelayInbox", () => {
     ]);
     const records = await t.inbox.list();
     expect(records.map((r) => r.id)).toEqual(["a", "b", "b-edit", "c"]);
+  });
+
+  it("reads an op-seen probe as a harmless record that carries only the operation's name", async () => {
+    const t = setup([{ id: "1", doc: signed({ kind: "op-seen", operation: "message_reacted", sentat: 100 }) }]);
+    const [probe] = await t.inbox.list();
+    expect(probe).toMatchObject({ kind: "op-seen", operation: "message_reacted", body: "", userId: "" });
+    expect(probe!.room).toBeUndefined();
   });
 
   it("reads a thread message's chat type, parent channel and title", async () => {
@@ -338,5 +357,27 @@ describe("CliqRelayInbox on a Catalyst Mac still reading the Firebase inbox", ()
   it("works with the Catalyst inbox alone", async () => {
     const t = both([{ id: "c", doc: signed({ kind: "button", arg: "B", userid: "7", sentat: 5 }) }], []);
     expect((await t.inbox.list()).map((r) => r.arg)).toEqual(["B"]);
+  });
+});
+
+describe("a message the handler cut", () => {
+  const signedRoom = (extra: Record<string, unknown>) => ({
+    kind: "room",
+    userid: "7",
+    chatid: "CT_1",
+    messageid: "5_1",
+    body: "the first 4000",
+    sentat: 100,
+    ...extra,
+  });
+
+  it("the inbox reads truncated:true on a room record, and a record without it carries none", async () => {
+    const t = setup([
+      { id: "1", doc: signed(signedRoom({ truncated: true })) },
+      { id: "2", doc: signed(signedRoom({ messageid: "5_2", sentat: 101 })) },
+    ]);
+    const [cut, whole] = await t.inbox.list();
+    expect(cut!.room?.truncated).toBe(true);
+    expect(whole!.room?.truncated).toBeUndefined();
   });
 });

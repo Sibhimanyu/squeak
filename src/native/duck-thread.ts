@@ -89,6 +89,25 @@ export interface DuckThreadInput {
   duckName: string;
 }
 
+/** A person's item id: the turn's (or the steer step's) own id, so it is the same on every read. */
+const personItemId = (turnOrStepId: string): string => `p-${turnOrStepId}`;
+
+/**
+ * The nonce each person's item was sent with, by item id: only the surface that sent a message knew it. Kept out of the
+ * items (the Mac's decoder reads their shape); the Cliq mirror matches its own inbound by it.
+ */
+export function personItemNonces(events: readonly TimelineEvent[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const e of events) {
+    if (e.type === "turn.started" && e.clientNonce) out.set(personItemId(e.turnId), e.clientNonce);
+    else if (e.type === "step.added" && e.kind === "steer") {
+      const nonce = rec(e.detail)?.clientNonce;
+      if (typeof nonce === "string") out.set(personItemId(e.stepId), nonce);
+    }
+  }
+  return out;
+}
+
 const plural = (n: number): string => (n === 1 ? "ran 1 tool" : `ran ${n} tools`);
 const clipText = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
@@ -208,7 +227,7 @@ export function duckThread(input: DuckThreadInput): DuckThreadItem[] {
         }
         const q = e.clientNonce ? input.quotes.get(e.clientNonce) : undefined;
         add({
-          id: `p-${e.turnId}`,
+          id: personItemId(e.turnId),
           kind: "person",
           at: e.at,
           author: authorOfEvent(e.author, input.ownerName),
@@ -231,7 +250,7 @@ export function duckThread(input: DuckThreadInput): DuckThreadItem[] {
           const nonce = typeof detail?.clientNonce === "string" ? detail.clientNonce : undefined;
           const q = nonce ? input.quotes.get(nonce) : undefined;
           add({
-            id: `p-${e.stepId}`,
+            id: personItemId(e.stepId),
             kind: "person",
             at: e.at,
             author: authorOfEvent(e.author, input.ownerName),

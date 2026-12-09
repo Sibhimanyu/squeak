@@ -18,7 +18,9 @@ import { backfillSummaries } from "./room-handoff-summary.js";
 import { composeNative } from "./compose.js";
 import { manageRoomMirrors, type MirrorLink } from "../cliq/index.js";
 import { asksPort } from "../mirror/ask-port.js";
+import { duckThreadPort } from "./duck-thread-port.js";
 import { suggestionPort } from "../mirror/suggestion-port.js";
+import { controlsPort } from "../mirror/task-control-port.js";
 import { startLoopMonitor } from "./loop-monitor.js";
 
 /** `squeak host`: Squeak's own session host. `native.db` (not `squeak.db`, which the daemon's bridge already owns). */
@@ -67,15 +69,34 @@ export async function runHost(supportDir: string): Promise<void> {
     supportDir,
     room: graph.room,
     link: mirrorLink,
+    taskPostId: (id) => graph.tasks.get(id)?.task.messageId ?? null,
     taskCards: { watch: (fn) => graph.work.watch(fn), card: (id) => graph.tasks.cardOf(id) },
     // The Suggested Task card and its Go / New Duck / Drop buttons act through RoomTasks, like the Mac's.
     suggestions: suggestionPort(graph.tasks, { ownerName: () => graph.room.ownerName() }),
     // The question and Allow / Deny cards decide through RoomTasks too.
     asks: asksPort(graph.tasks, { ownerName: () => graph.room.ownerName() }),
+    // The Task controls card (Ship it, Ask for changes, Retry) acts through RoomTasks and its action key ledger, like the Mac's route.
+    controls: controlsPort(
+      graph.tasks,
+      {
+        has: (scope, key) => store.idempotencyGet(scope, key) !== undefined,
+        put: (scope, key) => store.idempotencyPut(scope, key, "done", Date.now()),
+      },
+      {
+        ownerName: () => graph.room.ownerName(),
+        ducksIn: (pondId) => store.listDucks(pondId).map((duck) => ({ id: duck.id, name: duck.name ?? duck.id })),
+      },
+    ),
+    // A Duck's thread in Cliq is the same conversation as the Mac's panel: read through the same view, written as a thread turn.
+    duckThreads: duckThreadPort({ store, room: graph.room, host: graph.host }),
     // A linked Cliq person is a Member by their Squeak account: the Owner's Mac reads the Pond's Member documents.
     members: {
       memberFor: (projectId, accountId) => graph.flotilla?.service?.memberForAccount(projectId, accountId) ?? null,
     },
+    sharedPondOfProject: (projectId) => graph.flotilla?.service?.sharedPondOfProject(projectId) ?? null,
+    // A Member's "make it a task" from Cliq goes through the same approval gate as the Mac path, and the same hourly quota.
+    tasks: graph.tasks,
+    ...(graph.flotilla?.roomSync ? { memberSlots: graph.flotilla.roomSync.slots } : {}),
   });
   const { host, workspaces } = graph;
   // The one-time move of Pond folders into `~/squeak/<pond>/main` and `/streams` (flag `pondFolderMigration`, off until the

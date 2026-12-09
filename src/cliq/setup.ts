@@ -139,6 +139,7 @@ if(key == "reply" || key.startsWith("rc:q:r:"))
 record = Map();
 record.put("kind","button");
 record.put("src","squeakbutton");
+record.put("v",${CLIQ_INCOMING_VERSION});
 record.put("arg",key);
 record.put("msgid",message.get("id"));
 record.put("userid",user.get("id"));
@@ -151,6 +152,7 @@ return {"type":"banner","text":"Sent to your Mac","status":"success"};`;
   const formFunction = `record = Map();
 record.put("kind","reply");
 record.put("src","squeakreply");
+record.put("v",${CLIQ_INCOMING_VERSION});
 record.put("body",form.get("values").get("text"));
 record.put("msgid",message.get("id"));
 record.put("userid",user.get("id"));
@@ -202,15 +204,18 @@ export interface MirrorHandlerSettings {
  * The Incoming Webhook handler's version, carried by every result record as `v`. Bump it when the generated code
  * changes in a way the owner must re-paste; the wizard treats an older (or missing) `v` as not heard yet.
  */
-export const CLIQ_INCOMING_VERSION = 4;
+export const CLIQ_INCOMING_VERSION = 5;
 
 export const CLIQ_MIRROR_CONNECTION = "squeakmirror";
 export const CLIQ_MIRROR_SCOPES = [
   "Channels.CREATE",
   "Channels.READ",
   "Channels.UPDATE",
+  "Chats.READ",
   "Messages.READ",
   "Messages.UPDATE",
+  // Deletes a Squeak-origin post's copy in Cliq (the `delete` op, handler v5).
+  "Messages.DELETE",
   // Posts through the REST message API: returns the message id and can start or join a thread.
   "Webhooks.CREATE",
 ];
@@ -324,6 +329,22 @@ if(chanid != null)
 	{
 		threadson = false;
 	}
+	checkurl = "${base}/channels/" + chanid;
+	checked = invokeurl
+	[
+		url :checkurl
+		type :GET
+		connection:"${connection}"
+	];
+	checkcfg = null;
+	if(checked != null)
+	{
+		checkcfg = checked.get("config");
+	}
+	if(checkcfg != null && checkcfg.get("reply_mode") != null)
+	{
+		result.put("threads_on",checkcfg.get("reply_mode") == "threads");
+	}
 }
 result.put("threads",threadson);`;
   const indented = (code: string, indent: string): string =>
@@ -348,6 +369,8 @@ op = cmd.get("op");
 result = Map();
 result.put("ok",true);
 result.put("src","incoming");
+result.put("v",${CLIQ_INCOMING_VERSION});
+result.put("cmdid",cmd.get("id"));
 hdrs = Map();
 hdrs.put("Content-Type","application/json");
 if(op == "ping")
@@ -367,7 +390,15 @@ if(op == "send")
 	result.put("rest",true);
 	sendbody = Map();
 	sendbody.put("text",cmd.get("text"));
+	if(cmd.get("buttons") != null)
+	{
+		sendbody.put("buttons",cmd.get("buttons").toJSONList());
+	}
 	sendbody.put("sync_message",true);
+	if(cmd.get("replyTo") != null)
+	{
+		sendbody.put("reply_to",cmd.get("replyTo"));
+	}
 	if(cmd.get("name") != null && cmd.get("asUser") == null)
 	{
 		sendbot = Map();
@@ -395,6 +426,10 @@ if(op == "send")
 	{
 		sendbody.put("thread_message_id",cmd.get("thread"));
 	}
+	if(cmd.get("asUser") != null && cmd.get("thread") != null && cmd.get("threadChat") == null)
+	{
+		sendbody.put("thread_message_id",cmd.get("thread"));
+	}
 	sendparams = sendbody.toString();
 	sent = invokeurl
 	[
@@ -408,6 +443,55 @@ if(op == "send")
 	{
 		result.put("message_id",sent.get("message_id"));
 	}
+	else if(cmd.get("replyTo") != null)
+	{
+${refuse("Cliq refused the quoted post", "\t\t")}
+	}
+	else if(cmd.get("asUser") != null && (cmd.get("thread") != null || cmd.get("threadChat") != null))
+	{
+		retrybody = Map();
+		retrybody.put("text",cmd.get("text"));
+		retrybody.put("sync_message",true);
+		retryname = cmd.get("name");
+		if(retryname == null)
+		{
+			retryname = "${bot}";
+		}
+		retrybot = Map();
+		retrybot.put("name",retryname);
+		if(cmd.get("image") != null)
+		{
+			retrybot.put("image",cmd.get("image"));
+		}
+		retrybody.put("bot",retrybot);
+		retryurl = "${base}/channelsbyname/" + cmd.get("channel") + "/message?bot_unique_name=${bot}";
+		if(cmd.get("threadChat") != null)
+		{
+			retryurl = "${base}/chats/" + cmd.get("threadChat") + "/message?bot_unique_name=${bot}";
+		}
+		else
+		{
+			retrybody.put("thread_message_id",cmd.get("thread"));
+		}
+		retryparams = retrybody.toString();
+		retried = invokeurl
+		[
+			url :retryurl
+			type :POST
+			parameters:retryparams
+			headers:hdrs
+			connection:"${connection}"
+		];
+		if(retried != null && retried.get("message_id") != null)
+		{
+			result.put("message_id",retried.get("message_id"));
+			result.put("fallback",true);
+		}
+		else
+		{
+${refuse("Cliq refused the thread post", "\t\t\t")}
+		}
+	}
 	else if(cmd.get("asUser") != null)
 	{
 ${refuse("Cliq refused the post as you", "\t\t")}
@@ -420,6 +504,14 @@ ${refuse("Cliq refused the thread post", "\t\t")}
 	{
 		fallback = Map();
 		fallback.put("text",cmd.get("text"));
+		if(cmd.get("replyTo") != null)
+		{
+			fallback.put("reply_to",cmd.get("replyTo"));
+		}
+		if(cmd.get("buttons") != null)
+		{
+			fallback.put("buttons",cmd.get("buttons").toJSONList());
+		}
 		if(cmd.get("name") != null)
 		{
 			fallback.put("bot",sendbot);
@@ -433,6 +525,14 @@ if(op == "line" || op == "card")
 	needrecent = true;
 	msg = Map();
 	msg.put("text",cmd.get("text"));
+	if(cmd.get("replyTo") != null)
+	{
+		msg.put("reply_to",cmd.get("replyTo"));
+	}
+	if(cmd.get("buttons") != null)
+	{
+		msg.put("buttons",cmd.get("buttons").toJSONList());
+	}
 	if(op == "line")
 	{
 		botinfo = Map();
@@ -447,9 +547,14 @@ if(op == "line" || op == "card")
 }
 if(op == "edit")
 {
-	editurl = "${base}/chats/" + cmd.get("chat") + "/messages/" + cmd.get("messageId");
+	editid = encodeUrl(cmd.get("messageId"));
+	editurl = "${base}/chats/" + cmd.get("chat") + "/messages/" + editid;
 	editbody = Map();
 	editbody.put("text",cmd.get("text"));
+	if(cmd.get("buttons") != null)
+	{
+		editbody.put("buttons",cmd.get("buttons").toJSONList());
+	}
 	editparams = editbody.toString();
 	editresp = invokeurl
 	[
@@ -459,6 +564,29 @@ if(op == "edit")
 		headers:hdrs
 		connection:"${connection}"
 	];
+	if(editresp != null && editresp.toString().contains("code") && editresp.get("code") != null)
+	{
+		result.put("ok",false);
+		result.put("error","Cliq refused the edit: " + editresp.get("code"));
+${resultRecord}		return result;
+	}
+}
+if(op == "delete")
+{
+	deleteid = encodeUrl(cmd.get("messageId"));
+	deleteurl = "${base}/chats/" + cmd.get("chat") + "/messages/" + deleteid;
+	deleteresp = invokeurl
+	[
+		url :deleteurl
+		type :DELETE
+		connection:"${connection}"
+	];
+	if(deleteresp != null && deleteresp.toString().contains("code"))
+	{
+		result.put("ok",false);
+		result.put("error","Cliq refused the delete: " + deleteresp.get("code"));
+${resultRecord}		return result;
+	}
 }
 if(op == "create-channel")
 {
@@ -514,6 +642,140 @@ ${refuse("repair needs a channel", "\t\t")}
 ${indented(associate, "\t")}
 ${indented(threads, "\t")}
 }
+if(op == "history")
+{
+	histchat = cmd.get("chat");
+	histfrom = cmd.get("fromtime");
+	if(histchat == null || histfrom == null)
+	{
+${refuse("history needs a chat and a fromtime", "\t\t")}
+	}
+	histlimit = 100;
+	if(cmd.get("limit") != null)
+	{
+		histlimit = cmd.get("limit").toLong();
+		if(histlimit > 100 || histlimit < 1)
+		{
+			histlimit = 100;
+		}
+	}
+	histto = cmd.get("totime");
+	discover = cmd.get("discover");
+	if(discover != null)
+	{
+		// Channel thread metadata names the parent message and the thread's own chat.
+		threadquery = "?fromtime=" + histfrom + "&limit=" + histlimit;
+		if(histto != null)
+		{
+			threadquery = threadquery + "&totime=" + histto;
+		}
+		histtoken = cmd.get("nexttoken");
+		if(histtoken != null)
+		{
+			threadquery = threadquery + "&next_token=" + encodeUrl(histtoken);
+		}
+		threadurl = "${base}/chats/" + histchat + "/threads" + threadquery;
+		threadret = invokeurl
+		[
+			url :threadurl
+			type :GET
+			connection:"${connection}"
+		];
+		if(threadret == null || threadret.get("data") == null)
+		{
+			histchannels = invokeurl
+			[
+				url :"${base}/channels?limit=100"
+				type :GET
+				connection:"${connection}"
+			];
+			if(histchannels != null && histchannels.get("channels") != null)
+			{
+				for each histchannel in histchannels.get("channels")
+				{
+					if(histchannel.get("unique_name") == discover && histchannel.get("channel_id") != null)
+					{
+						threadurl = "${base}/channels/" + histchannel.get("channel_id") + "/threads" + threadquery;
+						threadret = invokeurl
+						[
+							url :threadurl
+							type :GET
+							connection:"${connection}"
+						];
+					}
+				}
+			}
+		}
+		if(threadret == null || threadret.get("data") == null)
+		{
+${refuse("Cliq refused to list the channel's threads", "\t\t\t")}
+		}
+		histthreads = List();
+		for each histthread in threadret.get("data")
+		{
+			htrow = Map();
+			htrow.put("chat_id",histthread.get("chat_id"));
+			htrow.put("thread_message_id",histthread.get("thread_message_id"));
+			histthreads.add(htrow);
+		}
+		result.put("history_threads",histthreads);
+		result.put("history_next_token",threadret.get("next_token"));
+	}
+	else
+	{
+	histurl = "${base}/chats/" + histchat + "/messages?fromtime=" + histfrom + "&limit=" + histlimit;
+	if(histto != null)
+	{
+		histurl = histurl + "&totime=" + histto;
+	}
+	histresp = invokeurl
+	[
+		url :histurl
+		type :GET
+		connection:"${connection}"
+	];
+	if(histresp == null || histresp.get("code") != null)
+	{
+${refuse("Cliq refused the history read", "\t\t")}
+	}
+	history = List();
+	histitems = histresp.get("data");
+	if(histitems != null)
+	{
+		for each hitem in histitems
+		{
+			hrow = Map();
+			hrow.put("id",hitem.get("id"));
+			hrow.put("time",hitem.get("time"));
+			hsender = hitem.get("sender");
+			if(hsender != null)
+			{
+				hrow.put("sender_id",hsender.get("id"));
+				hrow.put("sender_name",hsender.get("name"));
+				hrow.put("sender_type",hsender.get("type"));
+			}
+			if(hitem.get("content") != null)
+			{
+				htext = hitem.get("content").get("text");
+				if(htext != null && htext.length() > 500)
+				{
+					htext = htext.subString(0,500);
+					hrow.put("truncated",true);
+				}
+				hrow.put("text",htext);
+			}
+			hrow.put("chat_type",hitem.get("chat_type"));
+			hrow.put("parent_message_id",hitem.get("parent_message_id"));
+			if(hitem.get("replied_message") != null)
+			{
+				hrow.put("reply_to_id",hitem.get("replied_message").get("id"));
+			}
+			history.add(hrow);
+		}
+	}
+	result.put("history",history);
+	}
+}
 if(needrecent || op == "recent")
 {
 	listurl = "${base}/chats/" + cmd.get("chat") + "/messages?limit=5";
@@ -565,6 +827,12 @@ ${postToRelay(settings, "return Map();").replace(/^/gm, "	")}
 }
 if(operation != "message_sent" && operation != "message_edited" && operation != "message_deleted")
 {
+	record = Map();
+	record.put("kind","op-seen");
+	record.put("src","participation");
+	record.put("operation",operation);
+	record.put("sentat",zoho.currenttime.toLong());
+${postToRelay(settings, "return Map();").replace(/^/gm, "	")}
 	return Map();
 }
 action = "sent";
@@ -590,9 +858,11 @@ if(action != "deleted" && text == "")
 {
 	return Map();
 }
+cut = false;
 if(text.length() > ${CLIQ_MAX_MESSAGE_CHARS})
 {
 	text = text.subString(0,${CLIQ_MAX_MESSAGE_CHARS});
+	cut = true;
 }
 name = "";
 if(user.get("first_name") != null)
@@ -615,6 +885,10 @@ record.put("name",name);
 record.put("body",text);
 record.put("messageid",message.get("id"));
 record.put("sentat",zoho.currenttime.toLong());
+if(cut)
+{
+	record.put("truncated",true);
+}
 replied = message.get("replied_message");
 if(replied != null)
 {
@@ -629,6 +903,14 @@ parent = chat.get("parent_resource");
 if(parent != null)
 {
 	record.put("parentchatid",parent.get("id"));
+	if(parent.get("message_id") != null)
+	{
+		record.put("parentmessageid",parent.get("message_id"));
+	}
+}
+if(record.get("parentmessageid") == null && message.get("parent_message_id") != null)
+{
+	record.put("parentmessageid",message.get("parent_message_id"));
 }
 title = "";
 if(chat.get("title") != null)

@@ -92,13 +92,14 @@ function setup(opts: { threadsOn?: boolean; store?: MirrorStore; adapter?: FakeA
     handedTo: { sessionId: SESSION, duckId: DUCK, title: "Pip", newThread: false },
   };
   // The Room's card, built the way `WorkCards.project` builds it: the Task's own view from WorkState.
+  const holder = { duckId: DUCK, name: "Pip" };
   const card = (id: string) => {
     const view = ws.task(id);
     if (!view) return null;
     return buildWorkCard({
       task: row,
       askedBy: { kind: "person", id: "owner", name: "Sibhi" },
-      duck: { duckId: DUCK, name: "Pip", sessionId: SESSION, colourSeed: "seed-pip" },
+      duck: { duckId: holder.duckId, name: holder.name, sessionId: SESSION, colourSeed: "seed-pip" },
       steps: { stepCount: 2, files: [] },
       view,
       version: view.version,
@@ -130,7 +131,7 @@ function setup(opts: { threadsOn?: boolean; store?: MirrorStore; adapter?: FakeA
   mstore.setBinding({ pondId: POND, platform: "cliq", target: "chan", enabled: true });
   let seq = 0;
   let at = T0;
-  return { store, project, ws, adapter, mirror, room, mstore, POND, next: () => ++seq, tick: () => ++at };
+  return { store, project, ws, adapter, mirror, room, mstore, POND, holder, next: () => ++seq, tick: () => ++at };
 }
 
 describe("Task cards in the Room mirror", () => {
@@ -392,5 +393,111 @@ describe("Task cards in the Room mirror", () => {
     expect(t.adapter.posts).toHaveLength(0);
     expect(t.adapter.edits).toHaveLength(0);
     expect(t.store.roomPostById("fb:task:1")).not.toBeNull();
+  });
+});
+
+describe("Task rounds, hand-offs and the Task thread", () => {
+  const start = (t: ReturnType<typeof setup>, turn: string): void => {
+    t.ws.apply({ t: "task.made", pond: t.POND, task: "t1", spec: { text: "Fix it", title: "Fix it" }, at: t.tick() });
+    t.ws.apply({
+      t: "act",
+      task: "t1",
+      action: "go",
+      by: { id: "owner", name: "Owner" },
+      args: { to: { sessionId: SESSION, duckId: DUCK, title: "Pip", newThread: false } },
+      at: t.tick(),
+    });
+    t.ws.apply({
+      t: "turn.started",
+      session: SESSION,
+      seq: t.next(),
+      turnId: turn,
+      origin: { kind: "task", taskId: "t1" },
+      text: "Fix it",
+      at: t.tick(),
+    });
+  };
+  const end = (t: ReturnType<typeof setup>, turn: string, outcome: "done" | "failed", reply: string): void => {
+    t.ws.apply({ t: "turn.ended", session: SESSION, seq: t.next(), turnId: turn, outcome, reply, at: t.tick() });
+  };
+
+  it("a re-run announces its new Started and its new Done (each round once)", async () => {
+    const t = setup({ threadsOn: true });
+    start(t, "u1");
+    end(t, "u1", "done", "Footer fixed.");
+    await t.mirror.idle();
+    // A second round on the same Task (a "changes" round): it starts, then finishes again with new words.
+    t.ws.apply({ t: "act", task: "t1", action: "changes", by: { id: "owner", name: "Owner" }, at: t.tick() });
+    t.ws.apply({
+      t: "turn.started",
+      session: SESSION,
+      seq: t.next(),
+      turnId: "u2",
+      origin: { kind: "task", taskId: "t1" },
+      text: "Change the colour",
+      at: t.tick(),
+    });
+    await t.mirror.idle();
+    end(t, "u2", "done", "Colour changed.");
+    await t.mirror.idle();
+    const texts = t.adapter.posts.map((p) => p.text);
+    expect(texts.filter((x) => x === "On it: Fix the footer cutoff")).toHaveLength(1);
+    expect(texts).toContain("On it again: Fix the footer cutoff");
+    expect(texts.some((x) => x.includes("Footer fixed."))).toBe(true);
+    expect(texts.some((x) => x.includes("Colour changed."))).toBe(true);
+    expect(texts.filter((x) => x === "Done: Fix the footer cutoff")).toHaveLength(2);
+    // The same states again (a card change with nothing new) repeat nothing.
+    const before = t.adapter.posts.length;
+    t.ws.apply({ t: "request", session: SESSION, id: "z", need: null, at: t.tick() });
+    await t.mirror.idle();
+    expect(t.adapter.posts).toHaveLength(before);
+  });
+
+  it("a Task that changes holder says 'Handed to <Duck>' once, in its thread", async () => {
+    const t = setup({ threadsOn: true });
+    start(t, "u1");
+    await t.mirror.idle();
+    t.holder.duckId = "duck-2";
+    t.holder.name = "Bo";
+    const ask = () =>
+      t.ws.apply({
+        t: "request",
+        session: SESSION,
+        id: "z",
+        need: { kind: "question", requestId: "z", text: "Which?", options: ["a"] },
+        at: t.tick(),
+      });
+    ask();
+    await t.mirror.idle();
+    t.ws.apply({ t: "request", session: SESSION, id: "z", need: null, at: t.tick() });
+    ask();
+    await t.mirror.idle();
+    const hand = t.adapter.posts.filter((p) => p.text === "Handed to Bo");
+    expect(hand).toHaveLength(1);
+    expect(hand[0]!.threadUnder).toBe("task:t1");
+  });
+
+  it("a reply written on the Mac in the Task's thread goes under the same line the Duck's Task lines hang under", async () => {
+    const t = setup({ threadsOn: true });
+    start(t, "u1");
+    await t.mirror.idle();
+    expect(t.adapter.posts[0]!.text).toBe("On it: Fix the footer cutoff");
+    const reply = t.store.addRoomPost({
+      projectId: t.POND,
+      authorKind: "person",
+      authorId: "owner",
+      authorName: "Sam",
+      sessionId: null,
+      kind: "message",
+      level: "room",
+      text: "also the header",
+      toSessionId: null,
+      threadOf: "p1",
+      at: 5_000,
+    });
+    t.room.emit("post", reply);
+    await t.mirror.idle();
+    const sent = t.adapter.posts.find((p) => p.text === "also the header")!;
+    expect(sent.thread?.rootExternalId).toBe("ext1");
   });
 });

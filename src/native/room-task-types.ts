@@ -14,6 +14,8 @@ import type { TaskFileRef, TaskFolders } from "./room-task-folder.js";
 import type { WorkCard, WorkDecision } from "./room-work-card.js";
 import type { TaskView, WorkReader } from "./work-state/index.js";
 import type { DecidePorts } from "./room-task-decide.js";
+import type { SuggestionCardView } from "./task-suggestion-card.js";
+import type { TaskAction } from "./task-actions.js";
 import type { TurnOrigin } from "../shared/timeline-event.js";
 import type { RoomRefusal, TaskDocumentRef, TaskMilestoneCard, TaskState } from "../shared/room-documents.js";
 
@@ -76,10 +78,14 @@ export interface RoomTaskItem extends RoomTask {
   files?: TaskFileRef[];
   /** Spec 29: the Task's Milestones as its card draws them (newest last, at most 4 points, "Next: ..." last while a step is open, older ones in `details`). Absent with none. */
   milestoneCard?: TaskMilestoneCard;
+  /** A standing Suggestion's card facts (title, carries, goesTo, version, buttons), as `suggestionCardOf` fixes them. Additive; absent for any other Task. */
+  suggestionCard?: SuggestionCardView;
   /** Room v3: the work card (what the Mac draws in the feed); built by `buildWorkCard`. Additive; absent for a Task with no Duck. */
   card?: WorkCard;
   /** WorkState L4c: the Task as WorkState reads it (status, now, Ducklings, Need, outcome, routing). Additive; absent when WorkState does not hold it. */
   work?: TaskView;
+  /** The Task's buttons, decided by `taskActionsOf`; the Mac and Cliq draw exactly these, in `order`. Additive; an older daemon omits it. */
+  actions?: TaskAction[];
 }
 
 /** What a Task card draws of its Milestones: computed by the daemon, drawn as is by the Mac and the web. */

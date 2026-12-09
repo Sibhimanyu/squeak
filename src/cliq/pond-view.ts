@@ -8,6 +8,7 @@ import { readEnvValues } from "../squeak/channels-setup.js";
 import { CLIQ_PLATFORM } from "./cliq-mirror.js";
 import { parseCliqTarget } from "./cliq-mirror-adapter.js";
 import { parseCliqWebhookUrl } from "./client.js";
+import type { DeadLetterSummary } from "./cliq-inbound.js";
 import type { CliqMirrorSetup, MirrorOutcome } from "./mirror-setup.js";
 
 /**
@@ -46,6 +47,8 @@ export interface CliqPondViewsOptions {
   envPath: string;
   supportDir: string;
   mirrorSetup: Pick<CliqMirrorSetup, "bind" | "unbind" | "repair">;
+  /** What the inbound journal could not show (dead letters). Null or absent: nothing to report. */
+  deadLetters?: () => DeadLetterSummary | null;
 }
 
 const WEBHOOK_KEY = "SQUEAK_CLIQ_WEBHOOK_URL";
@@ -146,6 +149,7 @@ export class CliqPondViews {
           fix: "Cliq could not be reached. Squeak keeps trying.",
           repair: false,
         },
+        ...this.notShown(),
       ];
       return {
         ...empty,
@@ -209,6 +213,26 @@ export class CliqPondViews {
     return this.view(pondId);
   }
 
+  /** The Diagnostics row for Cliq messages that reached the Mac and could not be shown, with why; none when all were. */
+  private notShown(): CliqPondView["status"] {
+    let dead: DeadLetterSummary | null;
+    try {
+      dead = this.o.deadLetters?.() ?? null;
+    } catch {
+      dead = null;
+    }
+    if (!dead?.label) return [];
+    return [
+      {
+        id: "not-shown",
+        label: dead.label,
+        ok: false,
+        fix: "These are kept so nothing is lost without a reason.",
+        repair: false,
+      },
+    ];
+  }
+
   private channelUrl(unique: string): string | null {
     try {
       const hook = readEnvValues(this.o.envPath)[WEBHOOK_KEY]?.trim();
@@ -227,6 +251,31 @@ export class CliqPondViews {
       return {};
     }
   }
+}
+
+/**
+ * Whether a Pond has a switched-on Cliq channel binding, read from the session host's `native.db` (where the bindings
+ * live), fresh at each ask: the Room announces a Need in the channel itself, so the daemon sends no second DM for it.
+ * False when there is no database or no such table yet (nothing is mirrored).
+ */
+export function cliqChannelMirrored(supportDir: string): (pondId: string) => boolean {
+  return (pondId) => {
+    const file = path.join(supportDir, "native.db");
+    if (!pondId || !fs.existsSync(file)) return false;
+    let db: InstanceType<typeof Database> | null = null;
+    try {
+      db = new Database(file, { readonly: true, fileMustExist: true });
+      db.pragma("busy_timeout = 1000");
+      const row = db
+        .prepare("SELECT enabled FROM mirror_binding WHERE pond_id = ? AND platform = ?")
+        .get(pondId, CLIQ_PLATFORM) as { enabled: number } | undefined;
+      return row?.enabled === 1;
+    } catch {
+      return false;
+    } finally {
+      db?.close();
+    }
+  };
 }
 
 /** SQLite's UTC `YYYY-MM-DD HH:MM:SS` as ISO; null for nothing or something unreadable. */

@@ -16,6 +16,7 @@ import type {
 import { looksWeak } from "./auto-title.js";
 import type { WorkArtifact } from "./room-shelf.js";
 import type { RoomTask } from "./room-task-types.js";
+import type { TaskAction } from "./task-actions.js";
 import type { StepFacts } from "./room-turns.js";
 import { emptyPond, type Need, type TaskView } from "./work-state/types.js";
 import { taskView } from "./work-state/views.js";
@@ -111,6 +112,8 @@ export interface WorkCard {
   outcomeView?: WorkCardOutcomeDoc;
   /** Spec 30: a split Task's card lists its sub-Tasks (creation order), one compact line each. Additive; absent on any other card. */
   children?: WorkCardChild[];
+  /** The Task's buttons (`taskActionsOf`), the same list as `RoomTaskItem.actions`; set where the card is handed out. Additive. */
+  actions?: TaskAction[];
 }
 
 /** One sub-Task line on a split parent's card. `duck` is absent until a Duck holds the sub-Task. */

@@ -62,4 +62,15 @@ public struct RoomPersonLook: Sendable, Equatable {
             return RoomPersonLook(name: author.name, tag: nil, tintId: nil)
         }
     }
+
+    /// The same look for a row of the Duck thread panel (`who` is the panel's own word for the author). The panel resolves the
+    /// owner through the same `of(_:members:)` as the Room, so one person is one tint on every surface.
+    public static func of(panelWho who: DuckThreadPanelPlan.Who, name: String, members: [FlockMember]) -> RoomPersonLook {
+        switch who {
+        case .me: return of(.me, members: members)
+        case .person: return of(.person(name), members: members)
+        case .room: return RoomPersonLook(name: name.isEmpty ? "Room" : name, tag: nil, tintId: nil)
+        case .duck: return RoomPersonLook(name: name, tag: nil, tintId: nil)
+        }
+    }
 }

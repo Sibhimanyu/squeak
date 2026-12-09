@@ -8,7 +8,18 @@ import { signCliqBox } from "./inbox.js";
  * Incoming Webhook handler, which runs the Cliq work in Deluge (`cliqMirrorHandlerBlocks` in setup.ts). The command is
  * `{box, sig}`: `box` is the JSON text, `sig` its HMAC with the relay secret, the same signing the other handlers use.
  */
-export type BridgeOp = "hello" | "ping" | "send" | "line" | "card" | "recent" | "edit" | "create-channel" | "repair";
+export type BridgeOp =
+  | "hello"
+  | "ping"
+  | "send"
+  | "line"
+  | "card"
+  | "recent"
+  | "history"
+  | "edit"
+  | "delete"
+  | "create-channel"
+  | "repair";
 
 /** One message of a channel's recent list, as the handler read it back (text clipped). */
 export interface RecentMessage {
@@ -17,10 +28,77 @@ export interface RecentMessage {
   text: string;
 }
 
+/**
+ * One message of a channel's history (`history` op, handler version 5): `GET /chats/<chat>/messages?fromtime=&limit=`.
+ * Empty strings mean Cliq did not say. `parentMessageId` and `chatType` are set on a thread's messages.
+ */
+export interface HistoryMessage {
+  id: string;
+  /** Epoch milliseconds, as Cliq wrote it. */
+  time: string;
+  senderId: string;
+  senderName: string;
+  /** `bot` or `user` when Cliq says. */
+  senderType: string;
+  text: string;
+  chatType: string;
+  parentMessageId: string;
+  replyToId?: string;
+  truncated?: boolean;
+}
+
+/**
+ * The `history` op's command fields (`bridge.run(HISTORY_OP, ...)`): `chat` is the channel's chat id (`CT_...`),
+ * `fromtime` the epoch-millisecond start, `limit` optional (default 100, capped at 100 by the handler).
+ */
+export const HISTORY_OP = "history" satisfies BridgeOp;
+export interface HistoryCommandFields {
+  chat: string;
+  fromtime: string;
+  limit?: string;
+}
+
+/** Reads the handler's `history` list (the answer to `HISTORY_OP`); rows without an id are dropped. */
+export function parseHistory(raw: unknown): HistoryMessage[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null)
+    .map((r) => ({
+      id: asString(r.id),
+      time: asString(r.time),
+      senderId: asString(r.sender_id),
+      senderName: asString(r.sender_name),
+      senderType: asString(r.sender_type),
+      text: asString(r.text),
+      chatType: asString(r.chat_type),
+      parentMessageId: asString(r.parent_message_id),
+      ...(asString(r.reply_to_id) ? { replyToId: asString(r.reply_to_id) } : {}),
+      ...(r.truncated === true ? { truncated: true } : {}),
+    }))
+    .filter((m) => m.id !== "");
+}
+
+export interface HistoryThread {
+  chatId: string;
+  parentMessageId: string;
+}
+
 export interface BridgeResult {
   ok: boolean;
   error?: string;
   recent?: RecentMessage[];
+  /** `history`: the messages since `fromtime`. */
+  history?: HistoryMessage[];
+  historyThreads?: HistoryThread[];
+  historyNextToken?: string;
+  /** `send`: an as-you thread post was refused, so the bot posted it in the same thread instead. */
+  fallback?: boolean;
+  /** The handler version the body carries (`v`, from v5); absent from an older paste. */
+  v?: number;
+  /** The command id the handler echoed into the body (`cmdid`, from v5); a body for another command is not an answer. */
+  cmdId?: string;
+  /** `repair`/`create-channel`: the channel's thread mode READ BACK from Cliq (v5), not assumed from the PUT. */
+  threadsOn?: boolean;
   chatId?: string;
   uniqueName?: string;
   /** `send`: the new handler answered (an older pasted one ignores the op and answers a bare ok). */
@@ -115,6 +193,18 @@ export function parseBridgeResult(raw: unknown): BridgeResult {
         .map((r) => ({ id: asString(r.id), sender: asString(r.sender), text: asString(r.text) }))
         .filter((r) => r.id !== "")
     : undefined;
+  const history = Array.isArray(obj.history) ? parseHistory(obj.history) : undefined;
+  const historyThreads = Array.isArray(obj.history_threads)
+    ? obj.history_threads
+        .filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null)
+        .map((r) => ({ chatId: asString(r.chat_id), parentMessageId: asString(r.thread_message_id) }))
+        .filter((r) => /^[\w-]+$/.test(r.chatId) && r.parentMessageId !== "")
+    : undefined;
+  const historyNextToken = asString(obj.history_next_token);
+  const fallback = obj.fallback === true || obj.fallback === "true";
+  const v = Number(obj.v);
+  const cmdId = asString(obj.cmdid);
+  const threadsOn = "threads_on" in obj ? obj.threads_on === true || obj.threads_on === "true" : undefined;
   const chatId = asString(obj.chat_id);
   const uniqueName = asString(obj.unique_name);
   const error = asString(obj.error);
@@ -134,6 +224,13 @@ export function parseBridgeResult(raw: unknown): BridgeResult {
     ...(messageId ? { messageId } : {}),
     ...(error ? { error } : {}),
     ...(recent ? { recent } : {}),
+    ...(history ? { history } : {}),
+    ...(historyThreads ? { historyThreads } : {}),
+    ...(historyNextToken ? { historyNextToken } : {}),
+    ...(fallback ? { fallback } : {}),
+    ...(Number.isFinite(v) && v > 0 ? { v } : {}),
+    ...(cmdId ? { cmdId } : {}),
+    ...(threadsOn === undefined ? {} : { threadsOn }),
     ...(chatId ? { chatId } : {}),
     ...(uniqueName ? { uniqueName } : {}),
   };
@@ -145,6 +242,8 @@ export class ResultWaiter {
   private readonly early = new Map<string, BridgeResult>();
 
   deliver(id: string, result: BridgeResult): void {
+    // An answer is matched by command id only: no id, or a body that names another command, answers nobody.
+    if (!id || (result.cmdId !== undefined && result.cmdId !== id)) return;
     const resolve = this.waiting.get(id);
     if (resolve) {
       this.waiting.delete(id);
@@ -249,8 +348,13 @@ export class CliqBridge {
     return { id, box, sig: signCliqBox(this.o.secret, box) };
   }
 
+  /** Runs a command and hands back the handler's answer as it came, refusals included (`run` throws on those). */
+  execute(op: BridgeOp, fields: Record<string, string> = {}): Promise<BridgeResult> {
+    return this.o.transport.execute(this.sign(op, fields));
+  }
+
   async run(op: BridgeOp, fields: Record<string, string> = {}): Promise<BridgeResult> {
-    const result = await this.o.transport.execute(this.sign(op, fields));
+    const result = await this.execute(op, fields);
     if (!result.ok) throw new BridgeError(result.error ?? "Cliq refused the command");
     return result;
   }

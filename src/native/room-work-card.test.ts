@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { captionOf } from "./room-caption.js";
 import type { RoomTask, RoomTaskItem } from "./room-task-types.js";
+import { taskActionsOf } from "./task-actions.js";
 import type { TaskView } from "./work-state/types.js";
 import {
   buildSplitCard,
@@ -325,6 +326,11 @@ describe("work-cards fixture", () => {
     parent.split = { children: ["k1", "k2", "k3"], at: T0 };
     return { ...parent, card: buildSplitCard({ task: parent, askedBy: owner, children, version: 1 }) };
   }
+  // The daemon's one list of buttons (`taskActionsOf`) rides on the item and its card, as `RoomTasks.item` sends it.
+  const withActions = (i: RoomTaskItem): RoomTaskItem => {
+    const actions = taskActionsOf(i, i.state, i.card?.moment);
+    return { ...i, actions, ...(i.card ? { card: { ...i.card, actions } } : {}) };
+  };
   const items: RoomTaskItem[] = [
     mk(
       "working",
@@ -399,7 +405,7 @@ describe("work-cards fixture", () => {
       },
     ),
     splitParent(),
-  ];
+  ].map(withActions);
   const file = path.join(process.cwd(), "macos/Tests/SqueakMacCoreTests/Fixtures/room-v3/work-cards.json");
 
   it("matches the checked-in file the Mac decodes", () => {

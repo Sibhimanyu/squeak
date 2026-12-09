@@ -310,6 +310,7 @@ public enum RoomMessages {
             // Every Task shows with its state; a dropped one leaves.
             if var card = RoomTasks.card(for: job, among: feed.jobs, local: local, excluded: feed.taskExcluded[job.id] ?? [], memberView: memberView) {
                 if memberView { card.canDrop = false }
+                if job.proposed && job.state == .waiting && !memberView { card.place = RoomPlaces.chip(for: job, chosen: feed.jobPlace[job.id]) }
                 card.messageId = job.messageId; card.replyCount = job.replyCount
                 entries.append(Entry(at: at, order: 1, content: .system(RoomSystemLine(
                     id: "task:\(job.id)", at: at, text: card.title, jobId: nil, buttons: [], opens: card.opens, task: card))))
@@ -327,6 +328,9 @@ public enum RoomMessages {
                 }
                 // Members never act on a Task (Go and Start run on the Owner's Mac): they see its card.
                 if memberView { continue }
+                // A Suggested Task is drawn once, as its card (Go, New Duck, Drop live on it); only a Task that is not
+                // Suggested still gets a Duck's offer or the no-duck line.
+                if job.proposed { continue }
                 if let s = job.suggestion {
                     add(offerMessage(job, target: s, local: local, threads: threads, at: at, place: RoomPlaces.chip(for: job, chosen: feed.jobPlace[job.id])), order: 2)
                 } else {
@@ -424,10 +428,22 @@ public enum RoomMessages {
 
     /// "Aarav asked for this task \u{2014}  [Approve] [Drop]": the Owner lets a Member's Task go ahead, or drops it.
     static func approvalLine(_ job: RoomTask, who: String, local: RoomTaskLocal?, at: Int64) -> RoomSystemLine {
-        var buttons = [
-            RoomTaskButton(id: "approve", title: "Approve", role: .primary, action: .approve),
-            RoomTaskButton(id: "note", title: "Drop", role: .quiet, action: .drop),
-        ]
+        var buttons: [RoomTaskButton]
+        if let list = job.actions {
+            // The daemon's list decides (ADR 0016): Approve and Drop only when it offers them, in its words.
+            buttons = []
+            if let a = TaskActionItem.offered(TaskActionItem.approve, in: list, memberView: false) {
+                buttons.append(RoomTaskButton(id: "approve", title: a.label, role: .primary, action: .approve))
+            }
+            if let d = TaskActionItem.offered(TaskActionItem.drop, in: list, memberView: false) {
+                buttons.append(RoomTaskButton(id: "note", title: d.label, role: .quiet, action: .drop))
+            }
+        } else {
+            buttons = [
+                RoomTaskButton(id: "approve", title: "Approve", role: .primary, action: .approve),
+                RoomTaskButton(id: "note", title: "Drop", role: .quiet, action: .drop),
+            ]
+        }
         var note: String?
         if local?.pending == .approve { buttons = []; note = "Approving\u{2026}" }
         return RoomSystemLine(

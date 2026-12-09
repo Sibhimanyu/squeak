@@ -228,7 +228,8 @@ export class RoomSync extends EventEmitter {
   private readonly taskWrites = new Map<string, number>();
   /** Per pond, the publish owed to a Task whose ambient change was held back. */
   private readonly trailing = new Map<string, NodeJS.Timeout>();
-  private readonly slots = new Quota(ROOM_MEMBER_POSTS_PER_HOUR, 3_600_000);
+  /** The Members' hourly post limit, one per Mac: the Room mirrors (Cliq) take from this same quota. */
+  readonly slots = new Quota(ROOM_MEMBER_POSTS_PER_HOUR, 3_600_000);
   private detach: Array<() => void> = [];
   /** Per Task, its cloud document as last seen on a `task` event (unchanged means no publish). */
   private readonly taskSigs = new Map<string, string>();

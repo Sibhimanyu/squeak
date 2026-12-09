@@ -124,7 +124,7 @@ describe("decider model", () => {
     expect(pick.asked).toEqual([{ ids: ["a"] }]);
 
     const hatch = new Decider({ similarity: fixed(unsure), model: fakeModel({ kind: "hatch" }).port });
-    expect((await hatch.decide(SMALL, [duck("a")])).kind).toBe("hatch");
+    expect(await hatch.decide(SMALL, [duck("a")])).toMatchObject({ kind: "hatch", reason: "not sure who fits" });
     const wait = new Decider({ similarity: fixed(unsure), model: fakeModel({ kind: "wait" }).port });
     expect((await wait.decide(SMALL, [duck("a")])).kind).toBe("wait");
   });

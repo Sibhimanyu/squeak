@@ -194,10 +194,10 @@ struct RoomTaskCardView: View {
                 Text(verbatim: r).font(.system(size: 14)).foregroundStyle(Theme.ink.opacity(0.92)).lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
             }
-            if let c = RoomTasks.carriesLine(card.carries) {
+            if let c = card.suggestion?.carriesText {
                 Text(verbatim: c).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).padding(.top, 4)
             }
-            if let g = card.goesTo { Text(verbatim: g).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).padding(.top, 2) }
+            if let g = card.suggestion?.goesToText { Text(verbatim: g).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).padding(.top, 2) }
             if let line = card.routing { routingLine(line).padding(.top, 4) }
             if let p = card.parentTitle { Text(verbatim: "Part of \(p)").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.top, 4) }
             if let f = card.failureLine {
@@ -208,8 +208,17 @@ struct RoomTaskCardView: View {
                 Text(verbatim: f).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(2).padding(.top, 4)
             }
             if let e = card.error { Text(verbatim: e).font(.system(size: 12)).foregroundStyle(Theme.negative).padding(.top, 4) }
+            if let n = card.pendingNote { Text(verbatim: n).font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.top, 4) }
+            if let c = card.place, card.pendingNote == nil { RoomPlaceChipView(jobId: card.taskId, chip: c).padding(.top, 4) }
             if open != nil || card.trimmable || !card.actions.isEmpty || card.planSwitch != nil {
                 HStack(spacing: 8) {
+                    ForEach(card.actions, id: \.self) { a in
+                        switch a {
+                        case .go(let sessionId, let name): Button(card.label(for: a)) { act(card.taskId, .go(sessionId: sessionId), name) }.buttonStyle(SmallButtonStyle(role: .primary))
+                        case .newDuck: Button(card.label(for: a)) { act(card.taskId, .newThread, nil) }.buttonStyle(SmallButtonStyle(role: .secondary))
+                        default: EmptyView()
+                        }
+                    }
                     if let open {
                         Button(action: open) {
                             HStack(spacing: 6) { Lucide(.externalLink, size: 13, color: Theme.ink); Text("Open") }
@@ -224,19 +233,23 @@ struct RoomTaskCardView: View {
                         .squeakPopover(isPresented: $trimming, arrowEdge: .bottom) { trimList }
                     }
                     if card.actions.contains(.approvePlan) {
-                        Button("Approve plan") { act(card.taskId, .approvePlan, nil) }.buttonStyle(SmallButtonStyle(role: .primary))
+                        Button(card.label(for: .approvePlan)) { act(card.taskId, .approvePlan, nil) }.buttonStyle(SmallButtonStyle(role: .primary))
                     }
                     if let first = card.planSwitch {
                         Toggle("Plan first", isOn: Binding(get: { first }, set: { act(card.taskId, .planMode(first: $0), nil) }))
                             .toggleStyle(.checkbox).font(.system(size: 12)).foregroundStyle(Theme.muted)
                             .help(card.planNote ?? "The duck posts a short plan and waits for your approval")
                     }
-                    if card.actions.contains(.continue) {
-                        Button("Continue") { act(card.taskId, .continueTask, nil) }.buttonStyle(SmallButtonStyle(role: .secondary))
+                    // The rest, in the daemon's order.
+                    ForEach(card.actions.filter { $0 == .continue || $0 == .resume || $0 == .pause || $0 == .drop }, id: \.self) { a in
+                        switch a {
+                        case .continue: Button(card.label(for: a)) { act(card.taskId, .continueTask, nil) }.buttonStyle(SmallButtonStyle(role: .secondary))
+                        case .resume: Button(card.label(for: a)) { act(card.taskId, .resume, nil) }.buttonStyle(SmallButtonStyle(role: .secondary))
+                        case .pause: Button(card.label(for: a)) { act(card.taskId, .pause, nil) }.buttonStyle(SmallButtonStyle(role: .quiet))
+                        case .drop: Button(card.label(for: a)) { startDrop() }.buttonStyle(SmallButtonStyle(role: .quiet))
+                        default: EmptyView()
+                        }
                     }
-                    if card.actions.contains(.resume) { Button("Resume") { act(card.taskId, .resume, nil) }.buttonStyle(SmallButtonStyle(role: .secondary)) }
-                    if card.actions.contains(.pause) { Button("Pause") { act(card.taskId, .pause, nil) }.buttonStyle(SmallButtonStyle(role: .quiet)) }
-                    if card.actions.contains(.drop) { Button("Drop") { startDrop() }.buttonStyle(SmallButtonStyle(role: .quiet)) }
                 }
                 .padding(.top, 12)
             }
@@ -284,7 +297,7 @@ struct RoomTaskCardView: View {
     /// The one quiet routing line; while the Task waits, one tap gives it to another Duck.
     private func routingLine(_ line: RoomRoutingLine) -> some View {
         HStack(spacing: 6) {
-            Text(verbatim: line.text).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1).truncationMode(.tail)
+            if !line.text.isEmpty { Text(verbatim: line.text).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1).truncationMode(.tail) }
             if !line.choices.isEmpty {
                 Menu {
                     ForEach(line.choices) { c in

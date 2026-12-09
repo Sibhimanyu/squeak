@@ -29,29 +29,32 @@ const owner: MirrorMessage = {
 };
 
 describe("the Owner's posts go out as their real Cliq identity", () => {
-  it("sends with no bot name or picture, and expects the echo before the post goes out", async () => {
+  it("sends as them (name and picture only for the handler's thread fallback), holds the echo in flight, and knows the post by the returned id", async () => {
     const echoes = new EchoGuard();
-    const seen: boolean[] = [];
+    const inFlight: number[] = [];
     const bridge = fakeBridge(() => {
-      // The echo can beat the returned id: it is already expected while the post is in flight.
-      seen.push(echoes.consume("ship it @Asha"));
+      // The echo can beat the returned id: the post is already counted as in flight, its id not yet known.
+      inFlight.push(echoes.inFlight());
       return REST;
     });
     const id = await new CliqMirrorAdapter({ bridge, echoes, defaultImage: "https://img/d.png" }).post(TARGET, owner);
     expect(id).toBe("1796693689711_61526902127");
     expect(bridge.calls[0]!.fields).toMatchObject({ asUser: "1", text: "ship it @Asha" });
-    expect(bridge.calls[0]!.fields).not.toHaveProperty("name");
-    expect(bridge.calls[0]!.fields).not.toHaveProperty("image");
-    expect(seen).toEqual([true]);
+    // The name and picture ride along only for the handler's thread fallback; its as-you path ignores them.
+    expect(bridge.calls[0]!.fields).toMatchObject({ name: "Sib", image: "https://img/d.png" });
+    expect(inFlight).toEqual([1]);
+    expect(echoes.inFlight()).toBe(0);
+    expect(echoes.isOwn("1796693689711_61526902127")).toBe(true);
+    expect(echoes.isOwn("1796693689711_1")).toBe(false);
   });
 
-  it("falls back to the bot under their name when the connection cannot post as them, and gives the echo back", async () => {
+  it("falls back to the bot under their name when the connection cannot post as them, and counts nothing in flight afterwards", async () => {
     const echoes = new EchoGuard();
     const bridge = fakeBridge((_op, f) => (f.asUser ? new BridgeError("Cliq refused the post as you") : REST));
     await new CliqMirrorAdapter({ bridge, echoes }).post(TARGET, owner);
     expect(bridge.calls.map((c) => c.fields.asUser)).toEqual(["1", undefined]);
     expect(bridge.calls[1]!.fields.name).toBe("Sib");
-    expect(echoes.consume("ship it @Asha")).toBe(false);
+    expect(echoes.inFlight()).toBe(0);
   });
 
   it("a Duck or another person is never sent as the connection", async () => {
@@ -68,18 +71,21 @@ describe("the Owner's posts go out as their real Cliq identity", () => {
 });
 
 describe("EchoGuard", () => {
-  it("spends each expectation once, ignores markup, and lets it expire", () => {
+  it("knows an own post by id, for a while, and counts posts in flight", () => {
     let t = 0;
     const g = new EchoGuard(() => t, 1000);
-    g.expect("**done** now");
-    g.expect("**done** now");
-    expect(g.consume("*done* now")).toBe(true);
-    expect(g.consume("done now")).toBe(true);
-    expect(g.consume("done now")).toBe(false);
-    g.expect("late");
+    g.begin();
+    g.begin();
+    expect(g.inFlight()).toBe(2);
+    g.end();
+    g.end();
+    g.end();
+    expect(g.inFlight()).toBe(0);
+    g.own("5_1");
+    expect(g.isOwn("5_1")).toBe(true);
+    expect(g.isOwn("5_2")).toBe(false);
     t += 1001;
-    expect(g.consume("late")).toBe(false);
-    expect(g.consume("something else")).toBe(false);
+    expect(g.isOwn("5_1")).toBe(false);
   });
 });
 

@@ -38,6 +38,9 @@ describe("memberForAccount", () => {
     const found = await owner.memberForAccount("proj-greenroom", "acct-asha");
     expect(found).toMatchObject({ memberId: asha.id, role: "member" });
     expect(found?.policy).toBeTruthy();
+    // The Pond's own name for them (the mirror names their Cliq posts by it, never by Cliq's display name).
+    expect(found?.name).toBeTruthy();
+    expect(found?.name).toBe(asha.name);
     expect(await owner.memberForAccount("proj-greenroom", "acct-vik")).toMatchObject({
       memberId: vik.id,
       role: "viewer",
