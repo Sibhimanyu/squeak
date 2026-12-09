@@ -10,7 +10,7 @@ import { logger } from "../utils/logger.js";
  */
 export interface CliqInboxRecord {
   id: string;
-  kind: "message" | "button" | "reply" | "room" | "joined" | "result" | "unknown";
+  kind: "message" | "button" | "reply" | "room" | "joined" | "result" | "op-seen" | "unknown";
   arg: string;
   msgid: string | null;
   body: string;
@@ -43,6 +43,8 @@ export interface CliqInboxRecord {
   /** `joined`: carries `room.chatId` and `room.channelId` only (the bot was added to a channel). */
   /** `result`: the command a bridge result answers (the Incoming Webhook handler's relay fallback). */
   cmdId?: string;
+  /** `op-seen`: the name of a Participation operation Squeak does not act on (a probe: does Cliq send reaction events?). */
+  operation?: string;
   /** The Incoming Webhook handler's version (`CLIQ_INCOMING_VERSION`); older handlers send none. */
   v?: number;
 }
@@ -299,6 +301,7 @@ export class CliqRelayInbox {
     }
     this.pending.set(id, sig);
     const kind = asString(value.kind);
+    if (kind === "op-seen") noteOperationSeen(asString(value.operation).slice(0, 60));
     const sentAt = Number(value.sentat);
     return {
       id,
@@ -308,7 +311,8 @@ export class CliqRelayInbox {
         kind === "reply" ||
         kind === "room" ||
         kind === "joined" ||
-        kind === "result"
+        kind === "result" ||
+        kind === "op-seen"
           ? kind
           : "unknown",
       arg: asString(value.arg),
@@ -338,9 +342,19 @@ export class CliqRelayInbox {
           }
         : {}),
       ...(kind === "result" ? { cmdId: asString(value.cmdid) } : {}),
+      ...(kind === "op-seen" ? { operation: asString(value.operation).slice(0, 60) } : {}),
       ...(Number.isFinite(Number(value.v)) && Number(value.v) > 0 ? { v: Number(value.v) } : {}),
     };
   }
+}
+
+const operationsSeen = new Set<string>();
+
+/** Logs a Participation operation Squeak does not act on, once per name per run. Harmless: the record changes nothing. */
+function noteOperationSeen(operation: string): void {
+  if (!operation || operationsSeen.has(operation)) return;
+  operationsSeen.add(operation);
+  logger.info("cliq participation sent an operation Squeak does not act on", { operation });
 }
 
 function asString(value: unknown): string {

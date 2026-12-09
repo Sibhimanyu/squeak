@@ -73,6 +73,11 @@ export interface MirrorAdapter {
   /** Edits a sent post. False when the platform refused. */
   edit(target: string, externalId: string, msg: MirrorMessage): Promise<boolean>;
   /**
+   * Deletes a sent post on the platform (the Room deleted it). False when the platform refused. Absent: the platform
+   * cannot, and a deleted post stays there.
+   */
+  delete?: ((target: string, externalId: string, thread?: MirrorThreadRef) => Promise<boolean>) | undefined;
+  /**
    * For a platform whose post returns no id: finds the id of the message just sent (Cliq reads the channel's recent
    * messages). Null when it cannot be found; the card then posts a new line on its next update instead of editing.
    */
