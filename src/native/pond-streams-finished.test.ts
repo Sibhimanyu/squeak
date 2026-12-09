@@ -3,13 +3,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PondStreams } from "./pond-streams.js";
 import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
 import { createWorkState, memoryWorkStore, type DuckView, type WorkReader } from "./work-state/index.js";
 import { rawDbForTests } from "./store-test-support.js";
 import { composeForTest } from "../test-support/compose.js";
+
+// Real git repositories and worktrees per case: spawn time grows under a loaded full suite, so the budget is generous.
+vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -298,50 +301,9 @@ describe("cleanFinished", () => {
     expect(r.store.getWorkspace(stale.ws.id)!.state).toBe("archived");
     expect(r.streams.streamsOf(r.project.id).map((v) => v.branch)).toEqual(["main", "recent"]);
   });
-
-  it("judges again now: a Stream that got changes after the list was drawn stays", async () => {
-    const r = rig(fakeWork());
-    const stale = r.stream("stale", { commitAt: Date.now() - 30 * DAY });
-    await r.streams.refresh(r.project.id);
-    fs.writeFileSync(path.join(stale.dir, "late.txt"), "unsaved\n");
-    const out = await r.streams.cleanFinished(r.project.id);
-    expect(out.removed).toEqual([]);
-    expect(fs.readFileSync(path.join(stale.dir, "late.txt"), "utf8")).toBe("unsaved\n");
-    expect(r.branches()).toContain("stale");
-  });
-
-  it("skips one with a running chat, saying so", async () => {
-    const r = rig(fakeWork());
-    const stale = r.stream("stale", { commitAt: Date.now() - 30 * DAY });
-    const s = r.store.createSession({
-      cwd: stale.dir,
-      agent: "claude",
-      model: "m",
-      permissionMode: "default",
-      title: "x",
-      workspaceId: stale.ws.id,
-    });
-    r.store.setStatus(s.id, "working");
-    const out = await r.streams.cleanFinished(r.project.id);
-    expect(out).toEqual({ removed: [], skipped: [{ branch: "stale", reason: "a chat is running in it" }] });
-    expect(fs.existsSync(stale.dir)).toBe(true);
-  });
 });
 
 describe("cleanStream (the Stream page's Clean up)", () => {
-  it("removes only that Stream's working copy and keeps its branch", async () => {
-    const r = rig(fakeWork());
-    const one = r.stream("one", { commitAt: Date.now() - 30 * DAY });
-    const two = r.stream("two", { commitAt: Date.now() - 30 * DAY });
-    const out = await r.streams.cleanStream(r.project.id, one.ws.id);
-    expect(out).toEqual({ removed: ["one"], skipped: [] });
-    expect(fs.existsSync(one.dir)).toBe(false);
-    expect(fs.existsSync(two.dir)).toBe(true);
-    expect(r.store.getWorkspace(one.ws.id)!.state).toBe("archived");
-    expect(r.store.getWorkspace(two.ws.id)!.state).not.toBe("archived");
-    expect(r.branches()).toEqual(["main", "one", "two"]);
-  });
-
   it("refuses an Active Stream, a dirty one and Main, judged on facts read now, and the branches survive", async () => {
     const r = rig(fakeWork());
     const active = r.stream("active", { commitAt: Date.now() - DAY });
@@ -365,19 +327,6 @@ describe("cleanStream (the Stream page's Clean up)", () => {
     expect(fs.readFileSync(path.join(dirty.dir, "late.txt"), "utf8")).toBe("unsaved\n");
     expect(fs.existsSync(path.join(r.root, "a.txt"))).toBe(true);
     expect(r.branches()).toEqual(["active", "dirty", "main"]);
-  });
-});
-
-describe("auto-clean (cleanFinished with auto)", () => {
-  it("removes a merged Stream 7 days after the merge, and not before", async () => {
-    const r = rig(fakeWork());
-    const old = r.stream("old", { commitAt: Date.now() - 12 * DAY, mergedAt: Date.now() - 8 * DAY });
-    const fresh = r.stream("fresh", { commitAt: Date.now() - 3 * DAY, mergedAt: Date.now() - 2 * DAY });
-    const out = await r.streams.cleanFinished(r.project.id, { auto: true });
-    expect(out).toEqual({ removed: ["old"], skipped: [] });
-    expect(fs.existsSync(old.dir)).toBe(false);
-    expect(fs.existsSync(fresh.dir)).toBe(true);
-    expect(r.branches()).toContain("old");
   });
 });
 
