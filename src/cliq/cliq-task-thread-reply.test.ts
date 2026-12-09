@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MirrorStore } from "../mirror/mirror-store.js";
 import type { MirrorAdapter, MirrorMessage } from "../mirror/mirror-types.js";
@@ -136,8 +136,8 @@ async function rig() {
   await tick(30);
   expect(posts[0]!.text).toBe("On it: Fix the clock drift in the timer");
   const sentTo = () => runners.get(s.id)!.sent;
-  const inbound = (over: Record<string, unknown>) =>
-    running.service.receive({
+  const inbound = async (over: Record<string, unknown>) =>
+    await running.service.receive({
       chatId: "CT_1-T-9",
       messageId: "2001_1",
       orgId: "org1",
@@ -155,7 +155,7 @@ describe("a reply in Cliq under a Task's On-it line", () => {
   it("a first message of a new thread, matched by title, reaches the holding Duck as a thread turn", async () => {
     const r = await rig();
     const before = r.sentTo().length;
-    const out = r.inbound({});
+    const out = await r.inbound({});
     expect(out).toMatchObject({ ok: true });
     await tick(30);
     expect(r.sentTo().slice(before)).toEqual([inThreadLine("Sib", "use the shared clock")]);
@@ -165,9 +165,32 @@ describe("a reply in Cliq under a Task's On-it line", () => {
     expect(r.decided()).toBe(0);
     // The thread's chat is kept; a later message of it needs no title (sent once the Duck's turn has ended).
     await r.idle();
-    r.inbound({ messageId: "2001_2", text: "and the timer too", thread: { parentChatId: "CT_1", title: "" } });
+    await r.inbound({ messageId: "2001_2", text: "and the timer too", thread: { parentChatId: "CT_1", title: "" } });
     await tick(30);
     expect(r.sentTo().at(-1)).toBe(inThreadLine("Sib", "and the timer too"));
+    expect(r.tasks.list(r.project.id)).toHaveLength(1);
+  });
+
+  it("a quote of a Task update, Suggested card or ask lands in that Task's thread", async () => {
+    const r = await rig();
+    const cards = [
+      `task:${r.task.id}#working`,
+      `suggest:${r.task.id}:v1`,
+      `ask:${r.task.id}:question-1`,
+    ];
+    for (const [i, postId] of cards.entries()) {
+      const cardId = `3000_${i + 1}`;
+      const words = `follow up on card ${i + 1}`;
+      r.mstore.setMessage("cliq", r.project.id, postId, cardId, "card");
+      expect(await r.inbound({
+        chatId: "CT_1", thread: undefined, replyToId: cardId, messageId: `4000_${i + 1}`, text: words,
+      })).toMatchObject({ ok: true });
+      await vi.waitFor(() => expect(r.sentTo().at(-1)).toBe(inThreadLine("Sib", words)));
+      await r.idle();
+    }
+    expect(r.store.roomThreadPosts(r.project.id, r.post.id).map((p) => p.text)).toEqual(
+      expect.arrayContaining(cards.map((_, i) => `follow up on card ${i + 1}`)),
+    );
     expect(r.tasks.list(r.project.id)).toHaveLength(1);
   });
 
@@ -175,7 +198,7 @@ describe("a reply in Cliq under a Task's On-it line", () => {
     const r = await rig();
     r.mstore.setThread("cliq", r.project.id, `task:${r.task.id}`, "1001_1", "CT_1-T-9");
     const before = r.sentTo().length;
-    r.inbound({ thread: { parentChatId: "CT_1", title: "" } });
+    await r.inbound({ thread: { parentChatId: "CT_1", title: "" } });
     await tick(30);
     expect(r.sentTo().slice(before)).toEqual([inThreadLine("Sib", "use the shared clock")]);
     expect(r.tasks.list(r.project.id)).toHaveLength(1);

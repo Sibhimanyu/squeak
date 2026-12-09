@@ -211,6 +211,7 @@ export const CLIQ_MIRROR_SCOPES = [
   "Channels.CREATE",
   "Channels.READ",
   "Channels.UPDATE",
+  "Chats.READ",
   "Messages.READ",
   "Messages.UPDATE",
   // Deletes a Squeak-origin post's copy in Cliq (the `delete` op, handler v5).
@@ -618,7 +619,75 @@ ${refuse("history needs a chat and a fromtime", "\t\t")}
 			histlimit = 100;
 		}
 	}
+	histto = cmd.get("totime");
+	discover = cmd.get("discover");
+	if(discover != null)
+	{
+		// Channel thread metadata names the parent message and the thread's own chat.
+		threadquery = "?fromtime=" + histfrom + "&limit=" + histlimit;
+		if(histto != null)
+		{
+			threadquery = threadquery + "&totime=" + histto;
+		}
+		histtoken = cmd.get("nexttoken");
+		if(histtoken != null)
+		{
+			threadquery = threadquery + "&next_token=" + encodeUrl(histtoken);
+		}
+		threadurl = "${base}/chats/" + histchat + "/threads" + threadquery;
+		threadret = invokeurl
+		[
+			url :threadurl
+			type :GET
+			connection:"${connection}"
+		];
+		if(threadret == null || threadret.get("data") == null)
+		{
+			histchannels = invokeurl
+			[
+				url :"${base}/channels?limit=100"
+				type :GET
+				connection:"${connection}"
+			];
+			if(histchannels != null && histchannels.get("channels") != null)
+			{
+				for each histchannel in histchannels.get("channels")
+				{
+					if(histchannel.get("unique_name") == discover && histchannel.get("channel_id") != null)
+					{
+						threadurl = "${base}/channels/" + histchannel.get("channel_id") + "/threads" + threadquery;
+						threadret = invokeurl
+						[
+							url :threadurl
+							type :GET
+							connection:"${connection}"
+						];
+					}
+				}
+			}
+		}
+		if(threadret == null || threadret.get("data") == null)
+		{
+${refuse("Cliq refused to list the channel's threads", "\t\t\t")}
+		}
+		histthreads = List();
+		for each histthread in threadret.get("data")
+		{
+			htrow = Map();
+			htrow.put("chat_id",histthread.get("chat_id"));
+			htrow.put("thread_message_id",histthread.get("thread_message_id"));
+			histthreads.add(htrow);
+		}
+		result.put("history_threads",histthreads);
+		result.put("history_next_token",threadret.get("next_token"));
+	}
+	else
+	{
 	histurl = "${base}/chats/" + histchat + "/messages?fromtime=" + histfrom + "&limit=" + histlimit;
+	if(histto != null)
+	{
+		histurl = histurl + "&totime=" + histto;
+	}
 	histresp = invokeurl
 	[
 		url :histurl
@@ -651,15 +720,21 @@ ${refuse("Cliq refused the history read", "\t\t")}
 				if(htext != null && htext.length() > 500)
 				{
 					htext = htext.subString(0,500);
+					hrow.put("truncated",true);
 				}
 				hrow.put("text",htext);
 			}
 			hrow.put("chat_type",hitem.get("chat_type"));
 			hrow.put("parent_message_id",hitem.get("parent_message_id"));
+			if(hitem.get("replied_message") != null)
+			{
+				hrow.put("reply_to_id",hitem.get("replied_message").get("id"));
+			}
 			history.add(hrow);
 		}
 	}
 	result.put("history",history);
+	}
 }
 if(needrecent || op == "recent")
 {

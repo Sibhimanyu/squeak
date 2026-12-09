@@ -43,6 +43,8 @@ export interface HistoryMessage {
   text: string;
   chatType: string;
   parentMessageId: string;
+  replyToId?: string;
+  truncated?: boolean;
 }
 
 /**
@@ -70,8 +72,15 @@ export function parseHistory(raw: unknown): HistoryMessage[] {
       text: asString(r.text),
       chatType: asString(r.chat_type),
       parentMessageId: asString(r.parent_message_id),
+      ...(asString(r.reply_to_id) ? { replyToId: asString(r.reply_to_id) } : {}),
+      ...(r.truncated === true ? { truncated: true } : {}),
     }))
     .filter((m) => m.id !== "");
+}
+
+export interface HistoryThread {
+  chatId: string;
+  parentMessageId: string;
 }
 
 export interface BridgeResult {
@@ -80,6 +89,8 @@ export interface BridgeResult {
   recent?: RecentMessage[];
   /** `history`: the messages since `fromtime`. */
   history?: HistoryMessage[];
+  historyThreads?: HistoryThread[];
+  historyNextToken?: string;
   /** `send`: an as-you thread post was refused, so the bot posted it in the same thread instead. */
   fallback?: boolean;
   /** The handler version the body carries (`v`, from v5); absent from an older paste. */
@@ -183,6 +194,13 @@ export function parseBridgeResult(raw: unknown): BridgeResult {
         .filter((r) => r.id !== "")
     : undefined;
   const history = Array.isArray(obj.history) ? parseHistory(obj.history) : undefined;
+  const historyThreads = Array.isArray(obj.history_threads)
+    ? obj.history_threads
+        .filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null)
+        .map((r) => ({ chatId: asString(r.chat_id), parentMessageId: asString(r.thread_message_id) }))
+        .filter((r) => /^[\w-]+$/.test(r.chatId) && r.parentMessageId !== "")
+    : undefined;
+  const historyNextToken = asString(obj.history_next_token);
   const fallback = obj.fallback === true || obj.fallback === "true";
   const v = Number(obj.v);
   const cmdId = asString(obj.cmdid);
@@ -207,6 +225,8 @@ export function parseBridgeResult(raw: unknown): BridgeResult {
     ...(error ? { error } : {}),
     ...(recent ? { recent } : {}),
     ...(history ? { history } : {}),
+    ...(historyThreads ? { historyThreads } : {}),
+    ...(historyNextToken ? { historyNextToken } : {}),
     ...(fallback ? { fallback } : {}),
     ...(Number.isFinite(v) && v > 0 ? { v } : {}),
     ...(cmdId ? { cmdId } : {}),

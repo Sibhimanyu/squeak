@@ -3,7 +3,7 @@
 
 import { refusalWords } from "../flotilla/room-sync.js";
 import type { TaskActor } from "../native/room-task-decide.js";
-import { TaskError, type RoomTask } from "../native/room-task-types.js";
+import { TaskError, type RoomTask, type RoomTaskItem } from "../native/room-task-types.js";
 import type { WorkCard } from "../native/room-work-card.js";
 import { controlEndedText, controlFactsOf, type ControlsPort } from "./task-control-card.js";
 
@@ -11,6 +11,7 @@ import { controlEndedText, controlFactsOf, type ControlsPort } from "./task-cont
 export interface ControlTasks {
   get(id: string): { task: RoomTask; projectId: string } | null;
   cardOf(taskId: string): WorkCard | undefined;
+  item?(task: RoomTask): RoomTaskItem;
   act(projectId: string, taskId: string, body: Record<string, unknown>, actor?: TaskActor): Promise<RoomTask>;
 }
 
@@ -23,14 +24,31 @@ export interface ActionLedger {
 export function controlsPort(
   tasks: ControlTasks,
   ledger: ActionLedger,
-  o: { ownerName?: () => string } = {},
+  o: { ownerName?: () => string; ducksIn?(pondId: string): readonly { id: string; name: string }[] } = {},
 ): ControlsPort {
   return {
     view: (taskId) => {
       const found = tasks.get(taskId);
       const card = found ? tasks.cardOf(taskId) : undefined;
-      if (!found || !card) return { live: null, ended: "Done here" };
-      return { live: controlFactsOf(card, found.projectId), ended: controlEndedText(card) };
+      if (!found) return { live: null, ended: "Done here" };
+      if (card) return { live: controlFactsOf(card, found.projectId), ended: controlEndedText(card) };
+      const item = tasks.item?.(found.task);
+      const actions = (item?.actions ?? []).filter(
+        (a): a is typeof a & { id: "approve" | "reroute" } => a.id === "approve" || a.id === "reroute",
+      );
+      if (!item || actions.length === 0) return { live: null, ended: "Done here" };
+      return {
+        live: {
+          taskId,
+          pending: true,
+          pondId: found.projectId,
+          title: item.title,
+          version: item.updatedAt,
+          line: item.approval ? `Waiting for approval · requested by ${item.approval.name}` : "",
+          actions,
+        },
+        ended: "Done here",
+      };
     },
     pondOf: (taskId) => tasks.get(taskId)?.projectId ?? null,
     titleOf: (taskId) => tasks.get(taskId)?.task.title ?? null,
@@ -43,7 +61,24 @@ export function controlsPort(
         who.kind === "owner"
           ? { id: "owner", name: o.ownerName?.() || who.name, kind: "owner" }
           : { id: who.memberId, name: who.name, kind: "person" };
-      const body: Record<string, unknown> = { action: how.kind, ...(how.text ? { text: how.text } : {}) };
+      const body: Record<string, unknown> = { action: how.kind };
+      if (how.kind === "reroute") {
+        const ducks = o.ducksIn?.(found.projectId) ?? [];
+        const want = how.text?.trim() ?? "";
+        const byId = ducks.find((duck) => duck.id === want);
+        const byName = ducks.filter((duck) => duck.name.toLowerCase() === want.toLowerCase());
+        const chosen = byId ?? (byName.length === 1 ? byName[0] : undefined);
+        if (!chosen) {
+          const choices = ducks.map(({ name, id }) =>
+            ducks.some((d) => d.id !== id && d.name.toLowerCase() === name.toLowerCase()) ? `${name} (${id})` : name,
+          );
+          return {
+            ok: false,
+            reply: choices.length ? `Choose a Duck in this Pond: ${choices.join(", ")}.` : "There are no Ducks in this Pond.",
+          };
+        }
+        body.duckId = chosen.id;
+      } else if (how.text) body.text = how.text;
       try {
         await tasks.act(found.projectId, target, body, actor);
         ledger.put(scope, key);
