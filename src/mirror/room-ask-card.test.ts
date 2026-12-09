@@ -220,13 +220,12 @@ function setup(open: Open = QUESTION, taskId = "t1") {
 const cardOf = (s: ReturnType<typeof setup>) => s.adapter.posts.find((p) => p.buttons && p.buttons.length > 0)!;
 
 describe("a question the Duck asks", () => {
-  it("keeps the Duck's started line and posts one Squeak card with a button per option and Reply", async () => {
+  it("keeps the Duck's line plain and posts one Squeak card under it with a button per option and Reply", async () => {
     const s = setup();
     s.changed();
     s.changed(); // the same request again is not a second card
     await s.mirror.idle();
-    const duckLine = s.adapter.posts.find((p) => p.text.startsWith("On it:"))!;
-    expect(s.adapter.posts.some((p) => p.text.startsWith("Needs you:"))).toBe(false);
+    const duckLine = s.adapter.posts.find((p) => p.text.startsWith("Needs you:"))!;
     expect(duckLine.sender.kind).toBe("duck");
     expect(duckLine.buttons).toBeUndefined();
     const card = cardOf(s);
@@ -279,9 +278,12 @@ describe("a question the Duck asks", () => {
     threads.sync("s1");
     s.changed();
     await s.mirror.idle();
-    expect(s.adapter.posts.filter((p) => p.text.includes(QUESTION.question))).toEqual([
+    expect(s.adapter.posts.filter((p) => p.buttons && p.text.includes(QUESTION.question))).toEqual([
       expect.objectContaining({ sender: { kind: "room", name: "Squeak" }, threadUnder: "task:t1" }),
     ]);
+    expect(
+      s.adapter.posts.some((p) => p.threadUnder?.startsWith("dt-root:") && p.text.includes(QUESTION.question)),
+    ).toBe(false);
     expect(s.adapter.posts.find((p) => p.text.includes(requests[1]!.question))?.threadUnder).toBe(
       "dt-root:duck-1:owner",
     );

@@ -191,9 +191,7 @@ export class DuckThreadMirror {
         continue;
       }
       const quote = item.quote?.postId;
-      const quoted =
-        quote && (store.externalIdOf(platform, pondId, quote) || store.outboxPending(platform, pondId, quote));
-      const root = quoted ? quote : this.rootFor(platform, pondId, snap, who);
+      const root = this.rootFor(platform, pondId, snap, who);
       let sender: MirrorSender;
       if (item.kind === "duck") sender = this.o.sink.duckSender(snap.duckName, snap.colourSeed);
       else if (item.author.me) sender = { kind: "person", name: item.author.name, self: true };

@@ -32,14 +32,7 @@ import {
   type SuggestionOutcome,
 } from "./suggestion-card.js";
 import { askButtons, askEndedText, askPostId, askText, type AskFacts, type AskResolution } from "./ask-card.js";
-import {
-  MirrorStore,
-  OUTBOX_WINDOW_MS,
-  type DeliveryPart,
-  type MirrorKind,
-  type OutboxOp,
-  type OutboxRow,
-} from "./mirror-store.js";
+import { MirrorStore, OUTBOX_WINDOW_MS, type MirrorKind, type OutboxOp, type OutboxRow } from "./mirror-store.js";
 import {
   PermanentRefusal,
   PostAnswerLost,
@@ -417,7 +410,8 @@ ${body}`;
         this.editedNotice(adapter, b.pondId, row, who, body);
         if (!reconcile) continue;
       }
-      if ((sent || pending) && as === "line" && !editable && !handoff && !reconcile && row.editedAt == null) continue;
+      if ((sent || pending) && as === "line" && !editable && (!handoff || sent) && !reconcile && row.editedAt == null)
+        continue;
       if (sent && before?.text === text && !reconcile) continue;
       if (sent === "line" && who.self && !this.o.store.externalIdOf(b.platform, b.pondId, row.id) && !reconcile)
         continue;
@@ -506,10 +500,7 @@ ${body}`;
         case "asking": {
           const rid = card.need && "requestId" in card.need ? card.need.requestId : "";
           const key = `asking:${rid}`;
-          if (
-            !this.taskOwnerOfAsk(pondId, rid, taskId) &&
-            this.o.store.markTaskState(b.platform, b.pondId, taskId, key)
-          )
+          if (this.o.store.markTaskState(b.platform, b.pondId, taskId, key))
             put(`${root}#${key}`, taskNeedText(card), true);
           break;
         }
@@ -1078,6 +1069,7 @@ ${body}`;
 
     const known = store.externalIdOf(platform, pondId, postId);
     const op: Op = { kind: row.op, as: row.as, postId, msg };
+    if (op.kind === "edit" && !known && !parts.length && !store.kindOf(platform, pondId, postId)) return;
     if (op.kind === "delete") {
       const remaining = parts.length ? parts : known ? [{ part: 0, id: known, msg, at: 0 }] : [];
       // Keep each successful deletion durable, then forget the primary address once the whole post is gone.
@@ -1210,17 +1202,24 @@ ${body}`;
     } catch (error) {
       if (error instanceof PermanentRefusal) throw error;
       if (error instanceof PostAnswerLost) {
-        try {
-          if (!adapter.findPosted) throw new Error("No platform read-back");
-          id = await adapter.findPosted(target, msg);
-        } catch {
+        let looked = false;
+        id = null;
+        if (adapter.findPosted) {
+          try {
+            id = await adapter.findPosted(target, msg);
+            looked = true;
+          } catch {
+            looked = false;
+          }
+        }
+        if (looked && !id) throw error;
+        if (!looked) {
           logger.warn("room mirror took a post as sent: Cliq's answer and the read-back were both lost", {
             platform: adapter.platform,
           });
           accepted(null);
           return null;
         }
-        if (!id) throw error;
       } else {
         const found = adapter.findPosted ? await adapter.findPosted(target, msg).catch(() => null) : null;
         if (!found) throw error;
