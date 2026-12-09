@@ -221,6 +221,11 @@ written by `src/cliq/wizard.test.ts` into `macos/Tests/SqueakMacCoreTests/Fixtur
   (default and cap 100) -> `GET /chats/<chat>/messages?fromtime=&limit=`, answered as `history` rows (`parseHistory`,
   `HISTORY_OP` in `cliq-bridge.ts`). `edit` URL-encodes the message id (`encodeUrl`; Cliq's raw id has a space). The
   squeakbutton and squeakreply records carry an explicit `v`, so the wizard shows every piece stale at v4 until re-pasted.
+- Handler version 5 also puts `v` and `cmdid` (the command id) in every result body, and `repair` reads the channel's
+  thread mode back (`GET /channels/<id>`, `config.reply_mode`, UNCONFIRMED live) as `threads_on`. A wait is matched by
+  command id only. Fix answers in order: "Cliq refused: <error>", "out of date (v<n>)", "missing <field>"; it logs the
+  answer's key names and `v`. An as-you post sends the Owner's `name`/`image` too: the Deluge ignores them on the as-you
+  path and uses them only for the thread fallback.
 - `create-channel` and `repair` (handler version 3) add the bot to the channel and turn threads on, and report `bot_added`
   and `threads` (shown per linked Pond; the Pond popout's Fix button sends `repair`). Both are from Cliq's REST v2 docs,
   not yet run live (verify on the first real create): `POST /api/v2/bots/<bot>/associate {channel_unique_name}`

@@ -172,7 +172,9 @@ export class CliqMirrorAdapter implements MirrorAdapter {
     const named = { name: msg.sender.name, ...(image ? { image } : {}) };
     // The Owner speaks as themselves: the connection posts with no bot at all (their real Cliq identity).
     const self = !card && msg.sender.self === true;
-    const who = card ? {} : self ? { asUser: "1" } : named;
+    // As the Owner the Deluge sends no bot sender; the name and image only reach its thread fallback (a bot post
+    // under the Owner's name).
+    const who = card ? {} : self ? { asUser: "1", ...named } : named;
     const thread = msg.thread;
     // Through Cliq's REST post, which gives the message's id back and can start or join a thread.
     const fields = {

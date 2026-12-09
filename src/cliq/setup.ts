@@ -326,6 +326,22 @@ if(chanid != null)
 	{
 		threadson = false;
 	}
+	checkurl = "${base}/channels/" + chanid;
+	checked = invokeurl
+	[
+		url :checkurl
+		type :GET
+		connection:"${connection}"
+	];
+	checkcfg = null;
+	if(checked != null)
+	{
+		checkcfg = checked.get("config");
+	}
+	if(checkcfg != null && checkcfg.get("reply_mode") != null)
+	{
+		result.put("threads_on",checkcfg.get("reply_mode") == "threads");
+	}
 }
 result.put("threads",threadson);`;
   const indented = (code: string, indent: string): string =>
@@ -350,6 +366,8 @@ op = cmd.get("op");
 result = Map();
 result.put("ok",true);
 result.put("src","incoming");
+result.put("v",${CLIQ_INCOMING_VERSION});
+result.put("cmdid",cmd.get("id"));
 hdrs = Map();
 hdrs.put("Content-Type","application/json");
 if(op == "ping")

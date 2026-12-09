@@ -37,7 +37,7 @@ describe("cliqMirrorHandlerBlocks", () => {
       }
     }
     const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
-    expect(incoming.match(/connection:"squeakmirror"/g)).toHaveLength(14);
+    expect(incoming.match(/connection:"squeakmirror"/g)).toHaveLength(16);
     // The ping asks for one channel through the connection: a cheap call that proves the connection works.
     expect(incoming).toContain('"https://cliq.zoho.in/api/v2/channels?limit=1"');
     expect(incoming).toContain('"https://cliq.zoho.in/api/v2/channels"');
@@ -159,6 +159,22 @@ describe("cliqMirrorHandlerBlocks", () => {
     expect(blocks.squeakbutton).toContain(`record.put("v",${CLIQ_INCOMING_VERSION})`);
     expect(blocks.squeakreply).toContain(`record.put("v",${CLIQ_INCOMING_VERSION})`);
     expect(CLIQ_INCOMING_VERSION).toBe(5);
+  });
+
+  it("v5: every result echoes the command id and version, and repair reads the thread mode back", () => {
+    const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    expect(incoming).toContain('result.put("cmdid",cmd.get("id"))');
+    expect(incoming).toContain(`result.put("v",${CLIQ_INCOMING_VERSION})`);
+    const repair = incoming.slice(incoming.indexOf('if(op == "repair")'), incoming.indexOf('if(op == "history")'));
+    expect(repair).toContain('checkcfg.get("reply_mode")');
+    expect(repair).toContain('result.put("threads_on",checkcfg.get("reply_mode") == "threads")');
+    expect(repair.indexOf("type :PUT")).toBeLessThan(repair.indexOf("type :GET"));
+  });
+
+  it("v5: the Deluge puts no bot sender on the as-you path; the fallback uses the command's name", () => {
+    const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    expect(incoming).toContain('if(cmd.get("name") != null && cmd.get("asUser") == null)');
+    expect(incoming).toContain('retryname = cmd.get("name")');
   });
 
   it("the participation handler also forwards an edit and a delete with their action, and a delete needs no text", () => {
