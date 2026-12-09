@@ -32,7 +32,6 @@ describe("a helper's one model", () => {
   ) as Array<{ role: MessageRow["role"]; kind: string; createdAt: string; payload: unknown }>;
   const feedAll = (t: DucklingTracker, upTo = recorded.length) =>
     recorded.slice(0, upTo).forEach((r) => t.feed({ seq: ++seq, sessionId: "x", ...r }));
-  const now = Date.parse("2026-11-25T04:17:00Z");
 
   it("the owner's case: 30 progress steps in 4 min read working throughout (01.10a)", () => {
     const t = new DucklingTracker();
@@ -291,7 +290,11 @@ describe("DucklingTracker", () => {
     const own = (blocks: unknown[], s: number) =>
       row("agent", "assistant", { type: "assistant", parent_tool_use_id: "toolu_A", message: { content: blocks } }, s);
     t.feed(own([{ type: "tool_use", id: "s1", name: "Read", input: { file_path: "/x/Select.tsx" } }], 5));
-    expect(t.list(checkAt).items[0]).toMatchObject({ currentStep: "Read Select.tsx", stepCount: 1, lastUpdateAt: at(5) });
+    expect(t.list(checkAt).items[0]).toMatchObject({
+      currentStep: "Read Select.tsx",
+      stepCount: 1,
+      lastUpdateAt: at(5),
+    });
     t.feed(own([{ type: "tool_use", id: "s2", name: "Grep", input: { pattern: "class" } }], 9));
     t.feed(own([{ type: "tool_use", id: "s2", name: "Grep", input: { pattern: "class" } }], 10));
     expect(t.list(checkAt).items[0]).toMatchObject({
@@ -303,7 +306,9 @@ describe("DucklingTracker", () => {
 
   it("a wait is not a Duckling: timer-only background shell carries wait.until and does not keep working", () => {
     const t = new DucklingTracker();
-    t.feed(call("toolu_w", { command: "sleep 600 && echo done", description: "Wait", run_in_background: true }, 0, "Bash"));
+    t.feed(
+      call("toolu_w", { command: "sleep 600 && echo done", description: "Wait", run_in_background: true }, 0, "Bash"),
+    );
     const checkAt = Date.parse(at(20));
     const list = t.list(checkAt);
     expect(list.running).toBe(0);

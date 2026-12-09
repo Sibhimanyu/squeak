@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { claudeContent, codexInput, promptParts, withoutEchoedImages } from "./inline-images.js";
+import { promptParts, withoutEchoedImages } from "./inline-images.js";
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const token = (rel: string) => `@⟦${path.basename(rel)}⟧(${encodeURIComponent(rel)})`;

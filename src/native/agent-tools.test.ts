@@ -6,11 +6,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import {
-  AgentTools,
-  handleMcpMessage,
-  TOOLS,
-} from "./agent-tools.js";
+import { AgentTools, handleMcpMessage, TOOLS } from "./agent-tools.js";
 import { Room } from "./room.js";
 import { LIMITS } from "./limits.js";
 import { START_FROM_ROOM } from "../shared/pond-policy.js";

@@ -227,13 +227,12 @@ describe("by-Stream routes: /native/workspaces/:id/changes and git", () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     let gitCalls = 0;
-    const r = rig("folder", async (_d, args) => {
+    const r = rig("git", async (_d, args) => {
       gitCalls += 1;
       await gate;
       return args[0] === "rev-parse" ? "abc\nindex\n" : "";
     });
-    const project = r.store.createProject({ name: "git-slow", rootPath: r.root, defaultBranch: "main", kind: "git" });
-    const slow = [1, 2, 3].map(() => r.get(`/native/projects/${project.id}/changes`));
+    const slow = [1, 2, 3].map(() => r.get(`/native/projects/${r.project.id}/changes`));
     await new Promise((res) => setTimeout(res, 100));
     const started = Date.now();
     const sessions = await r.get("/native/sessions");

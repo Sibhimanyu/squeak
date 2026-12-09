@@ -176,9 +176,9 @@ describe("onDeviceTitleCall", () => {
       ["haiku", writeHelper],
     ] as const) {
       const fallback = vi.fn(async () => "From Haiku");
-      expect(
-        await onDeviceTitleCall({ setting: () => setting, helper: () => helper, fallback })(req),
-      ).toBe("From Haiku");
+      expect(await onDeviceTitleCall({ setting: () => setting, helper: () => helper, fallback })(req)).toBe(
+        "From Haiku",
+      );
       expect(fallback).toHaveBeenCalledTimes(1);
     }
   });

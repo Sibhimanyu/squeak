@@ -57,8 +57,6 @@ describe("compactPayload", () => {
 });
 
 describe("what a person sees is kept", () => {
-
-describe("what a person sees is kept", () => {
   it("keeps images the person attached (a prompt is user/text naming files; a bare image block is theirs too)", () => {
     const prompt = { text: `look at this /work/.squeak/images/a.png ${"x".repeat(200_000)}` };
     expect(compactPayload("user/text", prompt)).toBeNull();

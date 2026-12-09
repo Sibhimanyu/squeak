@@ -384,9 +384,8 @@ describe("live Streams (11.3b)", () => {
     r.streams.onPullRequest(a.ws.id, "merged");
     expect(ids(r)).not.toContain(a.ws.id);
   });
-});
 
-describe("per-Stream Git facts on the wire", () => {
+  // per-Stream Git facts on the wire
   it("is null and 0 until the first read, and streamsOf runs no git for it", () => {
     const r = liveRig({
       runGit: async () => {
@@ -398,34 +397,40 @@ describe("per-Stream Git facts on the wire", () => {
     expect(main.pr).toBeUndefined();
   });
 
-  it("puts the facts on the wire (including PR url) and the landed count on Main only", { timeout: 60_000 }, async () => {
-    const url = "https://github.com/o/r/pull/3";
-    const pullRequest = async (): Promise<StreamPr | null> => ({ number: 3, state: "open", checks: "passing", url });
-    const r = liveRig({ pullRequest });
-    const worked = (branch: string) => {
-      const dir = path.join(r.base, branch);
-      sh(r.root, "worktree", "add", dir, "-b", branch);
-      fs.writeFileSync(path.join(dir, `${branch}.txt`), "x\n");
-      sh(dir, "add", ".");
-      sh(dir, "commit", "-q", "-m", branch);
-      return dir;
-    };
-    const dir = worked("feat");
-    r.store.createWorkspace({ projectId: r.project.id, name: "feat", path: dir, branch: "feat" });
-    worked("gone");
-    sh(r.root, "update-ref", "refs/remotes/origin/main", sh(r.root, "rev-parse", "gone"));
-    await r.streams.refresh(r.project.id);
-    const snapshot = new PondStreamsSnapshot({ store: r.store, streams: r.streams });
-    const wire = snapshot.read()[r.project.id]!;
-    const main = wire.find((w) => w.main)!;
-    const feat = wire.find((w) => w.branch === "feat")!;
-    expect(main.landedLeftovers).toBe(1);
-    expect(feat).not.toHaveProperty("landedLeftovers");
-    expect(feat).toMatchObject({
-      aheadOfBase: 1,
-      dirtyFiles: 0,
-      pr: { number: 3, state: "open", checks: "passing", url },
-    });
-    expect(JSON.parse(JSON.stringify(streamWire(r.streams.streamsOf(r.project.id)[0]!)))).toHaveProperty("behindBase");
-  });
+  it(
+    "puts the facts on the wire (including PR url) and the landed count on Main only",
+    { timeout: 60_000 },
+    async () => {
+      const url = "https://github.com/o/r/pull/3";
+      const pullRequest = async (): Promise<StreamPr | null> => ({ number: 3, state: "open", checks: "passing", url });
+      const r = liveRig({ pullRequest });
+      const worked = (branch: string) => {
+        const dir = path.join(r.base, branch);
+        sh(r.root, "worktree", "add", dir, "-b", branch);
+        fs.writeFileSync(path.join(dir, `${branch}.txt`), "x\n");
+        sh(dir, "add", ".");
+        sh(dir, "commit", "-q", "-m", branch);
+        return dir;
+      };
+      const dir = worked("feat");
+      r.store.createWorkspace({ projectId: r.project.id, name: "feat", path: dir, branch: "feat" });
+      worked("gone");
+      sh(r.root, "update-ref", "refs/remotes/origin/main", sh(r.root, "rev-parse", "gone"));
+      await r.streams.refresh(r.project.id);
+      const snapshot = new PondStreamsSnapshot({ store: r.store, streams: r.streams });
+      const wire = snapshot.read()[r.project.id]!;
+      const main = wire.find((w) => w.main)!;
+      const feat = wire.find((w) => w.branch === "feat")!;
+      expect(main.landedLeftovers).toBe(1);
+      expect(feat).not.toHaveProperty("landedLeftovers");
+      expect(feat).toMatchObject({
+        aheadOfBase: 1,
+        dirtyFiles: 0,
+        pr: { number: 3, state: "open", checks: "passing", url },
+      });
+      expect(JSON.parse(JSON.stringify(streamWire(r.streams.streamsOf(r.project.id)[0]!)))).toHaveProperty(
+        "behindBase",
+      );
+    },
+  );
 });

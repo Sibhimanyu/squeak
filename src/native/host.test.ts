@@ -7,7 +7,6 @@ import { describe, expect, it, vi } from "vitest";
 import { onlyDucklingsWork, type TimelineEventLike } from "../fleet/ducklings.js";
 import { classify } from "../shared/chat-status.js";
 import { flag } from "../squeak/flags.js";
-import { logger } from "../utils/logger.js";
 
 import { AgentNotFoundError } from "./binaries.js";
 import { SessionHost, STALE_REQUEST, type HostEvent } from "./host.js";
@@ -714,7 +713,11 @@ describe("pending items (the queue stack and steers in flight)", () => {
       new SessionHost({
         store,
         idleMs: 60_000,
-        runnerFactory: (session, hooks) => new FakeRunner(session, hooks, true),
+        runnerFactory: (session, hooks) => {
+          const r = new FakeRunner(session, hooks, true);
+          r.uuids = true;
+          return r;
+        },
       });
     const first = mkHost();
     const s = await first.create({ ...spec, text: "go" });

@@ -8,9 +8,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   POND_FOLDERS_V1,
   planFolderMigration,
-  recordMoveJournal,
   runFolderMigration,
   startFolderMigration,
+  type MigrationDeps,
 } from "./folder-migration.js";
 import { PondFolders } from "./pond-folders.js";
 import { SetUpCopies } from "./set-up-copies.js";
@@ -192,8 +192,6 @@ function rows(f: Fixture) {
     sessions: db.prepare("SELECT cwd FROM sessions ORDER BY cwd").all(),
   };
 }
-
-const idle = (f: Fixture): void => f.store.setStatus(f.chats.heronChat.id, "idle", true);
 
 describe("folder migration: dry run", () => {
   it("returns the plan (moves, row rewrites, skips) and touches nothing", async () => {

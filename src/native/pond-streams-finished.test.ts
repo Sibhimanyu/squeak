@@ -414,34 +414,43 @@ describe("POST /native/ponds/:id/streams/clean-finished", () => {
 });
 
 describe("cleanLanded and landed git-only leftovers", () => {
-  it("cleanLanded skips a dirty copy and one a chat is running in, and removes clean leftovers", { timeout: 60_000 }, async () => {
-    const r = rig(fakeWork());
-    const land = (branch: string) => {
-      const dir = path.join(r.base, branch);
-      sh(r.root, ["worktree", "add", dir, "-b", branch]);
-      fs.writeFileSync(path.join(dir, `${branch}.txt`), "x\n");
-      sh(dir, ["add", "."]);
-      sh(dir, ["commit", "-q", "-m", branch]);
-      sh(r.root, ["update-ref", "refs/remotes/origin/main", sh(r.root, ["rev-parse", branch])]);
-      return dir;
-    };
-    const dirty = land("dirty");
-    const chat = land("chat");
-    const clean = land("clean");
-    await r.streams.refresh(r.project.id);
-    fs.writeFileSync(path.join(dirty, "scratch.txt"), "unsaved\n");
-    r.store.createSession({ cwd: chat, agent: "claude", model: "m", permissionMode: "default", title: "Pip" });
-    const out = await r.streams.cleanLanded(r.project.id);
-    expect(out.removed).toEqual(["clean"]);
-    expect(out.skipped.sort((x, y) => x.branch.localeCompare(y.branch))).toEqual([
-      { branch: "chat", reason: "a chat is running in it" },
-      { branch: "dirty", reason: "it has uncommitted changes" },
-    ]);
-    expect(fs.existsSync(dirty)).toBe(true);
-    expect(fs.existsSync(chat)).toBe(true);
-    expect(fs.existsSync(clean)).toBe(false);
-    expect(r.branches()).toEqual(["chat", "dirty", "main"]);
-  });
+  it(
+    "cleanLanded skips a dirty copy and one a chat is running in, and removes clean leftovers",
+    { timeout: 60_000 },
+    async () => {
+      const r = rig(fakeWork());
+      const worked: string[] = [];
+      const land = (branch: string) => {
+        const dir = path.join(r.base, branch);
+        sh(r.root, ["worktree", "add", dir, "-b", branch]);
+        fs.writeFileSync(path.join(dir, `${branch}.txt`), "x\n");
+        sh(dir, ["add", "."]);
+        sh(dir, ["commit", "-q", "-m", branch]);
+        worked.push(branch);
+        // origin/main is a merge of every branch landed so far
+        const parents = ["main", ...worked].flatMap((b) => ["-p", sh(r.root, ["rev-parse", b])]);
+        const tip = sh(r.root, ["commit-tree", "-m", "merged", "main^{tree}", ...parents]);
+        sh(r.root, ["update-ref", "refs/remotes/origin/main", tip]);
+        return dir;
+      };
+      const dirty = land("dirty");
+      const chat = land("chat");
+      const clean = land("clean");
+      await r.streams.refresh(r.project.id);
+      fs.writeFileSync(path.join(dirty, "scratch.txt"), "unsaved\n");
+      r.store.createSession({ cwd: chat, agent: "claude", model: "m", permissionMode: "default", title: "Pip" });
+      const out = await r.streams.cleanLanded(r.project.id);
+      expect(out.removed).toEqual(["clean"]);
+      expect(out.skipped.sort((x, y) => x.branch.localeCompare(y.branch))).toEqual([
+        { branch: "chat", reason: "a chat is running in it" },
+        { branch: "dirty", reason: "it has uncommitted changes" },
+      ]);
+      expect(fs.existsSync(dirty)).toBe(true);
+      expect(fs.existsSync(chat)).toBe(true);
+      expect(fs.existsSync(clean)).toBe(false);
+      expect(r.branches()).toEqual(["chat", "dirty", "main"]);
+    },
+  );
 
   it("merged git-only copy stays shown with uncommitted changes or a running chat", { timeout: 60_000 }, async () => {
     const r = rig(fakeWork());
