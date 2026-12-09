@@ -29,7 +29,7 @@ const owner: MirrorMessage = {
 };
 
 describe("the Owner's posts go out as their real Cliq identity", () => {
-  it("sends with no bot name or picture, and expects the echo before the post goes out", async () => {
+  it("sends as them (the handler puts no bot on this path), and expects the echo before the post goes out", async () => {
     const echoes = new EchoGuard();
     const seen: boolean[] = [];
     const bridge = fakeBridge(() => {
@@ -40,8 +40,8 @@ describe("the Owner's posts go out as their real Cliq identity", () => {
     const id = await new CliqMirrorAdapter({ bridge, echoes, defaultImage: "https://img/d.png" }).post(TARGET, owner);
     expect(id).toBe("1796693689711_61526902127");
     expect(bridge.calls[0]!.fields).toMatchObject({ asUser: "1", text: "ship it @Asha" });
-    expect(bridge.calls[0]!.fields).not.toHaveProperty("name");
-    expect(bridge.calls[0]!.fields).not.toHaveProperty("image");
+    // The name and picture ride along only for the handler's thread fallback; its as-you path ignores them.
+    expect(bridge.calls[0]!.fields).toMatchObject({ name: "Sib", image: "https://img/d.png" });
     expect(seen).toEqual([true]);
   });
 

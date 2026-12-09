@@ -81,6 +81,12 @@ export interface BridgeResult {
   history?: HistoryMessage[];
   /** `send`: an as-you thread post was refused, so the bot posted it in the same thread instead. */
   fallback?: boolean;
+  /** The handler version the body carries (`v`, from v5); absent from an older paste. */
+  v?: number;
+  /** The command id the handler echoed into the body (`cmdid`, from v5); a body for another command is not an answer. */
+  cmdId?: string;
+  /** `repair`/`create-channel`: the channel's thread mode READ BACK from Cliq (v5), not assumed from the PUT. */
+  threadsOn?: boolean;
   chatId?: string;
   uniqueName?: string;
   /** `send`: the new handler answered (an older pasted one ignores the op and answers a bare ok). */
@@ -177,6 +183,9 @@ export function parseBridgeResult(raw: unknown): BridgeResult {
     : undefined;
   const history = Array.isArray(obj.history) ? parseHistory(obj.history) : undefined;
   const fallback = obj.fallback === true || obj.fallback === "true";
+  const v = Number(obj.v);
+  const cmdId = asString(obj.cmdid);
+  const threadsOn = "threads_on" in obj ? obj.threads_on === true || obj.threads_on === "true" : undefined;
   const chatId = asString(obj.chat_id);
   const uniqueName = asString(obj.unique_name);
   const error = asString(obj.error);
@@ -198,6 +207,9 @@ export function parseBridgeResult(raw: unknown): BridgeResult {
     ...(recent ? { recent } : {}),
     ...(history ? { history } : {}),
     ...(fallback ? { fallback } : {}),
+    ...(Number.isFinite(v) && v > 0 ? { v } : {}),
+    ...(cmdId ? { cmdId } : {}),
+    ...(threadsOn === undefined ? {} : { threadsOn }),
     ...(chatId ? { chatId } : {}),
     ...(uniqueName ? { uniqueName } : {}),
   };
@@ -209,6 +221,8 @@ export class ResultWaiter {
   private readonly early = new Map<string, BridgeResult>();
 
   deliver(id: string, result: BridgeResult): void {
+    // An answer is matched by command id only: no id, or a body that names another command, answers nobody.
+    if (!id || (result.cmdId !== undefined && result.cmdId !== id)) return;
     const resolve = this.waiting.get(id);
     if (resolve) {
       this.waiting.delete(id);
@@ -313,8 +327,13 @@ export class CliqBridge {
     return { id, box, sig: signCliqBox(this.o.secret, box) };
   }
 
+  /** Runs a command and hands back the handler's answer as it came, refusals included (`run` throws on those). */
+  execute(op: BridgeOp, fields: Record<string, string> = {}): Promise<BridgeResult> {
+    return this.o.transport.execute(this.sign(op, fields));
+  }
+
   async run(op: BridgeOp, fields: Record<string, string> = {}): Promise<BridgeResult> {
-    const result = await this.o.transport.execute(this.sign(op, fields));
+    const result = await this.execute(op, fields);
     if (!result.ok) throw new BridgeError(result.error ?? "Cliq refused the command");
     return result;
   }

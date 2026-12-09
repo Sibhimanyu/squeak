@@ -221,4 +221,23 @@ describe("RelayResultTransport (the fallback)", () => {
     expect(HISTORY_OP).toBe("history");
     expect(parseBridgeResult('{"ok":true,"fallback":true}').fallback).toBe(true);
   });
+
+  it("a result for another command id never satisfies a wait, by key or by the body's own cmdid", async () => {
+    const waiter = new ResultWaiter();
+    const pending = waiter.wait("mine", 1000);
+    waiter.deliver("other", { ok: true, botAdded: true });
+    waiter.deliver("mine", { ok: true, cmdId: "other", botAdded: true });
+    waiter.deliver("", { ok: true });
+    let settled = false;
+    void pending.then(() => (settled = true));
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    waiter.deliver("mine", { ok: true, cmdId: "mine", v: 5 });
+    expect(await pending).toMatchObject({ v: 5 });
+    expect(parseBridgeResult('{"ok":true,"v":5,"cmdid":"c1","threads_on":false}')).toMatchObject({
+      v: 5,
+      cmdId: "c1",
+      threadsOn: false,
+    });
+  });
 });

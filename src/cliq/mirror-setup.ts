@@ -20,7 +20,7 @@ import { bindCliqMirror, CLIQ_PLATFORM } from "./cliq-mirror.js";
 import { parseCliqTarget } from "./cliq-mirror-adapter.js";
 import { parseCliqWebhookUrl } from "./client.js";
 import type { CliqHandlers } from "./handlers.js";
-import { CLIQ_MIRROR_CONNECTION, CLIQ_MIRROR_SCOPES, cliqMirrorHandlerBlocks } from "./setup.js";
+import { CLIQ_INCOMING_VERSION, CLIQ_MIRROR_CONNECTION, CLIQ_MIRROR_SCOPES, cliqMirrorHandlerBlocks } from "./setup.js";
 
 /** What the Cliq side tells the setup as it happens (the inbox hooks call these). */
 export interface MirrorSetupEvents {
@@ -587,20 +587,25 @@ export class CliqMirrorSetup implements MirrorSetupEvents {
       } catch {
         return { ok: false, reason: "That channel was linked by hand; Squeak cannot repair it." };
       }
-      const result = await made.bridge.run("repair", { channel: target.unique, chat: target.chatId });
-      this.learn(target.chatId, { threads: result.threads ?? null, botAdded: result.botAdded ?? null });
-      if (result.botAdded === true && result.threads === true) return { ok: true, message: "Fixed." };
-      if (result.botAdded === undefined)
+      const result = await made.bridge.execute("repair", { channel: target.unique, chat: target.chatId });
+      // Key names only, never values: the answer can carry ids.
+      logger.info("cliq mirror repair answer", { keys: Object.keys(result).sort(), v: result.v ?? null });
+      // In order: refused, then the handler's version, then the fields.
+      if (!result.ok) return { ok: false, reason: `Cliq refused: ${result.error ?? "no reason given"}` };
+      if ((result.v ?? 0) < CLIQ_INCOMING_VERSION)
         return {
           ok: false,
-          reason: "Cliq's handler is out of date. Paste Handler 1 again in Settings, then press Fix.",
+          reason: `Cliq's handler is out of date (${result.v ? `v${result.v}` : "older than v5"}); paste Handler 1 again in Settings, then press Fix.`,
         };
+      if (result.botAdded === undefined) return { ok: false, reason: "Cliq's answer was missing bot_added." };
+      if (result.threadsOn === undefined) return { ok: false, reason: "Cliq's answer was missing threads_on." };
+      this.learn(target.chatId, { threads: result.threadsOn, botAdded: result.botAdded });
+      if (result.botAdded && result.threadsOn) return { ok: true, message: "Fixed." };
       return {
         ok: false,
-        reason:
-          result.botAdded !== true
-            ? "Cliq would not add the bot. In Cliq open the channel and add the Squeak bot from its profile, and check the connection has the Channels.UPDATE scope."
-            : "Cliq would not turn threads on. Turn them on for the channel in Cliq.",
+        reason: !result.botAdded
+          ? "Cliq would not add the bot. In Cliq open the channel and add the Squeak bot from its profile, and check the connection has the Channels.UPDATE scope."
+          : "Cliq would not turn threads on. Turn them on for the channel in Cliq.",
       };
     } catch (error) {
       logger.warn("cliq mirror repair failed");

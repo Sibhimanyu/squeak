@@ -363,6 +363,20 @@ describe("CliqMirrorAdapter relay answer lost", () => {
     expect(bridge.calls).toHaveLength(1);
   });
 
+  it("an Owner thread post carries asUser with their name and image, for the bot fallback", async () => {
+    const bridge = fakeBridge(() => ({ ok: true, rest: true, messageId: "1_2" }) as never);
+    const self = {
+      ...duck,
+      sender: { kind: "person" as const, name: "Sibhi", avatarUrl: "https://img/s.png", self: true as const },
+      thread: { rootExternalId: "1_1", chatId: "CT_t" },
+    };
+    await new CliqMirrorAdapter({ bridge }).post(TARGET, self as never);
+    expect(bridge.calls[0]).toMatchObject({
+      op: "send",
+      fields: { asUser: "1", name: "Sibhi", image: "https://img/s.png", thread: "1_1", threadChat: "CT_t" },
+    });
+  });
+
   it("a plain failure still throws as itself", async () => {
     const bridge = fakeBridge(() => new BridgeError("Cliq returned 500"));
     await expect(new CliqMirrorAdapter({ bridge }).post(TARGET, duck)).rejects.toThrow("Cliq returned 500");
