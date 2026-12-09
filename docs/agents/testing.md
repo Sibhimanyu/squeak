@@ -1,3 +1,17 @@
+# What a test must be to stay
+
+A test drives a public interface and would catch a regression the owner would see, data loss, a phone-channel byte
+change (Swift and Node fixtures) or a live-machine touch. One regression test per real incident, named for it. Don't write:
+- source-grep tests (reading a .ts/.swift file for a string). A real architecture rule gets one case in
+  `src/test-support/structural-rules.test.ts` or `StructuralChecksTests.swift`;
+- the same behaviour at a second layer: test it once, at the highest layer;
+- tests of constants, copy, labels, colours or snapshots that restate the code, unless the string is a contract;
+- asserts on mock calls instead of outcomes;
+- wall-clock perf budgets in the normal run. Benchmarks are on demand (`SQUEAK_BENCH`, `*.bench.ts`);
+- tests for retired features. Delete them with the feature.
+
+(2026-12-09 test diet: about 45% of files went, under these rules.)
+
 # Tests never touch the live machine
 
 On 2026-12-02 a builder's tests ran against the owner's real files: a Cliq route rewrote the real `.env` keys and a
