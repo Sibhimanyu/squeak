@@ -7,6 +7,7 @@ import { CliqConnect, connectCommand, LINK_ANSWER, NEEDS_NEW_HANDLERS, type Cliq
 import { CLIQ_BUTTON_FUNCTION } from "./channel.js";
 import { CliqHandlers } from "./handlers.js";
 import { CliqRelayInbox, type CliqInboxRecord, type RelayStore } from "./inbox.js";
+import { CliqInboundJournal, type Disposition } from "./cliq-inbound.js";
 import { FleetAssistant } from "../fleet/assistant.js";
 import { ClaudeLimitsStore } from "../fleet/claude-limits.js";
 import { channelFilter, NotifySettingsStore, PushCounter } from "../fleet/notify-settings.js";
@@ -49,6 +50,8 @@ export interface CliqHostDeps {
   wizard?: Pick<CliqWizard, "observe">;
   /** Linking Cliq people to Squeak accounts (relay `cliq-links.js`). Absent: only the owner is heard from Cliq. */
   links?: CliqLinks | null;
+  /** Where inbound records are journaled (squeak.db) before they are deleted from the relay. Absent: in memory. */
+  journal?: () => CliqInboundJournal;
   /** The webhook the channel posts through, handed back so the app can post one-off notes (an awake session's end). */
   onWebhook: (webhook: CliqWebhook) => void;
 }
@@ -69,9 +72,9 @@ export function mirrorHooks(
     nudge(person: CliqPerson): Promise<void>;
   },
 ): {
-  onRoom: (record: CliqInboxRecord) => Promise<void>;
+  onRoom: (record: CliqInboxRecord) => Promise<Disposition>;
   /** A tap on a Room card's button (kind `button`, key `rc:...`): forwarded to the host's one tap seam. */
-  onRoomCard: (record: CliqInboxRecord) => Promise<void>;
+  onRoomCard: (record: CliqInboxRecord) => Promise<Disposition>;
   /**
    * The reply form's text (kind `reply`) on a message that is a Room card, not a push card. True when the host says it is a
    * Room card (the text went to it); false for anything else, which the push-card path then handles as before.
@@ -80,15 +83,22 @@ export function mirrorHooks(
   onResult: (record: CliqInboxRecord) => void;
   onJoined: (record: CliqInboxRecord) => void;
 } {
-  const forward = async (body: Record<string, unknown>): Promise<Record<string, unknown> | null> => {
-    try {
-      const answer = await send(body);
-      return typeof answer === "object" && answer !== null ? (answer as Record<string, unknown>) : null;
-    } catch (error) {
-      const status = (error as { status?: number }).status;
-      if (status !== 404) logger.warn("cliq room mirror forward failed", { error: String(error) });
-      return null;
-    }
+  /**
+   * The host's answer. A failure (the host is down, or has no mirror yet: a 404) THROWS, so the journal keeps the record and
+   * retries it; it is never taken for "nothing to do". A host that answers but says no is the caller's to read.
+   */
+  const forward = async (body: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const answer = await send(body);
+    if (typeof answer !== "object" || answer === null) throw new Error("the session host gave no answer");
+    return answer as Record<string, unknown>;
+  };
+  /** What the host said about a record it heard, as the journal reads it: done, held for a retry, or ignored with a reason. */
+  const verdict = (answer: Record<string, unknown>): Disposition => {
+    if (answer.ok === true) return;
+    const reason = typeof answer.reason === "string" ? answer.reason : "refused";
+    if (reason === "retry") throw new Error("held: an Owner post is still going out");
+    const message = typeof answer.message === "string" ? answer.message : "";
+    return { ignored: message && message !== reason ? message : reason };
   };
   // The same link lookup as a message: the owner needs none, anyone else is a Member only through a linked account. The
   // button handler and the reply form carry the person's organisation (Cliq handlers v4); an older one does not, and then
@@ -104,7 +114,7 @@ export function mirrorHooks(
   return {
     onRoom: async (record) => {
       const room = record.room;
-      if (!room) return;
+      if (!room) return { ignored: "a channel message with no details" };
       setup?.heard(room.chatType === "thread" && room.parentChatId ? room.parentChatId : room.chatId);
       const person: CliqPerson = { cliqUserId: record.userId, orgId: room.orgId, name: room.name };
       // The owner needs no link. Anyone else is looked up on the relay; a failed lookup counts as "not linked now".
@@ -131,11 +141,12 @@ export function mirrorHooks(
           ? { chatType: "thread", parentChatId: room.parentChatId, title: room.title }
           : {}),
       });
-      if (people && answer?.reason === "not-linked" && room.orgId) await people.nudge(person).catch(() => undefined);
+      if (people && answer.reason === "not-linked" && room.orgId) await people.nudge(person).catch(() => undefined);
+      return verdict(answer);
     },
     onRoomCard: async (record) => {
       const accountId = await tapperAccount(record);
-      await forward({
+      const answer = await forward({
         kind: "tap",
         recordId: record.id,
         key: record.arg,
@@ -146,26 +157,41 @@ export function mirrorHooks(
         sentAt: record.sentAt,
         ...(accountId ? { accountId } : {}),
       });
+      return answer.ok === true
+        ? undefined
+        : { ignored: `a tap the Room did not act on (${String(answer.status ?? answer.reason ?? "no")})` };
     },
     onRoomReply: async (record) => {
       const accountId = await tapperAccount(record);
-      const answer = await forward({
-        kind: "card-reply",
-        recordId: record.id,
-        messageId: record.msgid,
-        text: record.body,
-        orgId: record.orgId ?? "",
-        userId: record.userId,
-        name: record.name ?? "",
-        sentAt: record.sentAt,
-        ...(accountId ? { accountId } : {}),
-      });
-      return !!answer && answer.reason !== "not-a-card";
+      let answer: Record<string, unknown>;
+      try {
+        answer = await forward({
+          kind: "card-reply",
+          recordId: record.id,
+          messageId: record.msgid,
+          text: record.body,
+          orgId: record.orgId ?? "",
+          userId: record.userId,
+          name: record.name ?? "",
+          sentAt: record.sentAt,
+          ...(accountId ? { accountId } : {}),
+        });
+      } catch (error) {
+        // No mirror on the host (404): this is not a Room card, and the push-card path answers as it always did. Any other
+        // failure keeps the record for a retry.
+        if ((error as { status?: number }).status === 404) return false;
+        throw error;
+      }
+      return answer.reason !== "not-a-card";
     },
     onResult: (record) => {
       // The daemon's own Check waits for its result here; the session host's bridge gets the rest.
       setup?.deliverResult(record.cmdId ?? "", record.body);
-      void forward({ kind: "result", cmdId: record.cmdId ?? "", body: record.body });
+      void forward({ kind: "result", cmdId: record.cmdId ?? "", body: record.body }).catch((error) => {
+        // No mirror (404) is expected when none is bound; anything else is a warning, as before.
+        if ((error as { status?: number }).status !== 404)
+          logger.warn("cliq room mirror forward failed", { error: String(error) });
+      });
     },
     onJoined: (record) => {
       if (record.room) setup?.joined(record.room.chatId);
@@ -216,6 +242,12 @@ export function cachedAccountOf(links: Pick<CliqLinks, "lookup">, now: () => num
     if (cache.size > 500) cache.delete(cache.keys().next().value as string);
     return account;
   };
+}
+
+/** A record deleted unread (bad signature, unreadable) is a dead letter with its reason, not a silent drop. */
+function dropsTo(deps: CliqHostDeps): { onDrop?: (reason: string) => void } {
+  const journal = deps.journal?.();
+  return journal ? { onDrop: (reason) => journal.drop("unknown", reason) } : {};
 }
 
 function logCliqInbox(inbox: CliqRelayInbox): CliqRelayInbox {
@@ -282,6 +314,7 @@ export function createCliqChannel(deps: CliqHostDeps): CliqChannel | null {
                     relayId: relay.relayId,
                     secret: relay.relaySecret,
                     seen: deps.cliqStore(),
+                    ...dropsTo(deps),
                   }),
                 ),
               }
@@ -297,6 +330,7 @@ export function createCliqChannel(deps: CliqHostDeps): CliqChannel | null {
       claudeLimits: () => deps.claudeLimits(),
       notify: channelFilter(deps.notifySettings, "cliq", Date.now, deps.pushCounter),
       roomMoments: deps.roomMoments,
+      ...(deps.journal ? { journal: deps.journal() } : {}),
       inbound: twoWay
         ? {
             inbox: logCliqInbox(
@@ -307,12 +341,17 @@ export function createCliqChannel(deps: CliqHostDeps): CliqChannel | null {
                 relayId: twoWay.relayId,
                 secret: twoWay.relaySecret,
                 seen: deps.cliqStore(),
+                ...dropsTo(deps),
               }),
             ),
             replier: deps.router(),
             ownerId: twoWay.ownerId,
             ownerEmail: twoWay.ownerEmail,
             onOwnerRecord: () => deps.cliqHandlers.recordTap(),
+            // A Deluge piece changed version: the host reads Cliq's history again (ADR 0017, inbound reconcile).
+            onVersionChange: () => {
+              void deps.mirrorInbound?.({ kind: "reconcile", reason: "version" })?.catch(() => undefined);
+            },
             ...(deps.mirrorInbound
               ? mirrorHooks(
                   deps.mirrorInbound,

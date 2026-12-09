@@ -24,6 +24,8 @@ import {
 } from "./cliq-mirror.js";
 import { cliqTarget, EchoGuard, PeopleBook } from "./cliq-mirror-adapter.js";
 import { mirrorHooks } from "./cliq-host.js";
+import { CliqReconciler } from "./cliq-reconcile.js";
+import type { HistoryMessage } from "./cliq-bridge.js";
 import { runCliqMirror } from "./cliq-mirror-cli.js";
 
 const OWNER = "9001";
@@ -231,6 +233,7 @@ describe("Cliq inbound, owner only", () => {
     ).toEqual({
       ok: false,
       reason: "not-linked",
+      message: "Connect Squeak first.",
     });
     expect(handleMirrorInbound(t.running!, { kind: "result", cmdId: "c", body: "not json" })).toEqual({
       ok: false,
@@ -299,9 +302,9 @@ describe("the daemon's side: relay records to the host", () => {
     expect(record).toMatchObject({ kind: "joined", room: { chatId: "CT_7", channelId: "P7" } });
   });
 
-  it("forwards a room record to the host, and stays quiet when no mirror runs there (404)", async () => {
+  it("forwards a room record to the host, and keeps it for a retry when no mirror runs there yet (404)", async () => {
     const sent: Array<Record<string, unknown>> = [];
-    const hooks = mirrorHooks(async (b) => void sent.push(b));
+    const hooks = mirrorHooks(async (b) => (sent.push(b), { ok: true }));
     await hooks.onRoom({
       id: "d",
       kind: "room",
@@ -314,7 +317,7 @@ describe("the daemon's side: relay records to the host", () => {
     });
     expect(sent[0]).toMatchObject({ kind: "room", chatId: "CT_1", messageId: "1_2", userId: OWNER, text: "hi" });
 
-    const threaded = mirrorHooks(async (b) => void sent.push(b));
+    const threaded = mirrorHooks(async (b) => (sent.push(b), { ok: true }));
     await threaded.onRoom({
       id: "e",
       kind: "room",
@@ -351,7 +354,7 @@ describe("the daemon's side: relay records to the host", () => {
         sentAt: 5,
         room: { chatId: "CT_1", channelId: "P1", orgId: "o", name: "Sib", messageId: "1_2", replyToId: null },
       }),
-    ).resolves.toBeUndefined();
+    ).rejects.toMatchObject({ status: 404 });
   });
 });
 
@@ -641,7 +644,7 @@ describe("Cliq inbound, linked Members", () => {
 });
 
 describe("the Owner's echo and the people book", () => {
-  it("drops the Owner's own post when it comes back, once, and hears the same words typed later", () => {
+  it("drops the Owner's own post by its id, never by its words: the same words typed later are heard", () => {
     const t = setup();
     const echoes = new EchoGuard();
     const people = new PeopleBook();
@@ -658,17 +661,16 @@ describe("the Owner's echo and the people book", () => {
       echoes,
       people,
     });
-    echoes.expect("**ship** it");
+    echoes.own("5_1");
     expect(service.receive(msg({ text: "*ship* it", messageId: "5_1" }))).toMatchObject({
       ok: false,
       reason: "ignored",
     });
     expect(received).toHaveLength(0);
-    // Spent: the same words from the Owner now are a new message.
+    // The same words from the Owner, another message: heard.
     expect(service.receive(msg({ text: "*ship* it", messageId: "5_2" }))).toMatchObject({ ok: true });
-    // Someone else saying the same words is never taken for the echo.
-    echoes.expect("hello Room");
-    service.receive(msg({ userId: "777", accountId: "u-x", name: "Asha", text: "hello Room", messageId: "5_3" }));
+    // Someone else with the same words as an own post is never taken for the echo.
+    service.receive(msg({ userId: "777", accountId: "u-x", name: "Asha", text: "ship it", messageId: "5_3" }));
     expect(received).toHaveLength(2);
     // The Owner and a linked person are remembered by name for mentions; an unlinked one is not.
     service.receive(msg({ userId: "888", name: "Stranger", messageId: "5_4" }));
@@ -858,5 +860,198 @@ describe("edits, deletes and mentions from Cliq", () => {
     service.receive(msg({ messageId: "6_1", text: "{@777} look, and @Pip too, {@000} as well" }));
     service.receive(msg({ messageId: "6_2", text: "{@777} again", action: "edited" }));
     expect(received).toEqual(["@asha look, and @Pip too, @someone as well", "@asha again"]);
+  });
+});
+
+describe("the Owner's echo is dropped by id, never by words", () => {
+  function service() {
+    const t = setup();
+    const echoes = new EchoGuard();
+    const received: unknown[] = [];
+    const svc = new CliqMirrorService({
+      store: t.mstore,
+      mirror: {
+        receive: (m) => (received.push(m), { ok: true, postId: "x", duplicate: false }),
+        edit: () => ({ ok: true, postId: "x", duplicate: false }),
+        remove: () => ({ ok: true, postId: "x", duplicate: false }),
+      },
+      ownerId: OWNER,
+      postById: () => null,
+      echoes,
+    });
+    return { svc, echoes, received };
+  }
+
+  it("imports an Owner message with the same words as a post of ours, and drops the real echo by its id", () => {
+    const { svc, echoes, received } = service();
+    echoes.own("2000_1");
+    expect(svc.receive(msg({ text: "ship it", messageId: "2000_2" }))).toMatchObject({ ok: true });
+    expect(received).toHaveLength(1);
+    expect(svc.receive(msg({ text: "ship it", messageId: "2000_1" }))).toMatchObject({ ok: false, reason: "ignored" });
+    expect(received).toHaveLength(1);
+  });
+
+  it("holds an Owner message while a post of ours is still going out, then drops the echo once its id is known", () => {
+    const { svc, echoes, received } = service();
+    echoes.begin();
+    // The echo beats the answer: not decided, not lost.
+    expect(svc.receive(msg({ text: "ship it", messageId: "2000_1" }))).toMatchObject({ ok: false, reason: "retry" });
+    expect(received).toHaveLength(0);
+    echoes.own("2000_1");
+    echoes.end();
+    expect(svc.receive(msg({ text: "ship it", messageId: "2000_1" }))).toMatchObject({ ok: false, reason: "ignored" });
+    // A real message of the Owner's, held the same way, is imported on the retry.
+    echoes.begin();
+    expect(svc.receive(msg({ text: "ship it", messageId: "2000_9" }))).toMatchObject({ reason: "retry" });
+    echoes.end();
+    expect(svc.receive(msg({ text: "ship it", messageId: "2000_9" }))).toMatchObject({ ok: true });
+    expect(received).toHaveLength(1);
+  });
+
+  it("tells the daemon what the host decided: held means retry, ignored carries its reason, done is done", async () => {
+    const answer = (a: Record<string, unknown>) =>
+      mirrorHooks(async () => a).onRoom({
+        id: "d",
+        kind: "room",
+        arg: "",
+        msgid: null,
+        body: "hi",
+        userId: OWNER,
+        sentAt: 5,
+        room: { chatId: "CT_1", channelId: "P1", orgId: "o", name: "Sib", messageId: "1_2", replyToId: null },
+      });
+    await expect(answer({ ok: true })).resolves.toBeUndefined();
+    await expect(answer({ ok: false, reason: "retry", message: "x" })).rejects.toThrow();
+    await expect(answer({ ok: false, reason: "ignored", message: "too old" })).resolves.toEqual({ ignored: "too old" });
+    await expect(answer({ ok: false, reason: "not-member" })).resolves.toEqual({ ignored: "not-member" });
+  });
+});
+
+describe("a quote-reply in Cliq", () => {
+  function recordingSetup() {
+    const sent: MirrorMessage[] = [];
+    let n = 0;
+    const a: MirrorAdapter = {
+      platform: "cliq",
+      capabilities: { edit: true, customSender: true },
+      post: async (_t, m) => {
+        sent.push(m);
+        return `${1000 + ++n}_1`;
+      },
+      edit: async () => true,
+    };
+    return { sent, t: setup({ adapter: a }) };
+  }
+
+  it("lands in the Room thread of the post it quotes", async () => {
+    const { sent, t } = recordingSetup();
+    const root = t.store.addRoomPost({
+      projectId: t.project.id,
+      authorKind: "person",
+      authorId: "owner",
+      authorName: "Sib",
+      sessionId: null,
+      kind: "message",
+      level: "room",
+      text: "kick off the plan",
+      toSessionId: null,
+      at: Date.now(),
+    });
+    t.room.emit("post", root);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    const quoted = t.mstore.externalIdOf("cliq", t.project.id, root.id)!;
+    const heard = t.running!.service.receive(msg({ messageId: "3000_7", replyToId: quoted, text: "agreed" }));
+    expect(heard).toMatchObject({ ok: true });
+    expect(t.posted.at(-1)).toMatchObject({ threadOf: root.id, text: "agreed" });
+  });
+
+  it("stays a normal post when the quoted message is not one the Room has", () => {
+    const { t } = recordingSetup();
+    const heard = t.running!.service.receive(msg({ messageId: "3000_8", replyToId: "999_999", text: "hmm" }));
+    expect(heard).toMatchObject({ ok: true });
+    const post = t.posted.at(-1)!;
+    expect(post.text).toBe("hmm");
+    expect(post.threadOf).toBeUndefined();
+    expect(post.replyTo).toBeUndefined();
+  });
+});
+
+describe("history reconcile", () => {
+  const FIVE_MIN = 5 * 60_000;
+  const row = (over: Partial<HistoryMessage> = {}): HistoryMessage => ({
+    id: "1796628000000 111",
+    time: String(Date.now() - FIVE_MIN),
+    senderId: OWNER,
+    senderName: "Sib",
+    senderType: "user",
+    text: "missed while the Mac slept",
+    chatType: "channel",
+    parentMessageId: "",
+    ...over,
+  });
+  function rig(history: HistoryMessage[]) {
+    const t = setup();
+    const run = vi.fn(async () => ({ ok: true, history }));
+    const echoes = new EchoGuard();
+    const reconciler = new CliqReconciler({
+      bridge: { run } as never,
+      store: t.mstore,
+      service: t.running!.service,
+      echoes,
+      ownerId: OWNER,
+    });
+    return { t, run, reconciler, echoes };
+  }
+
+  it("imports a missed person message exactly once, through the live path, and skips the bot's and already-mirrored ones", async () => {
+    const { t, run, reconciler } = rig([
+      row(),
+      row({ id: "1796628000001 222", senderType: "bot", senderId: "bot1", text: "a card" }),
+      row({ id: "1796628000002 333", text: "already here" }),
+    ]);
+    t.mstore.setMessage("cliq", t.project.id, "mx:cliq:1796628000002_333", "1796628000002_333");
+    const first = await reconciler.trigger("manual");
+    expect(first).toMatchObject({ imported: 1, skipped: 2, refused: 0, failed: 0 });
+    expect(t.posted.map((p) => p.id)).toEqual(["mx:cliq:1796628000000_111"]);
+    expect(t.posted[0]).toMatchObject({ text: "missed while the Mac slept", author: { kind: "person", id: "owner" } });
+    expect(run).toHaveBeenCalledWith("history", expect.objectContaining({ chat: "CT_1", limit: "100" }));
+    const again = await reconciler.trigger("manual");
+    expect(again.imported).toBe(0);
+    expect(t.posted).toHaveLength(1);
+  });
+
+  it("leaves a message that is too new to the live path, and one of our own posts", async () => {
+    const { t, reconciler, echoes } = rig([
+      row({ time: String(Date.now() - 5_000) }),
+      row({ id: "1796628000003 444", text: "our post" }),
+    ]);
+    echoes.own("1796628000003_444");
+    expect(await reconciler.trigger("manual")).toMatchObject({ imported: 0, skipped: 2 });
+    expect(t.posted).toHaveLength(0);
+  });
+
+  it("runs the outbound hook after every trigger, and reads nothing while an Owner post is in flight", async () => {
+    const { run, reconciler, echoes } = rig([]);
+    const seen: string[] = [];
+    reconciler.onReconcile((reason) => void seen.push(reason));
+    await reconciler.trigger("version");
+    expect(seen).toEqual(["version"]);
+    echoes.begin();
+    run.mockClear();
+    await reconciler.trigger("timer");
+    expect(run).not.toHaveBeenCalled();
+    expect(seen).toEqual(["version", "timer"]);
+  });
+
+  it("the daemon's version-change record triggers a pass on the host's reconciler", () => {
+    const t = setup();
+    const trigger = vi.spyOn(t.running!.reconciler, "trigger").mockResolvedValue({
+      imported: 0,
+      skipped: 0,
+      refused: 0,
+      failed: 0,
+    });
+    expect(handleMirrorInbound(t.running!, { kind: "reconcile" })).toEqual({ ok: true });
+    expect(trigger).toHaveBeenCalledWith("version");
   });
 });
