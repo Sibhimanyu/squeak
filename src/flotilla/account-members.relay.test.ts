@@ -278,7 +278,9 @@ describe("members are accounts: a second device of the same account joins withou
       body: JSON.stringify({ ownerKey: "x", add: [EVE.userId], remove: [] }),
     });
     expect(asMember.status).toBe(404);
-    expect(((await (await asAccount(await accountToken(EVE), "/account/ponds")).json()) as { ponds: unknown[] }).ponds).toEqual([]);
+    expect(
+      ((await (await asAccount(await accountToken(EVE), "/account/ponds")).json()) as { ponds: unknown[] }).ponds,
+    ).toEqual([]);
   });
 
   it("a different account cannot ask for a device, a forged account token is refused, a member cannot write the request itself", async () => {
@@ -442,7 +444,9 @@ describe("members are accounts: a second device of the same account joins withou
     // every device's token ends at once
     for (const d of devices) {
       const res = await fetch(`${deviceUrl}/list?prefix=${encodeURIComponent(`channels/${pondId}/threads`)}`, {
-        headers: { "x-squeak-pond-token": pondOf(d.id === fourth.service.me.id ? fourth : third, pondId).token?.value },
+        headers: {
+          "x-squeak-pond-token": pondOf(d.id === fourth.service.me.id ? fourth : third, pondId).token?.value ?? "",
+        },
       });
       expect(res.status).toBe(401);
     }
@@ -480,7 +484,7 @@ describe("members are accounts: leaving a pond marks the account's entry", () =>
     expect((await fetch(`${deviceUrl}/account/pond-leaves`, { method: "POST", body: "{}" })).status).toBe(401);
     // a fresh add clears the marker
     await members([AARAV.userId], []);
-    expect((await list())[0].left).toBeUndefined();
+    expect((await list())[0]?.left).toBeUndefined();
     // remove clears the entry including the marker
     await leave(token, pond.id);
     await members([], [AARAV.userId]);
@@ -712,7 +716,7 @@ describe("your devices: one account-wide list; removing a device removes it from
     expect(pondOf(owner1, pond1).current).toBe(before[0]! + 1);
     expect(pondOf(owner2, pond2).current).toBe(before[1]! + 1);
     const m1 = [...(await membersOf(owner1, pond1)).values()].find((m) => m.accountId === DANA.userId);
-    expect(devicesOf(m1).map((d) => d.id)).not.toContain(laptopId);
+    expect(devicesOf(m1!).map((d) => d.id)).not.toContain(laptopId);
     await web.service.refresh(pond1);
     await web.service.refresh(pond2);
     expect(pondOf(web, pond1).current).toBe(before[0]! + 1);

@@ -250,7 +250,11 @@ async function admit(owner: Mac, pondId: string, who: Mac) {
 }
 
 /** What the cloud holds of one kind, read with a Mac's own key (the relay's list route). */
-async function cloudList(who: Mac, pondId: string, kind: string): Promise<Array<{ id: string; doc: { box?: string } }>> {
+async function cloudList(
+  who: Mac,
+  pondId: string,
+  kind: string,
+): Promise<Array<{ id: string; doc: { box?: string } }>> {
   const r = await fetch(`${deviceUrl}/list?prefix=${encodeURIComponent(`channels/${pondId}/${kind}`)}`, {
     headers: { "x-squeak-mac-key": who.key, ...macClientHeaders() },
   });

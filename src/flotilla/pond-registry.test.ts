@@ -85,7 +85,7 @@ describe("ponds.json", () => {
     const made = s.ensureLocalPond({ name: "  Alpha ", projectId: "p1", gitRemote: "https://x/y" });
     const file = readJson(pondsPath(dir));
     expect(Object.keys(file)).toEqual(["ponds"]);
-    const stored = file.ponds[made.id];
+    const stored = file.ponds[made.id]!;
     expect(stored).toMatchObject({
       id: made.id,
       name: "Alpha",
@@ -109,7 +109,7 @@ describe("ponds.json", () => {
     const dir = tmp();
     const s = service(dir, memoryStore().store);
     const made = await s.createPond({ name: "Beta", projectId: "p2" });
-    const stored = readJson(pondsPath(dir)).ponds[made.id];
+    const stored = readJson(pondsPath(dir)).ponds[made.id]!;
     expect(stored.local).toBeUndefined();
     expect(stored.location).toEqual(LOCATION);
   });
@@ -236,7 +236,7 @@ describe("snapshot.json", () => {
     const made = await a.createPond({ name: "Beta", projectId: "p2" });
     const live = (await a.list())[0]!;
     expect(live.offline).toBeUndefined();
-    const snap = readJson(snapshotPath(dir)).ponds[made.id];
+    const snap = readJson(snapshotPath(dir)).ponds[made.id]!;
     expect(Object.keys(snap).sort()).toEqual(["asOf", "counts"]);
     expect(snap.counts).toMatchObject({ members: 1, threads: 0 });
     expect(typeof snap.asOf).toBe("number");
