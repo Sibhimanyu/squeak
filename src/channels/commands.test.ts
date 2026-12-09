@@ -1,12 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  SNOOZE_MS,
-  commandWord,
-  helpText,
-  runChatCommand,
-  type ChatCommandContext,
-} from "./commands.js";
+import { SNOOZE_MS, commandWord, helpText, runChatCommand, type ChatCommandContext } from "./commands.js";
 
 function ctx(
   overrides: Partial<ChatCommandContext> = {},
@@ -28,6 +22,8 @@ describe("commandWord", () => {
     expect(commandWord("  /Radar@squeak_bot now", false)).toBe("radar");
     expect(commandWord("snooze", false)).toBe("snooze");
   });
+});
+
 describe("runChatCommand", () => {
   it("answers radar, status and start with the radar", async () => {
     for (const word of ["radar", "/status", "START"]) {

@@ -4,13 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AddonHost } from "./addon-host.js";
-import {
-  loadAddons,
-  type AddonConfig,
-  type AddonContext,
-  type AddonManifest,
-  type FoundAddon,
-} from "./addons.js";
+import { loadAddons, type AddonConfig, type AddonContext, type AddonManifest, type FoundAddon } from "./addons.js";
 
 const config = { supportDir: "/nope" } as unknown as AddonConfig;
 let dir: string;
@@ -134,8 +128,6 @@ describe("AddonHost", () => {
 });
 
 describe("add-on phone and fleet capabilities", () => {
-  const session = (key: string) => ({ key }) as unknown as import("./fleet/types.js").FleetSession;
-
   it("drops a loaded add-on that registers a kind core handles, and keeps the others", async () => {
     const found = [
       makeAddon(

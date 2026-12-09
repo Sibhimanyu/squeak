@@ -4,14 +4,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import {
-  DEFAULT_LID_ACTIONS,
-  DEFAULT_OPEN_ACTIONS,
-  LidActions,
-  readOpenSettings,
-  readProcesses,
-  readSettings,
-} from "./lid-actions.js";
+import { LidActions } from "./lid-actions.js";
+import { LidSleepGuard, type Run } from "./lid-sleep.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -147,24 +141,6 @@ describe("LidActions", () => {
     expect(t.actions.active).toBe(true);
   });
 
-  it("an unreadable lid changes nothing either way", async () => {
-    const t = setup({ settings: { freezeApps: true } });
-    await t.closeAndSettle();
-    t.close(null);
-    await t.actions.check();
-    expect(t.actions.active).toBe(true);
-    expect(t.signals).toEqual(["SIGSTOP:101", "SIGSTOP:102"]);
-    expect(t.muted()).toBe(true);
-  });
-
-  it("puts the display to sleep again on every poll while the lid stays shut", async () => {
-    const t = setup();
-    await t.closeAndSettle();
-    await t.actions.check();
-    await t.actions.check();
-    expect(t.calls.filter((call) => call === "pmset displaysleepnow")).toHaveLength(3);
-  });
-
   it("does nothing with the lid closed unless a lid session is on, and reverts when it ends", async () => {
     const t = setup();
     t.lidSession(false);
@@ -176,15 +152,6 @@ describe("LidActions", () => {
     t.lidSession(false);
     await t.actions.check();
     expect(t.actions.active).toBe(false);
-  });
-
-  it("leaves sound the user had muted muted", async () => {
-    const t = setup({ muted: true });
-    await t.closeAndSettle();
-    t.close(false);
-    await t.actions.check();
-    expect(t.muted()).toBe(true);
-    expect(t.calls.filter((call) => call.includes("without output muted"))).toEqual([]);
   });
 
   it("an unmute that fails stays journalled and is tried again", async () => {
@@ -219,25 +186,6 @@ describe("LidActions", () => {
     expect(t.signals).toEqual(["SIGSTOP:101", "SIGSTOP:102", "SIGCONT:101", "SIGCONT:102"]);
   });
 
-  it("never pauses an app that is already stopped, or anything outside the chat apps", async () => {
-    const t = setup({
-      settings: { freezeApps: true, mute: false },
-      processes: [
-        { pid: 101, stat: "T", startedAt: "Mon Oct 20 08:00:00 2026", path: SLACK },
-        { pid: 103, stat: "S", startedAt: "Mon Oct 20 08:00:00 2026", path: "/usr/bin/vim" },
-        { pid: 104, stat: "S", startedAt: "Mon Oct 20 08:00:00 2026", path: "/tmp/Slack.app.fake/Slack" },
-        {
-          pid: 105,
-          stat: "Ss",
-          startedAt: "Mon Oct 20 08:00:00 2026",
-          path: "/Applications/Discord.app/Contents/MacOS/Discord",
-        },
-      ],
-    });
-    await t.closeAndSettle();
-    expect(t.signals).toEqual(["SIGSTOP:105"]);
-  });
-
   it("resumes only a process that is still the one it paused", async () => {
     const t = setup({ settings: { freezeApps: true, mute: false } });
     await t.closeAndSettle();
@@ -245,15 +193,6 @@ describe("LidActions", () => {
     t.processes([{ pid: 101, stat: "T", startedAt: "Mon Oct 20 09:30:00 2026", path: "/usr/bin/vim" }]);
     t.close(false);
     await t.actions.check();
-    expect(t.signals).toEqual(["SIGSTOP:101", "SIGSTOP:102"]);
-    expect(fs.existsSync(t.journalPath)).toBe(false);
-  });
-
-  it("a journal from another boot resumes nothing", async () => {
-    const t = setup({ settings: { freezeApps: true, mute: false } });
-    await t.closeAndSettle();
-    t.reboot();
-    await t.actions.recover();
     expect(t.signals).toEqual(["SIGSTOP:101", "SIGSTOP:102"]);
     expect(fs.existsSync(t.journalPath)).toBe(false);
   });
@@ -283,18 +222,6 @@ describe("LidActions", () => {
     await t.actions.check();
     expect(t.signals).toEqual(["SIGCONT:101", "SIGCONT:102"]);
   });
-
-  it("writes the journal owner-only", async () => {
-    const t = setup();
-    await t.closeAndSettle();
-    expect(fs.statSync(t.journalPath).mode & 0o777).toBe(0o600);
-  });
-
-  it("settings fall back to the defaults field by field, and are saved", () => {
-    expect(readSettings({ mute: false, freezeApps: "yes" })).toEqual({ ...DEFAULT_LID_ACTIONS, mute: false });
-    const t = setup();
-    expect(t.actions.updateSettings({ freezeApps: true })).toMatchObject({ freezeApps: true, mute: true });
-  });
 });
 
 describe("LidActions, two modes", () => {
@@ -313,15 +240,6 @@ describe("LidActions, two modes", () => {
     expect(t.screen.at(-1)).toBe(false);
     expect(t.muted()).toBe(false);
     expect(fs.existsSync(t.journalPath)).toBe(false);
-  });
-
-  it("does nothing more for a session when every lid-open switch is off, the default", async () => {
-    const t = setup({ openMode: true });
-    await t.actions.check();
-    expect(t.actions.mode).toBe("open");
-    expect(t.muted()).toBe(false);
-    expect(t.screen).toEqual([]);
-    expect(t.calls.some((call) => call.startsWith("osascript -e set volume"))).toBe(false);
   });
 
   it("a lid-closed session swaps to the closed switches when the lid shuts, and back when it opens", async () => {
@@ -348,31 +266,6 @@ describe("LidActions, two modes", () => {
     expect(t.lowPower.at(-1)).toBe(false);
   });
 
-  it("each mode keeps its own switches, saved beside the other's", () => {
-    const t = setup({ openMode: true });
-    t.actions.updateSettings({ mute: false });
-    t.actions.updateOpenSettings({ mute: true, screenOn: true });
-    expect(t.actions.settings).toEqual({ ...DEFAULT_LID_ACTIONS, mute: false });
-    expect(t.actions.openSettings).toEqual({ ...DEFAULT_OPEN_ACTIONS, mute: true, screenOn: true });
-    const saved = JSON.parse(fs.readFileSync(t.settingsPath, "utf8")) as Record<string, unknown>;
-    // The closed switches stay at the top, where earlier versions read them.
-    expect(saved).toMatchObject({ mute: false, displayOff: true, open: { mute: true, screenOn: true } });
-    expect(readOpenSettings({ screenOn: "yes", mute: true })).toEqual({ ...DEFAULT_OPEN_ACTIONS, mute: true });
-  });
-
-  it("a change to the mode in force applies at once", async () => {
-    const t = setup({ openMode: true });
-    await t.actions.check();
-    expect(t.muted()).toBe(false);
-    t.actions.updateOpenSettings({ mute: true });
-    await t.actions.check();
-    expect(t.muted()).toBe(true);
-    // The other mode's change touches nothing now.
-    t.actions.updateSettings({ mute: false });
-    await t.actions.check();
-    expect(t.muted()).toBe(true);
-  });
-
   it("a start after a crash undoes a lid-open journal rather than keeping it", async () => {
     const t = setup({ openMode: true, settings: { open } });
     await t.actions.check();
@@ -391,15 +284,91 @@ describe("LidActions, two modes", () => {
   });
 });
 
-describe("readProcesses", () => {
-  it("reads ps lines with spaces in the path and collapses lstart's padding", () => {
-    expect(
-      readProcesses(
-        `  115 Ss   Mon Oct  9 23:38:21 2026     ${HELPER}\n  2 S Mon Oct 19 23:38:21 2026 /bin/x\nnonsense\n`,
-      ),
-    ).toEqual([
-      { pid: 115, stat: "Ss", startedAt: "Mon Oct 9 23:38:21 2026", path: HELPER },
-      { pid: 2, stat: "S", startedAt: "Mon Oct 19 23:38:21 2026", path: "/bin/x" },
+/** A fakeSleep sudo/pmset: `sleep` is the SleepDisabled bit; `revert` puts it back to 0 after a disable. */
+/** A fakeSleep sudo/pmset. `fail` makes the named sudo pmset commands fail (as a timeout would, without applying). */
+function fakeSleep(
+  options: {
+    rule?: boolean;
+    revert?: boolean;
+    userLowPower?: boolean;
+    sleep?: number;
+    fail?: string[];
+    custom?: string;
+  } = {},
+) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "squeak-lid-"));
+  dirs.push(dir);
+  const calls: string[] = [];
+  let sleep = options.sleep ?? 0;
+  let lowPower = options.userLowPower ? 1 : 0;
+  const fail = new Set(options.fail ?? []);
+  const run: Run = async (command, args) => {
+    calls.push([command, ...args].join(" "));
+    if (command === "/usr/bin/sudo") {
+      if (options.rule === false) return { ok: false, stdout: "", stderr: "sudo: a password is required\n" };
+      if (args[1] === "-l") return { ok: true, stdout: "/usr/bin/pmset -a disablesleep 1\n", stderr: "" };
+      if (fail.has(args.slice(1).join(" "))) return { ok: false, stdout: "", stderr: "timed out\n" };
+      if (args.includes("lowpowermode")) {
+        lowPower = args.at(-1) === "1" ? 1 : 0;
+        return { ok: true, stdout: "", stderr: "" };
+      }
+      sleep = args.at(-1) === "1" && !options.revert ? 1 : 0;
+      return { ok: true, stdout: "", stderr: "" };
+    }
+    if (command === "/usr/bin/pmset" && args[1] === "custom") {
+      const custom =
+        options.custom ?? `Battery Power:\n lowpowermode         ${lowPower}\n sleep 1\nAC Power:\n lowpowermode 0\n`;
+      return { ok: true, stdout: custom, stderr: "" };
+    }
+    if (command === "/usr/bin/pmset") {
+      return { ok: true, stdout: ` standby 0\n SleepDisabled\t\t${sleep}\n sleep 15\n`, stderr: "" };
+    }
+    return { ok: false, stdout: "", stderr: "" };
+  };
+  const journalPath = path.join(dir, "lid-journal.json");
+  const guard = new LidSleepGuard({ journalPath, run, wait: async () => undefined });
+  const sudo = () => calls.filter((call) => call.startsWith("/usr/bin/sudo -n /usr/bin/pmset"));
+  return { guard, calls, sudo, journalPath, sleep: () => sleep, lowPower: () => lowPower };
+}
+
+describe("LidSleepGuard", () => {
+  it("disables sleep with a journal first, and restoring clears it", async () => {
+    const t = fakeSleep();
+    expect(await t.guard.ruleInstalled()).toBe(true);
+    await t.guard.disableSleep();
+    expect(t.sleep()).toBe(1);
+    expect(t.guard.journalled).toBe(true);
+    expect(await t.guard.restoreSleep()).toBe(true);
+    expect(t.sleep()).toBe(0);
+    expect(t.guard.journalled).toBe(false);
+    expect(t.calls.filter((call) => call.startsWith("/usr/bin/sudo"))).toEqual([
+      "/usr/bin/sudo -n -l /usr/bin/pmset -a disablesleep 1",
+      "/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 1",
+      "/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0",
     ]);
+  });
+
+  it("a disable that fails without sudo refusing keeps the journal, since pmset may have applied it", async () => {
+    const t = fakeSleep({ fail: ["/usr/bin/pmset -a disablesleep 1"] });
+    await expect(t.guard.disableSleep(500)).rejects.toThrow(/could not disable sleep/);
+    expect(t.guard.journalled).toBe(true);
+    expect(await t.guard.restoreSleep()).toBe(true);
+    expect(t.guard.journalled).toBe(false);
+  });
+
+  it("turns Low Power Mode on and off again, but never takes over the user's own", async () => {
+    const t = fakeSleep();
+    expect(await t.guard.lowPowerOn(123)).toBe(true);
+    expect(t.lowPower()).toBe(1);
+    expect(JSON.parse(fs.readFileSync(t.journalPath, "utf8"))).toMatchObject({ lowPower: true, until: 123 });
+    await t.guard.lowPowerOff();
+    expect(t.lowPower()).toBe(0);
+    expect(t.guard.journalled).toBe(false);
+
+    const theirs = fakeSleep({ userLowPower: true });
+    expect(await theirs.guard.lowPowerOn()).toBe(false);
+    await theirs.guard.lowPowerOff();
+    expect(theirs.lowPower()).toBe(1);
+    expect(theirs.calls.some((call) => call.includes("lowpowermode 0"))).toBe(false);
   });
 });

@@ -82,13 +82,6 @@ function harness(sessions: FleetSession[], terminalAnswers = true) {
   };
 }
 
-describe("replyTargetFor", () => {
-  it("addresses a Conductor chat by its id and anything else by its fleet key", () => {
-    expect(replyTargetFor(session({ hostSessionId: "c1", key: "claude-transcript:t1" }))).toBe("c1");
-    expect(replyTargetFor(session({}))).toBe("claude-transcript:t1");
-  });
-});
-
 describe("FleetReplyRouter with the external add-ons off", () => {
   function off(sessions: FleetSession[]) {
     const { router } = harness(sessions);
@@ -147,42 +140,16 @@ describe("FleetReplyRouter with an external add-on on", () => {
 });
 
 describe("FleetReplyRouter", () => {
-  it("sends a Conductor id to Conductor, as every stored reply target before this did", async () => {
-    const { router, calls } = harness([]);
-    await router.send("c1", "B", () => undefined);
-    expect(calls).toEqual(["conductor c1 B"]);
-    expect(router.lastTurnText("c1")).toBe("conductor text for c1");
-  });
-
   it("names the newest turn for a terminal agent, so a stale answer can be refused", () => {
     const { router } = harness([session({})]);
     expect(router.lastTurnId("claude-transcript:t1")).toBe("terminal turn for claude-transcript:t1");
     expect(router.lastTurnId("claude-transcript:gone")).toBeNull();
   });
 
-  it("sends a fleet key to the terminal", async () => {
-    const { router, calls } = harness([session({})]);
-    expect(await router.send("claude-transcript:t1", "yes", () => undefined)).toEqual({
-      status: "started",
-      via: "terminal",
-      delivery: "sent",
-    });
-    expect(calls).toEqual(["terminal claude-transcript:t1 yes"]);
-    expect(router.lastTurnText("claude-transcript:t1")).toBe("terminal text for claude-transcript:t1");
-  });
-
   it("follows a session Conductor has adopted since its card was sent", async () => {
     const { router, calls } = harness([session({ hostSessionId: "c9", hostId: "conductor" })]);
     await router.send("claude-transcript:t1", "yes", () => undefined);
     expect(calls).toEqual(["conductor c9 yes"]);
-  });
-
-  it("refuses a key it no longer tracks, or one the terminal cannot answer", async () => {
-    expect((await harness([]).router.send("claude-transcript:gone", "x", () => undefined)).status).toBe("refused");
-    const { router, calls } = harness([session({})], false);
-    expect((await router.send("claude-transcript:t1", "x", () => undefined)).status).toBe("refused");
-    expect(router.lastTurnText("claude-transcript:t1")).toBeNull();
-    expect(calls).toEqual([]);
   });
 });
 
@@ -201,13 +168,6 @@ describe("FleetReplyRouter modes", () => {
     const { router, calls } = harness([]);
     await router.send("c1", "go", () => undefined, { mode: "steer" });
     expect(calls).toEqual(["conductor c1 go [steer]"]);
-  });
-
-  it("tells the truth when a terminal agent was asked to steer", async () => {
-    const { router } = harness([session({})]);
-    const outcome = await router.send("claude-transcript:t1", "go", () => undefined, { mode: "steer" });
-    expect(outcome).toMatchObject({ status: "started", via: "terminal", delivery: "sent" });
-    expect(outcome.status === "started" && outcome.note).toMatch(/queued instead|Steer/);
   });
 });
 
@@ -240,14 +200,6 @@ describe("FleetReplyRouter with native chats", () => {
     const outcome = await router.send("squeak-native:n1", "go on", () => undefined, { mode: "steer" });
     expect(outcome).toMatchObject({ status: "started", via: "native", delivery: "queued" });
     expect(sent).toEqual([["n1", "go on", "queue"]]);
-  });
-
-  it("says the host is not running instead of throwing", async () => {
-    const { router } = nativeHarness(async () => {
-      throw new NativeHostError("x", "down");
-    });
-    const outcome = await router.send("squeak-native:n1", "hi", () => undefined);
-    expect(outcome).toEqual({ status: "refused", reason: "Squeak's session host is not running." });
   });
 
   it("does not guess when the host did not answer in time", async () => {

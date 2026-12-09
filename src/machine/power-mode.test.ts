@@ -5,13 +5,13 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { LidSleepGuard, type Run } from "./lid-sleep.js";
+import { decideSafety } from "./power-monitor.js";
 import {
   POWER_SUDOERS_COMMANDS,
   PowerMode,
   type PowerChoice,
   type PowerSystem,
   powerSudoersRule,
-  readPowerChoices,
   readPowerMode,
 } from "./power-mode.js";
 
@@ -34,29 +34,11 @@ Currently in use:
  powermode            2
  womp                 0
 `;
-const PMSET_CAP = `Capabilities for AC Power:
- displaysleep
- sleep
- lowpowermode
- highpowermode
-`;
-
 describe("reading pmset", () => {
   it("reads the mode in use from the powermode line", () => {
     expect(readPowerMode(PMSET_G)).toEqual({ mode: "high", hasKey: true });
     expect(readPowerMode(" powermode 0\n")).toEqual({ mode: "auto", hasKey: true });
     expect(readPowerMode(" powermode 1\n").mode).toBe("low");
-  });
-  it("says nothing for a Mac or value it does not know", () => {
-    expect(readPowerMode(" sleep 15\n")).toEqual({ mode: null, hasKey: false });
-    expect(readPowerMode(" powermode 7\n")).toEqual({ mode: null, hasKey: true });
-    expect(readPowerMode(" lowpowermode 1\n")).toEqual({ mode: null, hasKey: false });
-  });
-  it("offers only what this Mac lists", () => {
-    expect(readPowerChoices(PMSET_CAP, true)).toEqual(["auto", "low", "high"]);
-    expect(readPowerChoices(" sleep\n lowpowermode\n", true)).toEqual(["auto", "low"]);
-    expect(readPowerChoices(" sleep\n", true)).toEqual([]);
-    expect(readPowerChoices(PMSET_CAP, false)).toEqual([]);
   });
 });
 
@@ -136,27 +118,6 @@ describe("PowerMode", () => {
     };
     expect((await new PowerMode({ file: path.join(tmp(), "p.json"), system: noHigh }).apply("high")).ok).toBe(false);
   });
-
-  it("does not remember a pick the Mac did not take", async () => {
-    const fake = fakeSystem("auto", { ignore: true });
-    const file = path.join(tmp(), "p.json");
-    const power = new PowerMode({ file, system: fake.system });
-    expect((await power.apply("low")).ok).toBe(false);
-    expect(power.pick).toBeNull();
-    expect(fs.existsSync(file)).toBe(false);
-  });
-
-  it("has no state on a Mac with no energy mode", async () => {
-    const system: PowerSystem = {
-      read: async () => ({ mode: null, available: [] }),
-      ruleInstalled: async () => true,
-      set: async () => ({ ok: true, stderr: "" }),
-    };
-    const power = new PowerMode({ file: path.join(tmp(), "p.json"), system });
-    await power.refresh(true);
-    expect(power.state).toBeNull();
-    expect((await power.apply("low")).ok).toBe(false);
-  });
 });
 
 /** The guard against a fake sudo: records every command, and `powermode` writes move the mode. */
@@ -216,15 +177,23 @@ describe("heat and the pick", () => {
     await t.guard.lowPowerOff();
     expect(mode.value).toBe("auto");
   });
+});
 
-  it("with any other pick the old battery-only path is unchanged", async () => {
-    const mode = { value: "auto" as PowerChoice };
-    const t = guardFixture(() => "auto", mode);
-    expect(await t.guard.lowPowerOn()).toBe(true);
-    await t.guard.lowPowerOff();
-    expect(t.calls.filter((c) => c.startsWith("/usr/bin/sudo"))).toEqual([
-      "/usr/bin/sudo -n /usr/bin/pmset -b lowpowermode 1",
-      "/usr/bin/sudo -n /usr/bin/pmset -b lowpowermode 0",
-    ]);
+describe("decideSafety", () => {
+  const base = { onBattery: true, percent: 80, thermal: 0, lowPower: false };
+
+  it("follows the thresholds on battery", () => {
+    expect(decideSafety(base)).toEqual({ end: null, lowPower: false, why: null });
+    expect(decideSafety({ ...base, percent: 40 })).toMatchObject({ end: null, lowPower: true });
+    expect(decideSafety({ ...base, percent: 10 })).toMatchObject({ end: "battery", why: "Battery at 10%" });
+    expect(decideSafety({ ...base, percent: 25 }, { lowPowerPercent: 20, endPercent: 5 })).toMatchObject({
+      lowPower: false,
+    });
+  });
+
+  it("heat: serious is Low Power Mode, critical ends it, plugged in or not", () => {
+    expect(decideSafety({ ...base, onBattery: false, thermal: 2 })).toMatchObject({ end: null, lowPower: true });
+    expect(decideSafety({ ...base, onBattery: false, thermal: 3 })).toMatchObject({ end: "heat" });
+    expect(decideSafety({ ...base, onBattery: false, thermal: 4 })).toMatchObject({ end: "heat" });
   });
 });

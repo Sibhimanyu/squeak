@@ -56,6 +56,7 @@ describe("routeOf", () => {
     const native = routeOf({ ...base, origin: "squeak" }, { canReply: () => true });
     expect(native.actions(caps, null)).toEqual(["reply", "earlier", "archiveChat", "diff"]);
   });
+});
 
 describe("the reply-turn rule", () => {
   const replier = { lastTurnText: () => "Pick one?", lastTurnId: () => "t9" };

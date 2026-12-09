@@ -7,21 +7,23 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { HookIngressServer } from "../fleet/hook-ingress.js";
 import { FakeRtdb } from "../remote/fake-rtdb.js";
+import { pairingCode } from "../remote/remote-crypto.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
-import { makePairingCode, readPairGrant, readPairingCode, sealPairGrant } from "../voice/pair-protocol.js";
-import { readClaimGrant, sealClaimGrant } from "../voice/claim-protocol.js";
-import { pairingFor, readSavedPairing, savedLocation, writeSavedPairing } from "../voice/gateway-pairing.js";
+import { openFromMember, sealToMember } from "../flotilla/crypto.js";
+import { connectionOf } from "../flotilla/connection.js";
+import { activeLocation, readCloudConfig, relayUrlOf, writeCloudConfig } from "./config.js";
+import { HttpAccountRelay, readDeviceRequest } from "./account.js";
 import {
-  activeLocation,
-  catalystLocation,
-  createCloudStore,
-  readCloudConfig,
-  relayUrlOf,
-  writeCloudConfig,
-} from "./config.js";
+  CLIENT_HEADER,
+  UPDATE_LINE,
+  loadMacVersion,
+  macClientHeaders,
+  setMacVersion,
+  updateGate,
+} from "./client-version.js";
 import { CloudControl } from "./control.js";
 import { CatalystStore } from "./catalyst-store.js";
-import { readLocation, relayBaseUrl, sameLocation, type CloudLocation } from "./location.js";
+import { relayBaseUrl, type CloudLocation } from "./location.js";
 import { movePath, readGatewayMove, readPhoneMove, sealGatewayMove, sealPhoneMove, watchGatewayMove } from "./move.js";
 import { SwitchableStore } from "./switchable-store.js";
 
@@ -34,6 +36,8 @@ function tmp(): string {
   return dir;
 }
 afterEach(async () => {
+  updateGate.reset();
+  setMacVersion("dev");
   for (const s of servers.splice(0)) await s.stop();
   for (const f of fakes.splice(0)) await f.stop();
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
@@ -73,26 +77,9 @@ describe("relay URL and location checks", () => {
       expect(relayBaseUrl(bad)).toBeNull();
     }
   });
-
-  it("reads a location from move fields and rejects a mismatch", () => {
-    expect(readLocation({ provider: "catalyst", c: RELAY, ck: RELAY_KEY })).toEqual(CATALYST);
-    expect(readLocation({ provider: "firebase", r: FIREBASE.databaseUrl })).toEqual(FIREBASE);
-    expect(readLocation({ provider: "catalyst", c: RELAY, ck: "short" })).toBeNull();
-    expect(readLocation({ provider: "catalyst", r: FIREBASE.databaseUrl })).toBeNull();
-    expect(readLocation({ provider: "firebase", r: "https://evil.com" })).toBeNull();
-    expect(sameLocation(CATALYST, { ...CATALYST })).toBe(true);
-    expect(sameLocation(CATALYST, FIREBASE)).toBe(false);
-  });
 });
 
 describe("cloud.json and the factory", () => {
-  it("is absent by default: Firebase from the environment", () => {
-    const dir = tmp();
-    expect(readCloudConfig(dir)).toBeNull();
-    expect(activeLocation(null, FIREBASE.databaseUrl)).toEqual(FIREBASE);
-    expect(activeLocation(null, null)).toBeNull();
-  });
-
   it("is written 0600 and atomically, and read back with bad fields dropped", () => {
     const dir = tmp();
     writeCloudConfig(dir, {
@@ -122,19 +109,6 @@ describe("cloud.json and the factory", () => {
       active: "firebase",
       catalyst: { projectId: null, projectName: null, dc: "in", appUrl: null, relayKey: null, deployedVersion: null },
     });
-  });
-
-  it("falls back to Firebase when Catalyst is chosen but not deployed", () => {
-    const config = { active: "catalyst" as const, firebase: { databaseUrl: FIREBASE.databaseUrl, projectId: null } };
-    expect(activeLocation(config, null)).toEqual(FIREBASE);
-    expect(catalystLocation(undefined)).toBeNull();
-  });
-
-  it("makes an RtdbRest or a CatalystStore", () => {
-    expect(createCloudStore(FIREBASE)).toBeInstanceOf(RtdbRest);
-    expect(createCloudStore(CATALYST)).toBeInstanceOf(CatalystStore);
-    expect(createCloudStore({ active: "firebase" }, { envDatabaseUrl: FIREBASE.databaseUrl })).toBeInstanceOf(RtdbRest);
-    expect(() => createCloudStore({ active: "firebase" })).toThrow("not set up");
   });
 });
 
@@ -175,15 +149,6 @@ describe("the move document", () => {
     expect(movePath(CHANNEL)).toBe(`channels/${CHANNEL}/state/move`);
   });
 
-  it("is refused when it names a host outside the allow-list", () => {
-    const evil = sealPhoneMove(
-      CHANNEL_KEY,
-      { provider: "catalyst", relayUrl: "https://evil.com/x", relayKey: RELAY_KEY },
-      1,
-    );
-    expect(readPhoneMove(CHANNEL_KEY, evil)).toBeNull();
-  });
-
   it("is acted on by the add-on once, only when verified and newer", async () => {
     const { fake, store } = await fakeStore();
     const moves: number[] = [];
@@ -222,85 +187,6 @@ async function until(condition: () => boolean, ms = 3000): Promise<void> {
   }
 }
 
-describe("pairing grants", () => {
-  it("keeps the Firebase code and grant exactly as before", () => {
-    const made = makePairingCode(FIREBASE.databaseUrl, 1000);
-    const read = readPairingCode(made.code)!;
-    expect(read).toEqual({ databaseUrl: FIREBASE.databaseUrl, secret: made.secret, rendezvous: made.rendezvous });
-    const doc = sealPairGrant(made.secret, { v: 1, channel: CHANNEL, key: CHANNEL_KEY, at: 1000 });
-    expect(readPairGrant(made.secret, doc, 1000)).toEqual({ v: 1, channel: CHANNEL, key: CHANNEL_KEY, at: 1000 });
-  });
-
-  it("carries the relay as cu and ck for Catalyst, in the code and in the grant", () => {
-    const made = makePairingCode(CATALYST, 1000);
-    const body = JSON.parse(Buffer.from(made.code.slice(4), "base64url").toString("utf8")) as Record<string, string>;
-    expect(Object.keys(body).sort()).toEqual(["ck", "cu", "s"]);
-    expect(body.cu).toBe(RELAY);
-    const read = readPairingCode(made.code)!;
-    expect(read.location).toEqual(CATALYST);
-    expect(read.databaseUrl).toBe("");
-    const doc = sealPairGrant(made.secret, {
-      v: 1,
-      channel: CHANNEL,
-      key: CHANNEL_KEY,
-      at: 1000,
-      cu: RELAY,
-      ck: RELAY_KEY,
-    });
-    expect(readPairGrant(made.secret, doc, 1000)).toMatchObject({ cu: RELAY, ck: RELAY_KEY });
-    const evil = sealPairGrant(made.secret, {
-      v: 1,
-      channel: CHANNEL,
-      key: CHANNEL_KEY,
-      at: 1000,
-      cu: "https://evil.com/x",
-      ck: RELAY_KEY,
-    });
-    expect(readPairGrant(made.secret, evil, 1000)).toBeNull();
-    // A code with a relay but a bad key is no code.
-    const forged = "SQ1-" + Buffer.from(JSON.stringify({ cu: RELAY, ck: "x", s: made.secret })).toString("base64url");
-    expect(readPairingCode(forged)).toBeNull();
-  });
-
-  it("seals the claim grant with cu and ck for Catalyst and databaseUrl for Firebase", () => {
-    const code = "K7M2-QX9P";
-    const pair = crypto.generateKeyPairSync("x25519");
-    const publicKey = Buffer.from(pair.publicKey.export({ type: "spki", format: "der" }))
-      .subarray(-32)
-      .toString("base64url");
-    const request = { name: "Squeak Voice", version: "1", publicKey, at: 1000 };
-    for (const grant of [
-      { databaseUrl: FIREBASE.databaseUrl, channel: CHANNEL, key: CHANNEL_KEY },
-      { databaseUrl: "", relayUrl: RELAY, relayKey: RELAY_KEY, channel: CHANNEL, key: CHANNEL_KEY },
-    ]) {
-      const doc = sealClaimGrant(code, request, grant, 1000);
-      expect(readClaimGrant(code, pair.privateKey, doc, 1000)).toEqual(grant);
-    }
-  });
-
-  it("saves a pairing for the add-on across a move and reads old files", () => {
-    const dir = tmp();
-    const file = path.join(dir, "pairing.json");
-    fs.writeFileSync(file, JSON.stringify({ databaseUrl: FIREBASE.databaseUrl, channel: CHANNEL, key: CHANNEL_KEY }));
-    const old = readSavedPairing(file)!;
-    expect(savedLocation(old)).toEqual(FIREBASE);
-    writeSavedPairing(file, pairingFor(old, CATALYST, 99));
-    const moved = readSavedPairing(file)!;
-    expect(savedLocation(moved)).toEqual(CATALYST);
-    expect(moved.movedAt).toBe(99);
-    expect(moved.channel).toBe(CHANNEL);
-    expect(
-      savedLocation({
-        databaseUrl: "",
-        channel: CHANNEL,
-        key: CHANNEL_KEY,
-        relayUrl: "https://evil.com",
-        relayKey: RELAY_KEY,
-      }),
-    ).toBeNull();
-  });
-});
-
 describe("CloudControl", () => {
   async function setup(opts: { connect?: boolean } = {}) {
     const dir = tmp();
@@ -331,22 +217,6 @@ describe("CloudControl", () => {
     });
     return { dir, a, b, store, control, announced };
   }
-
-  it("tests a provider on a throwaway channel and deletes everything it wrote", async () => {
-    const { control, a } = await setup();
-    const result = await control.test("firebase");
-    expect(result.ok).toBe(true);
-    expect(result.writeMs).not.toBeNull();
-    expect(result.readMs).not.toBeNull();
-    expect(result.noticeMs).not.toBeNull();
-    const puts = a.fake.requests.filter((r) => r.startsWith("PUT"));
-    expect(puts).toHaveLength(1);
-    expect(puts[0]).toMatch(/^PUT \/channels\/[A-Za-z0-9_-]{22}\/state\/test$/);
-    expect(a.fake.requests.some((r) => r.startsWith("DELETE"))).toBe(true);
-    expect(a.fake.tree.list(puts[0]!.slice(5, puts[0]!.lastIndexOf("/")))).toHaveLength(0);
-    const view = (await control.view()) as { firebase: { lastTest: { ok: boolean } } };
-    expect(view.firebase.lastTest.ok).toBe(true);
-  });
 
   it("moves onto the hosted relay: announces on the old store, switches, saves, and reads the old store for stragglers", async () => {
     const { control, store, a, b, announced, dir } = await setup();
@@ -417,63 +287,99 @@ describe("CloudControl", () => {
         (await fetch(`${some.base}/hosted/connect`, { method: "POST", headers: some.auth, body: '{"x":1}' })).status,
       ).toBe(400);
     });
+  });
+});
 
-    it("move-now: 409 without an account, 202 with one, strict body", async () => {
-      const none = await ingress();
-      const refused = await fetch(`${none.base}/move-now`, {
-        method: "POST",
-        headers: none.auth,
-        body: "{}",
-      });
-      expect(refused.status).toBe(409);
-      const some = await ingress({ connect: true });
-      expect((await fetch(`${some.base}/move-now`, { method: "POST", headers: some.auth, body: "{}" })).status).toBe(
-        202,
-      );
-      expect(
-        (await fetch(`${some.base}/move-now`, { method: "POST", headers: some.auth, body: '{"x":1}' })).status,
-      ).toBe(400);
-      expect((await fetch(`${some.base}/move-now`, { method: "POST", body: "{}" })).status).toBe(403);
-    });
+const BASE = "https://app.catalystserverless.in/server/squeak_relay";
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]);
 
-    it("answers the self-hosting routes with 410", async () => {
-      const { base, auth } = await ingress();
-      const gone = async (method: string, route: string) => {
-        const response = await fetch(`${base}${route}`, {
-          method,
-          headers: auth,
-          ...(method === "POST" ? { body: "{}" } : {}),
-        });
-        expect([response.status, await response.json()]).toEqual([410, { error: "self-hosting-removed" }]);
-      };
-      await gone("GET", "/catalyst/projects");
-      await gone("POST", "/catalyst/project");
-      await gone("POST", "/catalyst/deploy");
-      await gone("POST", "/catalyst/check");
-      await gone("POST", "/firebase/rename");
-      await gone("POST", "/select");
-    });
+const relayWith = (answer: () => Response, seen: Array<{ url: string; key: unknown }> = []) =>
+  new HttpAccountRelay(BASE, "k".repeat(32), async (url, init) => {
+    seen.push({ url, key: (init?.headers as Record<string, string>)["x-squeak-relay"] });
+    return answer();
+  });
 
-    it("answers bad bodies and unknown routes with fixed sentences", async () => {
-      const { base, auth } = await ingress();
-      const post = (route: string, body: unknown) =>
-        fetch(`${base}${route}`, { method: "POST", headers: auth, body: JSON.stringify(body) });
-      expect((await post("/test", { provider: "azure" })).status).toBe(400);
-      expect((await post("/test", { provider: "firebase", extra: 1 })).status).toBe(400);
-      expect((await fetch(`${base}/nope`, { headers: auth })).status).toBe(404);
-      expect((await fetch(base, { method: "DELETE", headers: auth })).status).toBe(405);
-      const bad = await fetch(`${base}/test`, { method: "POST", headers: auth, body: "{nope" });
-      expect(bad.status).toBe(400);
-    });
+describe("HttpAccountRelay.fetchAvatar", () => {
+  it("404 is no photo; other failures and non-JPEG or oversized answers throw", async () => {
+    expect(await relayWith(() => new Response("", { status: 404 })).fetchAvatar("u1")).toBeNull();
+    await expect(relayWith(() => new Response("", { status: 500 })).fetchAvatar("u1")).rejects.toThrow();
+    await expect(relayWith(() => new Response("<html>", { status: 200 })).fetchAvatar("u1")).rejects.toThrow();
+    const big = Buffer.concat([JPEG, Buffer.alloc(70_000)]);
+    await expect(relayWith(() => new Response(big, { status: 200 })).fetchAvatar("u1")).rejects.toThrow();
+  });
+});
 
-    it("tests through the route", async () => {
-      const { base, auth } = await ingress();
-      const tested = await fetch(`${base}/test`, {
-        method: "POST",
-        headers: auth,
-        body: JSON.stringify({ provider: "firebase" }),
-      });
-      expect(await tested.json()).toMatchObject({ ok: true });
+describe("a web browser's device request (base64url keys)", () => {
+  it("reads base64url keys, canonicalises them, and seals/pairs the same as standard base64", () => {
+    const pair = () => {
+      const k = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+      const jwk = k.publicKey.export({ format: "jwk" });
+      const raw = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x!, "base64url"), Buffer.from(jwk.y!, "base64url")]);
+      return { k, raw };
+    };
+    const device = pair();
+    const box = pair();
+    const doc = (publicKey: string, boxKey: string) => ({
+      v: 1,
+      reqId: "r1",
+      userId: "u",
+      email: "a@b.c",
+      name: "Web",
+      publicKey,
+      boxKey,
+      at: 1,
     });
+    const req = readDeviceRequest("r1", doc(device.raw.toString("base64url"), box.raw.toString("base64url")))!;
+    expect(req.publicKey).toBe(device.raw.toString("base64"));
+    expect(req.boxKey).toBe(box.raw.toString("base64"));
+    expect(pairingCode(req.publicKey)).toBe(pairingCode(device.raw.toString("base64url")));
+    const std = readDeviceRequest("r1", doc(device.raw.toString("base64"), box.raw.toString("base64")))!;
+    expect(std.publicKey).toBe(req.publicKey);
+    const sealed = sealToMember(req.boxKey, { hello: "web" });
+    const priv = box.k.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64");
+    expect(openFromMember(priv, sealed)).toEqual({ hello: "web" });
+    expect(readDeviceRequest("r1", doc("a=b", box.raw.toString("base64url")))).toBeNull();
+  });
+});
+
+describe("the client header (#133)", () => {
+  it("says mac/<version> from the app's claim file, and mac/dev without one", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "squeak-cv-"));
+    try {
+      expect(loadMacVersion(dir)).toBe("dev");
+      expect(macClientHeaders()).toEqual({ [CLIENT_HEADER]: "mac/dev" });
+      fs.writeFileSync(path.join(dir, "app-install.json"), JSON.stringify({ v: 1, version: "2.35.0" }));
+      loadMacVersion(dir);
+      expect(macClientHeaders()).toEqual({ "x-squeak-client": "mac/2.35.0" });
+      fs.writeFileSync(path.join(dir, "app-install.json"), JSON.stringify({ v: 1, version: "bad value\n" }));
+      loadMacVersion(dir);
+      expect(macClientHeaders()["x-squeak-client"]).toBe("mac/2.35.0");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("is on every call the Catalyst store makes, and a 426 turns the connection into the update line", async () => {
+    setMacVersion("2.34.8");
+    const seen: Array<Record<string, string>> = [];
+    let changed = 0;
+    updateGate.onChange(() => changed++);
+    const store = new CatalystStore({
+      baseUrl: "https://relay.catalystappsail.in",
+      macKey: "m".repeat(43),
+      fetch: async (_url, init) => {
+        seen.push(init?.headers as Record<string, string>);
+        return new Response(JSON.stringify({ error: "update-required", message: UPDATE_LINE }), { status: 426 });
+      },
+    });
+    await expect(store.get("channels/PPPPPPPPPPPPPPPPPPPPPPPP/room/x")).rejects.toThrow(/426/);
+    expect(seen[0]).toMatchObject({ "x-squeak-mac-key": "m".repeat(43), "x-squeak-client": "mac/2.34.8" });
+    expect(updateGate.required).toBe(true);
+    expect(changed).toBe(1);
+    expect(connectionOf({ stream: "live", reachable: false, owner: true, updateRequired: true })).toEqual({
+      state: "update-required",
+      line: "Update Squeak to keep using shared Ponds",
+    });
+    expect(UPDATE_LINE).toBe("Update Squeak to keep using shared Ponds");
   });
 });

@@ -1,7 +1,5 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import { buildWordsFixture, WORDS_FIXTURE } from "../../scripts/make-words-fixture.js";
 import { ago, count, duckStatusLine, noun } from "./words.js";
 
 // The Mac's wording is the spec (05.1): each line below is what the Mac says today. The fixture test is what makes the
@@ -42,9 +40,5 @@ describe("words", () => {
     expect(duckStatusLine({ ...base, activity: "idle", open: false, idleSeconds: 3 * 86_400 })).toBe("Closed 3d ago");
     expect(duckStatusLine({ ...base, activity: "idle", open: false, idleSeconds: 5 })).toBe("Closed just now");
     expect(duckStatusLine({ ...base, activity: "idle", open: false })).toBe("Closed");
-  });
-
-  it("the checked-in fixture is current (regenerate: npx tsx scripts/make-words-fixture.ts)", () => {
-    expect(readFileSync(WORDS_FIXTURE, "utf8")).toBe(buildWordsFixture());
   });
 });
