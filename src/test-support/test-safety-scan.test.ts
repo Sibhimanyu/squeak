@@ -14,7 +14,6 @@ const RUNS_BINARY_ALLOWED: Record<string, string> = {
 const REAL_SUPPORT_PATH_ALLOWED: Record<string, string> = {
   "test-support/safety-guard.test.ts": "builds the real path to prove the guard refuses writes to it",
   "test-support/test-safety-scan.test.ts": "holds the pattern",
-  "squeak/paths.test.ts": "pure path computation against a made-up home, writes nothing",
 };
 
 function testFiles(dir = src): string[] {
@@ -58,7 +57,6 @@ describe("test safety scan", () => {
   it("every allow-list entry still exists and still needs its entry", () => {
     for (const file of Object.keys(RUNS_BINARY_ALLOWED)) expect(files, file).toContain(file);
     for (const file of Object.keys(REAL_SUPPORT_PATH_ALLOWED)) expect(files, file).toContain(file);
-    for (const file of ["squeak/paths.test.ts"]) expect(REAL_SUPPORT_PATH.test(read(file)), file).toBe(true);
   });
 
   it("the patterns catch what they are for", () => {
