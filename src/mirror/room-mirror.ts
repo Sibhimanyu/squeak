@@ -36,6 +36,7 @@ import { MirrorStore, OUTBOX_WINDOW_MS, type MirrorKind, type OutboxOp, type Out
 import {
   PermanentRefusal,
   PostAnswerLost,
+  type BatchOutcome,
   type MirrorAdapter,
   type MirrorMessage,
   type MirrorButton,
@@ -190,8 +191,8 @@ export interface MirrorSink {
 }
 interface Lane {
   running: Promise<void> | null;
-  /** The queue row being sent now: a change to the same post waits behind it instead of merging into it. */
-  inflight: number | null;
+  /** The queue rows being sent now (one, or a batch): a change to the same post waits behind them instead of merging into one. */
+  inflight: number[];
   cancelTimer: (() => void) | null;
 }
 
@@ -201,6 +202,8 @@ const ATTEMPTS = 3;
 const BACKOFF_FIRST_MS = 30_000;
 const BACKOFF_MAX_MS = 30 * 60_000;
 const PROGRESS_EDIT_MS = 30_000;
+/** A post with no id is only called missing once the platform has had this long to show it in its history. */
+const LOST_SETTLE_MS = 60_000;
 const progressId = (taskId: string): string => `progress:${taskId}`;
 type DeliveryRead = Awaited<ReturnType<NonNullable<MirrorAdapter["readDelivery"]>>>;
 
@@ -920,7 +923,7 @@ ${body}`;
     const key = laneKey(platform, pondId);
     let lane = this.lanes.get(key);
     if (!lane) {
-      lane = { running: null, inflight: null, cancelTimer: null };
+      lane = { running: null, inflight: [], cancelTimer: null };
       this.lanes.set(key, lane);
     }
     return lane;
@@ -948,6 +951,8 @@ ${body}`;
     if (!adapter) return;
     const lane = this.laneOf(platform, pondId);
     if (lane.running) return;
+    // A platform that cannot be written to yet keeps the queue as it is; `resume` starts it again.
+    if (adapter.ready && !adapter.ready()) return;
     lane.cancelTimer?.();
     lane.cancelTimer = null;
     lane.running = this.drain(lane, adapter, pondId, force).finally(() => {
@@ -961,6 +966,11 @@ ${body}`;
         // The queue is unreadable: the next send or the restart picks it up, as in `drain`.
       }
     });
+  }
+
+  /** A platform that was not ready is: its lanes send what waited, in order (the handler was pasted again). */
+  resume(platform: string): void {
+    for (const l of this.o.store.outboxLanes()) if (l.platform === platform) this.kick(l.platform, l.pondId, true);
   }
 
   /** Retries every lane now, backoff or not (tests, and a later "try again"). */
@@ -997,10 +1007,15 @@ ${body}`;
         this.o.store.outboxDone(row.id);
         continue;
       }
-      lane.inflight = row.id;
+      const group = adapter.batch ? this.batchFrom(adapter, row, now) : [];
+      lane.inflight = group.length > 1 ? group.map((g) => g.row.id) : [row.id];
       try {
-        await this.send(adapter, binding.target, row, reads);
-        this.o.store.outboxDone(row.id);
+        if (group.length > 1) {
+          await this.sendBatch(adapter, binding.target, group);
+        } else {
+          await this.send(adapter, binding.target, row, reads);
+          this.o.store.outboxDone(row.id);
+        }
       } catch (error) {
         if (error instanceof PermanentRefusal) {
           // Refused for good: kept with its reason, out of the lane, so the sends behind it go on.
@@ -1020,8 +1035,9 @@ ${body}`;
         this.armTimer(lane, platform, pondId, wait);
         return;
       } finally {
-        lane.inflight = null;
+        lane.inflight = [];
       }
+      if (adapter.ready && !adapter.ready()) return;
     }
   }
 
@@ -1046,12 +1062,8 @@ ${body}`;
     return rootExternalId ? { rootExternalId, chatId: known?.threadChatId ?? null } : undefined;
   }
 
-  private async send(
-    adapter: MirrorAdapter,
-    target: string,
-    row: OutboxRow,
-    reads: Map<string, Promise<DeliveryRead>>,
-  ): Promise<void> {
+  /** The send as it goes out now: the message with its thread and quote filled in from what the mirror has learned. */
+  private resolve(adapter: MirrorAdapter, row: OutboxRow) {
     const msg = JSON.parse(row.msg) as MirrorMessage;
     const { platform, pondId, postId } = row;
     const store = this.o.store;
@@ -1067,9 +1079,93 @@ ${body}`;
     const thread =
       getThread(msg.threadUnder ?? first?.source?.threadUnder) ?? quoteThread ?? msg.thread ?? first?.msg.thread;
     if (thread) msg.thread = thread;
-
     const known = store.externalIdOf(platform, pondId, postId);
     const op: Op = { kind: row.op, as: row.as, postId, msg };
+    return { msg, thread, parts, known, op, quote };
+  }
+
+  /**
+   * The lane's due sends that go out as one call, starting with `head`: only first sends of a single-part post the platform
+   * says may be batched, in queue order. The batch ends before a post whose thread root or quote is another post of it
+   * (that root's id is not known until the batch is answered). Fewer than two: the head goes the ordinary way.
+   */
+  private batchFrom(adapter: MirrorAdapter, head: OutboxRow, now: number) {
+    const batch = adapter.batch!;
+    const group: Array<{ row: OutboxRow; msg: MirrorMessage; want: MirrorMessage; op: Op }> = [];
+    const inBatch = new Set<string>();
+    for (const row of this.o.store.outboxFront(adapter.platform, head.pondId, batch.limit)) {
+      if (row.id !== head.id && (row.nextAt > now || now - row.queuedAt > OUTBOX_WINDOW_MS)) break;
+      if (row.op !== "post" || row.posted) break;
+      const { msg, parts, known, op } = this.resolve(adapter, row);
+      if (parts.length || known) break;
+      const under = [msg.threadUnder, msg.quoteUnder];
+      if (under.some((id) => id !== undefined && inBatch.has(id))) break;
+      const desired = adapter.split?.(msg) ?? [msg];
+      const want = desired[0];
+      if (desired.length !== 1 || !want || !batch.accepts(want)) break;
+      group.push({ row, msg, want, op });
+      inBatch.add(row.postId);
+    }
+    return group;
+  }
+
+  /**
+   * Sends a group as one call and settles each post by its own outcome, exactly as a single send would: an id is
+   * remembered, a refusal is a dead letter, a post the call did not reach stays queued for the next batch. A lost answer
+   * records every post as sent with no id: the delivery check (ADR 0017) finds each one in the channel's history, and posts
+   * again only what is truly missing.
+   */
+  private async sendBatch(
+    adapter: MirrorAdapter,
+    target: string,
+    group: Array<{ row: OutboxRow; msg: MirrorMessage; want: MirrorMessage; op: Op }>,
+  ): Promise<void> {
+    const store = this.o.store;
+    let outcomes: BatchOutcome[];
+    try {
+      outcomes = await adapter.batch!.send(
+        target,
+        group.map((g) => g.want),
+      );
+    } catch (error) {
+      if (!(error instanceof PostAnswerLost)) throw error;
+      logger.warn("room mirror took a batch as sent: the platform's answer was lost; the delivery check will find it", {
+        platform: adapter.platform,
+        ops: group.length,
+      });
+      outcomes = group.map(() => ({ id: null }));
+    }
+    if (outcomes.length === 0) throw new Error("The platform ran none of the batch");
+    for (const [index, outcome] of outcomes.entries()) {
+      const item = group[index];
+      if (!item) break;
+      if ("refused" in outcome) {
+        logger.warn("room mirror: the platform refused a send for good; moved to dead letters", {
+          platform: adapter.platform,
+          op: item.row.op,
+          reason: outcome.refused,
+        });
+        store.outboxDead(item.row, outcome.refused, this.now());
+        continue;
+      }
+      store.outboxPosted(item.row.id, outcome.id);
+      this.rememberPost(adapter, item.op, outcome.id);
+      store.recordDelivery(adapter.platform, item.msg, [
+        { part: 0, id: outcome.id, msg: item.want, at: this.now() },
+      ]);
+      store.outboxDone(item.row.id);
+    }
+  }
+
+  private async send(
+    adapter: MirrorAdapter,
+    target: string,
+    row: OutboxRow,
+    reads: Map<string, Promise<DeliveryRead>>,
+  ): Promise<void> {
+    const { platform, pondId, postId } = row;
+    const store = this.o.store;
+    const { msg, thread, parts, known, op } = this.resolve(adapter, row);
     if (op.kind === "edit" && !known && !parts.length && !store.kindOf(platform, pondId, postId)) return;
     if (op.kind === "delete") {
       const remaining = parts.length ? parts : known ? [{ part: 0, id: known, msg, at: 0 }] : [];
@@ -1113,9 +1209,25 @@ ${body}`;
       const sameButtons = JSON.stringify(last?.msg.buttons) === JSON.stringify(want.buttons);
       const unchanged = sameText && sameButtons && !wrongThread;
       const checked = op.kind === "check";
+      // A post whose answer was lost has no id yet: the history is where it is found (ADR 0017), by its text among the
+      // messages the mirror has no id for. Found: it has its id now. Not there once the platform had time to show it:
+      // it never arrived, and goes out again.
+      let lostMissing = false;
+      if (checked && delivery && last && !last.id && !wrongThread) {
+        const taken = store.knownExternalIds(platform, pondId);
+        const hit = [...delivery.messages].find(([mid, text]) => !taken.has(mid) && delivery!.matches(text, want));
+        if (hit) {
+          parts[index] = { ...last, id: hit[0] };
+          if (index === 0) this.rememberPost(adapter, op, hit[0]);
+          store.recordDelivery(platform, msg, parts);
+          continue;
+        }
+        if (!(delivery.covers(last.at) && this.now() - last.at > LOST_SETTLE_MS)) continue;
+        lostMissing = true;
+      }
       if (checked && progress && last && this.now() - last.at < PROGRESS_EDIT_MS) return;
       if (!checked && unchanged) continue;
-      if (checked && !missing && !wrongThread) {
+      if (checked && !missing && !wrongThread && !lostMissing) {
         if (matches && sameButtons) {
           if (!unchanged) {
             parts[index] = { part: index, id, msg: want, at: at ?? this.now() };
@@ -1190,7 +1302,10 @@ ${body}`;
     }
   }
 
-  /** Posts a part and recovers its id when the transport gave no definite answer. */
+  /**
+   * Posts a part. A post the platform may have taken but whose answer was lost is recorded as sent without an id (never
+   * posted twice, never guessed from recent messages): the delivery check finds it in the platform's history later.
+   */
   private async postId(
     adapter: MirrorAdapter,
     target: string,
@@ -1201,37 +1316,14 @@ ${body}`;
     try {
       id = await adapter.post(target, msg);
     } catch (error) {
-      if (error instanceof PermanentRefusal) throw error;
-      if (error instanceof PostAnswerLost) {
-        let looked = false;
-        id = null;
-        if (adapter.findPosted) {
-          try {
-            id = await adapter.findPosted(target, msg);
-            looked = true;
-          } catch {
-            looked = false;
-          }
-        }
-        if (looked && !id) throw error;
-        if (!looked) {
-          logger.warn("room mirror took a post as sent: Cliq's answer and the read-back were both lost", {
-            platform: adapter.platform,
-          });
-          accepted(null);
-          return null;
-        }
-      } else {
-        const found = adapter.findPosted ? await adapter.findPosted(target, msg).catch(() => null) : null;
-        if (!found) throw error;
-        id = found;
-      }
+      if (!(error instanceof PostAnswerLost)) throw error;
+      logger.warn("room mirror took a post as sent: the platform's answer was lost; the delivery check will find it", {
+        platform: adapter.platform,
+      });
+      accepted(null);
+      return null;
     }
     accepted(id);
-    if (!id && adapter.resolveId) {
-      id = await adapter.resolveId(target, msg).catch(() => null);
-      if (id) accepted(id);
-    }
     return id;
   }
 

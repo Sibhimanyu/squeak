@@ -4,12 +4,15 @@
 // registers no timer (`cliq-module.test.ts` pins it).
 //
 // Not under addons/: Telegram and Cliq share channel plumbing (src/channels/); a later move is noted in docs/agents/layout.md.
+import path from "node:path";
+
 import type { CliqChannel } from "./channel.js";
 import type { CliqWebhook } from "./client.js";
 import { buildCliqLinks, createCliqChannel, type CliqHostDeps } from "./cliq-host.js";
 import type { CliqLinks } from "./cliq-links.js";
 import { CliqStore } from "./cliq-store.js";
 import { CliqHandlers } from "./handlers.js";
+import { CLIQ_HANDLER_CONTRACT_FILE, HandlerContract } from "./handler-contract.js";
 import { LinkedAccounts } from "./linked-accounts.js";
 import { CliqMirrorSetup } from "./mirror-setup.js";
 import { CliqPondViews, cliqChannelMirrored, type CliqPondView } from "./pond-view.js";
@@ -139,6 +142,18 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
     return links;
   }
 
+  // What each pasted handler last reported. The daemon hears the records and writes it; the session host reads it. When
+  // the Incoming Webhook handler becomes current the host is told, so its waiting lanes go and Cliq's history is read.
+  const contract = new HandlerContract({
+    file: path.join(config.supportDir, CLIQ_HANDLER_CONTRACT_FILE),
+    onChange: (piece, current) => {
+      if (piece === "incoming" && current) {
+        void Promise.resolve()
+          .then(() => deps.nativeHost.mirrorInbound({ kind: "contract" }))
+          .catch(() => undefined);
+      }
+    },
+  });
   const handlers = new CliqHandlers({
     envPath: deps.envPath,
     supportDir: config.supportDir,
@@ -168,6 +183,7 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
   });
   const linked = new LinkedAccounts(cliqLinks);
   const wizard = new CliqWizard({
+    contract,
     envPath: deps.envPath,
     supportDir: config.supportDir,
     handlers,
@@ -207,6 +223,7 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
       pushCounter: deps.pushCounter(),
       roomMoments: deps.roomMoments(),
       cliqHandlers: handlers,
+      contract,
       mirrorInbound: (body) => deps.nativeHost.mirrorInbound(body),
       mirrorSetup,
       wizard,

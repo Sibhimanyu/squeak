@@ -49,20 +49,8 @@ export interface CliqInboxRecord {
   cmdId?: string;
   /** `op-seen`: the name of a Participation operation Squeak does not act on (a probe: does Cliq send reaction events?). */
   operation?: string;
-  /** The Incoming Webhook handler's version (`CLIQ_INCOMING_VERSION`); older handlers send none. */
-  v?: number;
-}
-
-/**
- * The version of the Deluge piece that wrote a record. Incoming Webhook records carry `v`. The Button and Reply
- * functions (`squeakbutton`, `squeakreply`) did not before v4, so a record without `v` that carries `orgid` (added in
- * v4) is v4 and one without is older (0).
- * NOTE: the next Deluge change should add an explicit `v` to the squeakbutton/squeakreply records; then this fallback
- * can go.
- */
-export function pieceVersionOf(record: Pick<CliqInboxRecord, "v" | "orgId">): number {
-  if (record.v !== undefined) return record.v;
-  return record.orgId ? 4 : 0;
+  /** The version the piece that wrote this record stamped on it (handler-contract.ts); `legacy-<n>` for an old integer, absent when it sent none. */
+  v?: string;
 }
 
 /**
@@ -351,7 +339,7 @@ export class CliqRelayInbox {
         : {}),
       ...(kind === "result" ? { cmdId: asString(value.cmdid) } : {}),
       ...(kind === "op-seen" ? { operation: asString(value.operation).slice(0, 60) } : {}),
-      ...(Number.isFinite(Number(value.v)) && Number(value.v) > 0 ? { v: Number(value.v) } : {}),
+      ...versionOf(value.v),
     };
   }
 }
@@ -367,4 +355,11 @@ function noteOperationSeen(operation: string): void {
 
 function asString(value: unknown): string {
   return typeof value === "string" ? value : typeof value === "number" ? String(value) : "";
+}
+
+/** A record's `v`: a derived version string as is, an old integer as `legacy-<n>` (it only ever reads as stale). */
+export function versionOf(raw: unknown): { v?: string } {
+  if (typeof raw === "string" && /^[0-9a-f]{12}$/.test(raw)) return { v: raw };
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? { v: `legacy-${n}` } : {};
 }

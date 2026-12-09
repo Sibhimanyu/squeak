@@ -20,7 +20,8 @@ import { bindCliqMirror, CLIQ_PLATFORM } from "./cliq-mirror.js";
 import { parseCliqTarget } from "./cliq-mirror-adapter.js";
 import { parseCliqWebhookUrl } from "./client.js";
 import type { CliqHandlers } from "./handlers.js";
-import { CLIQ_INCOMING_VERSION, CLIQ_MIRROR_CONNECTION, CLIQ_MIRROR_SCOPES, cliqMirrorHandlerBlocks } from "./setup.js";
+import { expectedVersions } from "./handler-contract.js";
+import { CLIQ_MIRROR_CONNECTION, CLIQ_MIRROR_SCOPES, cliqMirrorHandlerBlocks } from "./setup.js";
 
 /** What the Cliq side tells the setup as it happens (the inbox hooks call these). */
 export interface MirrorSetupEvents {
@@ -592,10 +593,10 @@ export class CliqMirrorSetup implements MirrorSetupEvents {
       logger.info("cliq mirror repair answer", { keys: Object.keys(result).sort(), v: result.v ?? null });
       // In order: refused, then the handler's version, then the fields.
       if (!result.ok) return { ok: false, reason: `Cliq refused: ${result.error ?? "no reason given"}` };
-      if ((result.v ?? 0) < CLIQ_INCOMING_VERSION)
+      if (result.v !== expectedVersions().incoming)
         return {
           ok: false,
-          reason: `Cliq's handler is out of date (${result.v ? `v${result.v}` : "older than v5"}); paste Handler 1 again in Settings, then press Fix.`,
+          reason: "Cliq's handler is out of date; paste the Incoming Webhook handler again in Settings, then press Fix.",
         };
       if (result.botAdded === undefined) return { ok: false, reason: "Cliq's answer was missing bot_added." };
       if (result.threadsOn === undefined) return { ok: false, reason: "Cliq's answer was missing threads_on." };

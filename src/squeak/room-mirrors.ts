@@ -14,6 +14,7 @@ import { parseCliqTarget } from "../cliq/cliq-mirror-adapter.js";
 import { CliqLinks, dcOfCliqHost, type LinkedPondMember } from "../cliq/cliq-links.js";
 import { activeLocation, readCloudConfig } from "../cloud/config.js";
 import { CliqStore } from "../cliq/cliq-store.js";
+import { CLIQ_HANDLER_CONTRACT_FILE, HandlerContract } from "../cliq/handler-contract.js";
 import { CLIQ_MIRROR_STATE_FILE } from "../cliq/mirror-setup.js";
 import type { MirrorMembersPort, RoomMirrorOptions } from "../mirror/room-mirror.js";
 import { duckImageUrl } from "../shared/duck-colour.js";
@@ -252,6 +253,8 @@ export function startRoomMirrors(d: {
     };
     const running = startCliqMirror({
       ...(d.transport ? { transport: d.transport } : {}),
+      // The daemon writes what each pasted handler last reported; this host only reads it (and waits while stale).
+      ...(d.supportDir ? { contract: new HandlerContract({ file: path.join(d.supportDir, CLIQ_HANDLER_CONTRACT_FILE) }) } : {}),
       people: {
         storage: { load: () => cliqStore.listCliqPeople(), save: (name, id) => cliqStore.setCliqPerson(name, id) },
         seed: () => [
