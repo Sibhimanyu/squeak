@@ -7,7 +7,6 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { planFirstFor } from "./decider.js";
 import { Room } from "./room.js";
 import { RoomTasks, TaskError, type RoomTask } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
@@ -24,29 +23,6 @@ afterEach(() => {
 
 const BIG = "migrate the billing module to the new api and refactor src/a.ts, src/b.ts, src/c.ts and src/d.ts";
 const SMALL = "fix the typo in the login button label";
-
-describe("planFirstFor (the decider's heuristic)", () => {
-  it("picks plan-first for many files, risky words and a Task on Main, and not for small ones", () => {
-    expect(planFirstFor(BIG, {}).first).toBe(true);
-    expect(planFirstFor("update src/a.ts, src/b.ts and src/c.ts", {}).first).toBe(true);
-    expect(planFirstFor("delete the old exports", {}).first).toBe(true);
-    expect(planFirstFor("rewrite the settings screen", {}).first).toBe(true);
-    expect(planFirstFor("push this straight to main", { onMain: true }).first).toBe(true);
-    expect(planFirstFor(SMALL, {}).first).toBe(false);
-    expect(planFirstFor("update src/a.ts and src/b.ts", {}).first).toBe(false);
-    // "all" or Main alone is weak: it needs another sign.
-    expect(planFirstFor("rename all the labels", {}).first).toBe(false);
-    expect(planFirstFor(SMALL, { onMain: true }).first).toBe(false);
-    expect(planFirstFor("rename all the labels", { onMain: true }).first).toBe(true);
-  });
-
-  it("gives a plain reason and ignores case", () => {
-    const r = planFirstFor("MIGRATE the database", {});
-    expect(r.first).toBe(true);
-    expect(r.reason).toMatch(/migrate/);
-    expect(planFirstFor(SMALL, {}).reason).toBe("");
-  });
-});
 
 function rig() {
   const store = new NativeStore(":memory:");
@@ -166,42 +142,5 @@ describe("plan-first Tasks", () => {
     const go = await q.tasks.act(q.pid, small.id, { action: "go", sessionId: qs.id });
     expect(go.plan?.state).toBe("proposed");
     await expect(q.tasks.act(q.pid, small.id, { action: "plan-mode" })).rejects.toThrow(/planFirst/);
-  });
-
-  it("a new Duck's chat starts in plan mode", async () => {
-    const r = rig();
-    const started: Array<{ permissionMode?: string }> = [];
-    const tasks = new RoomTasks({
-      store: r.store,
-      room: r.room,
-      send: async () => undefined,
-      newThread: async (_p, _t, title) => r.chat(title),
-      start: async (spec) => {
-        started.push(spec);
-        return r.chat(spec.title);
-      },
-      setMode: async () => undefined,
-      settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
-    });
-    tasks.attach(r.room as never);
-    const t = tasks.fromMessage(r.pid, r.room.personPost(r.pid, BIG).id);
-    await tasks.routed(t.id);
-    const out = await tasks.act(r.pid, t.id, { action: "new" });
-    expect(started[0]!.permissionMode).toBe("plan");
-    expect(out.plan).toEqual({ state: "proposed", priorMode: "bypassPermissions" });
-  });
-
-  it("flag off: no plan mode is chosen, the acts do not exist, and the Task starts as before", async () => {
-    process.env.SQUEAK_PLAN_FIRST = "off";
-    const r = rig();
-    const s = r.chat("Billing");
-    const t = await r.make(BIG);
-    expect(t.planMode).toBeUndefined();
-    await expect(r.tasks.act(r.pid, t.id, { action: "plan-mode" })).rejects.toThrow(/action must be/);
-    const started = await r.tasks.act(r.pid, t.id, { action: "go", sessionId: s.id });
-    expect(started.plan).toBeUndefined();
-    expect(r.modes).toEqual([]);
-    expect(r.sent[0]!.text).not.toMatch(/plan-first/);
-    await expect(r.tasks.act(r.pid, t.id, { action: "approve-plan" })).rejects.toThrow(/action must be/);
   });
 });

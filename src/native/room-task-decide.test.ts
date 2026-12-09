@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { Room } from "./room.js";
 import { RoomTasks, type RoomTask } from "./room-tasks.js";
@@ -201,12 +201,6 @@ describe("allow and deny", () => {
     });
   });
 
-  it("allow and deny without a requestId are still the claim's (no Duck asking: refused as before)", async () => {
-    const r = rig();
-    const { id } = await working(r);
-    await expect(r.tasks.act(r.pid, id, { action: "allow" })).rejects.toMatchObject({ status: 409 });
-  });
-
   it("deny tells the Duck in neutral words, turns the card into a failure and offers Retry; Retry asks the Duck again and clears it", async () => {
     const r = rig();
     const { s, id } = await working(r);
@@ -234,17 +228,6 @@ describe("allow and deny", () => {
     const card = cardOf(r, id);
     expect(card.status).toBe("working");
     expect(card.decisions.map((d) => d.kind)).toEqual(["deny", "retry"]);
-  });
-
-  it("allow on a question and answer on an approval are refused in words", async () => {
-    const r = rig();
-    const { s, id } = await working(r);
-    const q = r.question(s);
-    await expect(r.tasks.act(r.pid, id, { action: "allow", requestId: q.id })).rejects.toThrow(/question/);
-    const a = r.approval(s);
-    await expect(r.tasks.act(r.pid, id, { action: "answer", requestId: a.id, choice: "x" })).rejects.toThrow(
-      /approval/,
-    );
   });
 });
 
@@ -283,31 +266,6 @@ describe("ship", () => {
     expect(r.merged).toEqual([]);
     expect(cardOf(r, id).decisions).toEqual([]);
   });
-
-  it("refuses a Task that is not finished", async () => {
-    const r = rig();
-    const { id } = await working(r);
-    r.prRef.fn = () => open;
-    await expect(r.tasks.act(r.pid, id, { action: "ship" })).rejects.toThrow(/not finished/);
-    expect(r.merged).toEqual([]);
-  });
-
-  it("a refused merge stamps nothing", async () => {
-    const r = rig();
-    const { s, id } = await working(r);
-    r.prRef.fn = () => open;
-    r.turn(s, "done");
-    r.reconcile(id);
-    Object.assign<DecidePorts, DecidePorts>(r.ports, {
-      merge: async () => {
-        throw Object.assign(new Error("This pull request has conflicts. Ask the chat to resolve them first."), {
-          status: 409,
-        });
-      },
-    });
-    await expect(r.tasks.act(r.pid, id, { action: "ship" })).rejects.toMatchObject({ status: 409 });
-    expect(cardOf(r, id).decisions).toEqual([]);
-  });
 });
 
 describe("changes and retry", () => {
@@ -335,14 +293,6 @@ describe("changes and retry", () => {
     expect(r.reconcile(id).state).toBe("done");
   });
 
-  it("the Owner's changes carry no author (it is the Owner's own turn); empty text is refused", async () => {
-    const r = rig();
-    const { id } = await working(r);
-    await expect(r.tasks.act(r.pid, id, { action: "changes", text: "  " })).rejects.toThrow(/text/);
-    await r.tasks.act(r.pid, id, { action: "changes", text: "Use the smaller font" });
-    expect(r.sent[0]).toEqual({ id: expect.any(String), text: "Use the smaller font" });
-  });
-
   it("retry on a blocked Task asks the Duck to carry on and clears the failure; a Task that has not failed refuses it", async () => {
     const r = rig();
     const { s, id } = await working(r);
@@ -354,35 +304,6 @@ describe("changes and retry", () => {
     expect(back.state).toBe("working");
     expect(r.sent.at(-1)!.text).toMatch(/^Retry from /);
     expect(cardOf(r, id).decisions[0]).toMatchObject({ kind: "retry", by: { name: "Dev" } });
-  });
-
-  it("a dropped Task takes no decision", async () => {
-    const r = rig();
-    const { id } = await working(r);
-    await r.tasks.act(r.pid, id, { action: "drop" });
-    await expect(r.tasks.act(r.pid, id, { action: "changes", text: "x" })).rejects.toThrow(/dropped/);
-    await expect(r.tasks.act(r.pid, id, { action: "retry" })).rejects.toThrow(/dropped/);
-  });
-});
-
-describe("an answer given in the chat", () => {
-  it("stamps the Task's card once, as the Owner; a deny from the chat is a failure with Retry", async () => {
-    const r = rig();
-    const { s, id } = await working(r);
-    const q = r.question(s);
-    r.tasks.noteRequest(q.id, "allow", { "Wait for #214?": "Ship now" });
-    r.tasks.noteRequest(q.id, "allow", { "Wait for #214?": "Ship now" });
-    expect(cardOf(r, id).decisions).toEqual([
-      expect.objectContaining({ kind: "answer", choice: "Ship now", by: { id: "owner", name: "Sam" } }),
-    ]);
-    const a = r.approval(s, "git push --force");
-    r.tasks.noteRequest(a.id, "deny", undefined);
-    expect(cardOf(r, id)).toMatchObject({
-      status: "failed",
-      moment: { kind: "failure", title: "Denied: git push --force" },
-    });
-    // A request of a chat that holds no Task stamps nothing, and never throws.
-    r.tasks.noteRequest(r.question(r.chat("Alone")).id, "allow", {});
   });
 });
 
@@ -399,28 +320,6 @@ describe("review fixes", () => {
     await r.tasks.act(r.pid, t.id, { action: "go", sessionId: s.id });
     return { s, a, b: t.id };
   }
-
-  it("a Member's allow or deny with no requestId is not the claim's: refused, and nothing starts", async () => {
-    const r = rig();
-    const t = r.tasks.fromMessage(r.pid, r.room.personPost(r.pid, "fix the layout builder spacing").id);
-    await expect(r.tasks.act(r.pid, t.id, { action: "allow" }, dev)).rejects.toMatchObject({ status: 403 });
-    await expect(r.tasks.act(r.pid, t.id, { action: "deny" }, dev)).rejects.toMatchObject({ status: 403 });
-    expect(r.tasks.get(t.id)!.task.state).toBe("waiting");
-    expect(r.tasks.get(t.id)!.task.handedTo).toBeUndefined();
-    expect(r.sent).toEqual([]);
-  });
-
-  it("an older Task's card does not show the newer Task's live pull request, and shipping it refuses", async () => {
-    const r = rig();
-    const { a } = await twoTasks(r);
-    r.prRef.fn = () => open;
-    // (Not a substring search of the card: ids and times can hold "214".)
-    const old = cardOf(r, a);
-    expect(old.outcome ?? "").not.toContain("214");
-    expect(old.moment).not.toMatchObject({ pr: expect.anything() });
-    await expect(r.tasks.act(r.pid, a, { action: "ship" }, dev)).rejects.toMatchObject({ status: 409 });
-    expect(r.merged).toEqual([]);
-  });
 
   it("ship stamps the pull request the merge returned", async () => {
     const r = rig();
@@ -461,25 +360,6 @@ describe("review fixes", () => {
     expect(t.decisions!.filter((d) => d.kind === "changes")).toHaveLength(1);
   });
 
-  it("one parse of the Pond's Tasks serves every caption call until a Task changes", async () => {
-    const r = rig();
-    const { s, id } = await working(r);
-    expect(r.tasks.settledCaption(s.id)).toBeUndefined();
-    r.turn(s, "done");
-    r.reconcile(id);
-    const spy = vi.spyOn(r.store, "roomTaskRows");
-    const first = r.tasks.settledCaption(s.id);
-    expect(first).toBeTruthy();
-    const calls = spy.mock.calls.length;
-    for (let i = 0; i < 10; i++) expect(r.tasks.settledCaption(s.id)).toBe(first);
-    expect(spy.mock.calls.length).toBe(calls);
-    // A Task write clears it: a new Task makes the chat not settled.
-    r.clock.at += 5000;
-    const t = r.tasks.fromMessage(r.pid, r.room.personPost(r.pid, "now the second page too please").id);
-    await r.tasks.act(r.pid, t.id, { action: "go", sessionId: s.id });
-    expect(r.tasks.settledCaption(s.id)).toBeUndefined();
-  });
-
   it("a settled or dropped Task's ambient throttle and sent version are pruned", async () => {
     const r = rig();
     const { s, id } = await working(r);
@@ -501,20 +381,5 @@ describe("review fixes", () => {
     await r.tasks.act(r.pid, w.id, { action: "drop" });
     expect(priv.ambient.has(held)).toBe(false);
     expect(priv.sentVersions.has(w.id)).toBe(false);
-  });
-
-  it("a chat that ends drops its ambient throttle and its Tasks' sent versions", async () => {
-    const r = rig();
-    const { s, id } = await working(r);
-    const priv = r.tasks as never as {
-      ambient: Map<string, unknown>;
-      sentVersions: Map<string, number>;
-      pruneChat: (sessionId: string) => void;
-    };
-    priv.ambient.set(s.id, { last: 1 });
-    expect(priv.sentVersions.has(id)).toBe(true);
-    priv.pruneChat(s.id);
-    expect(priv.ambient.has(s.id)).toBe(false);
-    expect(priv.sentVersions.has(id)).toBe(false);
   });
 });

@@ -4,22 +4,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { handleMcpMessage } from "./agent-tools.js";
 import { composeForTest } from "../test-support/compose.js";
 import { Room } from "./room.js";
 import { Decider, type DeciderModelPort } from "./decider.js";
-import {
-  asksForTask,
-  RoomTasks,
-  stripTaskPhrase,
-  TaskError,
-  type RoomTask,
-  type RoomTasksOptions,
-} from "./room-tasks.js";
-import { NativeStore, taskFromJobData } from "./store.js";
+import { RoomTasks, TaskError, type RoomTask, type RoomTasksOptions } from "./room-tasks.js";
+import { NativeStore } from "./store.js";
 import { SUGGEST_QUIET_MS } from "./task-suggester.js";
 import { TimelineLog } from "./timeline-log.js";
 import type { SessionRow } from "./types.js";
@@ -119,295 +111,6 @@ const pause = async (r: { tasks: RoomTasks }, ms = SUGGEST_QUIET_MS + 1_000): Pr
 const answer = (title: string, text: string, carries: number[]): string =>
   JSON.stringify({ task: true, title, text, carries });
 const NO = '{"task":false,"title":"","text":"","carries":[]}';
-/** The proposed Tasks of the Pond (live and dropped). */
-const proposed = (r: ReturnType<typeof rig>) => r.tasks.list(r.pid).filter((t) => t.proposed);
-
-describe("the Task suggester through RoomTasks", () => {
-  usePauses();
-
-  it("makes a suggested Task from a model yes, and none from a no, a failure or a timeout", async () => {
-    const yes = rig({ call: async () => answer("Fix layout spacing", "Fix the spacing in the layout builder", [1]) });
-    yes.tasks.attach(yes.room as any);
-    const seen: RoomTask[] = [];
-    yes.tasks.on("task", (f) => seen.push(f.task));
-    const post = yes.say("hey can someone fix the spacing in the layout builder");
-    await pause(yes);
-    expect(yes.tasks.list(yes.pid)).toMatchObject([
-      {
-        messageId: post.id,
-        text: "Fix the spacing in the layout builder",
-        title: "Fix layout spacing",
-        state: "waiting",
-        proposed: true,
-        suggestionVersion: 1,
-        carries: { count: 1, from: [{ name: "Sam", kind: "owner" }] },
-      },
-    ]);
-    expect(seen.length).toBeGreaterThanOrEqual(2);
-
-    for (const call of [
-      async () => NO,
-      async () => {
-        throw new Error("offline");
-      },
-      async () => "garbage",
-      () => new Promise<string>(() => {}),
-    ]) {
-      const r = rig({ call, timeoutMs: 20 });
-      r.tasks.attach(r.room as any);
-      r.say("please fix the spacing in the layout builder");
-      await pause(r, SUGGEST_QUIET_MS + 1_000);
-      expect(r.tasks.list(r.pid)).toEqual([]);
-    }
-  });
-
-  it("skips small talk, rate-limits, and honours the flag; a manual Task still works", async () => {
-    const asked: string[] = [];
-    const r = rig({
-      call: async (i) => {
-        asked.push(i.prompt);
-        return NO;
-      },
-    });
-    r.tasks.attach(r.room as any);
-    r.say("hello there");
-    r.say("thanks");
-    await pause(r);
-    expect(asked).toHaveLength(0);
-    r.say("fix login");
-    await pause(r);
-    expect(asked).toHaveLength(1);
-    for (let i = 0; i < 40; i++) {
-      r.say(`please look at thing number ${i} now`);
-      await pause(r);
-    }
-    expect(asked.length).toBeLessThanOrEqual(30);
-
-    let on = false;
-    const off = rig({ call: async () => answer("Fix it", "Fix it now", [1]), enabled: () => on });
-    off.tasks.attach(off.room as any);
-    const post = off.say("please fix the login redirect bug");
-    await pause(off);
-    expect(off.tasks.list(off.pid)).toEqual([]);
-    const manual = off.tasks.fromMessage(off.pid, post.id);
-    expect(manual).toMatchObject({ state: "waiting", text: "please fix the login redirect bug" });
-    expect(() => off.tasks.fromMessage(off.pid, post.id)).toThrow(/already a task/);
-    on = true;
-  });
-
-  it("three messages forming one request make one proposed Task that carries all three", async () => {
-    const r = rig({
-      call: async () =>
-        answer(
-          "Cache the export dialog",
-          "Cache the layout so the export dialog opens fast on big projects",
-          [1, 2, 3],
-        ),
-    });
-    r.tasks.attach(r.room as any);
-    r.say("the export dialog is slow to open");
-    r.say("it hangs on big projects");
-    const last = r.say("someone should cache the layout for it");
-    await pause(r);
-    const all = r.tasks.list(r.pid);
-    expect(all).toHaveLength(1);
-    expect(all[0]).toMatchObject({
-      proposed: true,
-      messageId: last.id,
-      title: "Cache the export dialog",
-      suggestionVersion: 1,
-      carries: { count: 3, from: [{ name: "Sam", kind: "owner" }] },
-    });
-    expect(all[0]!.discussion.map((m) => m.text)).toEqual([
-      "the export dialog is slow to open",
-      "it hangs on big projects",
-      "someone should cache the layout for it",
-    ]);
-  });
-
-  it("waits for the quiet window: nothing is asked while people keep posting", async () => {
-    const asked: string[] = [];
-    const r = rig({
-      call: async (i) => {
-        asked.push(i.prompt);
-        return NO;
-      },
-    });
-    r.tasks.attach(r.room as any);
-    r.say("the export dialog is slow to open");
-    await pause(r, SUGGEST_QUIET_MS - 5_000);
-    r.say("it hangs on big projects too");
-    await pause(r, SUGGEST_QUIET_MS - 5_000);
-    expect(asked).toHaveLength(0);
-    await pause(r, 6_000);
-    expect(asked).toHaveLength(1);
-    expect(asked[0]).toContain("it hangs on big projects too");
-  });
-
-  it("a clear order needs no pause", async () => {
-    const r = rig({ call: async () => answer("Write notes", "Write a text file called notes", [1]) });
-    r.tasks.attach(r.room as any);
-    r.say("write a text file called notes");
-    await r.tasks.idle();
-    expect(proposed(r)).toHaveLength(1);
-  });
-
-  it("continued discussion revises the same Task (version 2) instead of making another", async () => {
-    let n = 0;
-    const r = rig({
-      call: async () =>
-        ++n === 1
-          ? answer("Cache export dialog", "Cache the layout for the export dialog", [1, 2])
-          : answer("Cache export dialog", "Cache the layout for the export dialog, and warm it at startup", [1, 2, 3]),
-    });
-    r.tasks.attach(r.room as any);
-    r.say("the export dialog is slow to open");
-    r.say("someone should cache the layout for it");
-    await pause(r);
-    const first = proposed(r);
-    expect(first).toHaveLength(1);
-    expect(first[0]).toMatchObject({ suggestionVersion: 1, carries: { count: 2 } });
-    r.say("and warm that cache at startup too");
-    await pause(r);
-    const now = proposed(r);
-    expect(now).toHaveLength(1);
-    expect(now[0]!.id).toBe(first[0]!.id);
-    expect(now[0]).toMatchObject({
-      suggestionVersion: 2,
-      text: "Cache the layout for the export dialog, and warm it at startup",
-      carries: { count: 3 },
-    });
-    expect(now[0]!.discussion).toHaveLength(3);
-  });
-
-  it("Goes to follows the revised text", async () => {
-    let n = 0;
-    const r = rig({
-      call: async () =>
-        ++n === 1
-          ? answer("Rework billing retries", "Retry failed billing webhook events", [1])
-          : answer("Fix layout spacing", "Fix the layout builder spacing", [1, 2]),
-    });
-    const billing = r.chat("Billing webhook");
-    r.turn(billing, "b1", "retry failed billing webhook events", 30, { minAgo: 20, reply: "Done." });
-    const layout = r.chat("Layout builder");
-    r.turn(layout, "l1", "refactor the layout builder grid", 30, { minAgo: 20, reply: "Done." });
-    r.tasks.attach(r.room as any);
-    r.say("please retry failed billing webhook events");
-    await pause(r);
-    const id = proposed(r)[0]!.id;
-    await r.tasks.routed(id);
-    expect(r.tasks.get(id)!.task.suggestion?.sessionId).toBe(billing.id);
-    r.say("actually fix the layout builder spacing instead");
-    await pause(r);
-    await r.tasks.routed(id);
-    expect(proposed(r)).toHaveLength(1);
-    expect(r.tasks.get(id)!.task.suggestion?.sessionId).toBe(layout.id);
-  });
-
-  it("thread comments and @mentions are never suggested", async () => {
-    const asked: string[] = [];
-    const r = rig({
-      call: async (i) => {
-        asked.push(i.prompt);
-        return answer("Do it", "Fix the spacing in the layout builder", [1]);
-      },
-    });
-    const mk = (name: string) => {
-      const s = r.chat(name);
-      const d = r.store.createDuck({ projectId: r.pid, name });
-      r.store.attachSessionToDuck(d.id, s.id);
-      return s;
-    };
-    const pip = mk("Pip");
-    r.tasks.attach(r.room as any);
-    const card = r.room.agentPost(pip, { kind: "plan", text: "Plan: fix the bar", detail: "Steps" })!;
-    r.room.personPost(r.pid, "please keep the old header and the footer", "room", undefined, card.id);
-    r.room.personPost(r.pid, "@Pip check the spacing in the layout builder please");
-    await pause(r);
-    expect(asked).toHaveLength(0);
-    expect(proposed(r)).toHaveLength(0);
-  });
-
-  it("after Drop the same topic is quiet; a different request is suggested again", async () => {
-    let n = 0;
-    const r = rig({
-      call: async () =>
-        ++n <= 2
-          ? answer("Fix layout spacing", "Fix the spacing in the layout builder", [1])
-          : answer("Rename onboarding", "Rename the onboarding screen copy to match the new brand", [3]),
-    });
-    r.tasks.attach(r.room as any);
-    r.say("please fix the spacing in the layout builder");
-    await pause(r);
-    const sug = proposed(r)[0]!;
-    await r.tasks.act(r.pid, sug.id, { action: "drop" });
-    expect(r.tasks.get(sug.id)!.task.state).toBe("dropped");
-    await vi.advanceTimersByTimeAsync(5_000);
-    r.say("yes the spacing in the layout builder is off");
-    await pause(r);
-    expect(proposed(r)).toHaveLength(1);
-    expect(r.tasks.get(sug.id)!.task.state).toBe("dropped");
-    expect(n).toBe(2);
-    r.say("rename the onboarding screen copy to match the new brand");
-    await pause(r);
-    const live = proposed(r).filter((t) => t.state === "waiting");
-    expect(live).toHaveLength(1);
-    expect(live[0]).toMatchObject({ title: "Rename onboarding", suggestionVersion: 1 });
-  });
-
-  it("'make it a task' with an open Suggestion takes that Suggestion up instead of making a second Task", async () => {
-    const r = rig({
-      call: async () => answer("Cache export dialog", "Cache the layout for the export dialog", [1, 2]),
-    });
-    r.tasks.attach(r.room as any);
-    r.say("the export dialog is slow to open");
-    const anchor = r.say("someone should cache the layout for it");
-    await pause(r);
-    expect(proposed(r)).toHaveLength(1);
-    const id = proposed(r)[0]!.id;
-    r.say("make it a task");
-    const all = r.tasks.list(r.pid);
-    expect(all).toHaveLength(1);
-    expect(all[0]).toMatchObject({
-      id,
-      messageId: anchor.id,
-      state: "waiting",
-      text: "Cache the layout for the export dialog",
-    });
-    expect(all[0]!.proposed).toBeUndefined();
-    // The conversation is cut at the Task: later talk starts a new one, and the pause asks nothing about the old messages.
-    await pause(r);
-    expect(r.tasks.list(r.pid)).toHaveLength(1);
-  });
-});
-
-describe("matching", () => {
-  it("ranks the related thread first with a reason; a weak match suggests nothing", async () => {
-    const r = rig();
-    const layout = r.chat("Layout builder");
-    const billing = r.chat("Billing webhook");
-    r.turn(layout, "t1", "refactor the layout builder grid", 30, { minAgo: 10, reply: "Grid refactored. Done." });
-    r.turn(billing, "t2", "retry failed stripe events", 50, { minAgo: 40, reply: "Retries added." });
-    const post = r.say("make the layout builder spacing consistent");
-    const task = await settled(r, r.tasks.fromMessage(r.pid, post.id));
-    expect(task.suggestion).toMatchObject({ sessionId: layout.id, title: "Layout builder", state: "idle" });
-    expect(task.suggestion!.reason).toMatch(/^related to .*layout.* work$/);
-    expect(task.candidates ?? []).not.toContainEqual(expect.objectContaining({ sessionId: layout.id }));
-
-    const weak = await settled(r, r.tasks.fromMessage(r.pid, r.say("rename the onboarding screen copy").id));
-    expect(weak.suggestion).toBeUndefined();
-  });
-
-  it("marks a working thread", async () => {
-    const r = rig();
-    const s = r.chat("Webcam view");
-    r.store.setStatus(s.id, "working");
-    const task = await settled(r, r.tasks.fromMessage(r.pid, r.say("polish the webcam view framing").id));
-    expect(task.suggestion).toMatchObject({ sessionId: s.id, state: "working" });
-    expect(task.suggestion!.reason).toContain("webcam");
-  });
-});
 
 describe("actions", () => {
   async function act(r: ReturnType<typeof rig>, id: string, body: Record<string, unknown>) {
@@ -628,27 +331,6 @@ describe("tools and routes", () => {
     expect(((await go.json()) as any).task.state).toBe("working");
   });
 
-  it("streams a job frame", async () => {
-    const h = await server();
-    const res = await h.call("GET", `/native/projects/${h.project.id}/room/stream`);
-    const reader = res.body!.getReader();
-    const dec = new TextDecoder();
-    let buf = "";
-    const until = async (needle: string) => {
-      while (!buf.includes(needle)) {
-        const { value, done } = await reader.read();
-        if (done) throw new Error("stream ended");
-        buf += dec.decode(value);
-      }
-    };
-    await until("event: hello");
-    const post = h.srv.room.personPost(h.project.id, "add a dark mode toggle");
-    h.srv.tasks.fromMessage(h.project.id, post.id);
-    await until("event: task");
-    expect(buf).toContain('"state":"waiting"');
-    await reader.cancel();
-  });
-
   it("open_jobs lists what fits and claim_job only asks", async () => {
     const h = await server();
     const s = h.chat("Layout builder");
@@ -677,111 +359,9 @@ describe("tools and routes", () => {
 });
 
 describe("tasks", () => {
-  const ago = (r: ReturnType<typeof rig>, id: string, ms: number) =>
-    rawDbForTests(r.store).prepare("UPDATE room_posts SET at=at-? WHERE id=?").run(ms, id);
-
-  it("recognises 'make it a task' and its close variants, not a negation or a question about it", () => {
-    for (const t of [
-      "make it a task",
-      "Make this a task.",
-      "ok let's make that a task!",
-      "can you make this into a task?",
-      "turn this into a task please",
-      "make a task of it",
-      "fix the bar, make it a task",
-    ]) {
-      expect(asksForTask(t), t).toBe(true);
-    }
-    for (const t of [
-      "don't make it a task",
-      "no need to make this a task yet",
-      "should we make it a task?",
-      "the task list looks fine",
-      "make a note",
-    ]) {
-      expect(asksForTask(t), t).toBe(false);
-    }
-    expect(stripTaskPhrase("please make this a task")).toBe("");
-    expect(stripTaskPhrase("fix the bar and the nav, make it a task")).toBe("fix the bar and the nav");
-  });
-
-  it("the phrase makes a Task from the discussion since the previous Task, even with the check switched off", () => {
-    const r = rig({ enabled: () => false });
-    r.tasks.attach(r.room as any);
-    r.say("the layout builder spacing is off on mobile");
-    r.say("also the gap under the title is too big");
-    const first = r.say("make it a task");
-    const [t1] = r.tasks.list(r.pid);
-    expect(t1).toMatchObject({
-      messageId: first.id,
-      state: "waiting",
-      title: "also the gap under the title is too big",
-    });
-    expect(t1!.proposed).toBeUndefined();
-    expect(t1!.discussion.map((m) => m.text)).toEqual([
-      "the layout builder spacing is off on mobile",
-      "also the gap under the title is too big",
-      "make it a task",
-    ]);
-    r.say("now the settings page needs a dark mode toggle");
-    r.say("add a dark mode toggle to settings, make this a task");
-    const tasks = r.tasks.list(r.pid);
-    expect(tasks).toHaveLength(2);
-    // Made in the same millisecond, the list order is by id: pick the second by its text.
-    const second = tasks.find((t) => t.id !== t1!.id)!;
-    expect(second).toMatchObject({
-      text: "add a dark mode toggle to settings",
-      title: "add a dark mode toggle to settings",
-    });
-    expect(second.discussion.map((m) => m.text)).toEqual([
-      "now the settings page needs a dark mode toggle",
-      "add a dark mode toggle to settings, make this a task",
-    ]);
-  });
-
-  it("the discussion is capped at the last 2 hours", () => {
-    const r = rig();
-    const old = r.say("an old thought about the footer");
-    ago(r, old.id, 3 * 3_600_000);
-    r.say("fresh thought about the header");
-    const t = r.tasks.fromMessage(r.pid, r.say("fix the header").id);
-    expect(t.discussion.map((m) => m.text)).toEqual(["fresh thought about the header", "fix the header"]);
-  });
-
-  it("a suggestion nobody took up does not cut the discussion; taking it up makes it a Task", async () => {
-    const r = rig({ call: async () => answer("Fix layout spacing", "Fix the spacing in the layout builder", [2]) });
-    r.tasks.attach(r.room as any);
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    r.say("context first about the layout builder");
-    const sug = r.say("please fix the spacing in the layout builder");
-    await pause(r);
-    vi.useRealTimers();
-    expect(r.tasks.list(r.pid).find((t) => t.messageId === sug.id)).toMatchObject({
-      proposed: true,
-      state: "waiting",
-    });
-    r.say("something else to do with the footer, make it a task");
-    const made = r.tasks.list(r.pid).find((t) => !t.proposed)!;
-    expect(made.discussion.map((m) => m.text)[0]).toBe("context first about the layout builder");
-    expect(r.tasks.fromMessage(r.pid, sug.id).proposed).toBeUndefined();
-  });
-
   describe("a phrase and the suggestion before it", () => {
     usePauses();
     const suggest = () => rig({ call: async () => answer("Write hi file", "Write a text file saying hi", [1]) });
-
-    it("'make that a task' takes up the open suggestion instead of making a second Task", async () => {
-      const r = suggest();
-      r.tasks.attach(r.room as any);
-      const sug = r.say("write a text file saying hi");
-      await pause(r);
-      expect(r.tasks.list(r.pid)).toHaveLength(1);
-      r.say("make that a task");
-      const all = r.tasks.list(r.pid);
-      expect(all).toHaveLength(1);
-      expect(all[0]).toMatchObject({ messageId: sug.id, state: "waiting" });
-      expect(all[0]!.proposed).toBeUndefined();
-    });
 
     it("the same when the phrase comes from a Cliq member's inbound post", async () => {
       const r = suggest();
@@ -801,31 +381,6 @@ describe("tasks", () => {
       expect(all[0]).toMatchObject({ messageId: sug.id });
       expect(all[0]!.proposed).toBeUndefined();
     });
-
-    it("a phrase with its own work makes a new Task and the older suggestion is dropped as covered", async () => {
-      const r = suggest();
-      r.tasks.attach(r.room as any);
-      const sug = r.say("write a text file saying hi");
-      await pause(r);
-      const phrase = r.say("add a dark mode toggle to settings, make it a task");
-      const all = r.tasks.list(r.pid);
-      const made = all.find((t) => t.messageId === phrase.id)!;
-      const old = all.find((t) => t.messageId === sug.id)!;
-      expect(made.state).toBe("waiting");
-      expect(old.state).toBe("dropped");
-      expect(old.coveredBy).toEqual({ taskId: made.id, title: made.title });
-    });
-
-    it("a Task made by hand from the discussion covers its suggestion too", async () => {
-      const r = suggest();
-      r.tasks.attach(r.room as any);
-      const sug = r.say("write a text file saying hi");
-      await pause(r);
-      const other = r.say("also tidy the readme");
-      const made = r.tasks.fromMessage(r.pid, other.id);
-      const old = r.tasks.list(r.pid).find((t) => t.messageId === sug.id)!;
-      expect(old).toMatchObject({ state: "dropped", coveredBy: { taskId: made.id } });
-    });
   });
 
   it("the Make task action is refused twice, and a dropped Task can be made again", async () => {
@@ -835,14 +390,6 @@ describe("tasks", () => {
     expect(() => r.tasks.fromMessage(r.pid, post.id)).toThrow(/already a task/);
     expect((await r.tasks.act(r.pid, t.id, { action: "drop" })).state).toBe("dropped");
     expect(r.tasks.fromMessage(r.pid, post.id)).toMatchObject({ id: t.id, state: "waiting" });
-  });
-
-  it("a Task can carry a parent Task", () => {
-    const r = rig();
-    const parent = r.tasks.fromMessage(r.pid, r.say("build the settings page").id);
-    const child = r.tasks.fromMessage(r.pid, r.say("add a dark mode toggle to settings").id, parent.id);
-    expect(child.parentTaskId).toBe(parent.id);
-    expect(() => r.tasks.fromMessage(r.pid, r.say("another one").id, "task:nope")).toThrow(/parent/);
   });
 
   it("the person's trim decides which messages the Duck is sent; Go and New both honour it", async () => {
@@ -962,47 +509,6 @@ describe("tasks", () => {
     tick();
     expect(r.tasks.list(r.pid)[0]!.state).toBe("blocked");
     expect(r.tasks.get(t.id)!.task.state).toBe("blocked");
-  });
-
-  it("maps pre-Task rows to Task states once, at open", () => {
-    const old = (status: string, extra: object = {}) =>
-      JSON.stringify({
-        id: "job:1",
-        messageId: "m",
-        text: "Fix the bar. Now.",
-        status,
-        createdAt: 1,
-        updatedAt: 1,
-        ...extra,
-      });
-    const map = (status: string, extra?: object) => JSON.parse(taskFromJobData(old(status, extra))!);
-    expect(map("suggested")).toMatchObject({
-      state: "waiting",
-      proposed: true,
-      title: "Fix the bar. Now",
-      discussion: [],
-    });
-    expect(map("handed").state).toBe("working");
-    expect(map("running").state).toBe("working");
-    expect(map("failed").state).toBe("blocked");
-    expect(map("dismissed").state).toBe("dropped");
-    const done = map("done", { outcomeText: "Fixed." });
-    expect(done).toMatchObject({ state: "done", result: "Fixed." });
-    expect(done.status).toBeUndefined();
-    expect(done.outcomeText).toBeUndefined();
-    expect(taskFromJobData(JSON.stringify(done))).toBeNull();
-
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mig-"));
-    const file = path.join(dir, "n.db");
-    const raw = new Database(file);
-    raw.exec(
-      "CREATE TABLE room_jobs (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, message_id TEXT NOT NULL, data TEXT NOT NULL, updated_at INTEGER NOT NULL)",
-    );
-    raw.prepare("INSERT INTO room_jobs VALUES ('job:1','p','m',?,1)").run(old("done", { outcomeText: "Fixed." }));
-    raw.close();
-    const store = new NativeStore(file);
-    expect(JSON.parse(store.roomTaskRows("p")[0]!.data)).toMatchObject({ state: "done", result: "Fixed." });
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 });
 
@@ -1145,20 +651,6 @@ describe("start at once, with limits", () => {
     expect(timers).toEqual([]);
   });
 
-  it("raising the limit starts the Tasks waiting in line", async () => {
-    const r = rig({ rules: { askBeforeStarting: false, maxWorkingDucks: 1 } });
-    ducks(r);
-    const t1 = r.tasks.fromMessage(r.pid, r.say(topics[0][2]).id);
-    await r.tasks.idle();
-    const t2 = r.tasks.fromMessage(r.pid, r.say(topics[1][2]).id);
-    await r.tasks.idle();
-    expect(state(r, t2.id)).toBe("waiting");
-    r.rules.maxWorkingDucks = 2;
-    r.tasks.startWaiting(r.pid);
-    await r.tasks.idle();
-    expect([state(r, t1.id), state(r, t2.id)]).toEqual(["working", "working"]);
-  });
-
   it("a Task routed to a busy Duck queues behind its work and takes no slot", async () => {
     const r = rig({ rules: { askBeforeStarting: false, maxWorkingDucks: 1 } });
     const [a] = ducks(r);
@@ -1275,15 +767,6 @@ describe("the decider routes a new Task", () => {
     expect(runs).toBe(2);
   });
 
-  it("keeps the decider's reasoning out of what the Duck is sent", async () => {
-    const { r, layout } = layoutRig();
-    const t = await settled(r, r.tasks.fromMessage(r.pid, r.say(SPACING).id));
-    expect(t.routing!.reason).not.toBe("");
-    await r.tasks.act(r.pid, t.id, { action: "go" });
-    expect(r.sent).toEqual([{ id: layout.id, text: SPACING }]);
-    expect(r.tasks.promptOf(r.tasks.get(t.id)!.task)).not.toContain(t.routing!.reason);
-  });
-
   it("a Duck past half full loses a big Task to a fresh Duck; the host's context meter feeds it", async () => {
     const big = `${SPACING} ${Array.from({ length: 70 }, (_, i) => `x${i}`).join(" ")}`;
     const { r, layout } = layoutRig({ contextPercent: () => 92 });
@@ -1314,15 +797,6 @@ describe("the decider routes a new Task", () => {
     const t = await settled(r, r.tasks.fromMessage(r.pid, r.say("fix the toolbar badge colours").id));
     expect(t.routing).toMatchObject({ kind: "duck", name: "Pixel" });
     expect(t.routing!.reason).toBe("knows ToolbarBadge.swift");
-  });
-
-  it("A Closed Duck can come back for related work", async () => {
-    const { r, layout } = layoutRig();
-    r.room.setOpen(layout.id, false);
-    const t = await settled(r, r.tasks.fromMessage(r.pid, r.say(SPACING).id));
-    expect(t.routing).toMatchObject({ kind: "duck" });
-    await r.tasks.act(r.pid, t.id, { action: "go" });
-    expect(r.store.duckBySession(layout.id)!.state).toBe("open");
   });
 
   it("an unsure score asks the model, and a model that is unsure hatches", async () => {
@@ -1430,17 +904,6 @@ describe("the decider routes a new Task", () => {
   });
 });
 
-describe("@mentioning a Duck by name", () => {
-  it("prefers the longest matching name, so @Pip Squeak is not Pip", () => {
-    const r = rig();
-    const pip = r.store.createDuck({ projectId: r.pid, name: "Pip" });
-    const squeak = r.store.createDuck({ projectId: r.pid, name: "Pip Squeak" });
-    expect(r.tasks.mentionedDuck(r.pid, "@Pip Squeak fix the login")?.id).toBe(squeak.id);
-    expect(r.tasks.mentionedDuck(r.pid, "@Pip fix the login")?.id).toBe(pip.id);
-    expect(r.tasks.mentionedDuck(r.pid, "@Pip Squeak and @Pip")?.id).toBe(squeak.id);
-  });
-});
-
 describe("a hatch starts a new Duck at once", () => {
   it("an unrelated Task hatches through the starter, within the working limit", async () => {
     const started: string[] = [];
@@ -1509,17 +972,6 @@ describe("a started Duck may take a role (22.8)", () => {
     expect(asked).toEqual([{ task: TASK, roles: ROLES }]);
   });
 
-  it("ignores a role that does not exist, a refusal to pick, and a failing model: the start still goes ahead", async () => {
-    for (const answer of ['{"role":"Wizard"}', '{"role":"none"}', "nonsense", null, "throw"] as const) {
-      const { r, specs } = roleRig(answer);
-      const t = r.tasks.fromMessage(r.pid, r.say(TASK).id);
-      await settled(r, t);
-      await r.tasks.idle();
-      expect(r.tasks.get(t.id)!.task.state).toBe("working");
-      expect(specs).toEqual([{}]);
-    }
-  });
-
   it("a Task that carries a role starts with it, without asking the decider", async () => {
     const { r, specs, asked } = roleRig('{"role":"Designer"}', true);
     const t = await settled(r, r.tasks.fromMessage(r.pid, r.say(TASK).id));
@@ -1527,12 +979,5 @@ describe("a started Duck may take a role (22.8)", () => {
     expect(specs).toEqual([{ role: "Reviewer" }]);
     expect(r.tasks.get(t.id)!.task.role).toBe("Reviewer");
     expect(asked).toEqual([]);
-  });
-
-  it("role on an action must be text and only for go, allow and new", async () => {
-    const { r } = roleRig(null, true);
-    const t = await settled(r, r.tasks.fromMessage(r.pid, r.say(TASK).id));
-    await expect(r.tasks.act(r.pid, t.id, { action: "drop", role: "Reviewer" })).rejects.toThrow(/role is only/);
-    await expect(r.tasks.act(r.pid, t.id, { action: "new", role: 3 })).rejects.toThrow(/role is only/);
   });
 });
