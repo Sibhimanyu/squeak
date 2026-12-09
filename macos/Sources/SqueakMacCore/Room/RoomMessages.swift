@@ -428,10 +428,22 @@ public enum RoomMessages {
 
     /// "Aarav asked for this task \u{2014}  [Approve] [Drop]": the Owner lets a Member's Task go ahead, or drops it.
     static func approvalLine(_ job: RoomTask, who: String, local: RoomTaskLocal?, at: Int64) -> RoomSystemLine {
-        var buttons = [
-            RoomTaskButton(id: "approve", title: "Approve", role: .primary, action: .approve),
-            RoomTaskButton(id: "note", title: "Drop", role: .quiet, action: .drop),
-        ]
+        var buttons: [RoomTaskButton]
+        if let list = job.actions {
+            // The daemon's list decides (ADR 0016): Approve and Drop only when it offers them, in its words.
+            buttons = []
+            if let a = TaskActionItem.offered(TaskActionItem.approve, in: list, memberView: false) {
+                buttons.append(RoomTaskButton(id: "approve", title: a.label, role: .primary, action: .approve))
+            }
+            if let d = TaskActionItem.offered(TaskActionItem.drop, in: list, memberView: false) {
+                buttons.append(RoomTaskButton(id: "note", title: d.label, role: .quiet, action: .drop))
+            }
+        } else {
+            buttons = [
+                RoomTaskButton(id: "approve", title: "Approve", role: .primary, action: .approve),
+                RoomTaskButton(id: "note", title: "Drop", role: .quiet, action: .drop),
+            ]
+        }
         var note: String?
         if local?.pending == .approve { buttons = []; note = "Approving\u{2026}" }
         return RoomSystemLine(

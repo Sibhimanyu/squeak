@@ -987,6 +987,10 @@ extension RoomTasks {
         let suggested = task.proposed && task.state == .waiting
         let text = suggested ? r.reason.trimmingCharacters(in: .whitespacesAndNewlines) : routingText(kind: r.kind, name: r.name ?? task.suggestion?.title, reason: r.reason, state: task.state)
         guard task.state == .waiting else { return RoomRoutingLine(text: text, choices: []) }
+        // Re-route is the daemon's to offer on a waiting Task (a Suggested card's Change is its own Go choice).
+        if !suggested, let list = task.actions, TaskActionItem.offered(TaskActionItem.reroute, in: list, memberView: false) == nil {
+            return text.isEmpty ? nil : RoomRoutingLine(text: text, choices: [])
+        }
         var choices = task.candidates.compactMap { c -> RoomRoutingLine.Choice? in
             guard let id = c.duckId, id != r.duckId else { return nil }
             return .init(duckId: id, name: c.title)

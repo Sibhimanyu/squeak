@@ -12,6 +12,12 @@ public struct TaskActionItem: Sendable, Equatable, Hashable, Decodable {
 
     public static let go = "go", newDuck = "new-duck", approvePlan = "approve-plan", `continue` = "continue", resume = "resume"
     public static let pause = "pause", ship = "ship", changes = "changes", retry = "retry", drop = "drop"
+    public static let approve = "approve", reroute = "reroute"
+
+    /// The daemon's item with this id that this person may press, or nil (not offered, or not theirs).
+    public static func offered(_ id: String, in list: [TaskActionItem], memberView: Bool) -> TaskActionItem? {
+        list.first { $0.id == id && $0.offered(memberView: memberView) }
+    }
 
     public var id: String
     public var label: String

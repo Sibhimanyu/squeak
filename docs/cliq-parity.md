@@ -90,8 +90,6 @@ The Room's detailed Task milestone list is separate from the work-card progress 
 
 ## Remaining gaps
 
-- **6, C>S, Duck quote.** Quoting an ordinary Duck line adds an @mention or routes a Room reply without preserving the panel's quoted turn.
-- **6, C>S, card quote.** Synthetic Task updates and card IDs do not resolve to a Room thread root.
 - **25, S>C.** The Member's name and standing come through. The session host supplies no Member photo lookup.
 - **29, C>S.** Cliq channel membership does not grant or revoke a Pond membership, which belongs to Squeak accounts (ADR 0004: email-only membership). A Cliq member who is not a Pond Member is refused.
 - **31, S>C.** The mirror filters out agents-level posts.
