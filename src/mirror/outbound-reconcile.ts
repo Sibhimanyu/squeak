@@ -47,7 +47,7 @@ export function reconcileWindowStart(store: MirrorStore, platform: string, pondI
 
 /**
  * Reconciles one bound Pond from the Room's current projection into the mirror's normal outbox.
- * Never posts directly and never duplicates sends already recorded in `mirror_message` or waiting in `mirror_outbox`.
+ * The outbox compares existing deliveries with the platform and repairs them in the same per-Pond lane.
  */
 export function reconcilePondOutbound(binding: MirrorBinding, opts: OutboundReconcileOptions): OutboundReconcileReport {
   const report: OutboundReconcileReport = { posts: 0, threadEntries: 0, cards: 0 };
@@ -105,6 +105,7 @@ export function reconcilePondOutbound(binding: MirrorBinding, opts: OutboundReco
     }
   }
 
+  mirror.reconcileDeliveries(binding.platform, binding.pondId, since);
   return report;
 }
 

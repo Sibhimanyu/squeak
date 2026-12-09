@@ -6,7 +6,14 @@
 // the tap only reports what it said. One family, one letter in the button id; `ref` is the request id, so a tap on a card
 // whose request was answered (or replaced by another) changes nothing and says so.
 
-import { CARD_CHANGED, encodeCardKey, type CardFamily, type Tapper } from "./room-card-taps.js";
+import {
+  CARD_CHANGED,
+  encodeCardKey,
+  escapePart,
+  unescapePart,
+  type CardFamily,
+  type Tapper,
+} from "./room-card-taps.js";
 import type { MirrorButton } from "./mirror-types.js";
 
 /** The one letter that names this family in a button id. */
@@ -108,12 +115,16 @@ export function askButtons(a: AskFacts): MirrorButton[] {
 export const isAskReplyKey = (key: string): boolean => key.startsWith(`rc:${ASK_FAMILY}:${ASK_REPLY}:`);
 
 /** The post id of a Task's ask card for one request (not a Room post). */
-export const askPostId = (taskId: string, requestId: string): string => `ask:${taskId}:${requestId}`;
+export const askPostId = (taskId: string, requestId: string): string =>
+  `ask:${escapePart(taskId)}:${escapePart(requestId)}`;
 
 /** The Task and request an ask card's post id names, or null. */
 export function parseAskPostId(postId: string): { taskId: string; requestId: string } | null {
   const m = /^ask:([^:]+):([^:]+)$/.exec(postId);
-  return m ? { taskId: m[1]!, requestId: m[2]! } : null;
+  if (m) return { taskId: unescapePart(m[1]!), requestId: unescapePart(m[2]!) };
+  // Older mappings kept real Task ids verbatim; their request ids were colon-free.
+  const legacy = /^ask:(task:.+):([^:]+)$/.exec(postId);
+  return legacy ? { taskId: legacy[1]!, requestId: legacy[2]! } : null;
 }
 
 /** What an ask card says once it is over: who decided, in the words the Mac's card uses. Without who, only that it is over. */

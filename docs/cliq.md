@@ -99,7 +99,7 @@ bot handler (Deluge) ──PUT {doc:{box,sig,at}}, header x-squeak-cliq──►
   A message the handler cut (`truncated:true`) is posted to the Room with " … (cut in Cliq)" after its text.
   The quote-reply id is `message.replied_message.id`, sent as `replytoid`.
 - A Room post over 4000 characters goes to Cliq as consecutive posts (same sender, same thread) cut at paragraph and line
-  boundaries; the first post's id is the mirror id. @mentions use the Squeak directory (the Owner by the Room's name and
+  boundaries. The first id addresses the post, and continuation ids are recorded for edits and deletes. @mentions use the Squeak directory (the Owner by the Room's name and
   Cliq id) plus people heard in the channel, kept in squeak.db (`cliq_people`) across restarts. A Member's post is named
   "<Squeak name> · via Squeak" with their Squeak picture when the host supplies a public https one.
 
@@ -292,10 +292,17 @@ How it works, in short:
   inbox sorts by the record's Cliq time; a message comes before its own edit), and each Room post keeps the Cliq time as
   its `at` (the Room's own post time field; no marker text). Taps, card replies and the Connect answer keep the
   10-minute limit. Replays: the signature is remembered 8 days, and the post id comes from the Cliq message id.
-- Outbound is durable. Posts and edits to Cliq wait in `mirror_outbox` (the state db): they survive a restart and a
-  network that stays down, go out per Pond in order, a waiting edit merges into its queued post, a retry waits 30 s,
-  doubling to 30 min, and after 7 days the send is dropped with one log line (no text). A post the platform already
-  accepted is never posted again on a retry.
+- Outbound posts and edits wait in the durable `mirror_outbox` and go out per Pond in order. A waiting edit merges into
+  its queued post or updates the same delivery after the first send. A retry waits 30 s, doubling to 30 min. After
+  seven days the send moves to the dead letters with a reason. Each delivered part keeps the text and buttons sent so
+  reconcile can compare what Cliq's history exposes. Cliq's not-found answer to an edit causes the part to be re-posted.
+- An outbound Room quote sends Cliq's documented [`reply_to` field](https://www.zoho.com/cliq/help/restapi/v2/messages/)
+  with the quoted post's mapped id. If Cliq refuses the quote in a threaded conversation, the reply goes into the
+  quoted post's thread. The local probe verified `reply_to` on Deluge's bot posting function.
+- Task progress uses one Squeak card per Task in the channel, updated at most once every 30 seconds from the work-card
+  projection. It shows the current step, Ducklings and files as available. A blocked Need also gets its own line.
+- The refreshed version-5 Incoming Webhook handler carries buttons on bridge posts and edits, and returns a refusal
+  code when Cliq provides one. Install that handler again to pick up the changes.
 
 Setting it up from the Mac app (Settings, Extensions, Zoho Cliq, Room in Cliq). The daemon computes the steps and the
 text to copy (`src/cliq/mirror-setup.ts`, `GET /control/cliq/mirror`); the screen only draws them, each with a Copy
@@ -347,7 +354,8 @@ Not probed, so unverified until the first live try:
   call's `configurations.reply_mode` is from the v3 channel docs and not run against v2. The handler's fallback (a
   refused plain post falls back to `postToChannelAsBot` and the read-back) keeps a missing scope from losing messages;
   a thread post with no scope is refused loudly instead.
-- An edit's failure is invisible: Cliq answers it with an empty body, so a refused edit reads as done.
+- An edit's empty response is treated as success. An error body with a code is reported to the mirror by the refreshed
+  handler. Button changes through the refreshed handler have yet to be verified on live Cliq.
 
 ### Linking people ("Connect Squeak") and who posts as whom
 

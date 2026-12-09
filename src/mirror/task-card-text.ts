@@ -65,3 +65,21 @@ export function taskHandoffText(card: WorkCard): string {
 export function taskDoneLineText(card: WorkCard): string {
   return `Done: ${card.title}`;
 }
+
+/** The ambient work the WorkCard shows alongside its lifecycle and question. */
+export function taskProgressText(card: WorkCard, posted: boolean): string | null {
+  const step = card.currentStep ?? (card.now ? [card.now.verb, card.now.code].filter(Boolean).join(" ") : null);
+  const ducklings = card.ducklings?.map((duck) => `${duck.name} (${duck.state})`).join(", ");
+  const files = card.files?.map(({ path }) => path).join(", ");
+  const blocked = card.need?.kind === "failures" ? card.need.reason : null;
+  if (!posted && !step && !ducklings && !files && !blocked) return null;
+  return [
+    `**${card.title}**`,
+    ...(step ? [step] : []),
+    ...(card.stepCount ? [`Steps: ${card.stepCount}`] : []),
+    ...(ducklings ? [`Ducklings: ${ducklings}`] : []),
+    ...(files ? [`Files: ${files}`] : []),
+    ...(blocked ? [`Blocked: ${blocked}`] : []),
+    ...(card.outcome ? [card.outcome] : []),
+  ].join("\n");
+}
