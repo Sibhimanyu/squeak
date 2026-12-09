@@ -16,6 +16,7 @@ import type { Change } from "../native/work-state/index.js";
 import { DEFAULT_POLICY } from "../shared/pond-policy.js";
 import { askButtons, askFamily, parseAskPostId } from "./ask-card.js";
 import { asksPort } from "./ask-port.js";
+import { DuckThreadMirror } from "./duck-thread-mirror.js";
 import { MirrorStore } from "./mirror-store.js";
 import type { MirrorAdapter, MirrorMessage } from "./mirror-types.js";
 import { CARD_CHANGED, encodeCardKey, parseCardKey, RoomCardTaps, type CardTap } from "./room-card-taps.js";
@@ -48,10 +49,10 @@ const QUESTION: Open = { id: "rq1", kind: "question", question: "Which branch?",
 const APPROVAL: Open = { id: "rq2", kind: "approval", why: "Run the migration", command: "npm run migrate" };
 
 /** A RoomTasks with one Task whose Duck waits on one request; deciding it resolves it and stamps who, as the real one does. */
-function fakeTasks(open: Open) {
+function fakeTasks(open: Open, taskId: string) {
   const calls: Array<{ body: Record<string, unknown>; actor: TaskActor | undefined }> = [];
   const row = {
-    id: "t1",
+    id: taskId,
     messageId: "p1",
     text: "Fix the footer cutoff",
     title: "Fix the footer cutoff",
@@ -62,7 +63,7 @@ function fakeTasks(open: Open) {
   const state = { open: open as Open | null, refuse: null as TaskError | null };
   const card = (): WorkCard =>
     ({
-      taskId: "t1",
+      taskId,
       postId: "p1",
       title: row.title,
       duck: { duckId: "duck-1", name: "Pip", sessionId: "s1", colourSeed: "seed-pip" },
@@ -95,8 +96,8 @@ function fakeTasks(open: Open) {
         : {}),
     }) as unknown as WorkCard;
   const tasks = {
-    get: (id: string) => (id === "t1" ? { task: row, projectId: POND } : null),
-    cardOf: (id: string) => (id === "t1" ? card() : undefined),
+    get: (id: string) => (id === taskId ? { task: row, projectId: POND } : null),
+    cardOf: (id: string) => (id === taskId ? card() : undefined),
     act: async (_p: string, _id: string, body: Record<string, unknown>, actor?: TaskActor) => {
       calls.push({ body, actor });
       if (state.refuse) throw state.refuse;
@@ -125,11 +126,18 @@ const OWNER = { userId: OWNER_ZUID, name: "Sibhi" };
 const RAVI = { userId: "z-ravi", accountId: "acct-ravi", name: "Ravi" };
 const VEE = { userId: "z-vee", accountId: "acct-vee", name: "Vee" };
 
-function setup(open: Open = QUESTION) {
+function setup(open: Open = QUESTION, taskId = "t1") {
   const store = new NativeStore(":memory:");
   const mstore = new MirrorStore(new Database(":memory:"));
   const adapter = new FakeAdapter();
-  const t = fakeTasks(open);
+  const t = fakeTasks(open, taskId);
+  store.saveRoomTask({
+    id: taskId,
+    projectId: POND,
+    messageId: "p1",
+    data: JSON.stringify(t.row),
+    updatedAt: Date.now(),
+  });
   const port = asksPort(t.tasks, { ownerName: () => "Sibhi" });
   const listeners = new Set<(c: Change) => void>();
   const room = Object.assign(new EventEmitter(), {
@@ -183,7 +191,7 @@ function setup(open: Open = QUESTION) {
     say: (to) => mirror.say(to),
   });
   const changed = () => {
-    for (const fn of listeners) fn({ kind: "task", pond: POND, id: "t1", version: 1 });
+    for (const fn of listeners) fn({ kind: "task", pond: POND, id: taskId, version: 1 });
   };
   let n = 0;
   const tap = (
@@ -195,7 +203,7 @@ function setup(open: Open = QUESTION) {
     return {
       platform: "cliq",
       recordId: `rec${++n}`,
-      key: encodeCardKey({ family: "q", action, taskId: "t1", ref: ref ?? t.state.open?.id ?? "rq1" }),
+      key: encodeCardKey({ family: "q", action, taskId, ref: ref ?? t.state.open?.id ?? "rq1" }),
       messageId: cardMessageId(),
       user: { orgId: "org", ...who },
       ...rest,
@@ -231,6 +239,56 @@ describe("a question the Duck asks", () => {
     expect(s.adapter.posts.indexOf(duckLine)).toBeLessThan(s.adapter.posts.indexOf(card));
   });
 
+  it("the Task owns a Need even when the Duck thread sees it first", async () => {
+    const s = setup();
+    const requests = [QUESTION, { ...QUESTION, id: "independent", question: "What should I look at next?" }];
+    const threads = new DuckThreadMirror({
+      sink: s.mirror.sink(),
+      store: s.mstore,
+      port: {
+        watch: () => () => {},
+        pondOf: () => POND,
+        sessionOf: () => "s1",
+        send: async () => {},
+        read: () => ({
+          pondId: POND,
+          sessionId: "s1",
+          duckId: "duck-1",
+          duckName: "Pip",
+          colourSeed: null,
+          nonces: new Map(),
+          threadPostId: null,
+          items: requests.map((request) => ({
+            id: request.id,
+            kind: "ask",
+            at: new Date().toISOString(),
+            author: { kind: "duck", name: "Pip" },
+            ask: {
+              requestId: request.id,
+              kind: "question",
+              question: request.question,
+              format: "choices",
+              options: [],
+              open: true,
+            },
+          })),
+        }),
+      },
+    });
+    threads.sync("s1");
+    s.changed();
+    await s.mirror.idle();
+    expect(s.adapter.posts.filter((p) => p.buttons && p.text.includes(QUESTION.question))).toEqual([
+      expect.objectContaining({ sender: { kind: "room", name: "Squeak" }, threadUnder: "task:t1" }),
+    ]);
+    expect(
+      s.adapter.posts.some((p) => p.threadUnder?.startsWith("dt-root:") && p.text.includes(QUESTION.question)),
+    ).toBe(false);
+    expect(s.adapter.posts.find((p) => p.text.includes(requests[1]!.question))?.threadUnder).toBe(
+      "dt-root:duck-1:owner",
+    );
+  });
+
   it("an option tap answers the request through RoomTasks as the tapper, once, even when the record arrives twice", async () => {
     const s = setup();
     s.changed();
@@ -244,7 +302,7 @@ describe("a question the Duck asks", () => {
     expect(s.t.calls[0]!.actor).toEqual({ id: "owner", name: "Sibhi", kind: "owner" });
     // Squeak says it under the card.
     expect(s.adapter.posts.at(-1)!.text).toBe("Answered by Sibhi");
-    expect(s.adapter.posts.at(-1)!.thread).toEqual({ rootExternalId: cardOf(s) && "103", chatId: null });
+    expect(s.adapter.posts.at(-1)!.thread).toEqual({ rootExternalId: s.cardMessageId(), chatId: null });
   });
 
   it("a Member's tap answers as that Member", async () => {
@@ -255,8 +313,8 @@ describe("a question the Duck asks", () => {
     expect(s.t.calls[0]!.actor).toEqual({ id: "m-ravi", name: "Ravi", kind: "person" });
   });
 
-  it("the Reply form's text answers the request, by the message the form was opened on", async () => {
-    const s = setup();
+  it("typed Reply resolves the question by the Cliq card for a real Task id", async () => {
+    const s = setup(QUESTION, "task:1cfa1846-7306-4bd5-a85c-fa3ec64cda32");
     s.changed();
     await s.mirror.idle();
     const running = { taps: s.taps, cardOf: (id: string) => s.mstore.cardOfMessage("cliq", id) };
@@ -270,7 +328,10 @@ describe("a question the Duck asks", () => {
       name: "Sibhi",
     });
     expect(answer).toEqual({ ok: true, status: "acted" });
-    expect(s.t.calls[0]!.body).toEqual({ action: "answer", requestId: "rq1", text: "use the release branch" });
+    expect(s.t.row.asked).toMatchObject({
+      requestId: "rq1",
+      answered: { kind: "answer", choice: "use the release branch" },
+    });
   });
 
   it("a reply form on a message that is no Room card is not taken", async () => {
@@ -334,7 +395,7 @@ describe("a question the Duck asks", () => {
     s.changed();
     await s.mirror.idle();
     expect(s.adapter.edits).toHaveLength(1);
-    expect(s.adapter.edits[0]!.id).toBe("103");
+    expect(s.adapter.edits[0]!.id).toBe(s.cardMessageId());
     expect(s.adapter.edits[0]!.msg.text).toBe("Answered by Ravi");
     expect(s.adapter.edits[0]!.msg.buttons).toEqual([]);
     expect(s.adapter.edits[0]!.msg.sender).toEqual({ kind: "room", name: "Squeak" });
@@ -425,7 +486,7 @@ describe("a permission request the Duck makes", () => {
     const last = s.adapter.edits.at(-1)!;
     expect(last.msg.text).toBe("Allowed by Ravi");
     expect(last.msg.buttons).toEqual([]);
-    expect(last.id).toBe("103");
+    expect(last.id).toBe(s.cardMessageId());
   });
 
   it("once denied, the card says 'Denied by X'", async () => {

@@ -13,6 +13,7 @@ import type { WorkCard } from "../native/room-work-card.js";
 import type { WorkReader } from "../native/work-state/index.js";
 import {
   taskDoneLineText,
+  taskProgressText,
   taskFailedText,
   taskHandoffText,
   taskRestartText,
@@ -31,7 +32,7 @@ import {
   type SuggestionOutcome,
 } from "./suggestion-card.js";
 import { askButtons, askEndedText, askPostId, askText, type AskFacts, type AskResolution } from "./ask-card.js";
-import { MirrorStore, OUTBOX_WINDOW_MS, type MirrorKind, type OutboxRow } from "./mirror-store.js";
+import { MirrorStore, OUTBOX_WINDOW_MS, type MirrorKind, type OutboxOp, type OutboxRow } from "./mirror-store.js";
 import {
   PermanentRefusal,
   PostAnswerLost,
@@ -173,7 +174,7 @@ export type MirrorInboundResult =
   | { ok: true; postId: string; duplicate: boolean }
   | { ok: false; reason: "not-bound" | "not-linked" | "not-member" | "refused" | "rejected"; message: string };
 
-export type Op = { kind: "post" | "edit" | "delete"; as: MirrorKind; postId: string; msg: MirrorMessage };
+export type Op = { kind: OutboxOp; as: MirrorKind; postId: string; msg: MirrorMessage };
 
 /** What a second feed needs of the mirror (see `RoomMirror.sink`). */
 export interface MirrorSink {
@@ -182,6 +183,8 @@ export interface MirrorSink {
   threadsOn(pondId: string, platform: string): boolean;
   duckSender(name: string, seed: string | null): MirrorSender;
   enqueue(adapter: MirrorAdapter, op: Op): void;
+  /** The Task projection owns its request even when the Duck thread sees it first. */
+  taskOwnsAsk?(pondId: string, requestId: string, taskId?: string): boolean;
   members: MirrorMembersPort;
   accounts: MirrorAccountsPort;
 }
@@ -197,7 +200,9 @@ const ATTEMPTS = 3;
 /** After a failed round the lane waits this long (doubling each round, capped) and tries again, until the 7-day window ends. */
 const BACKOFF_FIRST_MS = 30_000;
 const BACKOFF_MAX_MS = 30 * 60_000;
-const SENT_TEXT_KEEP = 500;
+const PROGRESS_EDIT_MS = 30_000;
+const progressId = (taskId: string): string => `progress:${taskId}`;
+type DeliveryRead = Awaited<ReturnType<NonNullable<MirrorAdapter["readDelivery"]>>>;
 
 const laneKey = (platform: string, pondId: string): string => `${platform}\u0000${pondId}`;
 const backoffMs = (round: number): number => Math.min(BACKOFF_MAX_MS, BACKOFF_FIRST_MS * 2 ** Math.max(0, round - 1));
@@ -217,8 +222,7 @@ function attachmentLine(post: RoomPost): string {
 
 export class RoomMirror {
   private readonly lanes = new Map<string, Lane>();
-  /** The text last sent per binding and post, so a reaction's no-change update does not edit. */
-  private readonly sentText = new Map<string, string>();
+  private readonly progressTimers = new Map<string, () => void>();
   private readonly byPlatform: Map<string, MirrorAdapter>;
   private readonly slots: Pick<Quota, "take">;
   private enqueueCounter: { n: number } | null = null;
@@ -244,6 +248,8 @@ export class RoomMirror {
       this.o.room.off("post-updated", onUpdated);
       unwatch?.();
       for (const lane of this.lanes.values()) lane.cancelTimer?.();
+      for (const cancel of this.progressTimers.values()) cancel();
+      this.progressTimers.clear();
     };
   }
 
@@ -295,11 +301,15 @@ export class RoomMirror {
   }
 
   /** The Room deleted a post this mirror sent: it is deleted on the platform too (a platform that cannot, leaves it). */
-  private deleted(row: RoomPostRow): void {
+  private deleted(row: RoomPostRow, onlyPlatform?: string): void {
     if (row.id.startsWith(MIRROR_ID_PREFIX)) return;
-    for (const b of this.o.store.enabledBindings(row.projectId)) {
+    for (const b of this.bindingsFor(row.projectId, onlyPlatform)) {
       const adapter = this.byPlatform.get(b.platform);
-      if (!adapter?.delete || !this.o.store.externalIdOf(b.platform, b.pondId, row.id)) continue;
+      if (!adapter?.delete) continue;
+      const pending = this.o.store.outboxPending(b.platform, b.pondId, row.id);
+      if (!this.o.store.externalIdOf(b.platform, b.pondId, row.id) && !pending) continue;
+      // A reconciled tombstone which finished deleting has no remaining ids to send.
+      if (onlyPlatform && this.o.store.kindOf(b.platform, b.pondId, row.id) === null) continue;
       const thread = this.threadRefOf(b.platform, b.pondId, row);
       const msg: MirrorMessage = {
         pondId: row.projectId,
@@ -356,65 +366,67 @@ export class RoomMirror {
     return onlyPlatform ? all.filter((b) => b.platform === onlyPlatform) : all;
   }
 
-  private outbound(row: RoomPostRow, updated: boolean, onlyPlatform?: string): void {
+  private outbound(row: RoomPostRow, updated: boolean, onlyPlatform?: string, reconcile = false): void {
     if (updated && row.deletedAt !== null) {
-      this.deleted(row);
+      this.deleted(row, onlyPlatform);
       return;
     }
     const bindings = this.bindingsFor(row.projectId, onlyPlatform);
     if (bindings.length === 0 || !this.mirrorable(row)) return;
-    // The kind is decided once, at the first send: a Duck line that gains a card later (a summary) stays a line.
-    const stored = (platform: string) => this.o.store.kindOf(platform, row.projectId, row.id);
     const post = this.wirePost(row);
     const who = this.senderOf(row, post.author.name);
-    // A Duck-to-Duck hand-off is its summary, as the Room shows it, not the clipped row text. A post of only a picture or
-    // a file has no words: the line says what it is, never an empty body the platform refuses.
-    const body = (post.summary?.trim() || post.text).trim() || attachmentLine(post);
+    const handoff = row.authorKind === "agent" && (row.kind === "handoff" || row.toSessionId !== null);
+    const full = (post.fullBody ?? post.text).trim();
+    const body =
+      handoff && post.summary?.trim() && post.summary.trim() !== full
+        ? `${post.summary.trim()}
+
+${full}`
+        : full || post.summary?.trim() || attachmentLine(post);
     for (const b of bindings) {
       const adapter = this.byPlatform.get(b.platform);
       if (!adapter) continue;
-      const lane = `${b.platform}\u0000${b.pondId}`;
-      const sent = stored(b.platform);
-      // A line is sent once: an edit would drop its custom sender. Its update is ignored, and so is a replayed post. The
-      // Owner's own line is the exception: it goes out as them (their identity survives an edit), so a Mac edit is an edit.
-      const ownerEdit = sent === "line" && updated && who.self === true && adapter.capabilities.edit;
-      if (sent === "line" && updated && !ownerEdit && who.kind !== "room" && row.editedAt != null) {
-        this.editedNotice(adapter, b.pondId, row, who, body);
-        continue;
-      }
-      if ((sent === "line" && !ownerEdit) || (sent && !updated)) continue;
-      if (!updated && this.o.store.outboxPending(b.platform, b.pondId, row.id)) continue;
-      const as: MirrorKind = sent ?? (isUpdatableCard(post) ? "card" : "line");
-      const card = as === "card";
+      const sent = this.o.store.kindOf(b.platform, b.pondId, row.id);
+      const pending = this.o.store.outboxKind(b.platform, b.pondId, row.id);
+      if (pending && (!updated || reconcile)) continue;
+      if (sent && !updated && !reconcile) continue;
+      const as: MirrorKind = sent ?? pending ?? (isUpdatableCard(post) ? "card" : "line");
+      const parts = this.o.store.deliveryParts(b.platform, b.pondId, row.id);
+      const before = parts[0]?.source;
+      const editable = as === "card" || who.self === true || who.kind === "room" || parts.length > 1;
       let sender = who;
       let text = body;
-      if (card) {
-        // A card goes out as the platform's own identity (an edit cannot keep another), so the Duck's name leads the text.
+      if (as === "card") {
         sender = { kind: "room", name: CARD_SENDER_NAME };
-        text = who.kind === "room" ? body : `**${who.name}**\n${body}`;
+        text =
+          who.kind === "room"
+            ? body
+            : `**${who.name}**
+${body}`;
       } else if (!adapter.capabilities.customSender && who.kind !== "room") {
         text = `**${who.name}:** ${body}`;
       }
+      if (sent === "line" && !editable && row.editedAt != null && (!before || before.text !== text)) {
+        this.editedNotice(adapter, b.pondId, row, who, body);
+        if (!reconcile) continue;
+      }
+      if ((sent || pending) && as === "line" && !editable && (!handoff || sent) && !reconcile && row.editedAt == null)
+        continue;
+      if (sent && before?.text === text && !reconcile) continue;
+      if (sent === "line" && who.self && !this.o.store.externalIdOf(b.platform, b.pondId, row.id) && !reconcile)
+        continue;
+      if (sent && reconcile && !adapter.readDelivery && (!before || before.text === text)) continue;
+      const threads = adapter.capabilities.threads === true && (this.o.threadsOn?.(b.pondId, b.platform) ?? true);
       const root = this.o.room.taskThreadOf?.(row)?.cardId ?? row.threadOf;
-      const thread = this.threadRefOf(b.platform, b.pondId, row);
-      const threadUnder = !thread && root && this.o.store.outboxPending(b.platform, b.pondId, root) ? root : undefined;
       const msg: MirrorMessage = {
         pondId: row.projectId,
         postId: row.id,
-        text,
+        text: sent && !editable && row.editedAt != null && before ? before.text : text,
         sender,
-        ...(thread ? { thread } : threadUnder ? { threadUnder } : {}),
+        ...(threads && root ? { threadUnder: root } : {}),
+        ...(row.replyTo ? { quoteUnder: row.replyTo } : {}),
       };
-      const known = this.o.store.externalIdOf(b.platform, b.pondId, row.id);
-      // No mapping yet (even for an update): this is the first send.
-      if (!sent) {
-        this.enqueue(adapter, { kind: "post", as, postId: row.id, msg });
-        continue;
-      }
-      if (this.sentText.get(`${lane}\u0000${row.id}`) === text) continue;
-      // Editable with a known id: edit. Otherwise the new state is a new line.
-      const kind = adapter.capabilities.edit && known ? "edit" : "post";
-      if (ownerEdit && !known) continue;
+      const kind = !sent && !pending ? "post" : reconcile && adapter.readDelivery ? "check" : "edit";
       this.enqueue(adapter, { kind, as, postId: row.id, msg });
     }
   }
@@ -474,6 +486,16 @@ export class RoomMirror {
         if (fresh("started")) put(root, taskStartText(card), false);
       } else if (fresh("started")) put(`${root}#started@${run}`, taskRestartText(card), true);
       if (handedOver) put(`${root}#handoff:${handedOver}`, taskHandoffText(card), true);
+      this.progressCard(b.platform, pondId, taskId, card);
+      if (card.need?.kind === "failures") {
+        if (fresh(`blocked:${card.need.reason}`))
+          put(
+            `${root}#blocked${run === 1 ? "" : `@${run}`}:${card.need.count}:${card.need.reason}`,
+            taskWaitingText(card),
+            true,
+          );
+        continue;
+      }
       switch (card.status) {
         case "asking": {
           const rid = card.need && "requestId" in card.need ? card.need.requestId : "";
@@ -503,6 +525,48 @@ export class RoomMirror {
     }
     this.askCards(pondId, taskId, root, onlyPlatform);
     this.controlCards(pondId, taskId, root, onlyPlatform);
+  }
+
+  private progressCard(platform: string, pondId: string, taskId: string, card: WorkCard): void {
+    const adapter = this.byPlatform.get(platform);
+    if (!adapter?.capabilities.edit) return;
+    const postId = progressId(taskId);
+    const key = `${laneKey(platform, pondId)}\u0000${postId}`;
+    const sent = this.o.store.deliveryParts(platform, pondId, postId)[0];
+    const text = taskProgressText(card, !!sent);
+    if (!text || sent?.source?.text === text) return;
+    const now = this.now();
+    const pending = this.o.store.outboxPending(platform, pondId, postId);
+    const delay = pending ? PROGRESS_EDIT_MS : sent ? sent.at + PROGRESS_EDIT_MS - now : 0;
+    if (delay > 0) {
+      if (this.progressTimers.has(key)) return;
+      const cancel = this.timer(() => {
+        this.progressTimers.delete(key);
+        this.safely(() => {
+          const latest = this.o.taskCards?.card(taskId);
+          if (latest && this.o.store.getBinding(pondId, platform)?.enabled)
+            this.progressCard(platform, pondId, taskId, latest);
+        });
+      }, delay);
+      this.progressTimers.set(key, cancel);
+      return;
+    }
+    // Progress uses the channel's known address so its first edit works before anyone joins the Task thread.
+    const msg: MirrorMessage = { pondId, postId, text, sender: { kind: "room", name: CARD_SENDER_NAME } };
+    this.enqueue(adapter, { kind: sent ? "edit" : "post", as: "card", postId, msg });
+  }
+
+  /** Find the Task's live ask even when the Duck thread's watcher fires before WorkState's Task watcher. */
+  private taskOwnerOfAsk(pondId: string, requestId: string, taskId?: string): string | undefined {
+    const read = this.o.taskCards?.ask;
+    if (!read || !requestId) return undefined;
+    const ids = new Set(this.o.feed.store.roomTaskRows(pondId).map((row) => row.id));
+    if (taskId) ids.add(taskId);
+    for (const id of ids) {
+      const ask = read(id);
+      if (ask?.requestId === requestId) return ask.taskId;
+    }
+    return undefined;
   }
 
   /**
@@ -603,7 +667,7 @@ export class RoomMirror {
       const threads = adapter.capabilities.threads === true && (this.o.threadsOn?.(b.pondId, b.platform) ?? true);
       if (
         ask &&
-        !ask.requestId.includes(":") &&
+        this.taskOwnerOfAsk(pondId, ask.requestId, taskId) === taskId &&
         this.o.store.markTaskState(
           b.platform,
           pondId,
@@ -631,7 +695,11 @@ export class RoomMirror {
         const done = this.o.taskCards?.askResolved?.(taskId, rid) ?? null;
         // Named once the Task has stamped who decided; until then (or if it never does) a plain ending, once.
         if (!this.o.store.markTaskState(b.platform, pondId, taskId, done ? `askby:${rid}` : `askend:${rid}`)) continue;
-        const post = askPostId(taskId, rid);
+        const legacy = `ask:${taskId}:${rid}`;
+        const post =
+          this.o.store.kindOf(b.platform, pondId, legacy) || this.o.store.outboxPending(b.platform, pondId, legacy)
+            ? legacy
+            : askPostId(taskId, rid);
         const text = askEndedText(letter === "q" ? "question" : "approval", done);
         this.enqueue(adapter, {
           kind: "edit",
@@ -780,6 +848,7 @@ export class RoomMirror {
       threadsOn: (pondId, platform) => this.o.threadsOn?.(pondId, platform) ?? true,
       duckSender: (name, seed) => this.duckSender(name, seed),
       enqueue: (adapter, op) => this.enqueue(adapter, op),
+      taskOwnsAsk: (pondId, requestId) => this.taskOwnerOfAsk(pondId, requestId) !== undefined,
       members: this.o.members,
       accounts: this.o.accounts,
     };
@@ -792,24 +861,37 @@ export class RoomMirror {
 
   /** Whether this Room post is a reply in a Room or Task thread. */
   isThreadReply(row: RoomPostRow): boolean {
-    return Boolean(this.o.room.taskThreadOf?.(row)?.cardId ?? row.threadOf);
+    return Boolean(this.o.room.taskThreadOf?.(row)?.cardId ?? row.threadOf ?? row.replyTo);
   }
 
   /** Enqueues a missed Room post through the live mirror's own outbox path; returns what kind was queued, or null. */
   reconcilePost(platform: string, row: RoomPostRow): "post" | "thread" | null {
-    if (!this.mirrorable(row)) return null;
-    if (this.o.store.kindOf(platform, row.projectId, row.id) !== null) return null;
+    if (!this.mirrorable(row) && row.deletedAt === null) return null;
     if (this.o.store.outboxPending(platform, row.projectId, row.id)) return null;
     const counter = { n: 0 };
     const prev = this.enqueueCounter;
     this.enqueueCounter = counter;
     try {
-      this.outbound(row, false, platform);
+      this.outbound(row, true, platform, true);
     } finally {
       this.enqueueCounter = prev;
     }
     if (counter.n === 0) return null;
     return this.isThreadReply(row) ? "thread" : "post";
+  }
+
+  /** Check cards and Duck-thread items whose current projection did not already enqueue a change. */
+  reconcileDeliveries(platform: string, pondId: string, since: number): void {
+    const adapter = this.byPlatform.get(platform);
+    if (!adapter?.readDelivery) return;
+    for (const postId of this.o.store.deliveredPosts(platform, pondId, since)) {
+      if (this.o.postById(postId) || this.o.store.outboxPending(platform, pondId, postId)) continue;
+      const sent = this.o.store.deliveryParts(platform, pondId, postId)[0];
+      const as = this.o.store.kindOf(platform, pondId, postId);
+      if (!sent?.source || !as) continue;
+      if (postId.startsWith("progress:") && this.now() - sent.at < PROGRESS_EDIT_MS) continue;
+      this.enqueue(adapter, { kind: "check", as, postId, msg: sent.source });
+    }
   }
 
   /** Whether an un-mirrored Task or Suggestion exists and belongs in the reconcile window (`since`). */
@@ -887,6 +969,7 @@ export class RoomMirror {
 
   private async drain(lane: Lane, adapter: MirrorAdapter, pondId: string, force: boolean): Promise<void> {
     const platform = adapter.platform;
+    const reads = new Map<string, Promise<DeliveryRead>>();
     for (let first = true; ; first = false) {
       let row: OutboxRow | null;
       try {
@@ -900,7 +983,7 @@ export class RoomMirror {
       if (now - row.queuedAt > OUTBOX_WINDOW_MS) {
         // One line, no text and no ids: the post stays in the Room, it just never reached the platform.
         logger.warn("room mirror gave up on a queued send after 7 days", { platform, op: row.op });
-        this.o.store.outboxDone(row.id);
+        this.o.store.outboxDead(row, "Delivery retry window expired after 7 days", now);
         continue;
       }
       if (row.nextAt > now && !(force && first)) {
@@ -915,7 +998,7 @@ export class RoomMirror {
       }
       lane.inflight = row.id;
       try {
-        await this.send(laneKey(platform, pondId), adapter, binding.target, row);
+        await this.send(adapter, binding.target, row, reads);
         this.o.store.outboxDone(row.id);
       } catch (error) {
         if (error instanceof PermanentRefusal) {
@@ -941,52 +1024,164 @@ export class RoomMirror {
     }
   }
 
+  private timer(fn: () => void, ms: number): () => void {
+    if (this.o.timer) return this.o.timer(fn, ms);
+    const timer = setTimeout(fn, ms);
+    timer.unref?.();
+    return () => clearTimeout(timer);
+  }
+
   private armTimer(lane: Lane, platform: string, pondId: string, ms: number): void {
     lane.cancelTimer?.();
-    const timer =
-      this.o.timer ??
-      ((fn: () => void, wait: number) => {
-        const t = setTimeout(fn, wait);
-        t.unref?.();
-        return () => clearTimeout(t);
-      });
-    lane.cancelTimer = timer(() => {
+    lane.cancelTimer = this.timer(() => {
       lane.cancelTimer = null;
       this.kick(platform, pondId, true);
     }, ms);
   }
 
-  private async send(key: string, adapter: MirrorAdapter, target: string, row: OutboxRow): Promise<void> {
+  private threadUnder(platform: string, pondId: string, root: string): MirrorThreadRef | undefined {
+    const known = this.o.store.threadByRoot(platform, pondId, root);
+    const rootExternalId = known?.externalRootId ?? this.o.store.externalIdOf(platform, pondId, root);
+    return rootExternalId ? { rootExternalId, chatId: known?.threadChatId ?? null } : undefined;
+  }
+
+  private async send(
+    adapter: MirrorAdapter,
+    target: string,
+    row: OutboxRow,
+    reads: Map<string, Promise<DeliveryRead>>,
+  ): Promise<void> {
     const msg = JSON.parse(row.msg) as MirrorMessage;
-    const pondId = msg.pondId;
-    if (msg.threadUnder && !msg.thread) {
-      const known = this.o.store.threadByRoot(adapter.platform, pondId, msg.threadUnder);
-      const rootExternal =
-        known?.externalRootId ?? this.o.store.externalIdOf(adapter.platform, pondId, msg.threadUnder);
-      if (rootExternal) msg.thread = { rootExternalId: rootExternal, chatId: known?.threadChatId ?? null };
+    const { platform, pondId, postId } = row;
+    const store = this.o.store;
+    const getThread = (id: string | undefined): MirrorThreadRef | undefined =>
+      id ? this.threadUnder(platform, pondId, id) : undefined;
+    const parts = store.deliveryParts(platform, pondId, postId);
+    const first = parts[0];
+    const quote = msg.quoteUnder ?? first?.source?.quoteUnder;
+    const quotedId = quote ? store.externalIdOf(platform, pondId, quote) : null;
+    if (quotedId) msg.replyToExternalId = quotedId;
+    const quoteThread =
+      adapter.capabilities.threads && (this.o.threadsOn?.(pondId, platform) ?? true) ? getThread(quote) : undefined;
+    const thread =
+      getThread(msg.threadUnder ?? first?.source?.threadUnder) ?? quoteThread ?? msg.thread ?? first?.msg.thread;
+    if (thread) msg.thread = thread;
+
+    const known = store.externalIdOf(platform, pondId, postId);
+    const op: Op = { kind: row.op, as: row.as, postId, msg };
+    if (op.kind === "edit" && !known && !parts.length && !store.kindOf(platform, pondId, postId)) return;
+    if (op.kind === "delete") {
+      const remaining = parts.length ? parts : known ? [{ part: 0, id: known, msg, at: 0 }] : [];
+      // Keep each successful deletion durable, then forget the primary address once the whole post is gone.
+      while (remaining.length) {
+        const part = remaining.at(-1)!;
+        await this.retry(async () => {
+          if (part.id && adapter.delete && !(await adapter.delete(target, part.id, thread)))
+            throw new PermanentRefusal("The platform refused to delete a mirrored part");
+        });
+        remaining.pop();
+        store.recordDelivery(platform, msg, remaining);
+      }
+      store.forgetMessage(platform, pondId, postId);
+      return;
     }
-    const op: Op = { kind: row.op, as: row.as, postId: row.postId, msg };
+
+    const desired = adapter.split?.(msg) ?? [msg];
+    const progress = postId.startsWith("progress:");
+    const inspect = op.kind === "check" && adapter.readDelivery && (!thread || thread.chatId);
+    let delivery: DeliveryRead = null;
+    if (inspect) {
+      const key = thread?.chatId ?? "";
+      let read = reads.get(key);
+      if (!read) {
+        read = adapter.readDelivery!(target, thread, this.now() - OUTBOX_WINDOW_MS).catch(() => null);
+        reads.set(key, read);
+      }
+      delivery = await read;
+    }
+    const state = { posted: row.posted, id: row.postedId, mapped: false };
+    for (const [index, want] of desired.entries()) {
+      const last = parts[index];
+      const id = last ? last.id : index === 0 ? known : null;
+      const wrongThread = !!(last?.msg.thread && thread && last.msg.thread.rootExternalId !== thread.rootExternalId);
+      const actual = id ? delivery?.messages.get(id) : undefined;
+      const at = last?.at ?? this.o.postById(postId)?.at;
+      const missing = !!(id && at !== undefined && delivery?.covers(at) && actual === undefined);
+      const matches = actual !== undefined && delivery!.matches(actual, want);
+      const sameText = last?.msg.text === want.text;
+      const sameButtons = JSON.stringify(last?.msg.buttons) === JSON.stringify(want.buttons);
+      const unchanged = sameText && sameButtons && !wrongThread;
+      const checked = op.kind === "check";
+      if (checked && progress && last && this.now() - last.at < PROGRESS_EDIT_MS) return;
+      if (!checked && unchanged) continue;
+      if (checked && !missing && !wrongThread) {
+        if (matches && sameButtons) {
+          if (!unchanged) {
+            parts[index] = { part: index, id, msg: want, at: at ?? this.now() };
+            store.recordDelivery(platform, msg, parts);
+          }
+          continue;
+        }
+        if (actual === undefined && unchanged) continue;
+        // An inconclusive read on an old mapping is insufficient evidence to resend it.
+        if (index === 0 && !last && actual === undefined && !state.posted) return;
+      }
+      let accepted = false;
+      let acceptedId: string | null = null;
+      const deliverPart = async (): Promise<string | null> => {
+        if (index === 0 && state.posted) return state.id;
+        if (accepted) return acceptedId;
+        if (id && !wrongThread && adapter.capabilities.edit && (op.kind !== "post" || last)) {
+          if (await adapter.edit(target, id, want)) return id;
+        }
+        return this.postId(adapter, target, want, (externalId) => {
+          accepted = true;
+          acceptedId = externalId;
+          if (index !== 0) return;
+          state.posted = true;
+          state.id = externalId;
+          store.outboxPosted(row.id, externalId);
+          if (externalId) {
+            this.rememberPost(adapter, op, externalId);
+            state.mapped = true;
+          }
+        });
+      };
+      const deliver = async (): Promise<void> => {
+        const externalId = await deliverPart();
+        if (index === 0 && !state.mapped && (!id || id !== externalId || state.posted))
+          this.rememberPost(adapter, op, externalId);
+        parts[index] = { part: index, id: externalId, msg: want, at: this.now() };
+        store.recordDelivery(platform, msg, parts);
+        if (index > 0 && externalId === null)
+          throw new PermanentRefusal(`Continuation ${index + 1} has no platform message id`);
+      };
+      try {
+        await this.retry(deliver);
+      } catch (error) {
+        if (index === 0 || error instanceof PermanentRefusal) throw error;
+        throw new PermanentRefusal(
+          `Continuation ${index + 1} failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    // A shorter edit removes the parts which are no longer in the Room text.
+    while (parts.length > desired.length) {
+      const part = parts.at(-1)!;
+      await this.retry(async () => {
+        if (part.id && adapter.delete && !(await adapter.delete(target, part.id, thread)))
+          throw new PermanentRefusal("The platform refused to delete an obsolete continuation");
+      });
+      parts.pop();
+      store.recordDelivery(platform, msg, parts);
+    }
+  }
+
+  private async retry<T>(run: () => Promise<T>): Promise<T> {
     const sleep = this.o.sleep ?? instant;
-    const state = { posted: row.posted, id: row.postedId };
     for (let attempt = 1; ; attempt++) {
       try {
-        if (state.posted) {
-          // The platform already took this post on an earlier try: only the bookkeeping is left, never a second post.
-          this.rememberPost(adapter, op, state.id);
-        } else if (op.kind === "post") {
-          await this.postAndRemember(adapter, target, op, row.id, state);
-        } else if (op.kind === "delete") {
-          const external = this.o.store.externalIdOf(adapter.platform, pondId, op.postId);
-          if (external) await adapter.delete?.(target, external, op.msg.thread);
-        } else {
-          const external = this.o.store.externalIdOf(adapter.platform, pondId, op.postId);
-          if (!external) await this.postAndRemember(adapter, target, op, row.id, state);
-          // Refused: the new state goes out as a new line rather than being lost.
-          else if (!(await adapter.edit(target, external, op.msg)))
-            await this.postAndRemember(adapter, target, op, row.id, state);
-        }
-        this.remember(`${key}\u0000${op.postId}`, op.msg.text);
-        return;
+        return await run();
       } catch (error) {
         if (error instanceof PermanentRefusal || attempt >= ATTEMPTS) throw error;
         await sleep(500 * 2 ** (attempt - 1));
@@ -994,63 +1189,56 @@ export class RoomMirror {
     }
   }
 
-  /** Posts, then stores the id: the one the platform returned, else the adapter's lookup (best effort, null when lost). */
-  private async postAndRemember(
+  /** Posts a part and recovers its id when the transport gave no definite answer. */
+  private async postId(
     adapter: MirrorAdapter,
     target: string,
-    op: Op,
-    rowId: number,
-    state: { posted: boolean; id: string | null },
-  ): Promise<void> {
+    msg: MirrorMessage,
+    accepted: (id: string | null) => void,
+  ): Promise<string | null> {
     let id: string | null;
     try {
-      id = await adapter.post(target, op.msg);
+      id = await adapter.post(target, msg);
     } catch (error) {
+      if (error instanceof PermanentRefusal) throw error;
       if (error instanceof PostAnswerLost) {
-        // The webhook took the command, but that does not prove Cliq posted (its handler can fail before posting). Look:
-        // not there means not posted, so the failure stands and the send is retried; there means it is this post. Only
-        // when nothing can be looked up either is it taken as posted, without an id, and said once in the log.
         let looked = false;
         id = null;
         if (adapter.findPosted) {
           try {
-            id = await adapter.findPosted(target, op.msg);
+            id = await adapter.findPosted(target, msg);
             looked = true;
           } catch {
             looked = false;
           }
         }
         if (looked && !id) throw error;
-        if (!looked)
+        if (!looked) {
           logger.warn("room mirror took a post as sent: Cliq's answer and the read-back were both lost", {
             platform: adapter.platform,
           });
-        state.posted = true;
-        state.id = id;
-        this.o.store.outboxPosted(rowId, id);
-        this.rememberPost(adapter, op, id);
-        return;
+          accepted(null);
+          return null;
+        }
+      } else {
+        const found = adapter.findPosted ? await adapter.findPosted(target, msg).catch(() => null) : null;
+        if (!found) throw error;
+        id = found;
       }
-      // The call failed, but the platform may have taken the post (a timeout, an answer that never came): look before a
-      // retry posts it again. Found: it is this post. Not found, or no way to look: the failure stands and is retried.
-      const found = adapter.findPosted ? await adapter.findPosted(target, op.msg).catch(() => null) : null;
-      if (!found) throw error;
-      id = found;
     }
-    // Kept before anything else can fail (in memory for the quick retries, in the queue for a later round or a restart):
-    // a retry from here on never posts this message again.
-    state.posted = true;
-    state.id = id;
-    this.o.store.outboxPosted(rowId, id);
-    if (!id && adapter.resolveId) id = await adapter.resolveId(target, op.msg).catch(() => null);
-    state.id = id;
-    this.o.store.outboxPosted(rowId, id);
-    this.rememberPost(adapter, op, id);
+    accepted(id);
+    if (!id && adapter.resolveId) {
+      id = await adapter.resolveId(target, msg).catch(() => null);
+      if (id) accepted(id);
+    }
+    return id;
   }
 
   private rememberPost(adapter: MirrorAdapter, op: Op, id: string | null): void {
     // Even with no id the kind is kept, so a later update of this post is not taken for a first send.
     this.o.store.setMessage(adapter.platform, op.msg.pondId, op.postId, id ?? "", op.as);
+    const trackedRoot = this.o.store.threadByRoot(adapter.platform, op.msg.pondId, op.postId);
+    if (id && trackedRoot && !op.msg.thread) this.o.store.setThread(adapter.platform, op.msg.pondId, op.postId, id);
     // A reply into a thread whose chat is not known yet: the pair is kept so the thread's first inbound record finds it.
     const thread = op.msg.thread;
     // A Task's first line opens the thread its later lines go into; so does a Duck thread's own root line.
@@ -1066,14 +1254,9 @@ export class RoomMirror {
     // A line sent under a root (`threadUnder`) keeps the pair, so the thread's first inbound record finds its root.
     if (thread && op.msg.threadUnder)
       this.o.store.setThread(adapter.platform, op.msg.pondId, op.msg.threadUnder, thread.rootExternalId);
-    const root = thread ? this.o.postById(op.postId)?.threadOf : undefined;
+    const root =
+      thread && !op.msg.threadUnder ? (this.o.postById(op.postId)?.threadOf ?? op.msg.quoteUnder) : undefined;
     if (thread && root) this.o.store.setThread(adapter.platform, op.msg.pondId, root, thread.rootExternalId);
-  }
-
-  private remember(k: string, text: string): void {
-    this.sentText.delete(k);
-    this.sentText.set(k, text);
-    if (this.sentText.size > SENT_TEXT_KEEP) this.sentText.delete(this.sentText.keys().next().value as string);
   }
 
   private safely(fn: () => void): void {

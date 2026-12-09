@@ -78,9 +78,9 @@ export class CliqStore {
     return row?.text ?? null;
   }
 
-  /** A person heard in the Cliq channel (name lower-cased is the key): kept so @mentions survive a restart. */
+  /** A person heard in the Cliq channel, keyed by their Cliq id: kept so @mentions survive a restart. */
   setCliqPerson(name: string, cliqUserId: string): void {
-    const people = this.listCliqPeople().filter((p) => p.name.toLowerCase() !== name.trim().toLowerCase());
+    const people = this.listCliqPeople().filter((p) => p.id !== cliqUserId);
     people.push({ name: name.trim(), id: cliqUserId });
     this.db
       .prepare(

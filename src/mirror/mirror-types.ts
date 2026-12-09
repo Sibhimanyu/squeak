@@ -40,6 +40,10 @@ export interface MirrorMessage {
    * because the first line may still be in flight when the reply is queued. No thread known: it goes to the channel.
    */
   threadUnder?: string;
+  /** A quoted Room post, if mirrored. An already-known conversation thread takes precedence. */
+  quoteUnder?: string;
+  /** The platform address of the quoted message, resolved at the head of the outbox. */
+  replyToExternalId?: string;
   /** Buttons whose tap comes back as a record carrying the button's `key`. Only a card the platform takes buttons on. */
   buttons?: MirrorButton[];
 }
@@ -85,6 +89,18 @@ export interface MirrorAdapter {
   readonly capabilities: MirrorCapabilities;
   /** Sends a post to the binding's target. Resolves the platform's message id, or null when it gives none. May throw: the core retries. */
   post(target: string, msg: MirrorMessage): Promise<string | null>;
+  /** Optional platform-sized messages, in order. The outbox tracks each returned part independently. */
+  split?(msg: MirrorMessage): MirrorMessage[];
+  /** Compares sent parts with platform history. Missing must be established by a covered read window. */
+  readDelivery?(
+    target: string,
+    thread: MirrorThreadRef | undefined,
+    since: number,
+  ): Promise<{
+    messages: ReadonlyMap<string, string>;
+    covers(at: number): boolean;
+    matches(actual: string, expected: MirrorMessage): boolean;
+  } | null>;
   /** Edits a sent post. False when the platform refused. */
   edit(target: string, externalId: string, msg: MirrorMessage): Promise<boolean>;
   /**

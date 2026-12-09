@@ -1,3 +1,4 @@
+import type { MirrorMessage } from "./mirror-types.js";
 import type { SharedDb } from "../fleet/fleet-store.js";
 
 /** `line`: a chat line, sent once with its own sender, never edited. `card`: a milestone card, edited in place. */
@@ -32,9 +33,31 @@ export interface MirrorBinding {
 export const OUTBOX_WINDOW_MS = 7 * 24 * 60 * 60_000;
 
 /** What a queued send does: a new post, an edit of a sent one, or the deletion of one. */
-export type OutboxOp = "post" | "edit" | "delete";
+export type OutboxOp = "post" | "edit" | "delete" | "check";
 
 /** One send waiting for the outside platform: a new post or an edit, kept across a restart. */
+export interface DeliveryPart {
+  part: number;
+  id: string | null;
+  msg: MirrorMessage;
+  at: number;
+  source?: MirrorMessage;
+}
+interface DeliveryPartRow {
+  part: number;
+  external_id: string | null;
+  msg: string;
+  sent_at: number;
+  source: string | null;
+}
+const toDeliveryPart = (row: DeliveryPartRow): DeliveryPart => ({
+  part: row.part,
+  id: row.external_id,
+  msg: JSON.parse(row.msg) as MirrorMessage,
+  at: row.sent_at,
+  ...(row.source ? { source: JSON.parse(row.source) as MirrorMessage } : {}),
+});
+
 export interface OutboxRow {
   id: number;
   platform: string;
@@ -138,6 +161,19 @@ export class MirrorStore {
         PRIMARY KEY (platform, pond_id, post_id)
       );
       CREATE INDEX IF NOT EXISTS mirror_message_external ON mirror_message (platform, pond_id, external_id);
+
+      CREATE TABLE IF NOT EXISTS mirror_delivery_part (
+        platform TEXT NOT NULL,
+        pond_id TEXT NOT NULL,
+        post_id TEXT NOT NULL,
+        part INTEGER NOT NULL,
+        external_id TEXT,
+        msg TEXT NOT NULL,
+        sent_at INTEGER NOT NULL,
+        source TEXT,
+        PRIMARY KEY (platform, pond_id, post_id, part)
+      );
+      CREATE INDEX IF NOT EXISTS mirror_delivery_external ON mirror_delivery_part (platform, pond_id, external_id);
 
       CREATE TABLE IF NOT EXISTS mirror_thread (
         platform TEXT NOT NULL,
@@ -303,7 +339,64 @@ export class MirrorStore {
     const row = this.db
       .prepare(`SELECT post_id FROM mirror_message WHERE platform = ? AND pond_id = ? AND external_id = ?`)
       .get(platform, pondId, externalId) as { post_id: string } | undefined;
-    return row?.post_id ?? null;
+    if (row) return row.post_id;
+    const part = this.db
+      .prepare(`SELECT post_id FROM mirror_delivery_part WHERE platform = ? AND pond_id = ? AND external_id = ?`)
+      .get(platform, pondId, externalId) as { post_id: string } | undefined;
+    return part?.post_id ?? null;
+  }
+
+  forgetMessage(platform: string, pondId: string, postId: string): void {
+    this.db
+      .prepare(`DELETE FROM mirror_message WHERE platform = ? AND pond_id = ? AND post_id = ?`)
+      .run(platform, pondId, postId);
+  }
+
+  deliveryParts(platform: string, pondId: string, postId: string): DeliveryPart[] {
+    const query = this.db.prepare(
+      `SELECT * FROM mirror_delivery_part WHERE platform = ? AND pond_id = ? AND post_id = ? ORDER BY part`,
+    ) as unknown as { all(...args: string[]): DeliveryPartRow[] };
+    return query.all(platform, pondId, postId).map(toDeliveryPart);
+  }
+
+  recordDelivery(platform: string, msg: MirrorMessage, parts: DeliveryPart[]): void {
+    const db = this.db as SharedDb & { transaction(fn: () => void): () => void };
+    db.transaction(() => {
+      this.db
+        .prepare(`DELETE FROM mirror_delivery_part WHERE platform = ? AND pond_id = ? AND post_id = ?`)
+        .run(platform, msg.pondId, msg.postId);
+      const put = this.db.prepare(
+        `INSERT INTO mirror_delivery_part (platform, pond_id, post_id, part, external_id, msg, sent_at, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const part of parts)
+        put.run(
+          platform,
+          msg.pondId,
+          msg.postId,
+          part.part,
+          part.id,
+          JSON.stringify(part.msg),
+          part.at,
+          part.part === 0 ? JSON.stringify(msg) : null,
+        );
+      this.db
+        .prepare(
+          `DELETE FROM mirror_delivery_part WHERE NOT EXISTS (
+        SELECT 1 FROM mirror_message AS m WHERE m.platform = mirror_delivery_part.platform
+          AND m.pond_id = mirror_delivery_part.pond_id AND m.post_id = mirror_delivery_part.post_id
+      )`,
+        )
+        .run();
+    })();
+  }
+
+  deliveredPosts(platform: string, pondId: string, since: number): string[] {
+    const query = this.db.prepare(
+      `SELECT post_id FROM mirror_delivery_part WHERE platform = ? AND pond_id = ? AND part = 0 AND sent_at >= ?
+       ORDER BY sent_at`,
+    ) as unknown as { all(platform: string, pondId: string, since: number): Array<{ post_id: string }> };
+    return query.all(platform, pondId, since).map((r) => r.post_id);
   }
 
   /** The post a platform message was sent as, and its Pond, when a card's own message is all that is known of it. */
@@ -326,7 +419,8 @@ export class MirrorStore {
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(platform, pond_id, root_post_id) DO UPDATE SET
            external_root_id = excluded.external_root_id,
-           external_thread_chat_id = COALESCE(excluded.external_thread_chat_id, mirror_thread.external_thread_chat_id)`,
+           external_thread_chat_id = COALESCE(excluded.external_thread_chat_id,
+             CASE WHEN excluded.external_root_id = mirror_thread.external_root_id THEN mirror_thread.external_thread_chat_id END)`,
       )
       .run(platform, pondId, rootPostId, externalRootId, threadChatId ?? null);
     this.db.prepare(`DELETE FROM mirror_thread WHERE created_at < datetime('now', ?)`).run(`-${MIRROR_KEEP_DAYS} days`);
@@ -409,6 +503,15 @@ export class MirrorStore {
         .prepare(`SELECT 1 AS n FROM mirror_outbox WHERE platform = ? AND pond_id = ? AND post_id = ? LIMIT 1`)
         .get(platform, pondId, postId) !== undefined
     );
+  }
+
+  outboxKind(platform: string, pondId: string, postId: string): MirrorKind | null {
+    const row = this.db
+      .prepare(
+        `SELECT as_kind FROM mirror_outbox WHERE platform = ? AND pond_id = ? AND post_id = ? ORDER BY id LIMIT 1`,
+      )
+      .get(platform, pondId, postId) as { as_kind: MirrorKind } | undefined;
+    return row?.as_kind ?? null;
   }
 
   /** When the newest sent message of a Pond was recorded (ms epoch), or null: where reconcile starts reading. */
@@ -544,12 +647,14 @@ export class MirrorStore {
     }
     const waiting = this.db
       .prepare(
-        `SELECT id FROM mirror_outbox WHERE platform = ? AND pond_id = ? AND post_id = ? AND posted = 0 AND id <> ?
+        `SELECT id, op FROM mirror_outbox WHERE platform = ? AND pond_id = ? AND post_id = ? AND posted = 0 AND id <> ?
          ORDER BY id DESC LIMIT 1`,
       )
-      .get(o.platform, o.pondId, o.postId, runningId ?? -1) as { id: number } | undefined;
+      .get(o.platform, o.pondId, o.postId, runningId ?? -1) as { id: number; op: OutboxOp } | undefined;
     if (waiting) {
-      this.db.prepare(`UPDATE mirror_outbox SET msg = ? WHERE id = ?`).run(o.msg, waiting.id);
+      if (waiting.op === "delete" || o.op === "check") return true;
+      const op = waiting.op === "post" ? "post" : o.op;
+      this.db.prepare(`UPDATE mirror_outbox SET msg = ?, op = ? WHERE id = ?`).run(o.msg, op, waiting.id);
       return true;
     }
     this.db

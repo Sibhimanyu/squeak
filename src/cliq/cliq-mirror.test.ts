@@ -461,7 +461,7 @@ describe("Cliq threads, both ways", () => {
     let n = 0;
     const a: MirrorAdapter = {
       platform: "cliq",
-      capabilities: { edit: true, customSender: true },
+      capabilities: { edit: true, customSender: true, threads: true },
       post: async (_t, msg) => {
         sent.push(msg);
         return `${1000 + ++n}_1`;
@@ -691,7 +691,7 @@ describe("the Owner's echo and the people book", () => {
         .names()
         .map((p) => p.name)
         .sort(),
-    ).toEqual(["asha", "sib"]);
+    ).toEqual(["Asha", "Sib"]);
   });
 });
 
@@ -884,7 +884,7 @@ describe("edits, deletes and mentions from Cliq", () => {
     });
     service.receive(msg({ messageId: "6_1", text: "{@777} look, and @Pip too, {@000} as well" }));
     service.receive(msg({ messageId: "6_2", text: "{@777} again", action: "edited" }));
-    expect(received).toEqual(["@asha look, and @Pip too, @someone as well", "@asha again"]);
+    expect(received).toEqual(["@Asha look, and @Pip too, @someone as well", "@Asha again"]);
   });
 });
 
@@ -1131,8 +1131,8 @@ describe("the PeopleBook is passed in, not a module default", () => {
     first.people.remember("Asha", "zu-asha");
     // A restart: a new set of parts, the same storage and seed.
     const second = buildCliqMirrorParts(env, { people });
-    expect(second.people.nameOf(OWNER)).toBe("owner");
-    expect(second.people.nameOf("zu-asha")).toBe("asha");
+    expect(second.people.nameOf(OWNER)).toBe("Owner");
+    expect(second.people.nameOf("zu-asha")).toBe("Asha");
     expect(second.people.names().map((n) => n.id)).toEqual(expect.arrayContaining([OWNER, "zu-asha"]));
   });
 

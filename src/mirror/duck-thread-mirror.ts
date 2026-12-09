@@ -190,6 +190,7 @@ export class DuckThreadMirror {
         store.setMessage(platform, pondId, postId, nonce.slice(DT_NONCE_PREFIX.length), "line");
         continue;
       }
+      const quote = item.quote?.postId;
       const root = this.rootFor(platform, pondId, snap, who);
       let sender: MirrorSender;
       if (item.kind === "duck") sender = this.o.sink.duckSender(snap.duckName, snap.colourSeed);
@@ -201,6 +202,7 @@ export class DuckThreadMirror {
         text: adapter.capabilities.customSender ? text : `**${sender.name}:** ${text}`,
         sender,
         threadUnder: root,
+        ...(quote ? { quoteUnder: quote } : {}),
       };
       this.remember(key);
       if (this.syncCount) this.syncCount.entries += 1;
@@ -251,7 +253,7 @@ export class DuckThreadMirror {
     who: { key: string; name: string },
   ): void {
     const ask = item.ask;
-    if (!ask || ask.requestId.includes(":")) return;
+    if (!ask || this.o.sink.taskOwnsAsk?.(pondId, ask.requestId)) return;
     const store = this.o.store;
     const adapter = this.o.sink.adapter(platform)!;
     const pseudo = `${DT_ASK_PREFIX}${snap.duckId}`;

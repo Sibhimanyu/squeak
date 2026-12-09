@@ -177,13 +177,24 @@ describe("a Member's post from Cliq goes through the Room's own gate", () => {
 });
 
 describe("outbound posts are what the Mac draws", () => {
-  it("a Duck-to-Duck hand-off goes out as its summary, not the clipped row text", async () => {
-    const t = setup({
-      toPosts: (_p, rows) => rows.map((r) => ({ ...toRoomPost(r), summary: "Asked Bo to review" })) as never,
-    });
-    t.room.emit("post", t.add({ text: "a very long original message that was clipped...", toSessionId: null }));
+  it("a Duck-to-Duck hand-off contains both its summary and full post", async () => {
+    const t = setup();
+    const fullBody = "Please use the release branch. " + "The deployment notes follow. ".repeat(90);
+    t.room.emit(
+      "post",
+      t.add({
+        kind: "handoff",
+        text: "Please use the release branch…",
+        summary: "Asked Bo to review",
+        fullBody,
+      }),
+    );
     await t.mirror.idle();
-    expect(t.adapter.posts.map((p) => p.text)).toEqual(["Asked Bo to review"]);
+    expect(t.adapter.posts.map((p) => p.text)).toEqual([
+      `Asked Bo to review
+
+${fullBody.trim()}`,
+    ]);
   });
 
   it("a post of only an image says what it is, never an empty body", async () => {

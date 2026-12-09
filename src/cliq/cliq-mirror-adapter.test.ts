@@ -53,6 +53,13 @@ describe("target", () => {
 const restOk = (messageId = "1796693689711%2061526902127"): BridgeResult => ({ ok: true, rest: true, messageId });
 
 describe("CliqMirrorAdapter.post", () => {
+  it("still posts a quoted reply outside a thread when Cliq refuses the quote", async () => {
+    const bridge = fakeBridge((_op, f) => (f.replyTo ? new BridgeError("Cliq refused the quoted post") : restOk()));
+    const a = new CliqMirrorAdapter({ bridge });
+    const quoted: MirrorMessage = { ...duck, replyToExternalId: "1796693689711_1" };
+    expect(await a.post(TARGET, quoted)).toBe("1796693689711_61526902127");
+  });
+
   it("sends a Duck line through the REST post with the Duck's own name and picture, and returns Cliq's id", async () => {
     const bridge = fakeBridge(() => restOk());
     const a = new CliqMirrorAdapter({ bridge, defaultImage: "https://img/default.png" });
@@ -460,6 +467,32 @@ describe("CliqMirrorAdapter.delete", () => {
   });
 });
 
+it("carries working buttons through a bridge card fallback and clears them on edit", async () => {
+  const channel = new Map<string, { text: string; buttons: Array<{ label: string; arguments: { key: string } }> }>();
+  const bridge = fakeBridge((op, fields) => {
+    if (op === "card" || op === "edit") {
+      channel.set("9_1", { text: fields.text!, buttons: JSON.parse(fields.buttons ?? "[]") });
+      return { ok: true, recent: [{ id: "9_1", text: fields.text!, sender: "Squeak" }] };
+    }
+    return { ok: true };
+  });
+  const a = new CliqMirrorAdapter({ bridge, buttonFunction: { name: "squeakbutton", owner: "owner@example.test" } });
+  const card: MirrorMessage = {
+    ...duck,
+    text: "Which branch?",
+    sender: { kind: "room", name: "Squeak" },
+    buttons: [{ label: "Reply", key: "rc:q:r:task%3A42:rq1" }],
+  };
+  await a.post(TARGET, card);
+  const id = await a.resolveId(TARGET, card);
+  expect(id).toBe("9_1");
+  expect(channel.get(id!)?.buttons).toEqual([
+    expect.objectContaining({ label: "Reply", arguments: { key: "rc:q:r:task%3A42:rq1" } }),
+  ]);
+  await a.edit(TARGET, id!, { ...card, text: "Answered", buttons: [] });
+  expect(channel.get(id!)).toEqual({ text: "Answered", buttons: [] });
+});
+
 describe("long messages", () => {
   it("a 9000-character message goes out as 3 ordered posts in the same thread, never clipped", async () => {
     const paragraphs = Array.from({ length: 9 }, (_, i) => `${String(i)}`.repeat(990) + ".");
@@ -499,13 +532,13 @@ describe("PeopleBook", () => {
     return { store: new CliqStore(fleet.sharedDb()), done: () => fs.rmSync(dir, { recursive: true, force: true }) };
   }
 
-  it("resolves @Owner after a fresh instance on the same db", () => {
+  it("preserves the display name across restart and resolves a lowercase mention", () => {
     const { store, done } = db();
     const storage = { load: () => store.listCliqPeople(), save: (n: string, i: string) => store.setCliqPerson(n, i) };
-    new PeopleBook({ storage }).remember("Owner", "zuid-1");
+    new PeopleBook({ storage }).remember("Asha Rao", "zuid-1");
     const fresh = new PeopleBook({ storage });
-    expect(fresh.nameOf("zuid-1")).toBe("owner");
-    expect(applyMentions("ping @Owner now", fresh)).toBe("ping {@zuid-1} now");
+    expect(fresh.nameOf("zuid-1")).toBe("Asha Rao");
+    expect(applyMentions("ping @asha rao now", fresh)).toBe("ping {@zuid-1} now");
     done();
   });
 
@@ -513,7 +546,7 @@ describe("PeopleBook", () => {
     const book = new PeopleBook({ seed: () => [{ name: "Sibhi", id: "zuid-9" }] });
     expect(applyMentions("hi @Sibhi", book)).toBe("hi {@zuid-9}");
     book.remember("Sibhi", "other");
-    expect(book.names().find((n) => n.name === "sibhi")?.id).toBe("zuid-9");
+    expect(book.names().find((n) => n.name === "Sibhi")?.id).toBe("zuid-9");
   });
 });
 

@@ -389,7 +389,15 @@ if(op == "send")
 	result.put("rest",true);
 	sendbody = Map();
 	sendbody.put("text",cmd.get("text"));
+	if(cmd.get("buttons") != null)
+	{
+		sendbody.put("buttons",cmd.get("buttons").toJSONList());
+	}
 	sendbody.put("sync_message",true);
+	if(cmd.get("replyTo") != null)
+	{
+		sendbody.put("reply_to",cmd.get("replyTo"));
+	}
 	if(cmd.get("name") != null && cmd.get("asUser") == null)
 	{
 		sendbot = Map();
@@ -433,6 +441,10 @@ if(op == "send")
 	if(sent != null && sent.get("message_id") != null)
 	{
 		result.put("message_id",sent.get("message_id"));
+	}
+	else if(cmd.get("replyTo") != null)
+	{
+${refuse("Cliq refused the quoted post", "\t\t")}
 	}
 	else if(cmd.get("asUser") != null && (cmd.get("thread") != null || cmd.get("threadChat") != null))
 	{
@@ -491,6 +503,14 @@ ${refuse("Cliq refused the thread post", "\t\t")}
 	{
 		fallback = Map();
 		fallback.put("text",cmd.get("text"));
+		if(cmd.get("replyTo") != null)
+		{
+			fallback.put("reply_to",cmd.get("replyTo"));
+		}
+		if(cmd.get("buttons") != null)
+		{
+			fallback.put("buttons",cmd.get("buttons").toJSONList());
+		}
 		if(cmd.get("name") != null)
 		{
 			fallback.put("bot",sendbot);
@@ -504,6 +524,14 @@ if(op == "line" || op == "card")
 	needrecent = true;
 	msg = Map();
 	msg.put("text",cmd.get("text"));
+	if(cmd.get("replyTo") != null)
+	{
+		msg.put("reply_to",cmd.get("replyTo"));
+	}
+	if(cmd.get("buttons") != null)
+	{
+		msg.put("buttons",cmd.get("buttons").toJSONList());
+	}
 	if(op == "line")
 	{
 		botinfo = Map();
@@ -522,6 +550,10 @@ if(op == "edit")
 	editurl = "${base}/chats/" + cmd.get("chat") + "/messages/" + editid;
 	editbody = Map();
 	editbody.put("text",cmd.get("text"));
+	if(cmd.get("buttons") != null)
+	{
+		editbody.put("buttons",cmd.get("buttons").toJSONList());
+	}
 	editparams = editbody.toString();
 	editresp = invokeurl
 	[
@@ -531,6 +563,12 @@ if(op == "edit")
 		headers:hdrs
 		connection:"${connection}"
 	];
+	if(editresp != null && editresp.toString().contains("code") && editresp.get("code") != null)
+	{
+		result.put("ok",false);
+		result.put("error","Cliq refused the edit: " + editresp.get("code"));
+${resultRecord}		return result;
+	}
 }
 if(op == "delete")
 {
@@ -544,7 +582,9 @@ if(op == "delete")
 	];
 	if(deleteresp != null && deleteresp.toString().contains("code"))
 	{
-${refuse("Cliq refused the delete", "\t\t")}
+		result.put("ok",false);
+		result.put("error","Cliq refused the delete: " + deleteresp.get("code"));
+${resultRecord}		return result;
 	}
 }
 if(op == "create-channel")
