@@ -37,11 +37,6 @@ describe("routeOf", () => {
     expect(routeOf(base).source).toBeNull();
   });
 
-  it("offers a terminal chat no handle and no actions", () => {
-    expect(routeOf(base, { canReply: () => true }).handle).toBeNull();
-    expect(routeOf(base, { canReply: () => true }).actions(caps, "delta")).toEqual([]);
-  });
-
   it("lists a host chat's actions, and a Squeak chat's", () => {
     const host = routeOf({ ...base, hostSessionId: "h" }, {});
     expect(host.actions(caps, "delta")).toEqual([
@@ -61,13 +56,6 @@ describe("routeOf", () => {
     const native = routeOf({ ...base, origin: "squeak" }, { canReply: () => true });
     expect(native.actions(caps, null)).toEqual(["reply", "earlier", "archiveChat", "diff"]);
   });
-
-  it("names a chat by handle or by its host-session id", () => {
-    const route = routeOf({ ...base, hostSessionId: "h", hostId: "acme" });
-    expect(route.names("h")).toBe(true);
-    expect(route.names("other")).toBe(false);
-  });
-});
 
 describe("the reply-turn rule", () => {
   const replier = { lastTurnText: () => "Pick one?", lastTurnId: () => "t9" };

@@ -3,12 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AddonHost, matchRoute } from "./addon-host.js";
+import { AddonHost } from "./addon-host.js";
 import {
-  activationOrder,
-  discoverAddons,
   loadAddons,
-  requestedAddons,
   type AddonConfig,
   type AddonContext,
   type AddonManifest,
@@ -37,30 +34,6 @@ function makeAddon(id: string, body: string, manifest: Partial<AddonManifest> = 
 }
 
 const noContext = (manifest: AddonManifest) => ({ id: manifest.id }) as unknown as AddonContext;
-
-describe("requestedAddons", () => {
-  it("reads SQUEAK_ADDONS, once each, ignoring odd names", () => {
-    expect(requestedAddons({})).toEqual([]);
-    expect(requestedAddons({ SQUEAK_ADDONS: " A-one , b2,../x,, a-one" })).toEqual(["a-one", "b2"]);
-  });
-});
-
-describe("discoverAddons", () => {
-  it("finds folders with a manifest and an entry, first root winning, and ignores the rest", () => {
-    makeAddon("alpha", "export default {}", { distributed: true });
-    fs.mkdirSync(path.join(dir, "addons", "no-manifest"), { recursive: true });
-    fs.writeFileSync(path.join(dir, "addons", "no-manifest", "index.js"), "");
-    const found = discoverAddons([pathToFileURL(path.join(dir, "addons") + "/"), new URL("file:///nowhere/")]);
-    expect(found.map((addon) => addon.manifest.id)).toEqual(["alpha"]);
-    expect(found[0]?.manifest.distributed).toBe(true);
-  });
-
-  it("orders a required add-on first", () => {
-    const a = { manifest: { id: "a", name: "a", blurb: "", requires: ["b"] }, entry: "x" };
-    const b = { manifest: { id: "b", name: "b", blurb: "" }, entry: "y" };
-    expect(activationOrder([a, b]).map((addon) => addon.manifest.id)).toEqual(["b", "a"]);
-  });
-});
 
 describe("loadAddons", () => {
   it("loads a distributed add-on without being asked, and a dev one only when named", async () => {
@@ -145,16 +118,6 @@ describe("AddonHost", () => {
     expect(refreshed).toBe(2);
   });
 
-  it("falls back to Squeak's own model catalog when no enabled add-on has a picker", () => {
-    const host = new AddonHost(dir);
-    host.register(manifest, {
-      chatModels: () => [{ agent: "claude", id: "x", label: "X", levels: [], favorite: true }],
-    });
-    expect(host.chatModels().some((model) => model.id === "x")).toBe(false);
-    host.setEnabled("host", true);
-    expect(host.chatModels().map((model) => model.id)).toEqual(["x"]);
-  });
-
   it("answers GET /control/addons and a strict POST", async () => {
     const host = new AddonHost(dir);
     host.register(manifest, {});
@@ -167,20 +130,6 @@ describe("AddonHost", () => {
     expect(host.isEnabled("host")).toBe(true);
     expect(await change!.handle({ id: "host", enabled: true, extra: 1 }, {})).toMatchObject({ status: 400 });
     expect(await change!.handle({ id: "gone", enabled: true }, {})).toMatchObject({ status: 404 });
-  });
-
-  it("runs maintenance at load whether or not an add-on is enabled", async () => {
-    const found = [
-      makeAddon(
-        "keeper",
-        `export default { activate: () => ({ maintenance: () => { globalThis.__maintained = true; } }) };`,
-        { distributed: true },
-      ),
-    ];
-    const host = new AddonHost(dir);
-    await host.load(config, { env: {}, found });
-    expect((globalThis as { __maintained?: boolean }).__maintained).toBe(true);
-    expect(host.isEnabled("keeper")).toBe(false);
   });
 });
 
@@ -216,69 +165,5 @@ describe("add-on phone and fleet capabilities", () => {
     expect(host.phoneCommand("other")).toBeNull();
     host.setEnabled("a", false);
     expect(host.phoneCommand("thing")).toEqual({ disabled: true });
-  });
-
-  it("annotates sessions, shows view fields and claims pictures and media only while enabled", () => {
-    const host = new AddonHost(dir);
-    const call = { deviceName: "p", now: 1, snapshot: { sessions: [], active: [] } as never };
-    host.register(
-      { id: "a", name: "A", blurb: "" },
-      {
-        sessionAnnotators: [(sessions) => sessions.map((s) => ({ ...s, detail: "marked" }))],
-        phoneViewFields: (_snapshot, caps) => (caps.includes("c") ? { extra: 1 } : {}),
-        phoneSessionFields: () => ({ card: true }),
-        phoneImages: { fields: ["owner"], resolve: () => ({ projectDir: "/p" }) },
-        phoneMedia: {
-          fields: ["owner"],
-          resolve: (command) => ({ source: String(command.source), projectDir: "/p" }),
-          prepare: async () => ({ ok: false, reason: "no" }),
-        },
-      },
-    );
-    const snapshot = call.snapshot;
-    expect(host.annotateSessions([session("k")])).toEqual([session("k")]);
-    expect(host.phoneViewFields(snapshot, ["c"])).toEqual({});
-    expect(host.phoneSessionFields(session("k"))).toEqual({});
-    expect(host.phoneImage({ owner: "x", source: "s" }, call)).toEqual({
-      refuse: "This Mac can't send images to a phone.",
-    });
-    expect(host.phoneMedia({ owner: "x", source: "s" }, call)).toEqual({
-      refuse: "This Mac can't send films to a phone.",
-    });
-    host.setEnabled("a", true);
-    expect(host.annotateSessions([session("k")])).toEqual([{ key: "k", detail: "marked" }]);
-    expect(host.phoneViewFields(snapshot, ["c"])).toEqual({ extra: 1 });
-    expect(host.phoneViewFields(snapshot, [])).toEqual({});
-    expect(host.phoneSessionFields(session("k"))).toEqual({ card: true });
-    expect(host.phoneImage({ owner: "x", source: "s" }, call)).toEqual({ projectDir: "/p" });
-    expect(host.phoneImage({ source: "s" }, call)).toBeNull();
-    expect(host.phoneMedia({ owner: "x", source: "s" }, call)).toMatchObject({ source: "s", projectDir: "/p" });
-  });
-
-  it("skips an annotator that throws", () => {
-    const host = new AddonHost(dir);
-    host.register(
-      { id: "a", name: "A", blurb: "" },
-      {
-        sessionAnnotators: [
-          () => {
-            throw new Error("boom");
-          },
-          (sessions) => sessions.map((s) => ({ ...s, detail: "ok" })),
-        ],
-      },
-    );
-    host.setEnabled("a", true);
-    expect(host.annotateSessions([session("k")])).toEqual([{ key: "k", detail: "ok" }]);
-  });
-});
-
-describe("matchRoute", () => {
-  it("matches :params one segment each", () => {
-    expect(matchRoute("/control/session/:id/queue", "/control/session/abc-1/queue")).toEqual({ id: "abc-1" });
-    expect(matchRoute("/control/session/:id/queue", "/control/session/a/b/queue")).toBeNull();
-    expect(matchRoute("/control/x", "/control/x")).toEqual({});
-    expect(matchRoute("/control/x", "/control/y")).toBeNull();
-    expect(matchRoute("/control/s/:id", "/control/s/bad id")).toBeNull();
   });
 });

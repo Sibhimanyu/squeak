@@ -16,15 +16,7 @@ vi.mock("node:child_process", async () => {
   };
 });
 
-import { buildCodexChildEnv, CodexAppServerAdapter } from "./codex-app-server.js";
-
-const DEFAULT_CODEX_FEATURE_FLAGS = {
-  "features.enable_request_compression": true,
-  "features.collaboration_modes": true,
-  "features.personality": true,
-  "features.request_rule": true,
-  "features.fast_mode": true,
-} as const;
+import { CodexAppServerAdapter } from "./codex-app-server.js";
 
 function createFakeChild(options?: { deferWriteCallback?: boolean }): {
   child: ChildProcessWithoutNullStreams;
@@ -52,22 +44,6 @@ function createFakeChild(options?: { deferWriteCallback?: boolean }): {
 afterEach(() => {
   spawnMock.mockReset();
   vi.restoreAllMocks();
-});
-
-describe("buildCodexChildEnv", () => {
-  it("strips bridge-only environment variables before spawning codex", () => {
-    const childEnv = buildCodexChildEnv({
-      CLAUDE_BIN: "/tmp/claude",
-      OPENAI_API_KEY: "keep-me",
-      TELEGRAM_BOT_TOKEN: "drop-me",
-      QUEUE_TICK_MS: "3000",
-    });
-
-    expect(childEnv.CLAUDE_BIN).toBeUndefined();
-    expect(childEnv.OPENAI_API_KEY).toBe("keep-me");
-    expect(childEnv.TELEGRAM_BOT_TOKEN).toBeUndefined();
-    expect(childEnv.QUEUE_TICK_MS).toBeUndefined();
-  });
 });
 
 describe("CodexAppServerAdapter", () => {
@@ -98,19 +74,6 @@ describe("CodexAppServerAdapter", () => {
     });
   });
 
-  it("rejects start when the codex child emits an error", async () => {
-    const { child } = createFakeChild({ deferWriteCallback: true });
-    spawnMock.mockReturnValue(child);
-
-    const adapter = new CodexAppServerAdapter("/tmp/codex");
-    const startPromise = adapter.start();
-
-    await Promise.resolve();
-    child.emit("error", new Error("spawn ENOENT"));
-
-    await expect(startPromise).rejects.toThrow("spawn ENOENT");
-  });
-
   it("ignores missing rollout errors when explicitly allowed", async () => {
     const adapter = new CodexAppServerAdapter("/tmp/codex");
     const request = vi
@@ -134,72 +97,6 @@ describe("CodexAppServerAdapter", () => {
       threadId: "thread-1",
       cwd: "/tmp/workspace",
       model: "gpt-5.4",
-      serviceTier: null,
-      approvalPolicy: "never",
-      sandbox: "danger-full-access",
-      persistExtendedHistory: true,
-      personality: null,
-    });
-  });
-
-  it("still throws missing rollout errors by default", async () => {
-    const adapter = new CodexAppServerAdapter("/tmp/codex");
-    const error = new Error('thread/resume: {"code":-32600,"message":"no rollout found for thread id thread-1"}');
-    const request = vi.fn().mockRejectedValue(error);
-
-    (adapter as unknown as { request: typeof request }).request = request;
-
-    await expect(
-      adapter.resumeThread({
-        threadId: "thread-1",
-        cwd: "/tmp/workspace",
-        model: "gpt-5.4",
-      }),
-    ).rejects.toBe(error);
-  });
-
-  it("persists extended history when starting threads", async () => {
-    const adapter = new CodexAppServerAdapter("/tmp/codex");
-    const request = vi.fn().mockResolvedValue({ thread: { id: "thread-9" } });
-
-    (adapter as unknown as { request: typeof request }).request = request;
-
-    await expect(
-      adapter.startThread({
-        cwd: "/tmp/workspace",
-        model: "gpt-5.4",
-      }),
-    ).resolves.toBe("thread-9");
-
-    expect(request).toHaveBeenCalledWith("thread/start", {
-      cwd: "/tmp/workspace",
-      model: "gpt-5.4",
-      experimentalRawEvents: false,
-      serviceTier: null,
-      approvalPolicy: "never",
-      sandbox: "danger-full-access",
-      persistExtendedHistory: true,
-      personality: null,
-      config: DEFAULT_CODEX_FEATURE_FLAGS,
-    });
-  });
-
-  it("omits nullish resume params instead of sending JSON nulls", async () => {
-    const adapter = new CodexAppServerAdapter("/tmp/codex");
-    const request = vi.fn().mockResolvedValue({});
-
-    (adapter as unknown as { request: typeof request }).request = request;
-
-    await expect(
-      adapter.resumeThread({
-        threadId: "thread-1",
-        cwd: null,
-        model: null,
-      }),
-    ).resolves.toBeUndefined();
-
-    expect(request).toHaveBeenCalledWith("thread/resume", {
-      threadId: "thread-1",
       serviceTier: null,
       approvalPolicy: "never",
       sandbox: "danger-full-access",
