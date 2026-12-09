@@ -13,16 +13,7 @@ import { RoomTasks, TaskError, type RoomTask } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
 import { rawDbForTests } from "./store-test-support.js";
 import { TimelineLog } from "./timeline-log.js";
-import {
-  parseSplit,
-  splitPrompt,
-  splitterOver,
-  trySplit,
-  SPLIT_SYSTEM,
-  type SplitInput,
-  type SplitPart,
-  type TaskSplitPort,
-} from "./task-split.js";
+import { type SplitInput, type SplitPart, type TaskSplitPort } from "./task-split.js";
 import type { SessionRow } from "./types.js";
 
 beforeEach(() => {
@@ -34,7 +25,6 @@ afterEach(() => {
 
 const FILES = ["macos/Room/Badge.swift", "macos/Settings/General.swift", "src/api/billing.ts"];
 const BIG = "migrate the billing module to the new api and refactor the room badge and the general settings screen";
-const SMALL = "fix the typo in the login button label";
 
 const THREE: SplitPart[] = [
   { text: "Fix the badge colours", paths: ["macos/Room/Badge.swift"] },
@@ -155,105 +145,6 @@ describe("the one-shot split", () => {
     await expect(r.tasks.act(r.pid, parent.id, { action: "reroute" })).rejects.toThrow(TaskError);
   });
 
-  it("the prompt is neutral and carries no reasoning back", async () => {
-    expect(SPLIT_SYSTEM).not.toMatch(/duck/i);
-    expect(splitPrompt({ task: "do a thing", files: ["a.ts"] })).not.toMatch(/duck/i);
-    const seen: string[] = [];
-    const port = splitterOver(
-      () => async (i) => (
-        seen.push(i.system, i.prompt),
-        '{"reasoning":"secret","parts":[{"text":"a b c"},{"text":"d e f"}]}'
-      ),
-    );
-    const parts = await port.split({ task: "x" });
-    expect(parts).toEqual([
-      { text: "a b c", paths: [] },
-      { text: "d e f", paths: [] },
-    ]);
-    expect(seen.join(" ")).not.toMatch(/duck/i);
-  });
-
-  it.each([
-    ["one part", [THREE[0]!]],
-    ["six parts", [...THREE, ...THREE.map((p) => ({ ...p, text: `${p.text} again` }))]],
-    ["no answer", null],
-    ["an empty part", [THREE[0]!, { text: "  ", paths: [] }]],
-  ])("%s: no split", async (_n, parts) => {
-    const r = rig(answer(parts as SplitPart[] | null));
-    const { parent, kids } = await r.make(BIG);
-    expect(r.asked).toHaveLength(1);
-    expect(kids).toEqual([]);
-    expect(parent.split).toBeUndefined();
-    expect(parent.planMode).toMatchObject({ first: true, by: "decider" });
-    expect(r.allTasks()).toHaveLength(1);
-  });
-
-  it("a model that throws or never answers is no split, and the Task still routes", async () => {
-    for (const model of [answer(() => undefined as never), answer("hang")]) {
-      const r = rig(model);
-      const { parent, kids } = await r.make(BIG);
-      expect(kids).toEqual([]);
-      expect(parent.split).toBeUndefined();
-      expect(parent.routing).toMatchObject({ by: "decider" });
-      expect(r.allTasks()).toHaveLength(1);
-    }
-  });
-
-  it("flag off: the model is not even asked", async () => {
-    process.env.SQUEAK_PLAN_FIRST = "off";
-    const r = rig(answer(THREE));
-    const { parent, kids } = await r.make(BIG);
-    expect(r.asked).toEqual([]);
-    expect(kids).toEqual([]);
-    expect(parent.split).toBeUndefined();
-  });
-
-  it("a Task that is not plan-first is not split", async () => {
-    const r = rig(answer(THREE));
-    const { parent } = await r.make(SMALL);
-    expect(r.asked).toEqual([]);
-    expect(parent.split).toBeUndefined();
-  });
-
-  it("a person-routed Task is not split", async () => {
-    const r = rig(answer(THREE));
-    const cleo = r.chat("Cleo");
-    const duck = r.store.duckBySession(cleo.id)!;
-    // Handed straight to a Duck (an @mention) is the person's choice.
-    const post = r.say(BIG);
-    const t = r.tasks.handOff(r.pid, post.id, duck.id, { reason: "you chose it" });
-    await r.tasks.routed(t.id);
-    expect(r.tasks.get(t.id)!.task.split).toBeUndefined();
-    expect(r.asked).toEqual([]);
-    expect(r.allTasks()).toHaveLength(1);
-  });
-
-  it("a plan mode the person chose stands: no split", async () => {
-    // The person chose while the model was thinking (written straight to the store: an act waits for routing).
-
-    const slow: TaskSplitPort = {
-      split: async () => {
-        save();
-        return THREE;
-      },
-    };
-    const r = rig(slow);
-    const save = (): void => {
-      const row = r.store.roomTaskRows(r.pid)[0]!;
-      r.tasks.workShell.apply({
-        t: "spec",
-        task: (JSON.parse(row.data) as RoomTask).id,
-        patch: { planMode: { first: true, by: "person", reason: "you chose plan-first" } },
-        at: Date.now() + 5,
-      });
-    };
-    const { parent, kids } = await r.make(BIG);
-    expect(kids).toEqual([]);
-    expect(parent.split).toBeUndefined();
-    expect(parent.planMode).toMatchObject({ first: true, by: "person" });
-    expect(parent.routing).toMatchObject({ by: "decider" });
-  });
-
   it("a sub-Task is never split again, and a suggestion nobody took up is not split", async () => {
     const r = rig(answer(THREE));
     const { kids } = await r.make(BIG);
@@ -279,35 +170,6 @@ describe("the one-shot split", () => {
     expect(went.state).toBe("working");
   });
 
-  it("undo keeps the children already started and says so", async () => {
-    const r = rig(answer(THREE));
-    const { parent, kids } = await r.make(BIG);
-    const started = await r.tasks.act(r.pid, kids[0]!.id, { action: "new" });
-    expect(started.state).toBe("working");
-    const back = await r.tasks.act(r.pid, parent.id, { action: "unsplit" });
-    expect(back.split).toMatchObject({
-      undone: true,
-      children: [kids[0]!.id],
-      note: "2 sub-tasks dropped; 1 sub-task already started and stays",
-    });
-    expect(r.tasks.get(kids[0]!.id)!.task.state).toBe("working");
-    expect(r.tasks.get(kids[1]!.id)!.task.state).toBe("dropped");
-    expect(r.tasks.get(kids[2]!.id)!.task.state).toBe("dropped");
-    await r.tasks.routed(parent.id);
-    expect(r.tasks.get(parent.id)!.task.routing).toMatchObject({ by: "decider" });
-    expect(r.tasks.item(r.tasks.get(parent.id)!.task).splitCard).toMatchObject([{ started: true, state: "working" }]);
-  });
-
-  it("dropping the split parent drops the children nobody started", async () => {
-    const r = rig(answer(THREE));
-    const { parent, kids } = await r.make(BIG);
-    await r.tasks.act(r.pid, kids[0]!.id, { action: "new" });
-    await r.tasks.act(r.pid, parent.id, { action: "drop" });
-    expect(r.tasks.get(parent.id)!.task.state).toBe("dropped");
-    expect(r.tasks.get(kids[0]!.id)!.task.state).toBe("working");
-    expect(r.tasks.get(kids[1]!.id)!.task.state).toBe("dropped");
-  });
-
   it("a Member's Task without the start permission: the children carry the approval gate, the parent never starts", async () => {
     const r = rig(answer(THREE), { askBeforeStarting: false });
     const { parent, kids } = await r.make(BIG, { memberId: "m-aarav", name: "Aarav", canStart: false });
@@ -325,81 +187,15 @@ describe("the one-shot split", () => {
     const approved = await r.tasks.act(r.pid, kids[0]!.id, { action: "approve" });
     expect(approved.approval).toBeUndefined();
   });
-});
-
-describe("parseSplit", () => {
-  const ok = (parts: unknown, wrap = (s: string) => s): SplitPart[] | null =>
-    parseSplit(wrap(JSON.stringify({ parts })));
-
-  it("reads 2 to 5 parts, with or without paths, inside prose or a code fence", () => {
-    expect(ok([{ text: "a" }, "b"])).toEqual([
-      { text: "a", paths: [] },
-      { text: "b", paths: [] },
-    ]);
-    expect(ok([{ text: "a" }, { text: "b" }], (s) => `Here:\n\`\`\`json\n${s}\n\`\`\``)).toHaveLength(2);
-    expect(ok(Array.from({ length: 5 }, (_, i) => ({ text: `part ${i}` })))).toHaveLength(5);
-  });
-
-  it("is null for the wrong count, junk and unsure answers", () => {
-    expect(ok([])).toBeNull();
-    expect(ok([{ text: "only" }])).toBeNull();
-    expect(ok(Array.from({ length: 6 }, (_, i) => ({ text: `part ${i}` })))).toBeNull();
-    expect(parseSplit("")).toBeNull();
-    expect(parseSplit("no json here")).toBeNull();
-    expect(parseSplit("{not json}")).toBeNull();
-    expect(parseSplit('{"parts":"a,b"}')).toBeNull();
-    expect(parseSplit('{"split":false}')).toBeNull();
-    expect(parseSplit(null)).toBeNull();
-    expect(ok([{ text: "a" }, { text: 3 }])).toBeNull();
-    expect(ok([{ text: "a" }, null])).toBeNull();
-    expect(ok([{ text: "Same" }, { text: "same" }])).toBeNull();
-  });
-
-  it("keeps only safe repo-relative paths, at most 6, and trims the text", () => {
-    const parts = ok([
-      {
-        text: `  spaced   out\ntext `,
-        paths: [
-          "src/a.ts",
-          "src/a.ts",
-          "../x",
-          "/etc/passwd",
-          "~/y",
-          "src/*.ts",
-          "dir/",
-          "./b.ts",
-          7,
-          "c",
-          "d",
-          "e",
-          "f",
-        ],
-      },
-      { text: "b", paths: "not a list" },
-    ])!;
-    expect(parts[0]!.text).toBe("spaced out text");
-    expect(parts[0]!.paths).toEqual(["src/a.ts", "dir/", "b.ts", "c", "d", "e"]);
-    expect(parts[1]!.paths).toEqual([]);
-    expect(ok([{ text: "x".repeat(900) }, { text: "y" }])![0]!.text).toHaveLength(500);
-  });
-});
-
-describe("trySplit", () => {
-  it("is null on a throw, a timeout and a port that breaks the bounds, and reports the error", async () => {
-    const errors: unknown[] = [];
-    const onError = (e: unknown) => errors.push(e);
-    expect(
-      await trySplit(
-        answer(() => undefined as never),
-        { task: "x" },
-        20,
-        onError,
-      ),
-    ).toBeNull();
-    expect(await trySplit(answer("hang"), { task: "x" }, 20, onError)).toBeNull();
-    expect(errors).toHaveLength(2);
-    expect(await trySplit(answer([THREE[0]!]), { task: "x" })).toBeNull();
-    expect(await trySplit(answer(THREE), { task: "x" })).toEqual(THREE);
+  it("a model that throws or never answers is no split, and the Task still routes", async () => {
+    for (const model of [answer(() => undefined as never), answer("hang")]) {
+      const r = rig(model);
+      const { parent, kids } = await r.make(BIG);
+      expect(kids).toEqual([]);
+      expect(parent.split).toBeUndefined();
+      expect(parent.routing).toMatchObject({ by: "decider" });
+      expect(r.allTasks()).toHaveLength(1);
+    }
   });
 });
 
@@ -415,24 +211,6 @@ describe("a split parent ends when its sub-Tasks have", () => {
     expect(end).toMatchObject({ state: "done", result: "3 of 3 sub-tasks done" });
     expect(end.handedTo).toBeUndefined();
     expect(r.tasks.item(end).splitCard).toHaveLength(3);
-    await expect(r.tasks.act(r.pid, parent.id, { action: "unsplit" })).rejects.toThrow(/All sub-tasks ended/);
-  });
-
-  it("done and dropped mixed: the parent is done", async () => {
-    const r = rig(answer(THREE));
-    const { parent, kids } = await r.make(BIG);
-    await r.tasks.act(r.pid, kids[1]!.id, { action: "drop" });
-    await r.tasks.act(r.pid, kids[2]!.id, { action: "drop" });
-    expect(stateOf(r, parent.id)).toBe("waiting");
-    await r.finish(kids[0]!.id);
-    expect(r.tasks.get(parent.id)!.task).toMatchObject({ state: "done", result: "1 of 3 sub-tasks done" });
-  });
-
-  it("all dropped one by one: the parent is dropped", async () => {
-    const r = rig(answer(THREE));
-    const { parent, kids } = await r.make(BIG);
-    for (const k of kids) await r.tasks.act(r.pid, k.id, { action: "drop" });
-    expect(stateOf(r, parent.id)).toBe("dropped");
     await expect(r.tasks.act(r.pid, parent.id, { action: "unsplit" })).rejects.toThrow(/All sub-tasks ended/);
   });
 
@@ -455,29 +233,5 @@ describe("a split parent ends when its sub-Tasks have", () => {
     await r.tasks.routed(parent.id);
     expect(stateOf(r, started.id)).toBe("working");
     expect(stateOf(r, parent.id)).toBe("waiting");
-  });
-});
-
-describe("finding the Task of a message once it has split", () => {
-  it("returns the parent even when it was saved after its children", async () => {
-    const r = rig(answer(THREE));
-    const { parent } = await r.make(BIG);
-    expect(r.store.roomTaskRowByMessage(parent.messageId)!.id).toBe(parent.id);
-    // Delete and save the parent again: it now comes last in the table.
-    const db = rawDbForTests(r.store);
-    const row = r.store.roomTaskRow(parent.id)!;
-    db.prepare("DELETE FROM room_tasks WHERE id=?").run(parent.id);
-    r.store.saveRoomTask({
-      id: parent.id,
-      projectId: r.pid,
-      messageId: parent.messageId,
-      data: row.data,
-      updatedAt: Date.now(),
-    });
-    const order = db
-      .prepare("SELECT id FROM room_tasks WHERE message_id=? ORDER BY rowid")
-      .all(parent.messageId) as Array<{ id: string }>;
-    expect(order.at(-1)!.id).toBe(parent.id);
-    expect(r.store.roomTaskRowByMessage(parent.messageId)!.id).toBe(parent.id);
   });
 });

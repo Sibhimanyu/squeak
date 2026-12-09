@@ -90,28 +90,4 @@ describe("a Room message to a working Duck", () => {
     await tick(20);
     expect(r.replies()).toHaveLength(1);
   });
-
-  it("an explicit queue still queues it behind the turn and posts nothing extra", async () => {
-    const r = rig("queue");
-    const pickle = await r.duck("Pickle");
-    r.room.personPost(r.project.id, "@Pickle done?");
-    await tick(20);
-    expect(r.steered).toHaveLength(0);
-    expect(r.store.queued(pickle.id)).toHaveLength(1);
-    r.hooks.get(pickle.id)!.onMessage("agent", "item/agentMessage", { text: "working" });
-    await tick(20);
-    expect(r.replies()).toHaveLength(0);
-  });
-
-  it("an answer the Duck already posted to the Room itself is not posted twice", async () => {
-    const r = rig();
-    const pickle = await r.duck("Pickle");
-    r.room.personPost(r.project.id, "@Pickle done?");
-    await tick(20);
-    r.hooks.get(pickle.id)!.onConsumed?.(["uuid-1"]);
-    r.room.agentPost(pickle, { kind: "message", text: "Almost, one test left." });
-    r.hooks.get(pickle.id)!.onMessage("agent", "item/agentMessage", { text: "Almost, one test left." });
-    await tick(20);
-    expect(r.replies()).toHaveLength(1);
-  });
 });

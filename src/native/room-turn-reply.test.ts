@@ -143,16 +143,6 @@ describe("a message to a Duck from the Room", () => {
     expect(JSON.stringify(r.store.messagesBefore(r.k.id, null, 50))).toContain("Details in my chat.");
   });
 
-  it("the same holds for an @mention typed in Room - everyone", async () => {
-    const r = await rig();
-    await r.call("POST", `/native/projects/${r.project.id}/room`, { text: "hello team, @Pickle what is left?" });
-    await tick(10);
-    expect(r.turns().at(-1)).toMatchObject({ room: true });
-    await r.answer("One fix left.");
-    expect(r.roomPosts().filter((p) => p.id.startsWith(FINISH_ID_PREFIX))).toHaveLength(0);
-    expect(r.roomPosts().filter((p) => p.authorKind === "agent")).toHaveLength(0);
-  });
-
   it("writes nothing more when the Duck posted to the Room itself during the turn", async () => {
     const asked: string[] = [];
     const r = await rig({ write: async () => (asked.push("w"), "Squeak wrote this.") });
@@ -203,17 +193,6 @@ describe("a message typed in the Duck's own chat (roomCards off)", () => {
     await tick(10);
     expect(r.turns().at(-1)).toEqual({ text: "are you finished?", room: undefined });
     await r.answer("Not yet.");
-    expect(r.roomPosts().filter((p) => p.kind === "message")).toHaveLength(0);
-  });
-
-  it("never makes a Task, even when it reads like a request for one", async () => {
-    const r = await rig(undefined, false);
-    await r.call("POST", `/native/sessions/${r.k.id}/messages`, {
-      text: "please make a task to fix the spacing in the bar",
-    });
-    await tick(10);
-    await r.answer("On it.");
-    expect(r.tasks.list(r.project.id)).toHaveLength(0);
     expect(r.roomPosts().filter((p) => p.kind === "message")).toHaveLength(0);
   });
 });

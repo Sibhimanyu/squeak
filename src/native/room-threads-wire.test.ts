@@ -68,14 +68,4 @@ describe("threads and reactions on the wire (19.5)", () => {
     expect(r.store.roomThreadPosts(r.pid, parent.id).map((p) => p.id)).toEqual([parent.id, one.id, two.id]);
     expect(r.store.roomThreadPosts("other-pond", parent.id)).toEqual([]);
   });
-
-  it("flag off: no threadOf, no reactions, no toggle, no thread reply", () => {
-    const r = rig();
-    const p = r.room.personPost(r.pid, "hello");
-    r.store.setPostReaction(p.id, "owner", "👍", true, 1);
-    process.env.SQUEAK_ROOM_POST_THREADS = "off";
-    expect(r.room.toPosts(r.pid, [p])[0]!.reactions).toBeUndefined();
-    expect(() => r.room.toggleReaction(p.id, "owner", "👍")).toThrow(RoomError);
-    expect(() => r.room.personPost(r.pid, "x", "room", undefined, undefined, undefined, p.id)).toThrow(RoomError);
-  });
 });

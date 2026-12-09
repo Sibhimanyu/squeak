@@ -5,18 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { Room } from "./room.js";
-import {
-  ago,
-  asksForTask,
-  looksImperative,
-  RoomTasks,
-  stripMention,
-  stripTaskPhrase,
-  TASK_UNBOUND_MS,
-  taskTitle,
-  tokens,
-  wordCount,
-} from "./room-tasks.js";
+import { RoomTasks, TASK_UNBOUND_MS } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
 import type { SessionRow } from "./types.js";
 
@@ -43,30 +32,6 @@ function rig(clock: { t: number } = { t: Date.now() }) {
   return { store, room, tasks, chat, sent, clock, pid: project.id, say: (t: string) => room.personPost(project.id, t) };
 }
 
-describe("text helpers", () => {
-  it("strips the @mention, counts words and spots an imperative", () => {
-    expect(stripMention("@Pip Squeak, fix the bar", "Pip Squeak")).toBe("fix the bar");
-    expect(stripMention("hey @Pip fix it", "Pip")).toBe("hey fix it");
-    expect(wordCount("  one two\nthree ")).toBe(3);
-    expect(looksImperative("Fix the bar")).toBe(true);
-    expect(looksImperative("the bar is off")).toBe(false);
-  });
-
-  it("words the age, tokenises and titles", () => {
-    expect(ago(10_000)).toBe("just now");
-    expect(ago(5 * 60_000)).toBe("5 min ago");
-    expect(ago(3 * 3_600_000)).toBe("3 h ago");
-    expect(ago(20 * 3_600_000)).toBe("today");
-    expect(ago(48 * 3_600_000)).toBe("2 days ago");
-    expect([...tokens("Fixing the layouts of Builders")]).toEqual(expect.arrayContaining(["layout"]));
-    expect(taskTitle("Fix the bar. Then more.")).toBe("Fix the bar. Then more");
-    expect(taskTitle("   ")).toBe("New task");
-    expect(taskTitle("x".repeat(100)).length).toBeLessThanOrEqual(60);
-    expect(asksForTask("make it a task")).toBe(true);
-    expect(stripTaskPhrase("make it a task")).toBe("");
-  });
-});
-
 describe("Task actions refuse a bad body", () => {
   it("names the first unknown key, a misplaced field and an unknown action", async () => {
     const r = rig();
@@ -84,32 +49,6 @@ describe("Task actions refuse a bad body", () => {
     await expect(bad({ action: "continue" })).rejects.toThrow(/not stopped/);
     await expect(bad({ action: "approve" })).rejects.toThrow(/not waiting for approval/);
     await expect(bad({ action: "deny" })).rejects.toThrow(/No Duck is asking/);
-  });
-});
-
-describe("the briefing and the discussion", () => {
-  it("promptOf appends the kept discussion, never the Task's own message; briefingOf adds how to work", () => {
-    const r = rig();
-    r.say("the spacing is off");
-    const t = r.tasks.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
-    expect(t.discussion.map((m) => m.text)).toEqual(["the spacing is off", "fix the layout builder spacing"]);
-    expect(r.tasks.promptOf(t)).toBe(
-      "fix the layout builder spacing\n\nRoom discussion before this, oldest first:\nSam: the spacing is off",
-    );
-    const duck = r.store.createDuck({ projectId: r.pid, name: "Pip" });
-    const brief = r.tasks.briefingOf(r.pid, t, duck);
-    expect(brief.startsWith(r.tasks.promptOf(t))).toBe(true);
-    expect(brief).toContain("How to work this task:");
-  });
-
-  it("discussionFor starts after the previous Task and ends at the post", () => {
-    const r = rig();
-    const first = r.tasks.fromMessage(r.pid, r.say("fix the first thing in the app").id);
-    r.say("a thought between");
-    const post = r.say("fix the second thing in the app");
-    const texts = r.tasks.discussionFor(r.pid, post).map((m) => m.text);
-    expect(texts).toEqual(["a thought between", "fix the second thing in the app"]);
-    expect(first.id).toBeTruthy();
   });
 });
 

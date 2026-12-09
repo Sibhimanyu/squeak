@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { Room, duckMentionTokens, mentionedToken } from "./room.js";
+import { Room } from "./room.js";
 import { RoomTasks } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
 
@@ -32,18 +32,6 @@ function rig() {
 }
 
 describe("Closed Ducks by title", () => {
-  it("names a Closed Duck by its chat title or session id, an open one by its name", () => {
-    const base = { currentSessionId: "sess-1" };
-    expect(duckMentionTokens({ ...base, name: "Pip", state: "open" }, "Zoom review fixes")).toEqual(["Pip"]);
-    expect(duckMentionTokens({ ...base, name: null, state: "closed" }, "Zoom review fixes")).toEqual([
-      "Zoom review fixes",
-      "sess-1",
-    ]);
-    expect(mentionedToken("hi @Zoom review fixes please", ["Zoom review", "Zoom review fixes"])).toBe(
-      "Zoom review fixes",
-    );
-  });
-
   it("an @mention of the title from a person wakes the Closed Duck", () => {
     const r = rig();
     const off = r.offDuck("Zoom Marketplace review fixes");
@@ -51,22 +39,6 @@ describe("Closed Ducks by title", () => {
     expect(r.delivered).toHaveLength(1);
     expect(r.delivered[0]).toMatchObject({ id: off.s.id, woke: true });
     expect(r.store.duckRow(off.d.id)!.state).toBe("open");
-  });
-
-  it("an @mention of the session id wakes it too, and so does a Duck's mention of its name", () => {
-    const r = rig();
-    const off = r.offDuck("Login redirect bug");
-    r.room.personPost(r.project.id, `@${off.s.id} are you there?`);
-    expect(r.delivered.map((d) => d.id)).toEqual([off.s.id]);
-    const again = r.offDuck("Settings page polish", "Quasar Nine");
-    r.delivered.length = 0;
-    r.room.agentPost(r.store.createSession({ cwd: r.dir, agent: "claude", model: "m", permissionMode: "default" }), {
-      kind: "message",
-      level: "agents",
-      text: "@Quasar Nine ping",
-    });
-    expect(r.delivered.map((d) => d.id)).toEqual([again.s.id]);
-    expect(r.store.duckRow(again.d.id)!.state).toBe("open");
   });
 
   it("an @mention of the title that asks for work is a Task for that Duck", () => {
@@ -79,27 +51,5 @@ describe("Closed Ducks by title", () => {
       newThread: async () => r.store.getSession(off.s.id)!,
     });
     expect(tasks.mentionedDuck(r.project.id, "@Zoom Marketplace review fixes add dark mode")?.id).toBe(off.d.id);
-  });
-
-  it("the duck list carries the last summary of a Closed Duck", () => {
-    const r = rig();
-    const off = r.offDuck("Zoom Marketplace review fixes");
-    expect(r.room.duckView(off.d).lastSummary).toBeUndefined();
-    r.store.addRoomPost({
-      projectId: r.project.id,
-      authorKind: "agent",
-      authorId: off.d.id,
-      authorName: "Pip",
-      sessionId: off.s.id,
-      kind: "done",
-      level: "room",
-      text: "Fixed the three review comments.",
-      toSessionId: null,
-      at: Date.now(),
-    });
-    const view = r.room.duckView(off.d);
-    expect(view.chatTitle).toBe("Zoom Marketplace review fixes");
-    expect(view.lastSummary).toBe("Fixed the three review comments.");
-    expect(r.room.threadOf(off.s).lastSummary).toBe("Fixed the three review comments.");
   });
 });

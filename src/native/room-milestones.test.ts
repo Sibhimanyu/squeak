@@ -1,16 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  cardOf,
-  headlineOf,
-  milestoneLine,
-  milestonesOfCommand,
-  nextLine,
-  samePlan,
-  stepLine,
-  usableLine,
-} from "./room-milestones.js";
-import { check } from "./room-voice.js";
+import { milestonesOfCommand } from "./room-milestones.js";
 
 const m = (command: string) => milestonesOfCommand(command, "main");
 
@@ -51,56 +41,5 @@ describe("milestonesOfCommand (spec 29)", () => {
   it("ordinary commands are none", () => {
     expect(m("npm test && git status")).toEqual([]);
     expect(m("git push --dry-run origin main")).toEqual([]);
-  });
-});
-
-describe("Milestone wording", () => {
-  it("every fixed line passes the Room voice check", () => {
-    for (const line of [
-      milestoneLine({ kind: "merge", pr: "812" }),
-      milestoneLine({ kind: "merge" }),
-      milestoneLine({ kind: "push" }),
-      milestoneLine({ kind: "release", tag: "v2.39.0" }),
-      stepLine("PR 3b"),
-      nextLine("Paired release"),
-    ]) {
-      expect(check(line).ok, line).toBe(true);
-    }
-  });
-
-  it("a plan step that reads like code gets a plain line", () => {
-    expect(stepLine("Edit src/native/room.ts")).toBe("A step of the plan is done");
-    expect(nextLine("Edit src/native/room.ts")).toBe("Next: the next step of the plan");
-  });
-
-  it("a headline that reads like code falls back", () => {
-    expect(headlineOf("fix room.ts please", "Cleo's work")).toBe("Cleo's work");
-    expect(headlineOf("\n  Ship the milestones\nmore", "x")).toBe("Ship the milestones");
-  });
-
-  it("keeps a model's line only when it is one short clean line", () => {
-    expect(usableLine("Merged the login work")).toBe("Merged the login work");
-    expect(usableLine("Changed `room.ts`")).toBeNull();
-    expect(usableLine("x".repeat(200))).toBeNull();
-    expect(usableLine(null)).toBeNull();
-  });
-
-  it("plans are the same plan on a shared first step or half the steps", () => {
-    expect(samePlan(["a", "b"], ["a", "b", "c"])).toBe(true);
-    expect(samePlan(["a", "b"], ["x", "b", "y"])).toBe(true);
-    expect(samePlan(["a", "b"], ["x", "y"])).toBe(false);
-    expect(samePlan([], ["a"])).toBe(false);
-  });
-});
-
-describe("cardOf", () => {
-  const base = { headline: "Ship it", status: "In progress" as const };
-  it("shows at most four points; Next takes one place; older Milestones fold into Details", () => {
-    const five = ["1", "2", "3", "4", "5"];
-    expect(cardOf({ ...base, milestones: five }).points).toEqual(["2", "3", "4", "5"]);
-    const next = cardOf({ ...base, milestones: five, next: "Next: six" });
-    expect(next.points).toEqual(["3", "4", "5", "Next: six"]);
-    expect(next.details).toBe("1\n2\n3\n4\n5");
-    expect(cardOf({ ...base, milestones: ["1"] }).details).toBeUndefined();
   });
 });

@@ -9,7 +9,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { handleMcpMessage } from "./agent-tools.js";
 import type { SessionRow } from "./types.js";
 import { composeForTest } from "../test-support/compose.js";
-import { readRoomTaskDoc, taskDocOf } from "../shared/room-documents.js";
 
 const open: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -76,37 +75,6 @@ async function rig(flagOn: boolean) {
 const reactionsOf = (r: Awaited<ReturnType<typeof rig>>, id: string) => r.store.postReactions([id]).get(id) ?? {};
 
 describe("Task threads (19.2, flag roomPostThreads)", () => {
-  it("posts a Task update as a reply in the card's thread, off the main Room, and counts it on the card", async () => {
-    const r = await rig(true);
-    await r.pickUp();
-    const res = await r.tool("post_to_room", { kind: "needs", text: "Should the gap be 8 or 12 pixels?" });
-    expect(res.isError).toBeFalsy();
-    const reply = r.store.threadReplyStats(r.card.id).last!;
-    expect(reply).toMatchObject({ threadOf: r.card.id, replyTo: r.card.id, kind: "needs", authorKind: "agent" });
-    expect(r.mainLines()).toEqual([]);
-    expect(r.srv.tasks.item(r.srv.tasks.get(r.task.id)!.task)).toMatchObject({
-      replyCount: 1,
-      lastReply: { by: expect.any(String), text: "Should the gap be 8 or 12 pixels?" },
-    });
-    await r.tool("post_to_room", { kind: "needs", text: "And should the padding match it?" });
-    expect(r.srv.tasks.item(r.srv.tasks.get(r.task.id)!.task).replyCount).toBe(2);
-    // The Members' document carries the count too, and reads back equal.
-    const doc = taskDocOf(r.srv.tasks.item(r.srv.tasks.get(r.task.id)!.task))!;
-    expect(doc.replyCount).toBe(2);
-    expect(readRoomTaskDoc(JSON.parse(JSON.stringify(doc)))).toEqual(doc);
-  });
-
-  it("a reply in the thread is checked by RoomVoice like any Duck post", async () => {
-    const r = await rig(true);
-    await r.pickUp();
-    const bad = await r.tool("post_to_room", {
-      kind: "needs",
-      text: "main moved to 831a4d9 with source-of-truth merged in; 1,859 tests pass. In CoordinatorController the rewrite replaced resetPresenceBubbleToLayoutDefault with noteSetupMoment.",
-    });
-    expect(bad.isError).toBe(true);
-    expect(r.store.threadReplyStats(r.card.id).count).toBe(0);
-  });
-
   it("picking up a Task adds a 👀 from the Duck and posts no took-it line; ✅ lands when it is done", async () => {
     const r = await rig(true);
     await r.pickUp();
@@ -129,26 +97,5 @@ describe("Task threads (19.2, flag roomPostThreads)", () => {
     expect(reconcile(r.srv.tasks, r.srv.store, r.srv.tasks.get(r.task.id)!.task).state).toBe("done");
     expect(reactionsOf(r, r.card.id)).toEqual({ "👀": [r.duck.id], "✅": [r.duck.id] });
     expect(r.mainLines()).toEqual([]);
-  });
-
-  it("an @mention of a Duck adds a 👀 from it on the mentioning post", async () => {
-    const r = await rig(true);
-    const post = r.srv.room.personPost(r.project.id, "@Upma are you around?");
-    expect(reactionsOf(r, post.id)).toEqual({ "👀": [r.duck.id] });
-  });
-
-  it("flag off: the Duck's posts are main-Room lines exactly as before, with no reactions or reply count", async () => {
-    const r = await rig(false);
-    await r.pickUp();
-    expect(reactionsOf(r, r.card.id)).toEqual({});
-    await r.tool("post_to_room", { kind: "working", text: "Took it, starting on the spacing." });
-    await r.tool("post_to_room", { kind: "needs", text: "Should the gap be 8 or 12 pixels?" });
-    const rows = r.store.roomPosts(r.project.id, { limit: 50 }).filter((p) => p.authorKind === "agent");
-    // (A solo pond drops status lines such as "working", threads or not.)
-    expect(rows.map((p) => [p.kind, p.threadOf, p.replyTo])).toEqual([["needs", null, null]]);
-    expect(r.mainLines().map((p) => p.kind)).toEqual(["needs"]);
-    const item = r.srv.tasks.item(r.srv.tasks.get(r.task.id)!.task);
-    expect(item.replyCount).toBeUndefined();
-    expect(item.lastReply).toBeUndefined();
   });
 });

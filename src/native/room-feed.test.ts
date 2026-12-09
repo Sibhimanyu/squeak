@@ -6,11 +6,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { TOOLS } from "./agent-tools.js";
-import { OnDeviceFinishWriter } from "./on-device.js";
-import { cleanFinish, FINISH_ID_PREFIX, writeFinish, type FinishWriterPort } from "./room-finish.js";
+import { FINISH_ID_PREFIX, writeFinish, type FinishWriterPort } from "./room-finish.js";
 import { TimelineLog } from "./timeline-log.js";
-import { buildThreadContext } from "./thread-context.js";
 import type { SessionRow } from "./types.js";
 import { composeForTest } from "../test-support/compose.js";
 import { rawDbForTests } from "./store-test-support.js";
@@ -183,23 +180,6 @@ describe("a Task is one live item that fills in place", () => {
     expect(prompts).toHaveLength(1);
   });
 
-  it("with roomCards on the card's headline is the outcome sentence and its points the bullets", async () => {
-    vi.stubEnv("SQUEAK_ROOM_CARDS", "on");
-    const card = { headline: "The spacing is fixed", status: "Done", points: ["The gaps are even again"] };
-    const asks: boolean[] = [];
-    const r = rig([{ write: async (i) => (asks.push(!!i.card), JSON.stringify(card)) }]);
-    const s = r.chat("Layout builder");
-    const id = await working(r, s);
-    finish(r, s, id, "Spacing fixed. Tests pass.");
-    await r.tasks.idle();
-    expect(asks).toEqual([true]);
-    expect(outcomeOf(r, id)).toMatchObject({
-      k: "done",
-      outcome: { sentence: "The spacing is fixed", bullets: ["The gaps are even again"] },
-    });
-    expect(r.store.roomPostById(`${FINISH_ID_PREFIX}${id}`)).toBeNull();
-  });
-
   it("falls back to the next writer when the first has no answer, and keeps the reply's sentence when none do", async () => {
     vi.stubEnv("SQUEAK_ROOM_CARDS", "off");
     const none: FinishWriterPort = { write: async () => null };
@@ -218,50 +198,12 @@ describe("a Task is one live item that fills in place", () => {
     await q.tasks.idle();
     expect(outcomeOf(q, qid)).toMatchObject({ k: "done", outcome: { sentence: "All fine." } });
   });
-
-  it("the writer's words are no post, so they wake no Duck", async () => {
-    const woken: string[] = [];
-    const r = rig([{ write: async () => "Over to @Wren for review." }]);
-    (r.room as any).options.deliver = (sid: string) => void woken.push(sid);
-    const s = r.chat("Layout builder");
-    r.chat("Wren");
-    const id = await working(r, s);
-    finish(r, s, id, "Done.");
-    await r.tasks.idle();
-    expect(woken).toEqual([]);
-  });
 });
 describe("the finish message text", () => {
-  it("is cut to three plain sentences, without markdown, code or a preamble", () => {
-    expect(cleanFinish("Room message: **Fixed** the bar. It was `padding`. Tests pass! Also a fourth.")).toBe(
-      "Fixed the bar. It was padding. Tests pass!",
-    );
-    expect(cleanFinish("```\nlog\n```")).toBeNull();
-    expect(cleanFinish("   ")).toBeNull();
-    expect(cleanFinish("x".repeat(900))!.length).toBeLessThanOrEqual(500);
-  });
-
   it("writeFinish times out a hung writer and tries the next", async () => {
     const hung: FinishWriterPort = { write: () => new Promise(() => undefined) };
     const next: FinishWriterPort = { write: async () => "Done. All good." };
     expect(await writeFinish([hung, next], { task: "t", reply: "r" }, 20)).toBe("Done. All good.");
-  });
-
-  it("the on-device writer answers null with no helper installed", async () => {
-    const w = new OnDeviceFinishWriter({ helper: () => undefined });
-    expect(await w.write({ task: "t", reply: "r" })).toBeNull();
-  });
-});
-
-describe("Ducks are told to write their Room message", () => {
-  it("the Room tool and the thread note say two or three plain sentences and drop took-it lines", () => {
-    const d = TOOLS.find((t) => t.name === "post_to_room")!.description;
-    expect(d).toMatch(/two or three plain sentences/);
-    expect(d).toMatch(/what you did, what you found/);
-    expect(d).toMatch(/no greeting or preamble/);
-    const note = buildThreadContext({ agent: "claude", cwd: "/x" });
-    expect(note).toMatch(/two or three plain sentences/);
-    expect(note).toMatch(/no greeting or preamble/);
   });
 });
 

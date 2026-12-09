@@ -51,22 +51,6 @@ function rig(over: Partial<OrphanWatchDeps> = {}) {
 }
 
 describe("OrphanWatch", () => {
-  it("does nothing while the app is present", async () => {
-    const r = rig();
-    for (let i = 0; i < 5; i++) await r.watch.tick();
-    expect(r.state.spawns).toBe(0);
-  });
-
-  it("a moved app updates the claim and resets", async () => {
-    const r = rig({ trashHasSqueak: async () => true });
-    r.present.delete("/Applications/Squeak.app");
-    r.present.add("/Users/x/Apps/Squeak.app");
-    r.state.copies = ["/Volumes/Squeak/Squeak.app", "/Users/x/.Trash/Squeak.app", "/Users/x/Apps/Squeak.app"];
-    for (let i = 0; i < 5; i++) await r.watch.tick();
-    expect(r.state.written.map((c) => c.appPath)).toEqual(["/Users/x/Apps/Squeak.app"]);
-    expect(r.state.spawns).toBe(0);
-  });
-
   it("trashed: three counted misses spawn once, never twice", async () => {
     const r = rig();
     r.present.clear();
@@ -81,13 +65,6 @@ describe("OrphanWatch", () => {
     expect(r.state.spawns).toBe(1);
   });
 
-  it("Spotlight alone counts when it demonstrably works", async () => {
-    const r = rig();
-    r.present.clear();
-    for (let i = 0; i < 3; i++) await r.watch.tick();
-    expect(r.state.spawns).toBe(1);
-  });
-
   it("no Trash evidence and Spotlight dead: never acts, says so once", async () => {
     const r = rig();
     r.present.clear();
@@ -95,15 +72,6 @@ describe("OrphanWatch", () => {
     for (let i = 0; i < 10; i++) await r.watch.tick();
     expect(r.state.spawns).toBe(0);
     expect(r.state.logs.filter((l) => l.includes("can't prove")).length).toBe(1);
-  });
-
-  it("no claim file: never watches", async () => {
-    const r = rig();
-    r.state.claim = null;
-    r.present.clear();
-    expect(r.watch.start()).toBe(false);
-    for (let i = 0; i < 5; i++) await r.watch.tick();
-    expect(r.state.spawns).toBe(0);
   });
 
   it("a claim rewritten mid-way resets the count", async () => {

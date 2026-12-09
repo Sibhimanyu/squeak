@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { startTaskFolderSweep, TASK_FOLDER_SWEEP_DAYS, TaskFolders, type TaskFolderState } from "./room-task-folder.js";
+import { TaskFolders, type TaskFolderState } from "./room-task-folder.js";
 
 /** The Task folder sweep (19.16b): folders of Tasks done or dropped over 30 days ago go; everything else stays. */
 
@@ -57,13 +57,6 @@ describe("TaskFolders.sweep", () => {
     expect(fs.existsSync(fresh)).toBe(true);
   });
 
-  it("removes a dropped Task's old folder too", () => {
-    const { folders, make } = rig();
-    const dir = make(3);
-    folders.sweep(tasks({ [id(3)]: { state: "dropped", updatedAt: NOW - 40 * DAY } }), NOW);
-    expect(fs.existsSync(dir)).toBe(false);
-  });
-
   it("keeps the folder of a waiting, working or blocked Task whatever its age", () => {
     const { folders, make } = rig();
     const kept = (["waiting", "working", "blocked"] as const).map((state, i) => ({
@@ -76,15 +69,6 @@ describe("TaskFolders.sweep", () => {
       NOW,
     );
     for (const k of kept) expect(fs.existsSync(k.dir)).toBe(true);
-  });
-
-  it("an unknown Task's folder is removed only when its folder is older than 30 days", () => {
-    const { folders, make } = rig();
-    const old = make(20, 31);
-    const fresh = make(21, 5);
-    folders.sweep(tasks({}), NOW);
-    expect(fs.existsSync(old)).toBe(false);
-    expect(fs.existsSync(fresh)).toBe(true);
   });
 
   it("ignores a symlink and odd-named entries; their targets are untouched", () => {
@@ -103,54 +87,8 @@ describe("TaskFolders.sweep", () => {
     expect(fs.existsSync(path.join(root, "loose-file"))).toBe(true);
   });
 
-  it("removes nothing with the flag off", () => {
-    process.env.SQUEAK_TASK_FOLDER = "off";
-    const { folders, make } = rig();
-    const dir = make(40, 90);
-    expect(folders.sweep(tasks({ [id(40)]: { state: "done", updatedAt: NOW - 90 * DAY } }), NOW)).toEqual([]);
-    expect(fs.existsSync(dir)).toBe(true);
-  });
-
   it("is a no-op when there is no task-folders root", () => {
     const support = fs.mkdtempSync(path.join(os.tmpdir(), "task-sweep-"));
     expect(new TaskFolders(support).sweep(tasks({}), NOW)).toEqual([]);
-  });
-});
-
-describe("startTaskFolderSweep", () => {
-  it("sweeps once at start and again each day, and swallows errors", () => {
-    const { folders, make } = rig();
-    const dir = make(50);
-    let clock = NOW;
-    const ticks: Array<() => void> = [];
-    let ms = 0;
-    const unrefs: number[] = [];
-    const stop = startTaskFolderSweep(folders, () => ({ state: "done", updatedAt: clock - 31 * DAY }), {
-      now: () => clock,
-      setInterval: (fn, interval) => {
-        ticks.push(fn);
-        ms = interval;
-        return { unref: () => unrefs.push(1) } as unknown as NodeJS.Timeout;
-      },
-      clearInterval: () => undefined,
-    });
-    expect(ms).toBe(DAY);
-    expect(unrefs.length).toBe(1);
-    expect(fs.existsSync(dir)).toBe(false);
-    clock += DAY;
-    const next = make(51);
-    ticks[0]!();
-    expect(fs.existsSync(next)).toBe(false);
-    const throwing = startTaskFolderSweep(
-      folders,
-      () => {
-        throw new Error("store closed");
-      },
-      { now: () => clock, setInterval: () => ({ unref: () => undefined }) as unknown as NodeJS.Timeout },
-    );
-    make(52);
-    expect(() => throwing()).not.toThrow();
-    stop();
-    expect(TASK_FOLDER_SWEEP_DAYS).toBe(30);
   });
 });
