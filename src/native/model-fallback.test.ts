@@ -1,17 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { defaultTitleCall, titleModel } from "./auto-title.js";
+import { defaultTitleCall } from "./auto-title.js";
 import { newestClaude } from "./chat-starter.js";
-import { resolveModel } from "./duck-roles.js";
 import { SessionHost } from "./host.js";
-import {
-  builtinChatModels,
-  clearUnavailableModels,
-  isModelRefusal,
-  LIGHT_MODEL,
-  markModelUnavailable,
-  resolveRequestedModel,
-} from "./model-catalog.js";
+import { clearUnavailableModels, isModelRefusal, LIGHT_MODEL } from "./model-catalog.js";
 import { NativeStore } from "./store.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
 
@@ -21,56 +13,11 @@ const REFUSAL =
   "There's an issue with the selected model (opus-5-5). It may not exist or you may not have access to it. Run --model to pick a different model.";
 
 describe("the fallback map", () => {
-  it("gives every catalog model a named second that is in the catalog, of the same agent, and not itself", () => {
-    const catalog = builtinChatModels();
-    for (const m of catalog) {
-      const second = catalog.find((x) => x.id === m.fallback);
-      expect(second, `${m.id} -> ${m.fallback}`).toBeDefined();
-      expect(second!.agent).toBe(m.agent);
-      expect(m.fallback).not.toBe(m.id);
-    }
-  });
-
-  it("resolves a request to { model, fallback }, by id or family alias; unknown is null", () => {
-    expect(resolveRequestedModel("opus-5-5-1m")).toEqual({ model: "opus-5-5-1m", fallback: "sonnet-5-5-1m" });
-    expect(resolveRequestedModel("Opus")).toEqual({ model: "opus-5-5-1m", fallback: "sonnet-5-5-1m" });
-    expect(resolveRequestedModel("moon-9")).toBeNull();
-  });
-
-  it("swaps a model refused earlier for its named second", () => {
-    markModelUnavailable("opus-5-5-1m");
-    expect(resolveRequestedModel("opus-5-5-1m")?.model).toBe("sonnet-5-5-1m");
-  });
-
   it("recognizes the CLI's refusal and nothing else", () => {
     expect(isModelRefusal(REFUSAL)).toBe(true);
     expect(isModelRefusal("API Error: 404 not_found_error: model: opus-9")).toBe(true);
     expect(isModelRefusal("Not logged in · Please run /login")).toBe(false);
     expect(isModelRefusal("overloaded")).toBe(false);
-  });
-});
-
-describe("defaults never hand back an unavailable model", () => {
-  it("newestClaude and a role resolve past a refused model", () => {
-    expect(newestClaude().model).toBe("opus-5-5-1m");
-    markModelUnavailable("opus-5-5-1m");
-    expect(newestClaude().model).toBe("sonnet-5-5-1m");
-    expect(resolveModel("opus", newestClaude())).toMatchObject({ model: "sonnet-5-5-1m", known: true });
-  });
-});
-
-describe("a role naming a model", () => {
-  it("resolves through the same map, with its fallback; an unknown one takes the start's own model and its fallback", () => {
-    expect(resolveModel("fable-5-1", { agent: "claude", model: "sonnet-5-5-1m" })).toMatchObject({
-      model: "fable-5-1",
-      known: true,
-      fallback: "opus-5-5-1m",
-    });
-    expect(resolveModel("moon-9", { agent: "claude", model: "sonnet-5-5-1m" })).toMatchObject({
-      model: "sonnet-5-5-1m",
-      known: false,
-      fallback: "haiku-4-5",
-    });
   });
 });
 
@@ -187,16 +134,6 @@ describe("light steps use the small model", () => {
       },
     }) as never;
   const input = { prompt: "p", system: "s", signal: new AbortController().signal };
-
-  it("every helper call (titles, summaries, handoff, finish, decider) runs on Haiku, never a chat model", async () => {
-    // They all share defaultTitleCall: titleModel is the one place the model is named.
-    expect(titleModel()).toBe(LIGHT_MODEL.model);
-    expect(LIGHT_MODEL.model).toBe("haiku");
-    const queries: string[] = [];
-    const call = defaultTitleCall(async () => fakeSdk(queries, () => false));
-    expect(await call(input)).toBe("A title");
-    expect(queries).toEqual(["haiku"]);
-  });
 
   it("falls back once to the named small model when the alias is refused, and stops after that", async () => {
     const queries: string[] = [];

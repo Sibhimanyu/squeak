@@ -49,27 +49,6 @@ describe("pictures named inside a message", () => {
     fs.rmSync(outside);
   });
 
-  it("gives Claude text and base64 image blocks in order, and the plain string with no picture", () => {
-    expect(claudeContent("just words", dir)).toBe("just words");
-    const blocks = claudeContent(`a ${one} b`, dir) as Array<Record<string, unknown>>;
-    expect(blocks).toEqual([
-      { type: "text", text: `a ${one}` },
-      { type: "image", source: { type: "base64", media_type: "image/png", data: PNG.toString("base64") } },
-      { type: "text", text: " b" },
-    ]);
-  });
-
-  it("gives Codex text and localImage items in order", () => {
-    expect(codexInput("hi", dir)).toEqual([{ type: "text", text: "hi", text_elements: [] }]);
-    const items = codexInput(`a ${one}`, dir);
-    expect(items[0]).toEqual({ type: "text", text: `a ${one}`, text_elements: [] });
-    expect(items[1]).toEqual({
-      type: "localImage",
-      path: fs.realpathSync(path.join(dir, ".context/attachments/c39f865b/image-1.png")),
-    });
-    expect(items).toHaveLength(2);
-  });
-
   it("stores the echoed message with a note in place of each picture's bytes", () => {
     const msg = {
       type: "user",

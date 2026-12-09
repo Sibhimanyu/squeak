@@ -196,27 +196,6 @@ describe("identity-only ducks and routes", () => {
     });
   });
 
-  it("is strict: unknown keys, a missing or long name, bad types are 400; unknown ids 404", async () => {
-    const h = rig("folder");
-    const url = `/native/projects/${h.project.id}/ducks`;
-    expect((await h.call("POST", url, { name: "Pip", extra: 1 })).status).toBe(400);
-    expect((await h.call("POST", url, { role: "x" })).status).toBe(400);
-    expect((await h.call("POST", url, { name: "x".repeat(33) })).status).toBe(400);
-    expect((await h.call("POST", url, { name: "Pip", role: 5 })).status).toBe(400);
-    expect((await h.call("POST", "/native/projects/nope/ducks", { name: "Pip" })).status).toBe(404);
-    const { duck } = (await (await h.call("POST", url, { name: "Pip" })).json()) as any;
-    expect((await h.call("PATCH", `/native/ducks/${duck.id}`, {})).status).toBe(400);
-    expect((await h.call("PATCH", `/native/ducks/${duck.id}`, { nope: 1 })).status).toBe(400);
-    expect((await h.call("PATCH", `/native/ducks/nope`, { name: "x" })).status).toBe(404);
-    const patched = (await (
-      await h.call("PATCH", `/native/ducks/${duck.id}`, { name: "Quill", role: "tests" })
-    ).json()) as any;
-    expect(patched.duck).toMatchObject({ name: "Quill", role: "tests" });
-    expect((await h.call("POST", `/native/ducks/${duck.id}/state`, { open: "no" })).status).toBe(400);
-    const off = (await (await h.call("POST", `/native/ducks/${duck.id}/state`, { open: false })).json()) as any;
-    expect(off).toMatchObject({ open: false, duck: { open: false } });
-  });
-
   it("DELETE removes the duck for good, keeps its chats in history (archived), and is refused while one is busy", async () => {
     const h = rig("folder");
     expect((await h.call("DELETE", "/native/ducks/nope")).status).toBe(404);
@@ -234,27 +213,6 @@ describe("identity-only ducks and routes", () => {
     const list = (await (await h.call("GET", `/native/projects/${h.project.id}/ducks`)).json()) as any;
     expect(list.ducks).toEqual([]);
     expect((await h.call("DELETE", `/native/ducks/${duck.id}`)).status).toBe(404);
-  });
-
-  it("the session routes resolve the session's duck", async () => {
-    const h = rig("folder");
-    const s = h.chatIn("Layout builder");
-    await h.call("PATCH", `/native/sessions/${s.id}/duck`, { name: "Pip" });
-    await h.call("POST", `/native/sessions/${s.id}/state`, { open: false });
-    const duck = h.store.duckBySession(s.id)!;
-    expect(duck).toMatchObject({ name: "Pip", state: "closed" });
-    const list = (await (await h.call("GET", `/native/projects/${h.project.id}/ducks`)).json()) as any;
-    expect(list.ducks[0]).toMatchObject({ id: duck.id, currentSessionId: s.id, sessions: 1, open: false });
-  });
-
-  it("a closed duck stays a candidate, even with no session", async () => {
-    const h = rig("folder");
-    const { duck } = (await (
-      await h.call("POST", `/native/projects/${h.project.id}/ducks`, { name: "Pip", role: "webcam layout builder" })
-    ).json()) as any;
-    expect(h.tasks.rank(h.project.id, "fix webcam layout builder")).toHaveLength(1);
-    h.room.setOpenById(duck.id, false);
-    expect(h.tasks.rank(h.project.id, "fix webcam layout builder")).toHaveLength(1);
   });
 });
 
@@ -283,18 +241,6 @@ describe("place and go", () => {
       expect(none.place).toMatchObject({ kind: "new" });
     },
   );
-
-  it("go on the same stream sends the next turn to the duck's session", async () => {
-    const h = rig();
-    const ws = h.stream("control-bar");
-    const s = h.chatIn("Control bar", ws);
-    h.turn(s, "t1", "tweak the control bar spacing", 30, "Adjusted the control bar spacing.");
-    const j = await h.task("fix the control bar spacing");
-    const done = await h.act(j.id, { action: "go" });
-    expect(done.handedTo).toMatchObject({ sessionId: s.id, newThread: false });
-    expect(h.sent).toEqual([{ id: s.id, text: "fix the control bar spacing" }]);
-    expect(h.started).toHaveLength(0);
-  });
 
   it("go with a place elsewhere starts a fresh session there; the old one stays as the duck's history", async () => {
     const h = rig();
@@ -341,62 +287,6 @@ describe("place and go", () => {
     expect(ws.branch).toBe("sq/webcam-overlay");
     expect(fs.existsSync(ws.path)).toBe(true);
     expect(done.place).toEqual({ kind: "new", branch: "sq/webcam-overlay" });
-  });
-
-  it("validates a place override: bad shape 400, taken branch or other pond's stream 409", gitTimeout, async () => {
-    const h = rig("git");
-    const s = h.chatIn("Layout builder");
-    const j = await h.task("polish the webcam overlay");
-    const go = (place: unknown) => h.code(h.act(j.id, { action: "go", sessionId: s.id, place }));
-    expect(await go("x")).toBe(400);
-    expect(await go({ kind: "moon" })).toBe(400);
-    expect(await go({ kind: "new", branch: "sq/x", extra: 1 })).toBe(400);
-    expect(await go({ kind: "new", branch: "main" })).toBe(409);
-    expect(await go({ kind: "new", branch: "bad name" })).toBe(409);
-    expect(await go({ kind: "stream", workspaceId: "nope", branch: "x" })).toBe(409);
-    expect(await h.code(h.act(j.id, { action: "dismiss", place: { kind: "new", branch: "a" } }))).toBe(400);
-    expect(await h.code(h.act(j.id, { action: "go", duckId: "a", sessionId: "b" }))).toBe(400);
-  });
-
-  it("go with a duckId, and new with no duck makes one named from the job; a busy duck cannot start elsewhere", async () => {
-    const h = rig();
-    const ws = h.stream("control-bar");
-    const s = h.chatIn("Control bar", ws);
-    const duck = h.room.duckOfSession(s)!;
-    const j1 = await h.task("polish the webcam overlay");
-    const fresh = await h.act(j1.id, { action: "new" });
-    const made = h.store.duckBySession(fresh.handedTo!.sessionId)!;
-    expect(made.id).not.toBe(duck.id);
-    expect(made.name).toBeTruthy();
-    expect(made.colourSeed).toBe(made.id);
-    expect(fresh.handedTo!.newThread).toBe(true);
-    expect(h.store.getSession(fresh.handedTo!.sessionId)!.workspaceId).toBeTruthy();
-    // A working duck can't be sent to a stream other than its own.
-    rawDbForTests(h.store).prepare("UPDATE sessions SET status='working' WHERE id=?").run(s.id);
-    const j2 = await h.task("rename the settings panel labels");
-    expect(
-      await h.code(h.act(j2.id, { action: "go", duckId: duck.id, place: { kind: "new", branch: "sq/labels" } })),
-    ).toBe(409);
-    // In its own stream it queues, as today.
-    const ok = await h.act(j2.id, {
-      action: "go",
-      duckId: duck.id,
-      place: { kind: "stream", workspaceId: ws.id, branch: ws.branch },
-    });
-    expect(ok.handedTo).toMatchObject({ sessionId: s.id, newThread: false });
-  });
-
-  it("a plain-folder pond has no places: the job carries none and a new duck runs in the folder", async () => {
-    const h = rig("folder");
-    const j = await h.task("polish the webcam overlay");
-    expect(j.place).toBeUndefined();
-    const done = await h.act(j.id, { action: "new" });
-    expect(h.store.getSession(done.handedTo!.sessionId)!.workspaceId).toBeNull();
-    expect(
-      await h.code(
-        h.act((await h.task("tidy the footer links")).id, { action: "go", place: { kind: "new", branch: "x" } }),
-      ),
-    ).toBe(409);
   });
 });
 

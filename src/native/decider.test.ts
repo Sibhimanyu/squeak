@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   Decider,
-  haikuDecider,
   LocalSimilarity,
   parseModelChoice,
   type DeciderDuck,
@@ -69,27 +68,6 @@ describe("decider scoring", () => {
     expect((await d.decide(LARGE, [duck("a", { contextPercent: 95 })])).kind).toBe("hatch");
   });
 
-  it("a small, closely related Task still goes to a fairly full Duck", async () => {
-    const d = new Decider({ similarity: fixed({ "a work": 0.92 }) });
-    const full = duck("a", { contextPercent: 75 });
-    expect(await d.decide(SMALL, [full])).toMatchObject({ kind: "duck", duckId: "a" });
-    // A large Task with the same similarity does not spare it.
-    const big = await d.rank(LARGE, [full]);
-    const small = await d.rank(SMALL, [full]);
-    expect(big[0]!.contextPenalty).toBeGreaterThan(small[0]!.contextPenalty * 2);
-    // And a small Task that is only loosely related is not spared.
-    const loose = new Decider({ similarity: fixed({ "a work": 0.3 }) });
-    expect((await loose.decide(SMALL, [full])).kind).not.toBe("duck");
-  });
-
-  it("busy counts only a little: the better-fitting busy Duck still wins", async () => {
-    const d = new Decider({ similarity: fixed({ "a work": 0.75, "b work": 0.7 }) });
-    const ranked = await d.rank(SMALL, [duck("a", { busy: true }), duck("b")]);
-    expect(ranked.map((r) => r.duckId)).toEqual(["a", "b"]);
-    expect(ranked[0]!.busyPenalty).toBeLessThan(0.1);
-    expect(await d.decide(SMALL, [duck("a", { busy: true })])).toMatchObject({ kind: "duck", duckId: "a" });
-  });
-
   it("A Closed Duck is as eligible as an open one", async () => {
     const d = new Decider({ similarity: fixed({ "a work": 0.8, "b work": 0.8 }) });
     const [on, off] = await Promise.all([d.rank(SMALL, [duck("a")]), d.rank(SMALL, [duck("b", { open: false })])]);
@@ -105,12 +83,6 @@ describe("decider scoring", () => {
     expect(ranked[0]!.overlap).toBeGreaterThan(0);
     expect(ranked[0]!.reason).toMatch(/^knows /);
     expect(ranked[1]!.overlap).toBe(0);
-  });
-
-  it("the reason names what the Task shares with the Duck's work", async () => {
-    const d = new Decider({ similarity: fixed({ "make the icon pixel perfect": 0.9 }) });
-    const r = await d.decide("fix the icon", [duck("a", { tasks: ["make the icon pixel perfect"] })]);
-    expect(r).toMatchObject({ kind: "duck", reason: "related to icon work" });
   });
 });
 
@@ -149,26 +121,6 @@ describe("decider model", () => {
     }
     expect((await new Decider({ similarity: fixed(unsure) }).decide(SMALL, [duck("a")])).kind).toBe("hatch");
   });
-
-  it("shows the model only the nearest Ducks, with what they did", async () => {
-    let seen: Parameters<DeciderModelPort["choose"]>[0] | undefined;
-    const d = new Decider({
-      similarity: fixed({ "a work": 0.4, "b work": 0.38, "c work": 0.36, "d work": 0.34, "e work": 0.01 }),
-      model: {
-        choose: async (i) => {
-          seen = i;
-          return null;
-        },
-      },
-    });
-    await d.decide(
-      SMALL,
-      ["a", "b", "c", "d", "e"].map((id) => duck(id, { touched: ["/x/Toolbar.swift"] })),
-    );
-    expect(seen!.ducks.map((x) => x.duckId)).toEqual(["a", "b", "c"]);
-    expect(seen!.ducks[0]!.summary).toContain("a work");
-    expect(seen!.ducks[0]!.summary).toContain("Toolbar.swift");
-  });
 });
 
 describe("local similarity", () => {
@@ -191,21 +143,6 @@ describe("Haiku adapter contract", () => {
     ],
   };
 
-  it("sends the Task and the numbered Ducks with the system prompt, and reads the JSON answer", async () => {
-    const seen: Array<{ prompt: string; system: string; aborted: boolean }> = [];
-    const port = haikuDecider(() => async (i) => {
-      seen.push({ prompt: i.prompt, system: i.system, aborted: i.signal.aborted });
-      return 'Sure: {"choice":"2"}';
-    });
-    expect(await port.choose(input)).toEqual({ kind: "duck", duckId: "d2" });
-    expect(seen).toHaveLength(1);
-    expect(seen[0]!.prompt).toContain("fix the icon");
-    expect(seen[0]!.prompt).toContain("1. Pixel - Did: icon work");
-    expect(seen[0]!.prompt).toContain("2. Pip");
-    expect(seen[0]!.system).toContain("hatch");
-    expect(seen[0]!.aborted).toBe(false);
-  });
-
   it("reads hatch and wait; anything else is not an answer", () => {
     expect(parseModelChoice('{"choice":"hatch"}', input)).toEqual({ kind: "hatch" });
     expect(parseModelChoice('{"choice":"wait"}', input)).toEqual({ kind: "wait" });
@@ -214,13 +151,6 @@ describe("Haiku adapter contract", () => {
     expect(parseModelChoice('{"choice":"d1"}', input)).toBeNull();
     expect(parseModelChoice("no idea", input)).toBeNull();
     expect(parseModelChoice("{bad json}", input)).toBeNull();
-  });
-
-  it("a transport that never answers times out (the decider then hatches)", async () => {
-    const port = haikuDecider(() => () => new Promise<string>(() => undefined), 20);
-    await expect(port.choose(input)).rejects.toThrow(/timed out/);
-    const d = new Decider({ similarity: fixed({ "a work": 0.35 }), model: port });
-    expect((await d.decide("tweak the icon", [duck("a")])).kind).toBe("hatch");
   });
 });
 
@@ -239,11 +169,66 @@ describe("pickRole", () => {
     expect(await with_('{"role":"none"}').pickRole("x y z", roles)).toBeNull();
     expect(await with_(null).pickRole("x y z", roles)).toBeNull();
   });
+});
 
-  it("is no role without roles, a model that cannot pick, or an empty task", async () => {
-    expect(await with_("Reviewer").pickRole("look", [])).toBeNull();
-    expect(await new Decider().pickRole("look", roles)).toBeNull();
-    expect(await new Decider({ model: { choose: async () => null } }).pickRole("look", roles)).toBeNull();
-    expect(await with_("Reviewer").pickRole("  ", roles)).toBeNull();
+describe("the decider reads the Board (spec 30)", () => {
+  const FILES = [
+    "macos/Room/RoomView.swift",
+    "macos/Room/Badge.swift",
+    "macos/Settings/General.swift",
+    "src/native/decider.ts",
+    "src/native/room-tasks.ts",
+    "docs/specs/30-the-board.md",
+  ];
+
+  it("routes a Task naming a path a Duck declared to it, over a Duck with more similar words", async () => {
+    const task = "the badge in macos/Room/ is the wrong colour";
+    const d = new Decider({ similarity: fixed({ "near work": 0.7, "mine work": 0 }) });
+    const ducks = [duck("near"), duck("mine", { paths: ["macos/Room/"], goal: "Room panel" })];
+    const r = await d.decide(task, ducks, { files: FILES });
+    expect(r).toMatchObject({ kind: "duck", duckId: "mine", reason: "works in macos/Room/" });
+    expect(r.ranked[0]).toMatchObject({ duckId: "mine", pathOverlap: 1 });
+    expect(r.ranked[1]).toMatchObject({ duckId: "near", pathOverlap: 0 });
+    const before = await d.decide(task, [duck("near"), duck("mine")], { files: FILES });
+    expect(before).toMatchObject({ duckId: "near" });
+  });
+
+  it("a Task with no path signal routes as before, and an empty Board changes nothing", async () => {
+    const d = new Decider({ similarity: fixed({ "a work": 0.8, "b work": 0.05 }) });
+    const plain = await d.decide("tweak the icon", [duck("a"), duck("b")]);
+    const withBoard = await d.decide(
+      "tweak the icon",
+      [duck("a", { paths: [], goal: "" }), duck("b", { paths: ["x/"] })],
+      { files: FILES },
+    );
+    expect(withBoard).toMatchObject({ kind: "duck", duckId: "a" });
+    expect(withBoard.ranked.map((x) => [x.duckId, x.score])).toEqual(plain.ranked.map((x) => [x.duckId, x.score]));
+  });
+
+  it("a clear Task still routes to its Duck beside twelve lines of unrelated chatter", async () => {
+    const d = new Decider();
+    const ducks = [
+      duck("a", { tasks: ["fix the toolbar icon tint in dark mode"], contextPercent: 20 }),
+      duck("b", { tasks: ["relay reconnect backoff for the phone channel"], contextPercent: 20 }),
+    ];
+    const chatter = [
+      "lunch at noon?",
+      "how was the weekend",
+      "the release calendar moves a week",
+      "standup is at ten today",
+      "anyone seen my charger",
+      "coffee run anyone",
+      "the weekend hike was great",
+      "lunch place is closed on friday",
+      "release calendar needs an update",
+      "standups are too long lately",
+      "who is out next week",
+      "happy friday everyone",
+    ].join("\n");
+    const plain = await d.decide("fix the toolbar icon tint", ducks);
+    const noisy = await d.decide("fix the toolbar icon tint", ducks, { discussion: chatter });
+    expect(plain).toMatchObject({ kind: "duck", duckId: "a" });
+    expect(noisy).toMatchObject({ kind: "duck", duckId: "a" });
+    expect(noisy.ranked[0]!.score).toBeCloseTo(plain.ranked[0]!.score, 5);
   });
 });

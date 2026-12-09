@@ -5,7 +5,12 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { AgentTools } from "./agent-tools.js";
+import { newestClaude } from "./chat-starter.js";
+import { decodeRgbaPng, encodeRgbaPng, trimTransparentMargins } from "./icon-trim.js";
+import { LIMITS } from "./limits.js";
 import { PrefsError, ProjectPrefs, readLabels } from "./project-prefs.js";
+import { NativeStore } from "./store.js";
 import { composeForTest } from "../test-support/compose.js";
 
 const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(40, 1)]);
@@ -138,5 +143,120 @@ describe("routes", () => {
     } finally {
       await server.stop();
     }
+  });
+
+  it("writes and reads model setup per Pond and updates defaultsFor", async () => {
+    const dir = tmp();
+    const tokenPath = path.join(dir, "token");
+    const { server, host, workspaces, starter } = composeForTest({
+      dir,
+      tokenPath,
+      routines: false,
+      workspaces: { squeakRoot: path.join(dir, "ws") },
+    });
+    const folder = path.join(dir, "notes");
+    fs.mkdirSync(folder);
+    const pond = workspaces.addProject(folder);
+    const port = await server.start();
+    const token = fs.readFileSync(tokenPath, "utf8").trim();
+    const balanced = {
+      preset: "balanced",
+      agent: "claude",
+      modelId: "opus-5-5",
+      level: "medium",
+      code: "sonnet",
+      run: "haiku",
+      planFirst: false,
+    };
+    const callSetup = async (method: string, url: string, body?: unknown) => {
+      const res = await fetch(`http://127.0.0.1:${port}${url}`, {
+        method,
+        headers: { "x-squeak-token": token, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      const text = await res.text();
+      return { status: res.status, json: text ? JSON.parse(text) : null };
+    };
+    try {
+      expect(await callSetup("PUT", `/native/projects/${pond.id}/model-setup`, { setup: balanced })).toMatchObject({
+        status: 200,
+      });
+      expect((await callSetup("GET", `/native/projects/${pond.id}/model-setup`)).json).toEqual({ setup: balanced });
+      expect(starter.defaultsFor(pond.id)).toEqual({ agent: "claude", model: "opus-5-5", setup: balanced });
+      expect(starter.defaultsFor(null)).toEqual(newestClaude());
+      expect(
+        (await callSetup("PUT", `/native/projects/${pond.id}/model-setup`, { setup: { ...balanced, code: "gpt" } }))
+          .status,
+      ).toBe(400);
+      expect((await callSetup("PUT", "/native/projects/nope/model-setup", { setup: balanced })).status).toBe(404);
+    } finally {
+      await server.stop();
+      await host.stop();
+    }
+  });
+});
+
+describe("pond upkeep and icon trim", () => {
+  const setupUpkeep = (opts: { now?: () => number } = {}) => {
+    const support = fs.realpathSync(tmp());
+    const root = fs.realpathSync(tmp());
+    const wsPath = path.join(root, "ws");
+    fs.mkdirSync(wsPath);
+    const store = new NativeStore(":memory:");
+    const prefs = new ProjectPrefs(support, encode);
+    const project = store.createProject({ name: "Blume", rootPath: path.join(root, "repo"), defaultBranch: "main" });
+    const ws = store.createWorkspace({ projectId: project.id, name: "ws", path: wsPath, branch: "b" });
+    const s = store.createSession({
+      cwd: wsPath,
+      agent: "claude",
+      model: "m",
+      permissionMode: "default",
+      title: "Logo",
+      workspaceId: ws.id,
+    });
+    const tools = new AgentTools({
+      store,
+      send: async () => ({ queued: false }),
+      create: async () => s,
+      post: () => {},
+      pond: { prefs, ripple: () => {} },
+      ...(opts.now ? { now: opts.now } : {}),
+    });
+    return { prefs, project, s, wsPath, root, tools };
+  };
+
+  it("refuses outside icon paths and symlink escapes, accepts in-chat icon", async () => {
+    const h = setupUpkeep();
+    fs.writeFileSync(path.join(h.wsPath, "logo.png"), PNG);
+    fs.writeFileSync(path.join(h.root, "outside.png"), PNG);
+    fs.symlinkSync(path.join(h.root, "outside.png"), path.join(h.wsPath, "link.png"));
+    await expect(h.tools.call(h.s.id, "set_pond_icon", { path: "../outside.png" })).rejects.toThrow(/inside this chat/);
+    await expect(h.tools.call(h.s.id, "set_pond_icon", { path: "link.png" })).rejects.toThrow(/inside this chat/);
+    await h.tools.call(h.s.id, "set_pond_icon", { path: "logo.png" });
+    expect(h.prefs.iconPng(h.project.id)).toEqual(PNG);
+  });
+
+  it("limits pond upkeep changes per chat per hour", async () => {
+    let t = 1_000_000;
+    const h = setupUpkeep({ now: () => t });
+    for (let i = 0; i < LIMITS.pondChangesPerHour; i++)
+      await h.tools.call(h.s.id, "set_pond_colour", { colour: "blue" });
+    await expect(h.tools.call(h.s.id, "set_pond_colour", { colour: "red" })).rejects.toThrow(
+      /enough this hour\. Wait until/,
+    );
+    t += 3_600_001;
+    await h.tools.call(h.s.id, "set_pond_colour", { colour: "red" });
+  });
+
+  it("trimTransparentMargins crops to the opaque box and pads square", () => {
+    const w = 100;
+    const h = 80;
+    const data = Buffer.alloc(w * h * 4);
+    for (let y = 10; y < 50; y++) for (let x = 20; x < 80; x++) data.set([0, 120, 60, 255], (y * w + x) * 4);
+    const out = decodeRgbaPng(trimTransparentMargins(encodeRgbaPng({ width: w, height: h, data }))!)!;
+    expect(out.width).toBe(60);
+    expect(out.height).toBe(60);
+    expect(out.data[(30 * 60 + 30) * 4 + 3]).toBe(255);
+    expect(out.data[3]).toBe(0);
   });
 });

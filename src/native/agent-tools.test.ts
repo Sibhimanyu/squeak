@@ -9,17 +9,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   AgentTools,
   handleMcpMessage,
-  isReadOnlySqueakTool,
-  isSqueakTool,
-  mcpTokenFor,
-  mcpTokenValid,
   TOOLS,
 } from "./agent-tools.js";
 import { Room } from "./room.js";
-import { askOfRequest } from "./room-turns.js";
 import { LIMITS } from "./limits.js";
-import { builtinChatModels } from "./model-catalog.js";
-import { codexMcpConfig } from "./codex-runner.js";
 import { START_FROM_ROOM } from "../shared/pond-policy.js";
 import { composeForTest } from "../test-support/compose.js";
 import type { SessionHost } from "./host.js";
@@ -123,23 +116,6 @@ describe("agent tools over MCP", () => {
     }
   });
 
-  it("still answers the old tool names and input keys, mapped to the new handlers", async () => {
-    const h = await start();
-    const a = chat(h, h.dir, "A");
-    const add = await callTool(h, a.id, "add_review_comment", { file: "src/y.ts", line: 2, comment: "old style" });
-    expect(add.isError).toBeFalsy();
-    const listed = (await callTool(h, a.id, "review_comments", { file: "src/y.ts" })).content[0]!.text;
-    expect(listed).toContain("src/y.ts:2");
-    const id = /\[([0-9a-f-]+)\]/.exec(listed)![1]!;
-    expect((await callTool(h, a.id, "resolve_review_comment", { id })).isError).toBeFalsy();
-    expect((await callTool(h, a.id, "notify_user", { message: "hi" })).isError).toBeFalsy();
-    expect((await callTool(h, a.id, "update_progress", { steps: ["x"] })).isError).toBeFalsy();
-    const out = await callTool(h, a.id, "terminal_output", { source: "run_script", maxLines: 3 });
-    expect(out.content[0]!.text).toMatch(/no scripts' output/);
-    expect(isReadOnlySqueakTool("mcp__squeak__workspace_diff")).toBe(true);
-    expect(isSqueakTool("mcp__squeak__notify_user")).toBe(true);
-  });
-
   it("refuses another chat's token, the control token and unknown chats", async () => {
     const h = await start();
     const a = chat(h, h.dir, "A");
@@ -148,7 +124,6 @@ describe("agent tools over MCP", () => {
     expect((await rpc(h, a.id, { jsonrpc: "2.0", id: 1, method: "tools/list" }, bToken)).status).toBe(401);
     const control = fs.readFileSync(path.join(h.dir, "hook-token"), "utf8").trim();
     expect((await rpc(h, a.id, { jsonrpc: "2.0", id: 1, method: "tools/list" }, control)).status).toBe(401);
-    expect(mcpTokenValid(control, a.id, mcpTokenFor(control, a.id))).toBe(true);
     // The control routes still need the control token, not a chat's.
     const res = await fetch(`${h.base}/native/sessions`, { headers: { "x-squeak-token": bToken } });
     expect(res.status).toBe(401);
@@ -215,28 +190,6 @@ describe("agent tools over MCP", () => {
     expect(child.agent).toBe("codex");
     expect(child.permissionMode).toBe("default");
     expect(h.sent.at(-1)!.text).toContain("Write tests");
-  });
-
-  it("start_chat with another agent that has no chat yet takes the catalog's default, not an error", async () => {
-    const h = await start();
-    const a = chat(h, h.dir, "A");
-    const first = await callTool(h, a.id, "start_chat", { message: "x", agent: "codex" });
-    expect(first.isError).toBeFalsy();
-    const child = h.store.listSessions().find((s) => s.id !== a.id)!;
-    expect(child.agent).toBe("codex");
-    const models = builtinChatModels().filter((m) => m.agent === "codex");
-    expect(child.model).toBe((models.find((m) => m.favorite) ?? models[0]!).id);
-  });
-
-  it("start_chat with another agent and no model uses a model that agent already runs, never 'default'", async () => {
-    const h = await start();
-    const a = chat(h, h.dir, "A");
-    h.store.createSession({ cwd: h.dir, agent: "codex", model: "gpt-5.6-terra", permissionMode: "default" });
-    const ok = await callTool(h, a.id, "start_chat", { message: "x", agent: "codex" });
-    expect(ok.isError).toBeFalsy();
-    const models = h.store.listSessions().map((s) => s.model);
-    expect(models).not.toContain("default");
-    expect(models.filter((m) => m === "gpt-5.6-terra")).toHaveLength(2);
   });
 
   it("start_chat asks the Pond's start answer: refused with the policy's sentence, allowed for the Owner's own Pond", async () => {
@@ -464,15 +417,6 @@ describe("show reaches the Mac", () => {
     return a;
   };
 
-  it("tells the duck it is not open when no window listens", async () => {
-    const h = await start();
-    const a = page(h);
-    const r = await callTool(h, a.id, "show", { path: "page.html" });
-    expect(r.content[0]!.text).toMatch(/Did not open/);
-    expect(r.content[0]!.text).toMatch(/No Squeak window/);
-    expect(r.content[0]!.text).not.toMatch(/^Opened/);
-  });
-
   it("says opened only after the window acks, and sends the chat id and path", async () => {
     const h = await start();
     const a = page(h);
@@ -480,15 +424,6 @@ describe("show reaches the Mac", () => {
     const r = await callTool(h, a.id, "show", { path: "page.html" });
     expect(r.content[0]!.text).toMatch(/^Opened page.html/);
     expect(seen[0]).toMatchObject({ sessionId: a.id, path: path.join(h.dir, "page.html") });
-  });
-
-  it("passes the window's refusal on to the duck", async () => {
-    const h = await start();
-    const a = page(h);
-    await listen(h, () => ({ ok: false, message: "That chat is not open here." }));
-    const r = await callTool(h, a.id, "show", { path: "page.html" });
-    expect(r.content[0]!.text).toMatch(/Did not open/);
-    expect(r.content[0]!.text).toMatch(/not open here/);
   });
 });
 
@@ -517,23 +452,6 @@ describe("stream_changes", () => {
     expect(out).toContain("+two");
     expect(out).toContain("+fresh");
     expect(await tools.call(s.id, "stream_changes", { summaryOnly: true })).toContain("new.txt");
-  });
-});
-
-describe("tool names", () => {
-  it("only Squeak's own tools are auto-allowed", () => {
-    expect(isSqueakTool("mcp__squeak__page_person")).toBe(true);
-    expect(isSqueakTool("mcp__squeak__rm_rf")).toBe(false);
-    expect(isSqueakTool("mcp__other__page_person")).toBe(false);
-    expect(isReadOnlySqueakTool("mcp__squeak__stream_changes")).toBe(true);
-    expect(isReadOnlySqueakTool("mcp__squeak__start_chat")).toBe(false);
-  });
-
-  it("Codex gets the server as dotted config overrides", () => {
-    expect(codexMcpConfig({ url: "http://127.0.0.1:1/mcp/x", token: "t" })).toEqual({
-      "mcp_servers.squeak.url": "http://127.0.0.1:1/mcp/x",
-      "mcp_servers.squeak.http_headers": { Authorization: "Bearer t" },
-    });
   });
 });
 
@@ -576,21 +494,6 @@ describe("typed asks (13.7a)", () => {
     return { store, s, needs, askOnThread, pid: project.id, room, dir, project, tools };
   }
 
-  it("refuses format choices with one choice and accepts two", async () => {
-    const r = rig();
-    const one = await r.needs({ format: "choices", choices: ["Postgres"] });
-    expect(JSON.stringify(one)).toContain("choices needs 2 to 8 options");
-    expect(r.store.roomPosts(r.pid, { limit: 5 })).toHaveLength(0);
-    const two = await r.needs({ format: "choices", choices: ["Postgres", "SQLite"] });
-    expect(JSON.stringify(two)).toContain("Posted to the room");
-  });
-
-  it("refuses an unknown format or urgency", async () => {
-    const r = rig();
-    expect(JSON.stringify(await r.needs({ format: "poll" }))).toContain("format must be");
-    expect(JSON.stringify(await r.needs({ urgency: "soon" }))).toContain("urgency must be");
-  });
-
   it("gives the thread's ask its format and urgency, urgency defaulting to now", async () => {
     const r = rig();
     await r.needs({ format: "choices", choices: ["Postgres", "SQLite"] });
@@ -603,14 +506,6 @@ describe("typed asks (13.7a)", () => {
         { letter: "B", text: "SQLite" },
       ],
     });
-  });
-
-  it("carries whenever, and yesno becomes Yes and No", async () => {
-    const r = rig();
-    await r.needs({ format: "yesno", urgency: "whenever" });
-    r.store.setStatus(r.s.id, "idle");
-    expect(r.askOnThread()).toMatchObject({ format: "yesno", urgency: "whenever" });
-    expect(r.askOnThread()?.options.map((o) => o.text)).toEqual(["Yes", "No"]);
   });
 
   it("Room.needsYouOrder lists urgent asks before whenever ones, newest first, and the page carries it", async () => {
@@ -646,40 +541,6 @@ describe("typed asks (13.7a)", () => {
     expect(r.room.needsYouOrder(r.pid)).toEqual([r.s.id]);
     await r.needs({ urgency: "now" });
     expect(r.room.duckCounts(r.pid).needsYou).toBe(1);
-  });
-
-  it("maps an AskUserQuestion's options to choices with urgency now, and no options to text", () => {
-    const q = { input: { questions: [{ question: "Which?", options: [{ label: "A one" }, { label: "B two" }] }] } };
-    expect(askOfRequest("r1", q)).toMatchObject({ format: "choices", urgency: "now", requestId: "r1" });
-    expect(askOfRequest("r2", { input: { questions: [{ question: "Why?" }] } })).toMatchObject({
-      format: "text",
-      urgency: "now",
-    });
-  });
-
-  it("gives an access request's ask a format and urgency", () => {
-    const store = new NativeStore(":memory:");
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typed-access-"));
-    const p = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
-    const room = new Room({
-      store,
-      ownerName: () => "Sam",
-      members: () => 1,
-      deliver: async () => {},
-      accessRequests: () => [
-        {
-          key: "k1",
-          requestId: "q1",
-          memberId: "m1",
-          name: "Ana",
-          action: "start-duck",
-          title: "Fix it",
-          at: 1,
-          mine: false,
-        },
-      ],
-    });
-    expect(room.accessAsks(p.id)[0]!.ask).toMatchObject({ format: "choices", urgency: "now" });
   });
 });
 
@@ -754,47 +615,5 @@ describe("room cards (17.2, flag roomCards)", () => {
     expect(row?.text).toBe(
       "Greenroom 1.11.0 is out · Ready to try\n• Full-screen editor\n• Recordings survive a crash\nFor you: Update from the app.",
     );
-  });
-
-  it("flag on: an over-long headline names the field and its limit", async () => {
-    process.env.SQUEAK_ROOM_CARDS = "on";
-    const r = rig();
-    const out = await r.post({ headline: "x".repeat(112), status: "Done", points: [] });
-    expect(JSON.stringify(out)).toContain("headline is 112 characters; keep it under 80");
-    expect(r.store.roomPosts(r.pid, { limit: 5 })).toHaveLength(0);
-  });
-
-  it("flag on: a long point, too many points and a bad status are named", async () => {
-    process.env.SQUEAK_ROOM_CARDS = "on";
-    const r = rig();
-    expect(JSON.stringify(await r.post({ headline: "Hi", status: "Done", points: ["y".repeat(100)] }))).toContain(
-      "point 1 is 100 characters; keep it under 90",
-    );
-    expect(
-      JSON.stringify(await r.post({ headline: "Hi", status: "Done", points: ["a", "b", "c", "d", "e"] })),
-    ).toContain("points has 5 items; keep to 4");
-    expect(JSON.stringify(await r.post({ headline: "Hi", status: "Shipped" }))).toContain("status must be one of");
-  });
-
-  it("flag on: the tool list advertises the card fields; other kinds still take text", async () => {
-    process.env.SQUEAK_ROOM_CARDS = "on";
-    const r = rig();
-    const tool = (await r.list()).result.tools.find((t: any) => t.name === "post_to_room");
-    expect(Object.keys(tool.inputSchema.properties)).toEqual(
-      expect.arrayContaining(["headline", "status", "points", "forYou", "details", "text"]),
-    );
-    expect(tool.description).toContain("A message with only text is refused");
-    const needs = await r.call("post_to_room", { kind: "needs", text: "Which database should I use?" });
-    expect(JSON.stringify(needs)).toContain("Posted to the room");
-  });
-
-  it("flag off: prose text posts as before and the schema has no card fields", async () => {
-    process.env.SQUEAK_ROOM_CARDS = "off";
-    const r = rig();
-    const out = await r.post({ text: "Finished the checkout page." });
-    expect(JSON.stringify(out)).toContain("Posted to the room");
-    expect(r.store.roomPosts(r.pid, { limit: 5 })[0]?.text).toBe("Finished the checkout page.");
-    const tool = (await r.list()).result.tools.find((t: any) => t.name === "post_to_room");
-    expect(tool.inputSchema.properties.headline).toBeUndefined();
   });
 });

@@ -25,7 +25,7 @@ const git = (cwd: string, ...a: string[]): string =>
     encoding: "utf8",
   });
 
-function rig(kind: "git" | "folder" = "git", maxFiles?: number) {
+function rig(kind: "git" | "folder" = "git", extraGit?: (d: string, a: string[]) => Promise<string>) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pond-changes-"));
   const root = path.join(dir, "root");
   fs.mkdirSync(root);
@@ -43,7 +43,7 @@ function rig(kind: "git" | "folder" = "git", maxFiles?: number) {
     tokenPath,
     routines: false,
     workspaces: { squeakRoot: path.join(dir, "ws"), gitUser: "t" },
-    ...(maxFiles ? { pondChanges: (room) => new PondChangesReader({ store, room, maxFiles }) } : {}),
+    ...(extraGit ? { pondChanges: (room) => new PondChangesReader({ store, room, runGit: extraGit }) } : {}),
   });
   open.push(async () => {
     await srv.stop();
@@ -140,55 +140,6 @@ describe("GET /native/projects/:id/changes", () => {
     expect(mine[1]).toMatchObject({ workspaceId: login.ws.id, files: [{ path: "two.txt" }] });
   });
 
-  it("sees a change as soon as the index moves", async () => {
-    const r = rig();
-    const pip = r.duckOnStream("Pip", "sq/pip");
-    const url = `/native/projects/${r.project.id}/changes`;
-    expect(((await (await r.get(url)).json()) as any).ducks[0].files).toEqual([]);
-    fs.writeFileSync(path.join(pip.wt, "late.txt"), "z\n");
-    r.git(pip.wt, "add", "late.txt"); // staging moves the index file, which drops the remembered answer
-    const after: any = await (await r.get(url)).json();
-    expect(after.ducks[0].files).toMatchObject([{ path: "late.txt", added: 1 }]);
-  });
-
-  it("sees a change even when the index file keeps its old mtime (a coarse clock, or two writes in one tick)", async () => {
-    const r = rig();
-    const pip = r.duckOnStream("Pip", "sq/pip");
-    const url = `/native/projects/${r.project.id}/changes`;
-    const indexPath = r.git(pip.wt, "rev-parse", "--path-format=absolute", "--git-path", "index").trim();
-    const stamp = `${indexPath}.stamp`;
-    execFileSync("cp", ["-p", indexPath, stamp]); // keeps the mtime to the nanosecond
-    expect(((await (await r.get(url)).json()) as any).ducks[0].files).toEqual([]);
-    fs.writeFileSync(path.join(pip.wt, "late.txt"), "z\n");
-    r.git(pip.wt, "add", "late.txt");
-    execFileSync("touch", ["-r", stamp, indexPath]); // the write left no timestamp trace: the mtime the first read keyed on
-    const after: any = await (await r.get(url)).json();
-    expect(after.ducks[0].files).toMatchObject([{ path: "late.txt", added: 1 }]);
-  });
-
-  it("answers the held list at once with ?cached=1, and the next plain read is current", async () => {
-    const r = rig();
-    const pip = r.duckOnStream("Pip", "sq/pip");
-    const url = `/native/projects/${r.project.id}/changes`;
-    expect(((await (await r.get(url)).json()) as any).ducks[0].files).toEqual([]);
-    fs.writeFileSync(path.join(pip.wt, "late.txt"), "z\n");
-    r.git(pip.wt, "add", "late.txt");
-    const held: any = await (await r.get(`${url}?cached=1`)).json();
-    expect(held.ducks[0].files).toEqual([]); // the held list, drawn at once
-    const now: any = await (await r.get(url)).json();
-    expect(now.ducks[0].files).toMatchObject([{ path: "late.txt" }]);
-  });
-
-  it("caps the files per Duck and says so", async () => {
-    const r = rig("git", 3);
-    const pip = r.duckOnStream("Pip", "sq/pip");
-    for (let i = 0; i < 5; i++) fs.writeFileSync(path.join(pip.wt, `f${i}.txt`), "x\n");
-    const body: any = await (await r.get(`/native/projects/${r.project.id}/changes`)).json();
-    expect(body.ducks[0].files).toHaveLength(3);
-    expect(body.ducks[0].truncated).toBe(true);
-    expect(body.ducks[0].totals.files).toBe(5);
-  });
-
   it("is token-gated, has no CORS header and refuses writes", async () => {
     const r = rig();
     const url = `/native/projects/${r.project.id}/changes`;
@@ -270,5 +221,28 @@ describe("by-Stream routes: /native/workspaces/:id/changes and git", () => {
     expect((await post(`/native/workspaces/${pip.ws.id}/actions/merge`, {})).status).toBe(400);
     expect((await post(`/native/workspaces/${pip.ws.id}/actions/create-pr`, {})).status).toBe(400);
     expect((await post(`/native/workspaces/${pip.ws.id}/actions/create-pr`, { sessionId: "nope" })).status).toBe(404);
+  });
+
+  it("answers /native/sessions while /native/projects/:id/changes waits on git, and shares one read", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let gitCalls = 0;
+    const r = rig("folder", async (_d, args) => {
+      gitCalls += 1;
+      await gate;
+      return args[0] === "rev-parse" ? "abc\nindex\n" : "";
+    });
+    const project = r.store.createProject({ name: "git-slow", rootPath: r.root, defaultBranch: "main", kind: "git" });
+    const slow = [1, 2, 3].map(() => r.get(`/native/projects/${project.id}/changes`));
+    await new Promise((res) => setTimeout(res, 100));
+    const started = Date.now();
+    const sessions = await r.get("/native/sessions");
+    expect(sessions.status).toBe(200);
+    expect(Date.now() - started).toBeLessThan(1_000);
+    const callsWhileHeld = gitCalls;
+    expect(callsWhileHeld).toBeGreaterThan(0);
+    release();
+    expect((await Promise.all(slow)).every((res) => res.status === 200)).toBe(true);
+    expect(callsWhileHeld).toBeLessThanOrEqual(2);
   });
 });

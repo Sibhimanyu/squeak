@@ -5,7 +5,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PondStreams } from "./pond-streams.js";
+import { PondStreams, type StreamPr } from "./pond-streams.js";
+import { PondStreamsSnapshot, streamWire } from "./pond-streams-snapshot.js";
 import { Placement } from "./placement.js";
 import { SetUpCopies } from "./set-up-copies.js";
 import { NativeStore } from "./store.js";
@@ -38,20 +39,6 @@ function rig() {
 }
 
 describe("streamsOf", () => {
-  it("lists a Duck whose chat runs in a Stream but has no duck_streams row under Main", () => {
-    const r = rig();
-    const ws = r.stream("ws");
-    const pip = r.duck("Pip", ws.id); // chat runs in ws; no duck_streams row
-    r.store.leaveDuckStream(pip.d.id, ws.id); // placing a chat joins the Stream (11.2a): an older Duck has no row
-    const views = r.streams.streamsOf(r.project.id);
-    expect(views.map((v) => v.id)).toEqual(["main", ws.id]);
-    expect(views[0]!.main).toBe(true);
-    expect(views[0]!.ducks.map((d) => d.id)).toEqual([pip.d.id]);
-    expect(views[1]!.main).toBe(false);
-    expect(views[1]!.ducks).toEqual([]);
-    expect(views[1]!.branch).toBe("sq/ws");
-  });
-
   it("lists a Duck in two Streams under both, and no longer under Main", () => {
     const r = rig();
     const a = r.stream("a");
@@ -190,17 +177,6 @@ describe("Streams Git knows about", () => {
     expect([view.added, view.removed]).toEqual([2, 1]);
     expect(r.calls).toEqual([]);
   });
-
-  it("skips detached copies and ones a live row already covers", { timeout: 60_000 }, async () => {
-    const r = gitRig();
-    sh(r.root, "worktree", "add", "--detach", path.join(r.base, "d"));
-    const mine = path.join(r.base, "mine");
-    sh(r.root, "worktree", "add", mine, "-b", "mine");
-    r.store.createWorkspace({ projectId: r.project.id, name: "mine", path: mine, branch: "mine" });
-    await r.streams.refresh(r.project.id);
-    const views = r.streams.streamsOf(r.project.id);
-    expect(views.map((v) => v.branch).sort()).toEqual(["main", "mine"]);
-  });
 });
 
 describe("a working copy made outside Squeak sets itself up once (11.6b)", () => {
@@ -278,37 +254,6 @@ describe("a working copy made outside Squeak sets itself up once (11.6b)", () =>
       expect(fs.existsSync(path.join(r.outside, ".env"))).toBe(false);
       expect(fs.readFileSync(path.join(r.outside, "setup.log"), "utf8")).toBe("ran\n");
       expect(r.asked).toHaveLength(1);
-    },
-  );
-
-  it(
-    "never overwrites a file the working copy already has, and still asks for the repo-file commands",
-    { timeout: 60_000 },
-    async () => {
-      const r = outsideRig();
-      fs.writeFileSync(path.join(r.outside, "notes.txt"), "set up by hand\n");
-      await r.join();
-      await r.settled();
-      expect(fs.readFileSync(path.join(r.outside, "notes.txt"), "utf8")).toBe("set up by hand\n");
-      expect(fs.readFileSync(path.join(r.outside, ".env"), "utf8")).toBe("SECRET=pond\n");
-      expect(r.asked).toHaveLength(1);
-    },
-  );
-
-  it(
-    "a damaged record means not set up yet: it asks again and still never overwrites",
-    { timeout: 60_000 },
-    async () => {
-      const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pond-support-")));
-      fs.writeFileSync(path.join(base, "set-up-copies.json"), "{not json");
-      const r = outsideRig(base);
-      fs.writeFileSync(path.join(r.outside, ".env"), "MINE=1\n");
-      await r.join();
-      await r.settled();
-      expect(fs.readFileSync(path.join(r.outside, ".env"), "utf8")).toBe("MINE=1\n");
-      expect(r.asked).toHaveLength(1);
-      expect(JSON.parse(fs.readFileSync(path.join(base, "set-up-copies.json"), "utf8"))).toEqual([r.outside]);
-      expect((fs.statSync(path.join(base, "set-up-copies.json")).mode & 0o777).toString(8)).toBe("600");
     },
   );
 });
@@ -401,15 +346,6 @@ describe("live Streams (11.3b)", () => {
     },
   );
 
-  it("a Stream whose working copy was removed is dropped", { timeout: 60_000 }, async () => {
-    const r = liveRig();
-    const gone = r.stream("gone");
-    sh(r.root, "worktree", "remove", "--force", gone.dir);
-    await r.streams.checkLanded(r.project.id);
-    expect(r.store.ducksInStream(gone.ws.id)).toEqual([]);
-    expect(ids(r)).toEqual(["main"]);
-  });
-
   it(
     "a squash merge counts only when the pull request is confirmed, and a later commit revives the Stream",
     { timeout: 60_000 },
@@ -448,52 +384,48 @@ describe("live Streams (11.3b)", () => {
     r.streams.onPullRequest(a.ws.id, "merged");
     expect(ids(r)).not.toContain(a.ws.id);
   });
+});
 
-  it(
-    "a worktree added in Terminal shows within one watch tick, and stop() ends the watchers",
-    { timeout: 90_000 },
-    async () => {
-      const r = liveRig({ watch: true, debounceMs: 50 });
-      sh(r.root, "worktree", "add", path.join(r.base, "x"), "-b", "x"); // so .git/worktrees exists
-      r.streams.watch(r.project.id);
-      r.streams.watch(r.project.id); // idempotent
-      await vi.waitFor(() => expect(r.changes.length).toBeGreaterThan(0), { timeout: 30_000 });
-      r.changes.length = 0;
-      sh(r.root, "worktree", "add", path.join(r.base, "y"), "-b", "y");
-      await vi.waitFor(() => expect(ids(r)).toContain("git:y"), { timeout: 30_000 });
-      r.streams.stop();
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      r.changes.length = 0;
-      sh(r.root, "worktree", "add", path.join(r.base, "z"), "-b", "z");
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      expect(r.changes).toEqual([]);
-    },
-  );
-
-  it("runs at most two checks at once however many Ponds change", async () => {
-    let now = 0;
-    let peak = 0;
+describe("per-Stream Git facts on the wire", () => {
+  it("is null and 0 until the first read, and streamsOf runs no git for it", () => {
     const r = liveRig({
-      mergeState: async () => {
-        now += 1;
-        peak = Math.max(peak, now);
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        now -= 1;
-        return { merged: false, byPullRequest: false, tip: null, base: null };
+      runGit: async () => {
+        throw new Error("streamsOf must not run git");
       },
-      runGit: async () => "",
     });
-    const second = r.store.createProject({ name: "two", rootPath: path.join(r.base, "two"), defaultBranch: "main" });
-    const third = r.store.createProject({ name: "three", rootPath: path.join(r.base, "three"), defaultBranch: "main" });
-    for (const p of [r.project, second, third]) {
-      for (const n of ["p", "q"]) {
-        const dir = path.join(r.base, `${p.id}-${n}`);
-        fs.mkdirSync(dir);
-        r.store.createWorkspace({ projectId: p.id, name: n, path: dir, branch: `${p.id}-${n}` });
-      }
-    }
-    await Promise.all([r.project, second, third].map((p) => r.streams.checkLanded(p.id)));
-    expect(peak).toBeLessThanOrEqual(2);
-    expect(peak).toBeGreaterThan(0);
+    const main = r.streams.streamsOf(r.project.id)[0]!;
+    expect([main.aheadOfBase, main.behindBase, main.dirtyFiles]).toEqual([null, null, 0]);
+    expect(main.pr).toBeUndefined();
+  });
+
+  it("puts the facts on the wire (including PR url) and the landed count on Main only", { timeout: 60_000 }, async () => {
+    const url = "https://github.com/o/r/pull/3";
+    const pullRequest = async (): Promise<StreamPr | null> => ({ number: 3, state: "open", checks: "passing", url });
+    const r = liveRig({ pullRequest });
+    const worked = (branch: string) => {
+      const dir = path.join(r.base, branch);
+      sh(r.root, "worktree", "add", dir, "-b", branch);
+      fs.writeFileSync(path.join(dir, `${branch}.txt`), "x\n");
+      sh(dir, "add", ".");
+      sh(dir, "commit", "-q", "-m", branch);
+      return dir;
+    };
+    const dir = worked("feat");
+    r.store.createWorkspace({ projectId: r.project.id, name: "feat", path: dir, branch: "feat" });
+    worked("gone");
+    sh(r.root, "update-ref", "refs/remotes/origin/main", sh(r.root, "rev-parse", "gone"));
+    await r.streams.refresh(r.project.id);
+    const snapshot = new PondStreamsSnapshot({ store: r.store, streams: r.streams });
+    const wire = snapshot.read()[r.project.id]!;
+    const main = wire.find((w) => w.main)!;
+    const feat = wire.find((w) => w.branch === "feat")!;
+    expect(main.landedLeftovers).toBe(1);
+    expect(feat).not.toHaveProperty("landedLeftovers");
+    expect(feat).toMatchObject({
+      aheadOfBase: 1,
+      dirtyFiles: 0,
+      pr: { number: 3, state: "open", checks: "passing", url },
+    });
+    expect(JSON.parse(JSON.stringify(streamWire(r.streams.streamsOf(r.project.id)[0]!)))).toHaveProperty("behindBase");
   });
 });

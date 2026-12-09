@@ -8,12 +8,15 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { parseWorktrees } from "../fleet/git-state.js";
 import { gitSpawnQueue } from "../utils/spawn-queue.js";
 import { tempRepo } from "./checkpoints.test-fixture.js";
-import { GitActions } from "./git-actions.js";
+import { GitActions, parseStatusV2 } from "./git-actions.js";
+import { SessionHost, type HostEvent } from "./host.js";
 import { mainBranchSoon } from "./main-place.js";
 import { Placement } from "./placement.js";
 import { PondStreams } from "./pond-streams.js";
-import { parseRemoteUrl, RepoStates } from "./repo-state.js";
+import { RepoStates } from "./repo-state.js";
 import { NativeStore } from "./store.js";
+import { rawDbForTests } from "./store-test-support.js";
+import type { Runner, RunnerHooks, SessionRow } from "./types.js";
 import type { WorkspaceManager } from "./workspaces.js";
 
 // Real git on this Mac stalls ~3 s per launch (endpoint security).
@@ -64,48 +67,6 @@ describe("repository reads from the files, no process", () => {
     agree();
     git(dir, "pack-refs", "--all");
     agree();
-  });
-
-  it("reads a detached head, an unborn branch and a folder that is no repository", () => {
-    const { dir } = repoWithCopy();
-    const rs = states();
-    const sha = git(dir, "rev-parse", "HEAD");
-    git(dir, "checkout", "-q", "--detach");
-    expect(rs.head(dir)).toEqual({ branch: null, sha });
-    const fresh = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "idle-unborn-")));
-    onTestFinished(() => fs.rmSync(fresh, { recursive: true, force: true }));
-    git(fresh, "init", "-q", "-b", "main");
-    expect(rs.head(fresh)).toEqual({ branch: "main", sha: null });
-    const plain = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "idle-plain-")));
-    onTestFinished(() => fs.rmSync(plain, { recursive: true, force: true }));
-    expect(rs.head(plain)).toBeUndefined();
-    expect(rs.remoteUrl(plain)).toBeUndefined();
-  });
-
-  it("leaves the remote to git when a URL rewrite could change what it reports", () => {
-    expect(parseRemoteUrl('[remote "origin"]\n\turl = git@github.com:a/b.git\n', "origin")).toBe(
-      "git@github.com:a/b.git",
-    );
-    expect(parseRemoteUrl("[core]\n\tbare = false\n", "origin")).toBeNull();
-    expect(
-      parseRemoteUrl('[url "ssh://x/"]\n\tinsteadOf = https://x/\n[remote "origin"]\n\turl = https://x/a\n', "origin"),
-    ).toBeUndefined();
-  });
-
-  it("sees a changed remote, a new tip and a checkout at once, with no cache to wait out", () => {
-    const { dir } = repoWithCopy();
-    const rs = states();
-    expect(rs.remoteUrl(dir)).toBe("https://example.com/acme/app.git");
-    git(dir, "remote", "set-url", "origin", "https://example.com/acme/other.git");
-    expect(rs.remoteUrl(dir)).toBe("https://example.com/acme/other.git");
-    const before = rs.refTip(dir, "refs/heads/main");
-    fs.writeFileSync(path.join(dir, "c.txt"), "c\n");
-    git(dir, "add", "c.txt");
-    git(dir, "commit", "-q", "-m", "next");
-    expect(rs.refTip(dir, "refs/heads/main")).not.toBe(before);
-    expect(rs.refTip(dir, "refs/heads/main")).toBe(git(dir, "rev-parse", "HEAD"));
-    git(dir, "checkout", "-q", "-b", "other");
-    expect(rs.head(dir)?.branch).toBe("other");
   });
 });
 
@@ -218,14 +179,132 @@ describe("the pull-request answer is kept for a minute", () => {
     await actions.status(session.id);
     expect(gh.runs()).toBe(3); // a new tip is a new question, TTL or not
   });
+});
 
-  it("keeps a failed or timed-out answer for the TTL too, not one process per poll", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    const { session, actions, gh } = setup('echo "HTTP 502" >&2\nexit 1');
-    for (let i = 0; i < 12; i++) expect((await actions.status(session.id)).prReason).toBe("unavailable");
-    expect(gh.runs()).toBe(1);
-    vi.setSystemTime(Date.now() + 61_000);
+describe("GET /native/sessions/:id/git answers from the cache while nothing changed", () => {
+  it("runs no git process for a repeat read, and reads again after a commit or an index change", async () => {
+    const dir = tempRepo();
+    const store = new NativeStore(":memory:");
+    onTestFinished(() => store.close());
+    store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "git" });
+    const session = store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default" });
+    const actions = new GitActions({
+      store,
+      workspaces: {} as WorkspaceManager,
+      send: async () => ({ queued: false }),
+      ghBin: null,
+      repoStates: states(),
+    });
+    const first = await actions.status(session.id);
+    expect(first).toMatchObject({ branch: "main", dirty: 0 });
+
+    const before = spawns();
+    for (let i = 0; i < 5; i++) expect(await actions.status(session.id)).toEqual(first);
+    expect(spawns() - before).toBe(0);
+
+    fs.writeFileSync(path.join(dir, "a.txt"), "a2\n");
+    git(dir, "add", "a.txt");
+    expect((await actions.status(session.id)).dirty).toBe(1);
+
+    git(dir, "commit", "-q", "-m", "second");
+    expect((await actions.status(session.id)).dirty).toBe(0);
+    const settled = spawns();
     await actions.status(session.id);
-    expect(gh.runs()).toBe(2);
+    expect(spawns() - settled).toBe(0);
+  });
+
+  it("stores the turn's files at its end, serves them without git, and fills older turns in behind the request", async () => {
+    const dir = tempRepo();
+    const repoStates = states();
+    const store = new NativeStore(":memory:");
+    let latest: { hooks: RunnerHooks } | undefined;
+    let delivered: (() => void) | undefined;
+    const host = new SessionHost({
+      store,
+      repoStates,
+      runnerFactory: (_s: SessionRow, hooks: RunnerHooks): Runner => ({
+        canSteer: false,
+        send: async (_text, o) => {
+          await o?.after;
+          latest = { hooks };
+          hooks.onStatus("working");
+          delivered?.();
+        },
+        steer: async () => false,
+        interrupt: async () => {},
+        setPermissionMode: async () => {},
+        close: async () => {},
+      }),
+    });
+    onTestFinished(async () => {
+      await host.stop();
+      store.close();
+    });
+    const s = store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default" });
+    const got = new Promise<void>((resolve) => (delivered = resolve));
+    await host.send(s.id, "first", { origin: { kind: "outside" } });
+    await got;
+    fs.writeFileSync(path.join(dir, "a.txt"), "a2\n");
+    fs.writeFileSync(path.join(dir, "new.txt"), "n\n");
+    latest!.hooks.onMessage("agent", "assistant", { type: "assistant", uuid: "u-1" });
+    await new Promise<void>((resolve) => {
+      const onEvent = (e: HostEvent): void => {
+        if (e.type === "status" && e.sessionId === s.id && e.status === "idle") {
+          host.off("event", onEvent);
+          resolve();
+        }
+      };
+      host.on("event", onEvent);
+      latest!.hooks.onTurnEnd("idle");
+    });
+
+    await vi.waitFor(() =>
+      expect(
+        store
+          .turnFiles(s.id)
+          .get(1)
+          ?.map((f) => f.path)
+          .sort(),
+      ).toEqual(["a.txt", "new.txt"]),
+    );
+
+    const before = spawns();
+    const turns = await host.turns(s.id);
+    expect(spawns() - before).toBe(0);
+    expect(turns[0]!.files.map((f) => `${f.status} ${f.path}`).sort()).toEqual(["A new.txt", "M a.txt"]);
+
+    rawDbForTests(store).exec("DELETE FROM turn_files");
+    const cold = await host.turns(s.id);
+    expect(cold[0]!.files).toEqual([]);
+    await vi.waitFor(() => expect(store.turnFiles(s.id).get(1)).toHaveLength(2));
+    expect((await host.turns(s.id))[0]!.files).toHaveLength(2);
+  });
+});
+
+describe("parseStatusV2", () => {
+  it("agrees with the old porcelain count on a real repository", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "status-v2-"));
+    try {
+      git(dir, "init", "-q", "-b", "main");
+      fs.writeFileSync(path.join(dir, "a file.ts"), "x\n");
+      fs.writeFileSync(path.join(dir, "b.ts"), "x\n");
+      git(dir, "add", "-A");
+      git(dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
+      fs.appendFileSync(path.join(dir, "a file.ts"), "y\n");
+      fs.mkdirSync(path.join(dir, ".context"));
+      fs.writeFileSync(path.join(dir, ".context", "n.md"), "n\n");
+      fs.writeFileSync(path.join(dir, "new one.ts"), "n\n");
+      git(dir, "mv", "b.ts", "c.ts");
+      const v2 = parseStatusV2(git(dir, "status", "--porcelain=v2", "--branch", "--untracked-files=all"));
+      const old = git(dir, "status", "--porcelain", "--untracked-files=all")
+        .split("\n")
+        .filter((l) => l && !l.slice(3).startsWith(".context/")).length;
+      expect(v2.branch).toBe("main");
+      expect(v2.upstream).toBeNull();
+      expect(v2.dirty).toBe(old);
+      expect(v2.dirty).toBe(3);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

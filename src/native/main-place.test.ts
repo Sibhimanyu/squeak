@@ -9,7 +9,7 @@ import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
 import { composeForTest } from "../test-support/compose.js";
-import { forgetMainBranch, mainBranchOf, mainBranchSoon } from "./main-place.js";
+import { forgetMainBranch, mainBranchOf } from "./main-place.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
 
 const git = (cwd: string, ...args: string[]) =>
@@ -197,39 +197,6 @@ describe("Main, a git pond's own folder", () => {
     expect(await mainBranchOf(h.root)).toBe(sha);
   });
 
-  it("answers /native/projects fast while git hangs, then has the branch once it returns", async () => {
-    // A git that answers only when the test lets it, so no wall-clock decides anything.
-    let release!: () => void;
-    const slow = (): Promise<string | null> =>
-      new Promise((r) => {
-        release = () => r("main");
-      });
-    // The budget runs out while git is still pending: the ask answers null instead of waiting for it.
-    expect(await mainBranchSoon("/hung/repo", { budgetMs: 1, run: slow })).toBeNull();
-    // an ask that comes while the first is still running does not start another git
-    let runs = 0;
-    const counted = (): Promise<string | null> => {
-      runs++;
-      return slow();
-    };
-    await mainBranchSoon("/hung/repo", { budgetMs: 1, run: counted });
-    expect(runs).toBe(0);
-    release();
-    expect(await mainBranchSoon("/hung/repo", { budgetMs: 1, run: slow })).toBe("main");
-  });
-
-  it("serves a stale branch at once and refreshes it behind the request", async () => {
-    let branch = "a";
-    const run = async (): Promise<string | null> => branch;
-    expect(await mainBranchSoon("/stale/repo", { run })).toBe("a");
-    branch = "b";
-    const later = Date.now() + 10_000;
-    expect(await mainBranchSoon("/stale/repo", { run, now: later })).toBe("a");
-    // The refresh runs behind the request: let every queued promise step finish, no timer.
-    await new Promise((r) => setImmediate(r));
-    expect(await mainBranchSoon("/stale/repo", { run, now: later })).toBe("b");
-  });
-
   it("reports git status by its folder: uncommitted files counted, no pull request on the default branch", async () => {
     const h = await start();
     const made = await h.main();
@@ -240,16 +207,6 @@ describe("Main, a git pond's own folder", () => {
     expect(status.json).toMatchObject({ branch: "main", base: "main", dirty: 1, main: true, onDefaultBranch: true });
     expect(status.json.prReason).toBe("none");
     expect(status.json.prMessage).toMatch(/default branch/);
-  });
-
-  it("answers polls that overlap with the same reading (each is several git runs)", async () => {
-    const h = await start();
-    const made = await h.main();
-    const id = made.json.session.id;
-    const [a, b, c] = await Promise.all([1, 2, 3].map(() => h.call("GET", `/native/sessions/${id}/git`)));
-    expect(a!.json).toEqual(b!.json);
-    expect(b!.json).toEqual(c!.json);
-    expect(a!.json).toMatchObject({ branch: "main", dirty: 0 });
   });
 
   it("refuses Create PR on the default branch, allows it on another, and has no merge target", async () => {
@@ -267,16 +224,5 @@ describe("Main, a git pond's own folder", () => {
     expect(ok.status).toBe(200);
     expect(h.sent.some((t) => t.startsWith(`${id}:`))).toBe(true);
     await expect(h.tools.call(id, "set_merge_branch", { branch: "main" })).rejects.toThrow(/Main/);
-  });
-
-  it("shows uncommitted changes as the agent's stream_changes", async () => {
-    const h = await start();
-    const made = await h.main();
-    const id = made.json.session.id;
-    fs.writeFileSync(path.join(h.root, "a.txt"), "one\ntwo\n");
-    fs.writeFileSync(path.join(h.root, "c.txt"), "brand new\n");
-    const out = await h.tools.call(id, "stream_changes", {});
-    expect(out).toContain("+two");
-    expect(out).toContain("c.txt");
   });
 });

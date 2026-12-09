@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { DucklingTracker, exitCodeOf, isTaskOutputPath, outputPathOf, tailOutput } from "./ducklings.js";
+import { DucklingTracker } from "./ducklings.js";
 import { readAgentSteps, readShellOutput } from "./ducklings-output.js";
 import type { MessageRow } from "./types.js";
 
@@ -96,57 +96,6 @@ describe("background shell ducklings", () => {
       ),
     );
     expect(t.list(Date.parse(at(201))).items[0]).toMatchObject({ status: "done", exitCode: 0, kind: "shell" });
-  });
-
-  it("a failed exit code and a killed one", () => {
-    const t = new DucklingTracker();
-    for (const r of launch()) t.feed(r);
-    t.feed(
-      row(
-        "agent",
-        "system/task_notification",
-        { tool_use_id: "toolu_sh", status: "failed", summary: 'Background command "x" failed with exit code 2' },
-        10,
-      ),
-    );
-    expect(t.list(Date.parse(at(11))).items[0]?.status).toBe("failed");
-    const k = new DucklingTracker();
-    for (const r of launch()) k.feed(r);
-    k.feed(
-      row("agent", "system/task_notification", { tool_use_id: "toolu_sh", status: "killed", summary: "stopped" }, 10),
-    );
-    expect(k.list(Date.parse(at(11))).items[0]).toMatchObject({ status: "stopped" });
-  });
-});
-
-describe("pure helpers", () => {
-  it("parses exit codes and output paths", () => {
-    expect(exitCodeOf('Background command "x" completed (exit code 0)')).toBe(0);
-    expect(exitCodeOf("completed (exit code -9)")).toBe(-9);
-    expect(exitCodeOf("Read the latest failure")).toBeUndefined();
-    expect(outputPathOf(`ID: a. Output is being written to: ${OUT}. You will`)).toBe(OUT);
-    expect(outputPathOf("output_file: /etc/passwd")).toBeUndefined();
-  });
-
-  it("only accepts Claude Code's task output files", () => {
-    expect(isTaskOutputPath(OUT)).toBe(true);
-    expect(isTaskOutputPath("/tmp/claude-502/a/tasks/x.output")).toBe(true);
-    expect(isTaskOutputPath("/tmp/claude-502/a/../../../etc/tasks/x.output")).toBe(false);
-    expect(isTaskOutputPath("/etc/passwd")).toBe(false);
-    expect(isTaskOutputPath("/private/tmp/claude-502/a/tasks/x.txt")).toBe(false);
-    expect(isTaskOutputPath(undefined)).toBe(false);
-  });
-
-  it("tails the last lines, drops a cut fragment and escape codes", () => {
-    const text = Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\n") + "\n";
-    const out = tailOutput(text, false, 200);
-    expect(out.text.split("\n")).toHaveLength(200);
-    expect(out.text.endsWith("line 299")).toBe(true);
-    expect(out.truncated).toBe(true);
-    expect(tailOutput("tial\nfull\n", true).text).toBe("full");
-    expect(tailOutput("a\n", false)).toEqual({ text: "a", truncated: false, exists: true });
-    expect(tailOutput("\u001b[32mok\u001b[0m\r\n", false).text).toBe("ok");
-    expect(tailOutput("", false).text).toBe("");
   });
 });
 

@@ -109,4 +109,67 @@ describe("directory build sharing and slow-request log", () => {
     await Promise.all([server.directory(), server.directory(), server.directory()]);
     expect(builds).toBe(1);
   });
+
+  it("serves the last snapshot at once while a slow rebuild runs, and builds once at a time", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "directory-stale-"));
+    let calls = 0;
+    let slow = false;
+    const { server } = composeForTest({
+      dir,
+      tokenPath: path.join(dir, "token"),
+      routines: false,
+      host: { runnerFactory: () => ({ canSteer: false, send: async () => {}, close: async () => {} }) as never },
+      flotillaMount: {
+        handle: async () => false,
+        records: async () => {
+          calls += 1;
+          if (slow) await new Promise((r) => setTimeout(r, 400));
+          return [];
+        },
+      },
+    });
+    await server.directory();
+    expect(calls).toBe(1);
+    await new Promise((r) => setTimeout(r, 800));
+    slow = true;
+    const t0 = Date.now();
+    await server.directory();
+    await server.directory();
+    expect(Date.now() - t0).toBeLessThan(100);
+    expect(calls).toBe(2);
+    await new Promise((r) => setTimeout(r, 500));
+    const t1 = Date.now();
+    await server.directory();
+    expect(Date.now() - t1).toBeLessThan(100);
+  });
+
+  it("project routes with a bad percent-encoded key answer 400, not 500", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bad-key-route-"));
+    const tokenPath = path.join(dir, "token");
+    const { server } = composeForTest({
+      dir,
+      tokenPath,
+      routines: false,
+      host: { runnerFactory: () => ({ canSteer: false, send: async () => {}, close: async () => {} }) as never },
+    });
+    const port = await server.start();
+    const token = fs.readFileSync(tokenPath, "utf8").trim();
+    const call = (method: string, url: string): Promise<number> =>
+      new Promise((resolve, reject) => {
+        const r = http.request(
+          { host: "127.0.0.1", port, path: url, method, headers: { "x-squeak-token": token } },
+          (res) => {
+            res.resume();
+            res.on("end", () => resolve(res.statusCode ?? 0));
+          },
+        );
+        r.on("error", reject);
+        r.end();
+      });
+    try {
+      expect(await call("DELETE", "/native/projects/%E0%A4%A")).toBe(400);
+    } finally {
+      await server.stop();
+    }
+  });
 });

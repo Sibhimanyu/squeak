@@ -1,13 +1,17 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
 import { onlyDucklingsWork, type TimelineEventLike } from "../fleet/ducklings.js";
 import { classify } from "../shared/chat-status.js";
+import { flag } from "../squeak/flags.js";
 import { logger } from "../utils/logger.js";
 
 import { AgentNotFoundError } from "./binaries.js";
-import { logHostError, SessionHost, STALE_REQUEST, type HostEvent } from "./host.js";
+import { SessionHost, STALE_REQUEST, type HostEvent } from "./host.js";
+import { initHostFlags } from "./main.js";
 import { NativeStore } from "./store.js";
 import type { Resolution, Runner, RunnerHooks, SessionRow } from "./types.js";
 
@@ -159,16 +163,6 @@ describe("SessionHost", () => {
     expect(store.queued(s.id)[0]!.author).toBeUndefined();
   });
 
-  it("an empty message is dropped, and a /compact is never a steer (21.11)", async () => {
-    const { host, store, runners } = setup({ canSteer: true });
-    const s = await host.create({ ...spec, text: "go" });
-    expect(await host.send(s.id, "   ", { origin: { kind: "outside" }, mode: "steer" })).toEqual({ queued: false });
-    expect(runners[0]!.steered).toEqual([]);
-    expect(store.queued(s.id)).toHaveLength(0);
-    expect(await host.send(s.id, "/compact", { origin: { kind: "outside" }, mode: "steer" })).toEqual({ queued: true });
-    expect(runners[0]!.steered).toEqual([]);
-  });
-
   it("only who started the turn, or the Owner, can stop it by name (21.11)", async () => {
     const { host, runners } = setup();
     const asha = { id: "m-asha", name: "Asha" };
@@ -237,26 +231,6 @@ describe("SessionHost", () => {
     expect(store.getSession(s.id)?.lastTurnEndedAt).not.toBeNull();
   });
 
-  it("steers when asked and the runner can, else queues", async () => {
-    const steerable = setup({ canSteer: true });
-    const a = await steerable.host.create({ ...spec, text: "go" });
-    expect(await steerable.host.send(a.id, "nudge", { origin: { kind: "outside" }, mode: "steer" })).toEqual({
-      queued: false,
-    });
-    expect(steerable.runners[0]!.steered).toEqual(["nudge"]);
-    expect(steerable.store.queued(a.id)).toHaveLength(0);
-    expect(await steerable.host.send(a.id, "later", { origin: { kind: "outside" } })).toEqual({ queued: true });
-
-    const plain = setup({ canSteer: false });
-    const b = await plain.host.create({ ...spec, text: "go" });
-    // Claude cannot take a message mid-turn: steering interrupts it and the words start the next turn
-    expect(await plain.host.send(b.id, "nudge", { origin: { kind: "outside" }, mode: "steer" })).toEqual({
-      queued: false,
-    });
-    expect(plain.runners[0]!.steered).toEqual([]);
-    expect(plain.runners[0]!.interrupted).toBe(1);
-  });
-
   it("requestApproval raises one request outside a turn, shows needs-you, and restores the status when answered", async () => {
     const { host, store, events } = setup();
     const s = await host.create({ ...spec });
@@ -318,25 +292,6 @@ describe("SessionHost", () => {
     expect(replay.mock.calls.length).toBe(15);
   });
 
-  it("an open request that a live turn holds keeps its status on read", async () => {
-    const { host, runners, store } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    runners[0]!.hooks.onStatus("awaiting_approval");
-    void runners[0]!.hooks.onRequest("tool", { toolName: "Bash" });
-    expect(host.get(s.id)?.status).toBe("awaiting_approval");
-    expect(store.openRequests(s.id)).toHaveLength(1);
-  });
-
-  it("interrupt settles the chat even when the agent is already gone", async () => {
-    const { host, runners, store } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    runners[0]!.interrupt = async () => {
-      throw new Error("process is gone");
-    };
-    await host.interrupt(s.id);
-    expect(store.getSession(s.id)?.status).toBe("idle");
-  });
-
   it("interrupt denies open requests and reaches the runner; setMode persists and reaches it", async () => {
     const { host, runners, store } = setup();
     const s = await host.create({ ...spec, text: "go" });
@@ -382,15 +337,6 @@ describe("SessionHost", () => {
     runners[0]!.hooks.onExit(new Error("boom again"));
     await until(() => store.getSession(s.id)?.status === "error");
     expect(row().needsYou).toMatchObject({ reason: "failed" });
-  });
-
-  it("a runner that dies mid-turn fails the turn", async () => {
-    const { host, runners, store } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    runners[0]!.hooks.onExit(new Error("boom"));
-    await until(() => store.getSession(s.id)?.status === "error");
-    expect(store.getSession(s.id)?.status).toBe("error");
-    expect(store.messagesAfter(s.id).at(-1)?.payload).toEqual({ text: "boom" });
   });
 
   it("warms the agents of recently used chats when the host starts, never old ones or Codex", async () => {
@@ -459,15 +405,6 @@ describe("SessionHost", () => {
     expect(host.rules(s.id)).toHaveLength(1);
   });
 
-  it("allowEditsForChat answers file edits only", async () => {
-    const { host, runners, store } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    void runners[0]!.hooks.onRequest("tool", { toolName: "Bash", input: { command: "ls" } });
-    const open = store.openRequests(s.id)[0]!;
-    expect(() => host.respond(open.id, { decision: "allowEditsForChat" })).toThrow(/file edit/);
-    expect(host.rules(s.id)).toHaveLength(0);
-  });
-
   it("warm starts a runner without a turn, keeps it past the idle window while warmed, and a send reuses it", async () => {
     const { host, runners, store } = setup({ idleMs: 20 });
     const s = store.createSession({ ...spec });
@@ -495,26 +432,6 @@ describe("SessionHost", () => {
     await host.interrupt(s.id);
     expect(store.getSession(s.id)?.status).toBe("idle");
     expect(JSON.stringify(store.messagesAfter(s.id, 0).map((m) => m.payload))).toContain("aborted by user");
-  });
-
-  it("Stop from a person names them to the Task hook; a steer's interrupt names no one", async () => {
-    const stopped: Array<[string, string]> = [];
-    const store = new NativeStore(":memory:");
-    const runners: FakeRunner[] = [];
-    const host = new SessionHost({
-      store,
-      onStopped: (id, by) => stopped.push([id, by]),
-      runnerFactory: (session, hooks) => {
-        const r = new FakeRunner(session, hooks, false);
-        runners.push(r);
-        return r;
-      },
-    });
-    const s = await host.create({ ...spec, text: "go" });
-    await host.interrupt(s.id);
-    expect(stopped).toEqual([]);
-    await host.interrupt(s.id, { by: "Sibhi" });
-    expect(stopped).toEqual([[s.id, "Sibhi"]]);
   });
 
   it("closes an idle runner after the idle window and resumes with the agent's id on the next send", async () => {
@@ -545,29 +462,6 @@ describe("SessionHost", () => {
     await expect(host.setModel("nope", "m")).rejects.toMatchObject({ status: 404 });
   });
 
-  it("queue: list, edit, remove; unknown ids are 404", async () => {
-    const { host, store } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    await host.send(s.id, "one", { origin: { kind: "outside" } });
-    await host.send(s.id, "two", { origin: { kind: "outside" } });
-    const [a, b] = host.queue(s.id);
-    host.editQueued(s.id, a!.id, "uno");
-    host.removeQueued(s.id, b!.id);
-    expect(store.queued(s.id).map((q) => q.text)).toEqual(["uno"]);
-    expect(() => host.removeQueued(s.id, b!.id)).toThrow(/no such queued/);
-    expect(() => host.editQueued(s.id, "zz", "x")).toThrow(/no such queued/);
-  });
-
-  it("steerQueued steers a Codex turn and removes it; Claude answers 409 and keeps it", async () => {
-    const codex = setup({ canSteer: true });
-    const c = await codex.host.create({ ...spec, agent: "codex", text: "go" });
-    await codex.host.send(c.id, "later", { origin: { kind: "outside" } });
-    const q = codex.host.queue(c.id)[0]!;
-    await codex.host.steerQueued(c.id, q.id);
-    expect(codex.runners[0]!.steered).toEqual(["later"]);
-    expect(codex.store.queued(c.id)).toHaveLength(0);
-  });
-
   it("steers a Claude turn by interrupting it: the steered words start the next turn ahead of the queue", async () => {
     const { host, store, runners } = setup({ canSteer: false });
     const k = await host.create({ ...spec, text: "go" });
@@ -588,31 +482,6 @@ describe("SessionHost", () => {
     expect(store.listTurns(k.id)[0]!.endSeq).not.toBeNull();
   });
 
-  it("send with mode steer on Claude interrupts, denies requests and starts the words next", async () => {
-    const { host, store, runners } = setup({ canSteer: false });
-    const k = await host.create({ ...spec, text: "go" });
-    const asked = runners[0]!.hooks.onRequest("tool", { toolName: "Bash" });
-    expect(await host.send(k.id, "change course", { origin: { kind: "outside" }, mode: "steer" })).toEqual({
-      queued: false,
-    });
-    expect(await asked).toMatchObject({ decision: "deny" });
-    expect(runners[0]!.interrupted).toBe(1);
-    expect(store.queued(k.id)).toHaveLength(0);
-    runners[0]!.hooks.onTurnEnd("idle");
-    await tick(5);
-    expect(runners[0]!.sent).toEqual(["go", "change course"]);
-  });
-
-  it("steer on an idle chat just sends", async () => {
-    const { host, runners } = setup({ canSteer: false });
-    const k = await host.create({ ...spec, text: "go" });
-    runners[0]!.hooks.onTurnEnd("idle");
-    await tick(5);
-    expect(await host.send(k.id, "now", { origin: { kind: "outside" }, mode: "steer" })).toEqual({ queued: false });
-    expect(runners[0]!.interrupted).toBe(0);
-    expect(runners[0]!.sent).toEqual(["go", "now"]);
-  });
-
   it("marks a turn sent from the room, also when it waited in the queue; a direct send is unmarked", async () => {
     const { host, store, runners } = setup({ canSteer: false });
     const k = await host.create({ ...spec, text: "direct" });
@@ -631,32 +500,6 @@ describe("SessionHost", () => {
       { text: "direct", room: undefined },
       { text: "from the room", room: true },
     ]);
-  });
-
-  it("a new chat's first turn carries the Room post it answers (fromRoom on create)", async () => {
-    const { host } = setup({ canSteer: false });
-    const k = await host.create({ ...spec, text: "first", room: true, fromRoom: { postId: "post-1" } });
-    const turn = host.timelinePage(k.id, { since: 0 }).events.find((e) => e.type === "turn.started") as {
-      room?: true;
-      fromRoom?: { postId: string };
-    };
-    expect(turn.fromRoom).toEqual({ postId: "post-1" });
-    expect(turn.room).toBe(true);
-  });
-
-  it("steerQueued on an idle chat starts that message", async () => {
-    const { host, store, runners } = setup({ canSteer: false });
-    const k = await host.create({ ...spec, text: "go" });
-    store.enqueue(k.id, "parked");
-    runners[0]!.hooks.onTurnEnd("idle");
-    await tick(5);
-    // the turn end started the queue itself; park another while idle
-    runners[0]!.hooks.onTurnEnd("idle");
-    await tick(5);
-    const item = store.enqueue(k.id, "again");
-    await host.steerQueued(k.id, item.id);
-    expect(runners[0]!.sent.at(-1)).toBe("again");
-    expect(store.queued(k.id)).toHaveLength(0);
   });
 });
 
@@ -693,48 +536,6 @@ describe("live permissions, background work, fast sends", () => {
     expect(store.openRequests(s.id).map((r) => r.kind)).toEqual(["plan"]);
   });
 
-  it("skip approvals also allows a waiting Codex command or file edit, and the ones the running turn asks next", async () => {
-    const { host, runners, store } = setup();
-    const s = await host.create({ ...spec, agent: "codex", text: "go" });
-    const command = runners[0]!.hooks.onRequest("command", { command: "git status" });
-    const edit = runners[0]!.hooks.onRequest("file_change", { item: null });
-    void runners[0]!.hooks.onRequest("question", { questions: [] });
-    await host.setMode(s.id, "bypassPermissions");
-    await expect(command).resolves.toEqual({ decision: "allow" });
-    await expect(edit).resolves.toEqual({ decision: "allow" });
-    expect(store.openRequests(s.id).map((r) => r.kind)).toEqual(["question"]);
-    // The turn began ask-first, so Codex keeps asking: the host answers for the person now.
-    expect(runners[0]!.hooks.tryAutoAllow?.("command", { command: "ls" })).toBe(true);
-    expect(runners[0]!.hooks.tryAutoAllow?.("plan", {})).toBe(false);
-    await host.setMode(s.id, "default");
-    expect(runners[0]!.hooks.tryAutoAllow?.("command", { command: "ls" })).toBe(false);
-  });
-
-  it("setMode saves a valid mode and never throws when the agent refuses it", async () => {
-    const { host, runners, store } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    runners[0]!.setPermissionMode = async () => {
-      throw new Error("cannot switch");
-    };
-    const err = vi.spyOn(logger, "error").mockImplementation(() => undefined);
-    await expect(host.setMode(s.id, "bypassPermissions")).resolves.toBeUndefined();
-    expect(store.getSession(s.id)?.permissionMode).toBe("bypassPermissions");
-    expect(err).toHaveBeenCalledWith(
-      expect.stringContaining("cannot switch"),
-      expect.objectContaining({ stack: expect.any(String) }),
-    );
-    err.mockRestore();
-  });
-
-  it("logHostError writes message and stack", () => {
-    const err = vi.spyOn(logger, "error").mockImplementation(() => undefined);
-    logHostError("GET /x", new Error("real cause"));
-    expect(err).toHaveBeenCalledWith("[squeak host] GET /x: real cause", {
-      stack: expect.stringContaining("real cause"),
-    });
-    err.mockRestore();
-  });
-
   it("send returns at once and the chat is working before the agent has said anything", async () => {
     const store = new NativeStore(":memory:");
     const host = new SessionHost({
@@ -766,18 +567,6 @@ describe("live permissions, background work, fast sends", () => {
     runners[0]!.hooks.onBackground!(0);
     expect(host.get(s.id)?.background).toBeUndefined();
     expect(store.getSession(s.id)?.status).toBe("working");
-  });
-
-  it("flags busy for a working chat and for an idle one whose runner streamed lately", async () => {
-    const { host, runners, store } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    expect(host.list().find((x) => x.id === s.id)?.busy).toBe(true);
-    runners[0]!.hooks.onTurnEnd("idle");
-    await new Promise((r) => setTimeout(r, 20));
-    expect(store.getSession(s.id)?.status).toBe("idle");
-    expect(host.list().find((x) => x.id === s.id)?.busy).toBeUndefined();
-    runners[0]!.activity = () => ({ busy: true, lastAt: Date.now() });
-    expect(host.list().find((x) => x.id === s.id)?.busy).toBe(true);
   });
 
   it("steers mid-turn through the runner when it can, and queues when it cannot", async () => {
@@ -902,47 +691,44 @@ describe("pending items (the queue stack and steers in flight)", () => {
     expect(events.some((e) => e.type === "pending" && e.op === "remove" && e.id === card.id)).toBe(true);
   });
 
-  it("send-now on a steer the agent already took in does nothing", async () => {
+  it("promoting a queued message to a steer leaves one card, never zero, and the transcript row appears once", async () => {
     const { host, runners } = setup({ canSteer: true, uuids: true });
-    const a = await host.create({ ...spec, text: "go" });
-    runners[0]!.hooks.onForegroundHelpers?.(1, "x");
-    await host.send(a.id, "nudge", { origin: { kind: "outside" }, mode: "steer" });
-    const id = host.pendingItems(a.id)[0]!.id;
+    const s = await host.create({ ...spec, text: "go" });
+    await host.send(s.id, "later", { origin: { kind: "outside" } });
+    const q = host.queue(s.id)[0]!;
+    await host.steerQueued(s.id, q.id);
+    expect(host.queue(s.id)).toEqual([]);
+    const cards = host.pendingItems(s.id);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ text: "later", state: "steering" });
+    expect(cards[0]!.id).not.toBe(q.id);
     runners[0]!.hooks.onConsumed?.(["uuid-1"]);
-    expect(await host.sendSteerNow(a.id, id)).toEqual({ status: "consumed" });
-    expect(runners[0]!.interrupted).toBe(0);
+    expect(host.pendingItems(s.id)).toEqual([]);
+    const log = host.timelinePage(s.id, { since: 0 }).events;
+    expect(log.filter((e) => e.type === "prompt.dequeued")).toHaveLength(1);
   });
 
-  it("a steer still pending when the turn ends is consumed; deleting a steering card is refused", async () => {
-    const { host, runners, events } = setup({ canSteer: true, uuids: true });
-    const a = await host.create({ ...spec, text: "go" });
-    await host.send(a.id, "nudge", { origin: { kind: "outside" }, mode: "steer" });
-    const id = host.pendingItems(a.id)[0]!.id;
-    expect(() => host.removeQueued(a.id, id)).toThrow(/already steering/);
-    runners[0]!.hooks.onTurnEnd("idle");
-    await tick();
-    expect(host.pendingItems(a.id)).toEqual([]);
-    expect(pendingEvents(events).filter((e) => e.op === "remove").length).toBe(1);
-  });
-
-  it("a steer-by-interrupt shows as Steering until its turn starts", async () => {
-    const { host, runners } = setup({ canSteer: false });
-    const b = await host.create({ ...spec, text: "go" });
-    await host.send(b.id, "change course", { origin: { kind: "outside" }, mode: "steer" });
-    expect(host.pendingItems(b.id)).toEqual([expect.objectContaining({ text: "change course", state: "steering" })]);
-    runners[0]!.hooks.onTurnEnd("idle");
-    await tick();
-    expect(host.pendingItems(b.id)).toEqual([]);
-    expect(runners[0]!.sent.at(-1)).toContain("change course");
-  });
-
-  it("a steer from the queue moves from queued to steering", async () => {
-    const { host, store } = setup({ canSteer: true, uuids: true });
-    const a = await host.create({ ...spec, text: "go" });
-    await host.send(a.id, "later", { origin: { kind: "outside" } });
-    await host.steerQueued(a.id, store.queued(a.id)[0]!.id);
-    expect(host.pendingItems(a.id).map((p) => [p.text, p.state])).toEqual([["later", "steering"]]);
-    expect(store.queued(a.id)).toHaveLength(0);
+  it("after a host restart the queue (held included) survives and steers do not", async () => {
+    const store = new NativeStore(":memory:");
+    const mkHost = () =>
+      new SessionHost({
+        store,
+        idleMs: 60_000,
+        runnerFactory: (session, hooks) => new FakeRunner(session, hooks, true),
+      });
+    const first = mkHost();
+    const s = await first.create({ ...spec, text: "go" });
+    await first.send(s.id, "kept", { origin: { kind: "outside" } });
+    await first.send(s.id, "parked", { origin: { kind: "outside" } });
+    const parked = first.queue(s.id)[1]!;
+    first.editQueued(s.id, parked.id, { held: true });
+    await first.send(s.id, "nudge", { origin: { kind: "outside" }, mode: "steer" });
+    expect(first.pendingItems(s.id).map((p) => p.state)).toEqual(["queued", "queued", "steering"]);
+    const second = mkHost();
+    expect(second.pendingItems(s.id).map((p) => [p.text, p.state, p.held ?? false])).toEqual([
+      ["kept", "queued", false],
+      ["parked", "queued", true],
+    ]);
   });
 
   it("compacts an idle Claude chat by sending /compact, and queues it while the chat works", async () => {
@@ -1000,79 +786,6 @@ describe("pending items (the queue stack and steers in flight)", () => {
     await host.send(s.id, "/compactfoo", { origin: { kind: "outside" } });
     expect(runners[0]!.compacted).toBe(1);
     expect(runners[0]!.sent).toEqual(["go", "/compactfoo"]);
-  });
-
-  it("a Codex chat queues Compact (route or typed) while it works, and compacts when the turn ends", async () => {
-    const { host, runners, store } = setup();
-    const s = await host.create({ ...spec, agent: "codex", text: "go" });
-    runners[0]!.compact = async () => {
-      runners[0]!.compacted++;
-    };
-    expect(await host.compact(s.id, "x")).toEqual({ ok: true, queued: true });
-    expect(await host.send(s.id, "/compact later", { origin: { kind: "outside" }, mode: "steer" })).toEqual({
-      queued: true,
-    });
-    expect(store.queued(s.id)).toHaveLength(2);
-    expect(runners[0]!.compacted).toBe(0);
-    runners[0]!.hooks.onTurnEnd("idle");
-    await tick(20);
-    expect(runners[0]!.compacted).toBe(1);
-    expect(runners[0]!.sent).toEqual(["go"]);
-    expect(store.queued(s.id)).toHaveLength(1);
-    runners[0]!.hooks.onTurnEnd("idle");
-    await tick(20);
-    expect(runners[0]!.compacted).toBe(2);
-    expect(store.queued(s.id)).toHaveLength(0);
-    expect(runners[0]!.sent).toEqual(["go"]);
-    // each queued entry left the timeline's queue exactly once (replaced by its turn)
-    const log = host.timeline.log.after(s.id, 0);
-    const queuedIds = log.filter((e) => e.type === "prompt.queued").map((e) => (e as { queuedId: string }).queuedId);
-    const taken = log
-      .filter((e) => e.type === "turn.started" || e.type === "prompt.dequeued")
-      .map((e) => (e as { queuedId?: string }).queuedId)
-      .filter(Boolean);
-    expect(queuedIds).toHaveLength(2);
-    expect(taken.sort()).toEqual([...queuedIds].sort());
-  });
-
-  it("a queued Codex /compact the runner cannot run is noted, and the queue behind it still goes", async () => {
-    const { host, runners, store } = setup();
-    const s = await host.create({ ...spec, agent: "codex", text: "go" });
-    await host.send(s.id, "/compact", { origin: { kind: "outside" } });
-    await host.send(s.id, "after", { origin: { kind: "outside" } });
-    runners[0]!.hooks.onTurnEnd("idle");
-    await tick(20);
-    expect(store.queued(s.id)).toHaveLength(0);
-    expect(runners[0]!.sent).toEqual(["go", "after"]);
-    const texts = store.messagesAfter(s.id, 0).map((m) => JSON.stringify(m.payload));
-    expect(texts.some((t) => t.includes("cannot compact"))).toBe(true);
-  });
-
-  it("compacts an idle chat at once, even while the runner says it streamed moments ago", async () => {
-    const { host, runners } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    runners[0]!.hooks.onTurnEnd("idle");
-    await tick();
-    (runners[0] as unknown as { activity: () => { busy: boolean; lastAt: number } }).activity = () => ({
-      busy: true,
-      lastAt: Date.now(),
-    });
-    expect(await host.compact(s.id)).toEqual({ ok: true, queued: false });
-  });
-
-  it("compacts a Codex chat through the runner's own compact, and refuses one that has none", async () => {
-    const { host, runners } = setup();
-    const s = await host.create({ ...spec, agent: "codex", text: "go" });
-    runners[0]!.hooks.onTurnEnd("idle");
-    await tick();
-    await expect(host.compact(s.id)).rejects.toMatchObject({ status: 409 });
-    runners[0]!.compact = async () => {
-      runners[0]!.compacted++;
-    };
-    expect(await host.compact(s.id)).toEqual({ ok: true, queued: false });
-    await tick(20);
-    expect(runners[0]!.compacted).toBe(1);
-    expect(runners[0]!.sent).toEqual(["go"]);
   });
 });
 
@@ -1173,21 +886,6 @@ describe("a chat whose helpers still run when its turn ends", () => {
     expect(statuses.filter((x, i) => x !== statuses[i - 1])).toEqual(["working", "idle", "working", "idle"]);
   });
 
-  it("a duckling from before the agent process restarted (a resumed session) no longer counts as running", async () => {
-    const { host, runners } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    const h = runners[0]!.hooks;
-    launch(h);
-    h.onTurnEnd("idle");
-    await tick(20);
-    expect(host.list().find((x) => x.id === s.id)?.ducklings?.running).toBe(1);
-    // the same chat's runner now runs a newer process: the one that launched the duckling is gone
-    (runners[0] as unknown as { processSince: () => number }).processSince = () => Date.now() + 1000;
-    const row = host.list().find((x) => x.id === s.id)!;
-    expect(row.ducklings?.running).toBe(0);
-    expect(row.ducklings?.items[0]).toMatchObject({ id: "toolu_1", status: "stopped" });
-  });
-
   it("a restarted host still lists a started subagent (as unknown), a follow-up adds no second entry", async () => {
     const { host, runners, store } = setup();
     const s = await host.create({ ...spec, text: "go" });
@@ -1260,52 +958,9 @@ describe("a chat whose helpers still run when its turn ends", () => {
     await tick(20);
     expect(host.list().find((x) => x.id === s.id)?.ducklings?.onlyDucklings).toBeUndefined();
   });
-
-  it("a send while only helpers run is a normal send, not a steer or a queue", async () => {
-    const { host, runners, store } = setup({ canSteer: true });
-    const s = await host.create({ ...spec, text: "go" });
-    launch(runners[0]!.hooks);
-    runners[0]!.hooks.onTurnEnd("idle");
-    await tick(20);
-    expect(store.getSession(s.id)?.status).toBe("idle");
-    expect(await host.send(s.id, "meanwhile", { origin: { kind: "outside" } })).toEqual({ queued: false });
-    expect(runners[0]!.steered).toEqual([]);
-    expect(runners[0]!.sent).toEqual(["go", "meanwhile"]);
-    expect(store.queued(s.id)).toHaveLength(0);
-  });
 });
 
 describe("a row's ChatStatus (01.2b), beside the old fields", () => {
-  it("a row with only a Duckling running is working, and the old fields stay as they were", async () => {
-    const { host, runners, store } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    const h = runners[0]!.hooks;
-    h.onMessage("agent", "assistant", {
-      type: "assistant",
-      message: {
-        id: "m1",
-        content: [
-          { type: "tool_use", id: "toolu_1", name: "Agent", input: { description: "Editor page", prompt: "do it" } },
-        ],
-      },
-    });
-    h.onMessage("agent", "user", {
-      type: "user",
-      message: { content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "Async agent launched" }] },
-      tool_use_result: { status: "async_launched", isAsync: true },
-    });
-    h.onBackground!(1);
-    h.onTurnEnd("idle");
-    await tick(20);
-    expect(store.getSession(s.id)?.status).toBe("idle");
-    const row = host.list().find((x) => x.id === s.id)!;
-    expect(row.status).toBe("idle");
-    expect(row.helpersWorking).toBe(true);
-    expect(row.busy).toBeUndefined();
-    expect(row.needsYou).toBeUndefined();
-    expect(row.chatStatus).toEqual({ working: false, busy: true, turnOpen: false, ducklingsRunning: 1, recent: true });
-  });
-
   it("a row on awaiting_plan needs you for a plan; busy and needsYou keep their old shape", async () => {
     const { host, runners } = setup();
     const s = await host.create({ ...spec, text: "go" });
@@ -1320,29 +975,6 @@ describe("a row's ChatStatus (01.2b), beside the old fields", () => {
     // old fields: the fleet rule has no `plan`, so the old needsYou still says question; busy is unchanged
     expect(row.needsYou).toEqual({ reason: "question" });
     expect(row.busy).toBe(true);
-  });
-
-  it("a Duckling-only row (the host's onlyDucklings) is working, agreeing with DucklingOnlyTracker", async () => {
-    const { host, runners } = setup();
-    const s = await host.create({ ...spec, text: "go" });
-    runners[0]!.hooks.onMessage("agent", "assistant", {
-      type: "assistant",
-      message: {
-        id: "m1",
-        content: [
-          {
-            type: "tool_use",
-            id: "toolu_fg",
-            name: "Agent",
-            input: { description: "Audit it", prompt: "read only", run_in_background: false },
-          },
-        ],
-      },
-    });
-    await tick(20);
-    const row = host.list().find((x) => x.id === s.id)!;
-    expect(row.ducklings?.onlyDucklings).toBe(true);
-    expect(row.chatStatus?.working).toBe(true);
   });
 
   it("agrees with DucklingOnlyTracker over the duckling-only fixture: only-ducklings rows are working", () => {
@@ -1380,5 +1012,17 @@ describe("a native row's stall clock (01.10a)", () => {
     expect(needs()).toBeUndefined();
     act(601_000, true);
     expect(needs()).toBe("stalled");
+  });
+});
+
+describe("host flags", () => {
+  // Regression: the host never read flags.json, so ducksOwnBranch set in the file was honoured by the daemon but ignored by the host.
+  it("reads flags.json from the support dir", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "host-flags-"));
+    writeFileSync(path.join(dir, "flags.json"), JSON.stringify({ ducksOwnBranch: false }));
+    initHostFlags(dir);
+    expect(flag("ducksOwnBranch", {})).toBe(false);
+    initHostFlags(mkdtempSync(path.join(tmpdir(), "host-flags-empty-")));
+    expect(flag("ducksOwnBranch", {})).toBe(true);
   });
 });

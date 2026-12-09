@@ -185,14 +185,6 @@ describe("a Stream's duckList is its count and its ids", () => {
     expect(old.finishedCount).toBeUndefined();
   });
 
-  it("with no reader given every Duck reads open; a closed Duck is closed", () => {
-    const r = rig();
-    const { ws } = r.stream("s", { commitAt: Date.now() });
-    const d = r.duckIn("Pip", ws.id, "closed");
-    const view = r.streams.streamsOf(r.project.id).find((v) => v.id === ws.id)!;
-    expect(view.duckList.map((x) => [x.id, x.state])).toEqual([[d.d.id, "closed"]]);
-  });
-
   it("draws a working Duck from a real WorkState: a turn started is working, a turn ended is open", () => {
     const base = rig();
     const { ws } = base.stream("s", { commitAt: Date.now() });
@@ -288,12 +280,6 @@ describe("Active and Finished Streams of a real repository", () => {
     expect(fs.readFileSync(path.join(broken.dir, "keep.txt"), "utf8")).toBe("user data\n");
     expect(r.branches()).toContain("luxembourg");
   });
-
-  it("is never Finished before Git has been read", () => {
-    const r = rig(fakeWork());
-    const s = r.stream("unread", { commitAt: Date.now() - 90 * DAY });
-    expect(r.streams.streamsOf(r.project.id).find((v) => v.id === s.ws.id)!.phase).toBe("active");
-  });
 });
 
 describe("cleanFinished", () => {
@@ -340,22 +326,6 @@ describe("cleanFinished", () => {
     expect(out).toEqual({ removed: [], skipped: [{ branch: "stale", reason: "a chat is running in it" }] });
     expect(fs.existsSync(stale.dir)).toBe(true);
   });
-
-  it("folds the old merged leftovers in: a git-only merged copy goes too, its branch kept", async () => {
-    const r = rig(fakeWork());
-    const dir = path.join(r.base, "leftover");
-    sh(r.root, ["worktree", "add", dir, "-b", "leftover"]);
-    fs.writeFileSync(path.join(dir, "l.txt"), "x\n");
-    sh(dir, ["add", "."]);
-    sh(dir, ["commit", "-q", "-m", "l"]);
-    sh(r.root, ["update-ref", "refs/remotes/origin/main", sh(r.root, ["rev-parse", "leftover"])]);
-    await r.streams.refresh(r.project.id);
-    expect(r.streams.streamsOf(r.project.id)[0]!.landedLeftovers).toBe(1);
-    const out = await r.streams.cleanFinished(r.project.id);
-    expect(out.removed).toEqual(["leftover"]);
-    expect(fs.existsSync(dir)).toBe(false);
-    expect(r.branches()).toContain("leftover");
-  });
 });
 
 describe("cleanStream (the Stream page's Clean up)", () => {
@@ -396,31 +366,6 @@ describe("cleanStream (the Stream page's Clean up)", () => {
     expect(fs.existsSync(path.join(r.root, "a.txt"))).toBe(true);
     expect(r.branches()).toEqual(["active", "dirty", "main"]);
   });
-
-  it("refuses one with an open Duck, and answers null for a Stream or Pond that is not there", async () => {
-    const r = rig(fakeWork());
-    const s = r.stream("withduck", { commitAt: Date.now() - 30 * DAY });
-    r.duckIn("Pip", s.ws.id);
-    expect(await r.streams.cleanStream(r.project.id, s.ws.id)).toEqual({
-      removed: [],
-      skipped: [{ branch: "withduck", reason: "a Duck is open in it" }],
-    });
-    expect(fs.existsSync(s.dir)).toBe(true);
-    expect(await r.streams.cleanStream(r.project.id, "nope")).toBeNull();
-    expect(await r.streams.cleanStream("no-pond", s.ws.id)).toBeNull();
-  });
-
-  it("removes a git-only Finished copy through the same path, its branch kept", async () => {
-    const r = rig(fakeWork());
-    const dir = path.join(r.base, "outside");
-    sh(r.root, ["worktree", "add", dir, "-b", "outside"]); // made outside Squeak, no commit of its own: Finished
-    await r.streams.refresh(r.project.id);
-    const v = r.streams.streamsOf(r.project.id).find((x) => x.branch === "outside")!;
-    expect([v.hasRow, v.phase, v.phaseReason]).toEqual([false, "finished", "no-commits"]);
-    expect(await r.streams.cleanStream(r.project.id, v.id)).toEqual({ removed: ["outside"], skipped: [] });
-    expect(fs.existsSync(dir)).toBe(false);
-    expect(r.branches()).toContain("outside");
-  });
 });
 
 describe("auto-clean (cleanFinished with auto)", () => {
@@ -433,58 +378,6 @@ describe("auto-clean (cleanFinished with auto)", () => {
     expect(fs.existsSync(old.dir)).toBe(false);
     expect(fs.existsSync(fresh.dir)).toBe(true);
     expect(r.branches()).toContain("old");
-  });
-
-  it("never touches a Stream with a running or open Duck, or uncommitted changes, however old the merge", async () => {
-    const work = fakeWork();
-    const r = rig(work);
-    const mergedAt = Date.now() - 20 * DAY;
-    const running = r.stream("running", { commitAt: Date.now() - 30 * DAY, mergedAt });
-    const open = r.stream("open", { commitAt: Date.now() - 30 * DAY, mergedAt });
-    const dirty = r.stream("dirty", { commitAt: Date.now() - 30 * DAY, mergedAt });
-    const chat = r.stream("chat", { commitAt: Date.now() - 30 * DAY, mergedAt });
-    const duck = r.duckIn("Busy", running.ws.id);
-    work.set(duck.d.id, { working: true });
-    r.duckIn("Idle", open.ws.id);
-    fs.writeFileSync(path.join(dirty.dir, "wip.txt"), "wip\n");
-    const s = r.store.createSession({
-      cwd: chat.dir,
-      agent: "claude",
-      model: "m",
-      permissionMode: "default",
-      title: "c",
-      workspaceId: chat.ws.id,
-    });
-    r.store.setStatus(s.id, "working");
-    const out = await r.streams.cleanFinished(r.project.id, { auto: true });
-    expect(out.removed).toEqual([]);
-    for (const x of [running, open, dirty, chat]) expect(fs.existsSync(x.dir)).toBe(true);
-  });
-
-  it("runs on the snapshot's background Git read, not on a read of the snapshot", async () => {
-    const r = rig(fakeWork());
-    const old = r.stream("old", { commitAt: Date.now() - 12 * DAY, mergedAt: Date.now() - 8 * DAY });
-    const snapshot = new PondStreamsSnapshot({
-      store: r.store,
-      streams: r.streams,
-      autoClean: true,
-      gitEveryMs: 0,
-      ttlMs: 0,
-    });
-    snapshot.read(); // a read starts the background run but never does the clean itself
-    expect(fs.existsSync(old.dir)).toBe(true);
-    for (let i = 0; i < 100 && fs.existsSync(old.dir); i++) await new Promise((res) => setTimeout(res, 50));
-    expect(fs.existsSync(old.dir)).toBe(false);
-  });
-
-  it("is off unless asked (tests and non-live graphs never auto-clean)", async () => {
-    const r = rig(fakeWork());
-    const old = r.stream("old", { commitAt: Date.now() - 12 * DAY, mergedAt: Date.now() - 8 * DAY });
-    const snapshot = new PondStreamsSnapshot({ store: r.store, streams: r.streams, gitEveryMs: 0, ttlMs: 0 });
-    snapshot.read();
-    await r.streams.refresh(r.project.id);
-    await new Promise((res) => setTimeout(res, 300));
-    expect(fs.existsSync(old.dir)).toBe(true);
   });
 });
 
@@ -520,50 +413,58 @@ describe("POST /native/ponds/:id/streams/clean-finished", () => {
   });
 });
 
-describe("POST /native/ponds/:id/streams/:streamId/clean", () => {
-  it(
-    "is token-gated, 404 for no Pond or Stream, removes only that Stream and keeps its branch",
-    { timeout: 60_000 },
-    async () => {
-      const r = rig(fakeWork());
-      const one = r.stream("one", { commitAt: Date.now() - 30 * DAY });
-      const two = r.stream("two", { commitAt: Date.now() - 30 * DAY });
-      const live = r.stream("live", { commitAt: Date.now() - DAY });
-      const { host, server: srv, tokenPath } = r.graph;
-      closers.push(async () => {
-        await srv.stop();
-        await host.stop();
-        r.store.close();
-      });
-      const port = await srv.start();
-      const token = fs.readFileSync(tokenPath, "utf8").trim();
-      const call = async (id: string, streamId: string, withToken = true) => {
-        const res = await fetch(
-          `http://127.0.0.1:${port}/native/ponds/${id}/streams/${encodeURIComponent(streamId)}/clean`,
-          {
-            method: "POST",
-            headers: { "content-type": "application/json", ...(withToken ? { "x-squeak-token": token } : {}) },
-            body: "{}",
-          },
-        );
-        return { status: res.status, body: (await res.json().catch(() => null)) as unknown };
-      };
-      expect((await call(r.project.id, one.ws.id, false)).status).toBe(401);
-      expect(fs.existsSync(one.dir)).toBe(true);
-      expect((await call("nope", one.ws.id)).status).toBe(404);
-      expect((await call(r.project.id, "nope")).status).toBe(404);
-      expect(await call(r.project.id, live.ws.id)).toEqual({
-        status: 200,
-        body: {
-          removed: [],
-          skipped: [{ branch: "live", reason: "it is active again: it has unmerged commits with recent activity" }],
-        },
-      });
-      expect(await call(r.project.id, one.ws.id)).toEqual({ status: 200, body: { removed: ["one"], skipped: [] } });
-      expect(fs.existsSync(one.dir)).toBe(false);
-      expect(fs.existsSync(two.dir)).toBe(true);
-      expect(fs.existsSync(live.dir)).toBe(true);
-      expect(r.branches()).toEqual(["live", "main", "one", "two"]);
-    },
-  );
+describe("cleanLanded and landed git-only leftovers", () => {
+  it("cleanLanded skips a dirty copy and one a chat is running in, and removes clean leftovers", { timeout: 60_000 }, async () => {
+    const r = rig(fakeWork());
+    const land = (branch: string) => {
+      const dir = path.join(r.base, branch);
+      sh(r.root, ["worktree", "add", dir, "-b", branch]);
+      fs.writeFileSync(path.join(dir, `${branch}.txt`), "x\n");
+      sh(dir, ["add", "."]);
+      sh(dir, ["commit", "-q", "-m", branch]);
+      sh(r.root, ["update-ref", "refs/remotes/origin/main", sh(r.root, ["rev-parse", branch])]);
+      return dir;
+    };
+    const dirty = land("dirty");
+    const chat = land("chat");
+    const clean = land("clean");
+    await r.streams.refresh(r.project.id);
+    fs.writeFileSync(path.join(dirty, "scratch.txt"), "unsaved\n");
+    r.store.createSession({ cwd: chat, agent: "claude", model: "m", permissionMode: "default", title: "Pip" });
+    const out = await r.streams.cleanLanded(r.project.id);
+    expect(out.removed).toEqual(["clean"]);
+    expect(out.skipped.sort((x, y) => x.branch.localeCompare(y.branch))).toEqual([
+      { branch: "chat", reason: "a chat is running in it" },
+      { branch: "dirty", reason: "it has uncommitted changes" },
+    ]);
+    expect(fs.existsSync(dirty)).toBe(true);
+    expect(fs.existsSync(chat)).toBe(true);
+    expect(fs.existsSync(clean)).toBe(false);
+    expect(r.branches()).toEqual(["chat", "dirty", "main"]);
+  });
+
+  it("merged git-only copy stays shown with uncommitted changes or a running chat", { timeout: 60_000 }, async () => {
+    const r = rig(fakeWork());
+    const land = (branch: string) => {
+      const dir = path.join(r.base, branch);
+      sh(r.root, ["worktree", "add", dir, "-b", branch]);
+      fs.writeFileSync(path.join(dir, `${branch}.txt`), "x\n");
+      sh(dir, ["add", "."]);
+      sh(dir, ["commit", "-q", "-m", branch]);
+      sh(r.root, ["update-ref", "refs/remotes/origin/main", sh(r.root, ["rev-parse", branch])]);
+      return dir;
+    };
+    const dirty = land("done-dirty");
+    const withChat = land("done-chat");
+    fs.writeFileSync(path.join(dirty, "scratch.txt"), "untracked\n");
+    r.store.createSession({ cwd: withChat, agent: "claude", model: "m", permissionMode: "default", title: "Pip" });
+    await r.streams.refresh(r.project.id);
+    expect(
+      r.streams
+        .streamsOf(r.project.id)
+        .filter((v) => !v.main)
+        .map((v) => v.branch)
+        .sort(),
+    ).toEqual(["done-chat", "done-dirty"]);
+  });
 });

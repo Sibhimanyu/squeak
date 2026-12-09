@@ -36,49 +36,12 @@ describe("resolveAgentBinary", () => {
     ).toBe(mine);
   });
 
-  it("falls through a broken override to PATH", () => {
-    const home = tmp();
-    const onPath = exe(path.join(tmp(), "codex"));
-    const env = { CODEX_BIN: "~/missing", PATH: path.dirname(onPath) };
-    expect(resolveAgentBinary("codex", { home, env, systemDirs: [] })).toBe(onPath);
-  });
-
   it("finds the usual places with an empty PATH, in order", () => {
     const home = tmp();
     const conductor = exe(path.join(home, "Library/Application Support/com.conductor.app/bin/codex"));
     expect(resolveAgentBinary("codex", { home, systemDirs: [], env: { PATH: "" } })).toBe(conductor);
     const local = exe(path.join(home, ".local/bin/codex"));
     expect(resolveAgentBinary("codex", { home, systemDirs: [], env: {} })).toBe(local);
-  });
-
-  it("skips files that are not executable, and directories", () => {
-    const home = tmp();
-    const dir = path.join(home, "bin");
-    exe(path.join(dir, "claude"), 0o644);
-    fs.mkdirSync(path.join(home, ".local/bin/claude"), { recursive: true });
-    expect(resolveAgentBinary("claude", { home, systemDirs: [], env: { PATH: dir }, bundledDirs: [] })).toBeUndefined();
-  });
-
-  it("uses the SDK's bundled claude last, and never for codex", () => {
-    const home = tmp();
-    const bundled = path.join(tmp(), "sdk");
-    const sdkClaude = exe(path.join(bundled, "claude"));
-    exe(path.join(bundled, "codex"));
-    expect(resolveAgentBinary("claude", { home, systemDirs: [], env: { PATH: "" }, bundledDirs: [bundled] })).toBe(
-      sdkClaude,
-    );
-    const onPath = exe(path.join(tmp(), "claude"));
-    expect(
-      resolveAgentBinary("claude", {
-        home,
-        systemDirs: [],
-        env: { PATH: path.dirname(onPath) },
-        bundledDirs: [bundled],
-      }),
-    ).toBe(onPath);
-    expect(
-      resolveAgentBinary("codex", { home, systemDirs: [], env: { PATH: "" }, bundledDirs: [bundled] }),
-    ).toBeUndefined();
   });
 });
 

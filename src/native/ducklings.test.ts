@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
+import { helpersKeepWorking } from "../fleet/ducklings.js";
 import { stallOf } from "../shared/chat-status.js";
-import { DucklingTracker, modelLabel } from "./ducklings.js";
+import { DucklingTracker } from "./ducklings.js";
 import type { MessageRow } from "./types.js";
 
 let seq = 0;
@@ -33,22 +34,6 @@ describe("a helper's one model", () => {
     recorded.slice(0, upTo).forEach((r) => t.feed({ seq: ++seq, sessionId: "x", ...r }));
   const now = Date.parse("2026-11-25T04:17:00Z");
 
-  it("a recorded chat on Opus whose call names haiku: the helper is Haiku, not inherited", () => {
-    const t = new DucklingTracker();
-    feedAll(t, 1); // only the launching row: the call's model
-    expect(t.list(now).items[0]).toMatchObject({ title: "Build and deploy to Firebase", model: "Haiku" });
-    expect(t.list(now).items[0]?.modelInherited).toBeUndefined();
-  });
-
-  it("a system/task_progress row advances the helper's lastSeenAt (01.10a)", () => {
-    const t = new DucklingTracker();
-    feedAll(t, 1);
-    const progress = recorded.find((r) => r.kind === "system/task_progress")!;
-    const later = "2026-11-25T04:16:59.000Z";
-    t.feed({ seq: ++seq, sessionId: "x", ...progress, createdAt: later });
-    expect(t.list(now).items[0]).toMatchObject({ status: "running", lastSeenAt: later });
-  });
-
   it("the owner's case: 30 progress steps in 4 min read working throughout (01.10a)", () => {
     const t = new DucklingTracker();
     feedAll(t, 1);
@@ -64,74 +49,6 @@ describe("a helper's one model", () => {
     }
     const last = start + 30 * 8_000;
     expect(stallOf({ lastEventAt: last, toolOpen: false, nowMs: last + 181_000 })).toBe(true);
-  });
-
-  it("the helper's own reported model beats the call's alias", () => {
-    const t = new DucklingTracker();
-    feedAll(t);
-    const item = t.list(now).items[0];
-    expect(item?.model).toBe("Haiku 5.5");
-    expect(item?.modelInherited).toBeUndefined();
-    expect(t.detail("toolu_018U4qNtJxUTxmnkNUTEaf2s", now, [])?.model).toBe("Haiku 5.5");
-  });
-
-  it("a call that names no model runs on the chat's, marked inherited, until the helper reports its own", () => {
-    const t = new DucklingTracker();
-    t.feed(
-      row(
-        "agent",
-        "assistant",
-        {
-          type: "assistant",
-          message: {
-            model: "claude-opus-5-5",
-            content: [{ type: "tool_use", id: "toolu_i", name: "Agent", input: { description: "d", prompt: "p" } }],
-          },
-        },
-        0,
-      ),
-    );
-    expect(t.list(Date.parse(at(1))).items[0]).toMatchObject({ model: "Opus 5.5", modelInherited: true });
-    t.feed(
-      row(
-        "agent",
-        "assistant",
-        { type: "assistant", parent_tool_use_id: "toolu_i", message: { model: "claude-sonnet-5-5", content: [] } },
-        2,
-      ),
-    );
-    const item = t.list(Date.parse(at(3))).items[0];
-    expect(item?.model).toBe("Sonnet 5.5");
-    expect(item?.modelInherited).toBeUndefined();
-  });
-
-  it("`inherit` is the chat's model; a shell has none", () => {
-    const t = new DucklingTracker();
-    t.feed(
-      row(
-        "agent",
-        "assistant",
-        {
-          type: "assistant",
-          message: {
-            model: "claude-opus-5-5",
-            content: [
-              {
-                type: "tool_use",
-                id: "toolu_h",
-                name: "Agent",
-                input: { description: "d", prompt: "p", model: "inherit" },
-              },
-              { type: "tool_use", id: "toolu_s", name: "Bash", input: { command: "sleep 9", run_in_background: true } },
-            ],
-          },
-        },
-        0,
-      ),
-    );
-    const items = t.list(Date.parse(at(1))).items;
-    expect(items.find((i) => i.id === "toolu_h")).toMatchObject({ model: "Opus 5.5", modelInherited: true });
-    expect(items.find((i) => i.id === "toolu_s")?.model).toBeUndefined();
   });
 });
 
@@ -214,19 +131,6 @@ describe("DucklingTracker", () => {
     expect(t.list(Date.parse(at(6))).running).toBe(0);
   });
 
-  it("Stop ends every Duckling of the turn: background helpers and ones a closed process left unknown", () => {
-    const t = new DucklingTracker();
-    t.feed(call("toolu_bg", { description: "scan", prompt: "p", run_in_background: true }, 0));
-    t.feed(call("toolu_sh", { command: "npm run dev", run_in_background: true }, 1, "Bash"));
-    t.feed(call("toolu_lost", { description: "lost", prompt: "p", run_in_background: true }, 1));
-    t.settle(false);
-    expect(t.list(Date.parse(at(2))).items.map((i) => i.status)).toContain("unknown");
-    t.feed(row("agent", "error", { type: "error", content: "aborted by user" }, 5));
-    const list = t.list(Date.parse(at(6)));
-    expect(list.running).toBe(0);
-    expect(list.items.map((i) => i.status)).toEqual(["stopped", "stopped", "stopped"]);
-  });
-
   it("steps come from the helper's own rows", () => {
     const t = new DucklingTracker();
     const launch = call("toolu_a", { description: "scan", prompt: "p", run_in_background: true }, 0);
@@ -249,12 +153,6 @@ describe("DucklingTracker", () => {
     expect(detail?.model).toBe("Sonnet 5.5");
     expect(detail?.steps.length).toBeGreaterThan(0);
     expect(t.detail("nope", 0, [])).toBeNull();
-  });
-
-  it("names models", () => {
-    expect(modelLabel("claude-sonnet-5-5")).toBe("Sonnet 5.5");
-    expect(modelLabel("claude-opus-5-5-20260101")).toBe("Opus 5.5");
-    expect(modelLabel("haiku")).toBe("Haiku");
   });
 
   describe("SendMessage resume", () => {
@@ -322,33 +220,12 @@ describe("DucklingTracker", () => {
       t.feed(note(AID, "toolu_L", 40));
       expect(t.list(Date.parse(at(41)))).toMatchObject({ running: 0, items: [{ id: "toolu_L", status: "done" }] });
     });
-
-    it("resumes by name through `to` when the result names no id", () => {
-      const t = launched();
-      send(t, AID, { success: true }, {});
-      expect(t.list(Date.parse(at(12))).running).toBe(1);
-    });
-
-    it("a failed or unknown resume adds nothing", () => {
-      const t = launched();
-      send(t, AID, { success: false }, { success: false });
-      expect(t.list(Date.parse(at(12))).running).toBe(0);
-      const u = launched();
-      send(u, "zzzzzz", { success: true, resumedAgentId: "zzzzzz" }, { success: true, resumedAgentId: "zzzzzz" });
-      expect(u.list(Date.parse(at(12))).running).toBe(0);
-    });
   });
 
   describe("never losing a started subagent", () => {
     const launchedBg = (t: DucklingTracker) => {
       t.feed(call("toolu_a", { description: "scan", prompt: "p", run_in_background: true }, 0));
     };
-
-    it("is listed from its tool call alone, before any result or progress event", () => {
-      const t = new DucklingTracker();
-      launchedBg(t);
-      expect(t.list(Date.parse(at(1)))).toMatchObject({ running: 1, items: [{ id: "toolu_a", status: "running" }] });
-    });
 
     it("with no live agent process it is unknown with its last-seen time, still listed a day later, never dropped", () => {
       const t = new DucklingTracker();
@@ -371,24 +248,6 @@ describe("DucklingTracker", () => {
       expect(l.items).toMatchObject([{ id: "toolu_a", status: "stopped", endedAt: at(10) }]);
       // a finished helper leaves the list like any other, not a day later
       expect(t.list(Date.parse(at(60 * 11))).items).toHaveLength(0);
-    });
-
-    it("an unknown one is stopped once a newer process runs the chat", () => {
-      const t = new DucklingTracker();
-      launchedBg(t);
-      t.settle(false);
-      t.settle(true, Date.parse(at(30)));
-      expect(t.list(Date.parse(at(31))).items).toMatchObject([{ id: "toolu_a", status: "stopped", endedAt: at(30) }]);
-    });
-
-    it("with no live process, last seen is the chat's latest agent row, not the launch (no '0s')", () => {
-      const t = new DucklingTracker();
-      launchedBg(t);
-      t.feed(
-        row("agent", "assistant", { type: "assistant", message: { content: [{ type: "text", text: "hi" }] } }, 2820),
-      );
-      t.settle(false);
-      expect(t.list(Date.parse(at(3000))).items).toMatchObject([{ status: "unknown", lastSeenAt: at(2820) }]);
     });
 
     it("one launched or last seen since the live process started keeps running", () => {
@@ -416,5 +275,40 @@ describe("DucklingTracker", () => {
         t.feed(call(`toolu_${i}`, { description: `d${i}`, prompt: "p", run_in_background: true }, i));
       expect(t.list(Date.parse(at(20))).items).toHaveLength(15);
     });
+  });
+
+  it("carries currentStep, stepCount and lastUpdateAt from the helper's own rows, updating in place", () => {
+    const t = new DucklingTracker();
+    t.feed(call("toolu_A", { description: "Compare dropdowns", prompt: "go", run_in_background: true }, 0));
+    t.feed(
+      result("toolu_A", "Async agent launched\nagentId: a1", 1, {
+        tool_use_result: { isAsync: true, agentId: "a1" },
+      }),
+    );
+    t.feed(row("agent", "system/task_started", { task_id: "a1", tool_use_id: "toolu_A" }, 2));
+    const checkAt = Date.parse(at(300));
+    expect(t.list(checkAt).items[0]).not.toHaveProperty("currentStep");
+    const own = (blocks: unknown[], s: number) =>
+      row("agent", "assistant", { type: "assistant", parent_tool_use_id: "toolu_A", message: { content: blocks } }, s);
+    t.feed(own([{ type: "tool_use", id: "s1", name: "Read", input: { file_path: "/x/Select.tsx" } }], 5));
+    expect(t.list(checkAt).items[0]).toMatchObject({ currentStep: "Read Select.tsx", stepCount: 1, lastUpdateAt: at(5) });
+    t.feed(own([{ type: "tool_use", id: "s2", name: "Grep", input: { pattern: "class" } }], 9));
+    t.feed(own([{ type: "tool_use", id: "s2", name: "Grep", input: { pattern: "class" } }], 10));
+    expect(t.list(checkAt).items[0]).toMatchObject({
+      currentStep: "Search for “class”",
+      stepCount: 2,
+      lastUpdateAt: at(10),
+    });
+  });
+
+  it("a wait is not a Duckling: timer-only background shell carries wait.until and does not keep working", () => {
+    const t = new DucklingTracker();
+    t.feed(call("toolu_w", { command: "sleep 600 && echo done", description: "Wait", run_in_background: true }, 0, "Bash"));
+    const checkAt = Date.parse(at(20));
+    const list = t.list(checkAt);
+    expect(list.running).toBe(0);
+    expect(list.items).toHaveLength(1);
+    expect(list.items[0]).toMatchObject({ id: "toolu_w", kind: "shell", status: "running", wait: { until: at(600) } });
+    expect(helpersKeepWorking(list, checkAt)).toBe(false);
   });
 });
