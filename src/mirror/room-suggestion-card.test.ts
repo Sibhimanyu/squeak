@@ -12,10 +12,18 @@ import type { Change } from "../native/work-state/index.js";
 import { DEFAULT_POLICY, type PondPolicy } from "../shared/pond-policy.js";
 import { MirrorStore } from "./mirror-store.js";
 import type { MirrorAdapter, MirrorMessage } from "./mirror-types.js";
-import { CARD_KEY_MAX, encodeCardKey, parseCardKey, RoomCardTaps, type CardTap } from "./room-card-taps.js";
+import {
+  CARD_CHANGED,
+  CARD_KEY_MAX,
+  encodeCardKey,
+  parseCardKey,
+  RoomCardTaps,
+  type CardTap,
+} from "./room-card-taps.js";
 import { RoomMirror } from "./room-mirror.js";
 import { REPLACED_TEXT, suggestionFamily, suggestionText, type SuggestionFacts } from "./suggestion-card.js";
-import { liveSuggestion, suggestionPort, type SuggestionTasks } from "./suggestion-port.js";
+import { suggestionPort, type SuggestionTasks } from "./suggestion-port.js";
+import { suggestionCardOf } from "../native/task-suggestion-card.js";
 
 class FakeAdapter implements MirrorAdapter {
   readonly platform = "cliq";
@@ -51,6 +59,7 @@ const facts = (version: number, over: Partial<SuggestionFacts> = {}): Suggestion
     ],
   },
   goesTo: "Pixel",
+  buttons: ["go", "newDuck", "drop"],
   ...over,
 });
 
@@ -96,11 +105,16 @@ function fakeTasks() {
   return { tasks, row, calls };
 }
 
-function setup(o: { policy?: PondPolicy; threadsOn?: boolean } = {}) {
+function setup(o: { policy?: PondPolicy; threadsOn?: boolean; project?: (card: unknown) => unknown } = {}) {
   const store = new NativeStore(":memory:");
   const mstore = new MirrorStore(new Database(":memory:"));
   const adapter = new FakeAdapter();
   const t = fakeTasks();
+  // The feed item, as RoomTasks.item() sends it: the card is the projection `suggestionCardOf`, which the Mac draws too.
+  if (o.project) {
+    const project = o.project;
+    t.tasks.item = (task) => ({ suggestionCard: project(suggestionCardOf(task)) as never });
+  }
   const port = suggestionPort(t.tasks, { ownerName: () => "Sibhi" });
   const listeners = new Set<(c: Change) => void>();
   const room = Object.assign(new EventEmitter(), {
@@ -173,7 +187,7 @@ function setup(o: { policy?: PondPolicy; threadsOn?: boolean } = {}) {
     user: { orgId: "org", ...who },
     ...over,
   });
-  return { adapter, mirror, mstore, taps, t, changed, revise, tap };
+  return { adapter, mirror, mstore, taps, t, changed, revise, tap, port };
 }
 
 const OWNER = { userId: OWNER_ZUID, name: "Sibhi" };
@@ -198,6 +212,34 @@ describe("the Suggested Task card", () => {
       expect(b.key.length).toBeLessThanOrEqual(CARD_KEY_MAX);
       expect(parseCardKey(b.key)).toMatchObject({ family: "s", taskId: "task:t1", ref: "1" });
     }
+  });
+
+  it("draws only the daemon's projection: its words and its buttons, nothing derived by the mirror", async () => {
+    const s = setup({
+      project: (card) => ({
+        ...(card as object),
+        title: "Words from the projection",
+        goesTo: "Projected Duck",
+        buttons: ["go", "drop"],
+      }),
+    });
+    s.changed();
+    await s.mirror.idle();
+    const card = s.adapter.posts[0]!;
+    expect(card.text.split("\n")[0]).toBe("**Words from the projection**");
+    expect(card.text).toContain("Goes to: Projected Duck");
+    expect(card.buttons?.map((b) => b.label)).toEqual(["Go", "Drop"]);
+    // A button the projection does not offer does nothing, even if its key is sent.
+    expect(await s.taps.handle(s.tap("n", OWNER))).toMatchObject({ status: "refused", reply: CARD_CHANGED });
+    expect(s.t.calls).toEqual([]);
+  });
+
+  it("offers New Duck only when the projection says Go names a Duck", async () => {
+    const s = setup();
+    s.t.row.suggestion = undefined as never;
+    s.changed();
+    await s.mirror.idle();
+    expect(s.adapter.posts[0]!.buttons?.map((b) => b.label)).toEqual(["Go", "Drop"]);
   });
 
   it("says a new Duck when no Duck is picked, and one message in the singular", () => {
@@ -305,7 +347,7 @@ describe("the Suggested Task card", () => {
     s.changed();
     await s.mirror.idle();
     expect(s.adapter.posts).toHaveLength(0);
-    expect(liveSuggestion(s.t.row, POND)).toBeNull();
+    expect(s.port.live("task:t1")).toBeNull();
   });
 });
 

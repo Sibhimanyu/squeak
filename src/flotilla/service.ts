@@ -1548,15 +1548,16 @@ export class FlotillaService extends EventEmitter {
   async memberForAccount(
     projectId: string,
     accountId: string,
-  ): Promise<{ memberId: string; role: "owner" | "member" | "viewer"; policy: PondPolicy } | null> {
+  ): Promise<{ memberId: string; role: "owner" | "member" | "viewer"; policy: PondPolicy; name?: string } | null> {
     const pondId = this.sharedPondOfProject(projectId);
     const pond = pondId ? this.registry.get(pondId) : undefined;
     if (!pond) return null;
     const found = [...(await this.members(pond)).values()].find((m) => m.accountId === accountId);
     if (!found) return null;
     const policy = this.policyOf(pond);
-    if (isOwnerMember(found)) return { memberId: "owner", role: "owner", policy };
-    return { memberId: found.id, role: roleOfMember(found), policy };
+    const name = found.name?.trim();
+    if (isOwnerMember(found)) return { memberId: "owner", role: "owner", policy, ...(name ? { name } : {}) };
+    return { memberId: found.id, role: roleOfMember(found), policy, ...(name ? { name } : {}) };
   }
 
   /** The name this Mac goes by in one pond: what was typed at joining, else its own. */

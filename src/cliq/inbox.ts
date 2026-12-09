@@ -41,6 +41,8 @@ export interface CliqInboxRecord {
     parentMessageId?: string;
     /** A thread's title: the text of the message it was opened on (clipped). */
     title?: string;
+    /** The Participation handler cut a very long message (the first 4000 characters are in `body`). */
+    truncated?: true;
   };
   /** `joined`: carries `room.chatId` and `room.channelId` only (the bot was added to a channel). */
   /** `result`: the command a bridge result answers (the Incoming Webhook handler's relay fallback). */
@@ -343,6 +345,7 @@ export class CliqRelayInbox {
                 ? { parentMessageId: canonicalMessageId(asString(value.parentmessageid)) ?? "" }
                 : {}),
               title: asString(value.title),
+              ...(value.truncated === true ? { truncated: true as const } : {}),
             },
           }
         : {}),

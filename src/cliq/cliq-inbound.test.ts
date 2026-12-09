@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MirrorStore } from "../mirror/mirror-store.js";
 import { CliqChannel } from "./channel.js";
+import { logger } from "../utils/logger.js";
 import { CliqInboundJournal, DEAD_LETTER_KEEP, JOURNAL_WINDOW_MS, type JournalInbox } from "./cliq-inbound.js";
 import { mirrorHooks } from "./cliq-host.js";
 import { CLIQ_PLATFORM } from "./cliq-mirror.js";
@@ -171,7 +172,7 @@ describe("CliqInboundJournal: no silent drops", () => {
 
   it("logs one line per drop with the kind and reason only, never the text or an id", async () => {
     const lines: string[] = [];
-    const { logger } = await import("../utils/logger.js");
+
     const spy = vi.spyOn(logger, "info").mockImplementation((...a: unknown[]) => void lines.push(JSON.stringify(a)));
     const journal = new CliqInboundJournal(new Database(":memory:"));
     await journal.drain(relay([room("secret-id", { body: "private words" })]).inbox, async () => ({
@@ -362,5 +363,52 @@ describe("the relay inbox reports what it deletes unread", () => {
     expect(await inbox.list()).toEqual([]);
     expect(removed).toHaveLength(1);
     expect(journal.deadLetters().label).toBe("1 Cliq message not shown · bad signature");
+  });
+});
+
+describe("an op-seen probe", () => {
+  it("is handled quietly: no warning, no dead letter, nothing reaches the Room mirror", async () => {
+    const journal = new CliqInboundJournal(new Database(":memory:"));
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const onRoom = vi.fn(async () => undefined);
+    const records: CliqInboxRecord[] = [
+      {
+        id: "p1",
+        kind: "op-seen",
+        arg: "",
+        msgid: null,
+        body: "",
+        userId: "",
+        sentAt: 100,
+        operation: "message_reacted",
+      },
+    ];
+    const channel = new CliqChannel({
+      webhook: { post: vi.fn(async () => null) },
+      monitor: { onPush: () => () => undefined, onQuotaAlert: () => () => undefined, refresh: vi.fn() } as never,
+      store: { setMute: vi.fn(), clearMute: vi.fn() },
+      cards: {
+        setCliqCard: vi.fn(),
+        getCliqCard: vi.fn(() => null),
+        setCliqPending: vi.fn(),
+        takeCliqPending: vi.fn(() => null),
+      },
+      journal,
+      inbound: {
+        inbox: { list: async () => records.splice(0), delete: async () => undefined },
+        replier: {} as never,
+        ownerId: OWNER,
+        ownerEmail: "o@example.com",
+        onRoom,
+        hookStatus: () => "",
+        sessions: () => [],
+      },
+    });
+    await channel.pollOnce();
+    expect(journal.deadLetters().label).toBeNull();
+    expect(journal.pending()).toBe(0);
+    expect(onRoom).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

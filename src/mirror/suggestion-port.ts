@@ -2,35 +2,17 @@
 // and Drop buttons do, for whoever tapped. The one place the tap seam touches RoomTasks.
 
 import type { RoomTask, TaskOrigin } from "../native/room-tasks.js";
-import { carriedAuthors } from "../native/room-task-types.js";
-import type { SuggestionFacts, SuggestionsPort } from "./suggestion-card.js";
+import type { RoomTaskItem } from "../native/room-task-types.js";
+import { suggestionCardOf } from "../native/task-suggestion-card.js";
+import type { SuggestionsPort } from "./suggestion-card.js";
 
 /** The slice of RoomTasks the port uses (the real one fits). */
 export interface SuggestionTasks {
   get(id: string): { task: RoomTask; projectId: string } | null;
   /** The Task as the Room feed carries it (what the Mac decodes and draws); the real RoomTasks has it. Absent: the Task itself. */
-  item?(task: RoomTask): RoomTask;
+  item?(task: RoomTask): Pick<RoomTaskItem, "suggestionCard">;
   fromMessage(projectId: string, messageId: unknown, parentTaskId?: unknown, origin?: TaskOrigin): RoomTask;
   act(projectId: string, taskId: string, body: Record<string, unknown>): Promise<RoomTask>;
-}
-
-/** A Suggestion stands while its Task is proposed and waiting: not taken up, not dropped, not a sub-Task. */
-export function liveSuggestion(task: RoomTask, projectId: string): SuggestionFacts | null {
-  if (!task.proposed || task.state !== "waiting" || task.parentTaskId) return null;
-  // "Goes to" is the Suggestion's own title: the words the Mac's card draws (RoomTasks.swift `targetTitle`), not a second pick.
-  const duck = task.suggestion?.title?.trim() || null;
-  return {
-    taskId: task.id,
-    pondId: projectId,
-    version: task.suggestionVersion ?? 1,
-    title: task.title,
-    carries: task.carries ?? {
-      count: task.discussion.length,
-      from: carriedAuthors(task.discussion),
-    },
-    // A routing that sent it to a new Duck ("hatch"), or none yet, is "a new Duck".
-    goesTo: task.suggestion ? duck : null,
-  };
 }
 
 export function suggestionPort(tasks: SuggestionTasks, o: { ownerName?: () => string } = {}): SuggestionsPort {
@@ -51,8 +33,10 @@ export function suggestionPort(tasks: SuggestionTasks, o: { ownerName?: () => st
     },
     live: (taskId) => {
       const found = tasks.get(taskId);
-      // The feed item, as the Mac reads it, not the stored Task: one projection of the Suggestion.
-      return found ? liveSuggestion(tasks.item ? tasks.item(found.task) : found.task, found.projectId) : null;
+      if (!found) return null;
+      // The feed item's `suggestionCard`, as the Mac draws it: one projection of the Suggestion, nothing derived here.
+      const card = tasks.item ? tasks.item(found.task).suggestionCard : suggestionCardOf(found.task);
+      return card ? { ...card, taskId: found.task.id, pondId: found.projectId } : null;
     },
     pondOf: (taskId) => tasks.get(taskId)?.projectId ?? null,
     titleOf: (taskId) => tasks.get(taskId)?.task.title ?? null,

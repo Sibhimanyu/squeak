@@ -1,4 +1,5 @@
 import {
+  PermanentRefusal,
   PostAnswerLost,
   type MirrorAdapter,
   type MirrorMessage,
@@ -110,13 +111,6 @@ export interface PeopleBookOptions {
   seed?: (() => Array<{ name: string; id: string }>) | undefined;
 }
 
-let defaultPeople: PeopleBookOptions = {};
-
-/** The host sets where every new PeopleBook keeps its names and what it is seeded from (before the mirror starts). */
-export function configurePeople(options: PeopleBookOptions): void {
-  defaultPeople = options;
-}
-
 /**
  * Who in the Cliq channel can be @mentioned, by the name a Room message uses: seeded from the Squeak directory, plus
  * whoever spoke (their Cliq user id learned and kept in squeak.db, so `@Owner` still works after a restart).
@@ -125,7 +119,7 @@ export class PeopleBook {
   private readonly byName = new Map<string, string>();
   private readonly storage: PeopleStorage | undefined;
   private readonly seed: PeopleBookOptions["seed"];
-  constructor(options: PeopleBookOptions = defaultPeople) {
+  constructor(options: PeopleBookOptions = {}) {
     this.storage = options.storage;
     this.seed = options.seed;
     for (const { name, id } of this.storage?.load() ?? []) {
@@ -285,6 +279,9 @@ export class CliqMirrorAdapter implements MirrorAdapter {
     } catch (error) {
       // Cliq's webhook took the command but the handler's answer never came: it ran, so it must not be sent again.
       if (error instanceof BridgeError && error.answerLost) throw new PostAnswerLost();
+      // The handler answered that Cliq refused the post: the same post is refused again, so it is not retried.
+      if (error instanceof BridgeError && BRIDGE_REFUSAL.test(error.message))
+        throw new PermanentRefusal(error.message, error.message);
       throw error;
     } finally {
       if (self) this.o.echoes?.end();
@@ -390,8 +387,17 @@ export class CliqMirrorAdapter implements MirrorAdapter {
       return this.foundOrFallback(target, msg);
     }
     if (status >= 500) return this.foundOrFallback(target, msg);
+    const code = codeOf(answer);
+    const said = `Cliq refused the post (${status}${code ? ` ${code}` : ""})`;
+    // Refused for good: the channel is gone, the bot is not in it, or the request itself is wrong. No retry can fix it.
+    if (PERMANENT_CODES.has(code)) throw new PermanentRefusal(said, said);
+    // An auth or missing-scope answer: the relay bridge may still be allowed to post.
     if (status === 401 || status === 403 || status === 404) return undefined;
-    throw new BridgeError(`Cliq refused the post (${status}${codeOf(answer) ? ` ${codeOf(answer)}` : ""})`);
+    // Cliq asked to slow down or timed out: a later try works.
+    if (status === 408 || status === 429) throw new BridgeError(said);
+    // Any other 4xx (an empty-body refusal included): the same post is refused every time.
+    if (status >= 400 && status < 500) throw new PermanentRefusal(said, said);
+    throw new BridgeError(said);
   }
 
   private async foundOrFallback(target: string, msg: MirrorMessage): Promise<string | null | undefined> {
@@ -474,6 +480,13 @@ export class CliqMirrorAdapter implements MirrorAdapter {
     }
   }
 }
+
+/** Cliq's own codes for a post it refuses for good. */
+const PERMANENT_CODES: ReadonlySet<string> = new Set(["bot_not_member", "channel_not_exists", "extra_param_found"]);
+
+/** The handler's refusal sentences for a post (`refuse(...)` in the Deluge `send`): Cliq said no, a retry says it again. */
+const BRIDGE_REFUSAL =
+  /^Cliq refused the (thread post|post as you|post)\b|bot_not_member|channel_not_exists|extra_param_found/i;
 
 function messageIdOf(answer: string): string {
   try {

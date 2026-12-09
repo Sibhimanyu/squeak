@@ -236,7 +236,8 @@ export class CliqChannel {
 
   /** A Deluge piece that now reports another version than it did: tell the Room mirror to read the history again. */
   private noticeVersion(record: CliqInboxRecord): void {
-    if (record.kind === "room" || record.kind === "joined" || record.kind === "unknown") return;
+    if (record.kind === "room" || record.kind === "joined" || record.kind === "unknown" || record.kind === "op-seen")
+      return;
     const piece = record.src ?? record.kind;
     const v = pieceVersionOf(record);
     const before = this.heardV.get(piece);
@@ -279,6 +280,9 @@ export class CliqChannel {
   }
 
   private async handle(record: CliqInboxRecord, inbound: CliqInbound): Promise<Disposition> {
+    // A probe of a Participation operation Squeak does not act on: noted once in the log by the inbox, nothing to handle,
+    // and no dead letter (it is not a message that was lost).
+    if (record.kind === "op-seen") return;
     // Signed like every record (the inbox checked), but not a card command: the Room mirror decides who may speak.
     if (record.kind === "result") {
       inbound.onResult?.(record);

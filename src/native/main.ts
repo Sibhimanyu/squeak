@@ -89,6 +89,9 @@ export async function runHost(supportDir: string): Promise<void> {
     members: {
       memberFor: (projectId, accountId) => graph.flotilla?.service?.memberForAccount(projectId, accountId) ?? null,
     },
+    // A Member's "make it a task" from Cliq goes through the same approval gate as the Mac path, and the same hourly quota.
+    tasks: graph.tasks,
+    ...(graph.flotilla?.roomSync ? { memberSlots: graph.flotilla.roomSync.slots } : {}),
   });
   const { host, workspaces } = graph;
   // The one-time move of Pond folders into `~/squeak/<pond>/main` and `/streams` (flag `pondFolderMigration`, off until the

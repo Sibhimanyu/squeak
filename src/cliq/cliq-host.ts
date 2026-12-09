@@ -136,6 +136,7 @@ export function mirrorHooks(
         text: record.body,
         sentAt: record.sentAt,
         ...(room.action ? { action: room.action } : {}),
+        ...(room.truncated ? { truncated: true } : {}),
         ...(accountId ? { accountId } : {}),
         ...(room.chatType === "thread"
           ? {
