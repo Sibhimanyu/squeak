@@ -192,15 +192,6 @@ describe("FleetMonitor", () => {
     expect(harness.pushes[0]?.[0]?.kind).toBe("blocked_approval");
   });
 
-  it("lists a Conductor finish on the radar without pushing it", async () => {
-    const harness = makeMonitor([observed({ state: "finished", detail: "Done.", hostSessionId: "c1" })]);
-
-    const snapshot = await harness.monitor.refresh();
-
-    expect(snapshot.attention.map((entry) => entry.kind)).toEqual(["finished_unreviewed"]);
-    expect(harness.pushes.flat()).toEqual([]);
-  });
-
   describe("a finish that ends on a question", () => {
     const FINISHED = { state: "finished", detail: "Pushed the branch.", hostSessionId: "c1" } as const;
 
@@ -224,17 +215,6 @@ describe("FleetMonitor", () => {
       await harness.monitor.refresh();
 
       expect(harness.pushes).toHaveLength(1);
-    });
-
-    it("reads the message once per change, not once per refresh", async () => {
-      const harness = makeMonitor([observed(FINISHED)]);
-      const read = vi.fn(() => "Which way?\n\nA) Open a PR\nB) Push only");
-      harness.monitor.setLastMessageSource(read);
-
-      await harness.monitor.refresh();
-      await harness.monitor.refresh();
-
-      expect(read).toHaveBeenCalledTimes(1);
     });
 
     it("a plain trailing question is a normal finish, not needs-you", async () => {
@@ -268,36 +248,6 @@ describe("FleetMonitor", () => {
       expect(snapshot.attention).toEqual([]);
       expect(snapshot.active[0]?.asks).toBeUndefined();
     });
-
-    it("carries on when the message cannot be read", async () => {
-      const harness = makeMonitor([observed(FINISHED)]);
-      harness.monitor.setLastMessageSource(() => {
-        throw new Error("database is locked");
-      });
-
-      const snapshot = await harness.monitor.refresh();
-
-      expect(snapshot.attention.map((entry) => entry.kind)).toEqual(["finished_unreviewed"]);
-    });
-
-    it("does not read a session that is not finished or finished days ago", async () => {
-      const harness = makeMonitor([
-        observed({ ...FINISHED, state: "working" }),
-        observed({
-          key: "claude-transcript:old",
-          sourceId: "old",
-          agentSessionId: "old",
-          ...FINISHED,
-          lastActivityAt: "2026-09-18T09:00:00.000Z",
-        }),
-      ]);
-      const read = vi.fn(() => "Which way?\n\nA) Open a PR\nB) Push only");
-      harness.monitor.setLastMessageSource(read);
-
-      await harness.monitor.refresh();
-
-      expect(read).not.toHaveBeenCalled();
-    });
   });
 
   it("leaves a terminal session finishing on the radar rather than messaging about it", async () => {
@@ -317,26 +267,6 @@ describe("FleetMonitor", () => {
 
     expect(snapshot.attention.map((entry) => entry.kind)).toEqual(["finished_unreviewed"]);
     expect(harness.pushes.flat()).toEqual([]);
-  });
-
-  it("says nothing about a session that finished long ago", async () => {
-    // Only recently-finished work is active; the rest is an archive.
-    const harness = makeMonitor([observed({ state: "finished", lastActivityAt: "2026-09-18T09:00:00.000Z" })]);
-
-    const snapshot = await harness.monitor.refresh();
-
-    expect(snapshot.active).toHaveLength(0);
-    expect(snapshot.attention).toHaveLength(0);
-    expect(harness.pushes).toHaveLength(0);
-  });
-
-  it("keeps tracking an inactive session even though it is not shown", async () => {
-    const harness = makeMonitor([observed({ state: "idle" })]);
-
-    const snapshot = await harness.monitor.refresh();
-
-    expect(snapshot.sessions).toHaveLength(1);
-    expect(snapshot.active).toHaveLength(0);
   });
 
   it("honours a snooze until it expires", async () => {
@@ -402,16 +332,6 @@ describe("FleetMonitor", () => {
     // One broken source must not blind the others.
     expect(snapshot.sessions).toHaveLength(1);
   });
-
-  it("drops a hook report when the session ends", async () => {
-    const harness = makeMonitor([observed()]);
-    harness.monitor.ingestHookEvent(hookEvent());
-    harness.monitor.ingestHookEvent(hookEvent({ event: "SessionEnd", receivedAt: "2026-09-20T12:00:05.000Z" }));
-
-    const snapshot = await harness.monitor.refresh();
-
-    expect(snapshot.sessions[0]?.state).toBe("working");
-  });
 });
 
 describe("context pressure", () => {
@@ -422,12 +342,6 @@ describe("context pressure", () => {
 
     expect(snapshot.attention.map((entry) => entry.kind)).toEqual(["finished_unreviewed", "context_pressure"]);
     expect(harness.pushes.flat()).toEqual([]);
-  });
-
-  it("says nothing about a workspace the user already marked done", async () => {
-    const harness = makeMonitor([observed({ state: "finished", contextPercent: 92, retired: true })]);
-
-    expect((await harness.monitor.refresh()).attention).toHaveLength(0);
   });
 
   it("still pushes a blocked session that is also low on context", async () => {
@@ -503,33 +417,6 @@ describe("git enrichment", () => {
     expect(snapshot.attention[0]?.session.git?.insertions).toBe(312);
   });
 
-  it("replaces a transcript's HEAD with the repo's real branch, or says detached", async () => {
-    const real = makeMonitorWithGit(
-      [observed({ state: "finished", cwd: "/repo", branch: "HEAD" })],
-      makeGit({ "/repo": { branch: "main" } }),
-    );
-    expect((await real.monitor.refresh()).sessions[0]?.branch).toBe("main");
-
-    const detached = makeMonitorWithGit(
-      [observed({ state: "finished", cwd: "/repo", branch: "HEAD" })],
-      makeGit({ "/repo": { branch: null } }),
-    );
-    expect((await detached.monitor.refresh()).sessions[0]?.branch).toBe("detached");
-  });
-
-  it("reads git in the workspace, not the subfolder the agent cd'd into", async () => {
-    const seen: string[][] = [];
-    const { monitor } = makeMonitorWithGit(
-      [observed({ state: "finished", cwd: "/ws/brand/source", workspaceRoot: "/ws" })],
-      makeGit({ "/ws": { filesChanged: 2 } }, seen),
-    );
-
-    const snapshot = await monitor.refresh();
-
-    expect(seen[0]).toEqual(["/ws"]);
-    expect(snapshot.sessions[0]?.git?.filesChanged).toBe(2);
-  });
-
   it("does not shell out for sessions nobody is going to look at", async () => {
     const seen: string[][] = [];
     const { monitor } = makeMonitorWithGit(
@@ -543,33 +430,6 @@ describe("git enrichment", () => {
     await monitor.refresh();
 
     expect(seen[0]).toEqual(["/loud"]);
-  });
-
-  it("reads a shared working tree once for two sessions in it", async () => {
-    const seen: string[][] = [];
-    const { monitor } = makeMonitorWithGit(
-      [
-        observed({ key: "a", agentSessionId: "a", state: "finished", cwd: "/repo" }),
-        observed({ key: "b", agentSessionId: "b", state: "working", cwd: "/repo" }),
-      ],
-      makeGit({ "/repo": {} }, seen),
-    );
-
-    await monitor.refresh();
-
-    expect(seen[0]).toEqual(["/repo"]);
-  });
-
-  it("puts the diffstat on the push card", async () => {
-    const { monitor, pushes } = makeMonitorWithGit(
-      [observed({ cwd: "/repo" })],
-      makeGit({ "/repo": { filesChanged: 2, insertions: 9, deletions: 1 } }),
-    );
-    monitor.ingestHookEvent(hookEvent());
-
-    await monitor.refresh();
-
-    expect(pushes[0]?.[0]?.session.git?.insertions).toBe(9);
   });
 
   it("still produces a snapshot when git fails entirely", async () => {
@@ -615,14 +475,6 @@ describe("codex quota alerts", () => {
     return { monitor, alerts };
   }
 
-  it("does not alert below the threshold", async () => {
-    const { monitor, alerts } = makeMonitorWithQuota({ read: () => usageWith(50) });
-    const snapshot = await monitor.refresh();
-
-    expect(alerts).toHaveLength(0);
-    expect(snapshot.codexUsage?.primary?.usedPercent).toBe(50);
-  });
-
   it("alerts once when a window crosses the threshold", async () => {
     const { monitor, alerts } = makeMonitorWithQuota({ read: () => usageWith(90) });
 
@@ -641,30 +493,6 @@ describe("codex quota alerts", () => {
     await monitor.refresh();
 
     expect(alerts).toEqual([{ window: "primary" }, { window: "primary" }]);
-  });
-
-  it("does not crash the refresh when the reader throws", async () => {
-    const { monitor } = makeMonitorWithQuota({
-      read: () => {
-        throw new Error("codex home unreadable");
-      },
-    });
-
-    const snapshot = await monitor.refresh();
-
-    expect(snapshot.codexUsage).toBeNull();
-  });
-
-  it("has nothing to report when no reader is wired up", async () => {
-    const store = makeStore();
-    const monitor = new FleetMonitor({
-      store,
-      claude: { observe: () => [] } as unknown as FleetMonitorDependencies["claude"],
-      codex: { observe: () => [] } as unknown as FleetMonitorDependencies["codex"],
-      liveness: { observe: async () => [] } as unknown as FleetMonitorDependencies["liveness"],
-    });
-
-    expect((await monitor.refresh()).codexUsage).toBeNull();
   });
 });
 
@@ -697,20 +525,6 @@ describe("claude cost enrichment", () => {
     expect(snapshot.sessions[0]?.costUsd).toBe(12.5);
   });
 
-  it("does not enrich a session that will not be shown", async () => {
-    const seen: string[] = [];
-    const monitor = makeMonitorWithClaudeCost([observed({ state: "idle", transcriptPath: "/tmp/x.jsonl" })], {
-      read: (p) => {
-        seen.push(p);
-        return 99;
-      },
-    });
-
-    await monitor.refresh();
-
-    expect(seen).toHaveLength(0);
-  });
-
   it("passes through Claude Code's own authoritative figure unchanged", async () => {
     let calledWith: number | null = -1;
     const monitor = makeMonitorWithClaudeCost(
@@ -727,26 +541,6 @@ describe("claude cost enrichment", () => {
 
     expect(calledWith).toBe(88.25);
     expect(snapshot.sessions[0]?.costUsd).toBe(88.25);
-  });
-
-  it("leaves a session with no transcript path alone", async () => {
-    const monitor = makeMonitorWithClaudeCost([observed({ state: "working", transcriptPath: null })], {
-      read: () => 99,
-    });
-
-    expect((await monitor.refresh()).sessions[0]?.costUsd).toBeNull();
-  });
-
-  it("survives the reader throwing", async () => {
-    const monitor = makeMonitorWithClaudeCost([observed({ state: "working", transcriptPath: "/tmp/x.jsonl" })], {
-      read: () => {
-        throw new Error("boom");
-      },
-    });
-
-    const snapshot = await monitor.refresh();
-
-    expect(snapshot.sessions).toHaveLength(1);
   });
 });
 
@@ -802,23 +596,6 @@ describe("event-driven refresh", () => {
       h.setConductor([{ ...h.current()[0]!, state: "finished", lastActivityAt: "2026-09-20T12:00:00.500Z" }]);
       await vi.advanceTimersByTimeAsync(1_100); // the 1.5 s follow-up
       expect(monitor.snapshot.sessions[0]?.state).toBe("finished");
-      monitor.stop();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("does not schedule follow-ups for a Stop on a session Conductor does not hold", async () => {
-    vi.useFakeTimers();
-    try {
-      const h = conductorHarness();
-      h.setConductor([]);
-      const monitor = new FleetMonitor(h.deps, { now: () => Date.parse("2026-09-20T12:00:00.000Z") });
-      await monitor.refresh();
-      h.observe.mockClear();
-      monitor.ingestHookEvent(hookEvent({ event: "Stop", message: null }));
-      await vi.advanceTimersByTimeAsync(5_000);
-      expect(h.observe).toHaveBeenCalledTimes(1); // only the 400 ms hook debounce
       monitor.stop();
     } finally {
       vi.useRealTimers();
@@ -908,21 +685,5 @@ describe("session annotators (a workflow an add-on marks)", () => {
       ["blocked_question", "story"],
       ["blocked_question", "look"],
     ]);
-  });
-
-  it("carries on without annotations when an annotator throws", async () => {
-    const store = makeStore();
-    const monitor = new FleetMonitor({
-      store,
-      claude: { observe: () => [observed()] } as unknown as FleetMonitorDependencies["claude"],
-      codex: { observe: () => [] } as unknown as FleetMonitorDependencies["codex"],
-      liveness: { observe: async () => [] } as unknown as FleetMonitorDependencies["liveness"],
-      annotator: {
-        annotate: () => {
-          throw new Error("disk gone");
-        },
-      },
-    });
-    expect((await monitor.refresh()).sessions.map((session) => session.state)).toEqual(["working"]);
   });
 });

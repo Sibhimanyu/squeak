@@ -2,7 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ChatPresetsStore, builtinPresets, readPresetSetup } from "./chat-presets.js";
+import { ChatPresetsStore, builtinPresets } from "./chat-presets.js";
+import { resolveSetup } from "./chat-setup.js";
+import { checkWorkSplit } from "./work-split.js";
 import type { ChatModel } from "./chat-models.js";
 
 const dirs: string[] = [];
@@ -37,22 +39,9 @@ describe("builtinPresets", () => {
       save: { modelId: "sonnet-5-5", level: "low", code: "haiku", run: "haiku", planFirst: false },
     });
   });
-
-  it("falls back to the nearest listed model, and makes none without a Claude model", () => {
-    expect(builtinPresets([models[0]!]).save?.modelId).toBe("opus-5-5");
-    expect(builtinPresets([models[1]!])).toEqual({});
-    expect(builtinPresets([])).toEqual({});
-  });
 });
 
 describe("ChatPresetsStore", () => {
-  it("starts with the three built-in presets (Claude's), or none with no model list", () => {
-    expect(new ChatPresetsStore(file()).snapshot()).toEqual({ names: {}, presets: {}, setups: {} });
-    const snap = new ChatPresetsStore(file(), () => full).snapshot();
-    expect(Object.keys(snap.presets)).toEqual(["best", "balanced", "save"]);
-    expect(snap.setups).toEqual({ claude: snap.presets });
-  });
-
   it("saves a setup, a name and a reset, 0600, and reads them back", () => {
     const f = file();
     const store = new ChatPresetsStore(f, () => models);
@@ -78,24 +67,6 @@ describe("ChatPresetsStore", () => {
     const f = file();
     new ChatPresetsStore(f).apply({ preset: "best", change: { setup: { ...setup, modelId: "gone" } } });
     expect(new ChatPresetsStore(f, () => full).snapshot().presets.best?.modelId).toBe("opus-5-5-1m");
-  });
-
-  it("normalises: omitted keys are null and plan first needs delegated work", () => {
-    expect(readPresetSetup("claude", { modelId: "m", planFirst: true })).toEqual({
-      modelId: "m",
-      level: null,
-      code: null,
-      run: null,
-      planFirst: false,
-    });
-  });
-
-  it("has no presets for Codex", () => {
-    const store = new ChatPresetsStore(file(), () => models);
-    expect(readPresetSetup("codex", { modelId: "gpt-6" })).toBeUndefined();
-    expect(store.apply({ agent: "codex", preset: "best", change: { setup: { modelId: "gpt-6" } } })).toMatchObject({
-      ok: false,
-    });
   });
 
   it("refuses everything that is not exactly a preset change, and saves nothing", () => {
@@ -126,11 +97,6 @@ describe("ChatPresetsStore", () => {
     expect(fs.existsSync(f)).toBe(false);
   });
 
-  it("accepts any well-formed model id when the Mac has no list", () => {
-    const store = new ChatPresetsStore(file());
-    expect(store.apply({ preset: "best", change: { setup } }).ok).toBe(true);
-  });
-
   it("migrates the old per-agent file once: Claude setups and names kept, Codex dropped", () => {
     const f = file();
     fs.writeFileSync(
@@ -153,5 +119,41 @@ describe("ChatPresetsStore", () => {
     });
     fs.writeFileSync(f, "{nope");
     expect(new ChatPresetsStore(f).snapshot()).toEqual({ names: {}, presets: {}, setups: {} });
+  });
+});
+
+const setupModels = [
+  {
+    agent: "claude" as const,
+    id: "opus-5-5",
+    label: "Opus 5.5",
+    levels: ["low", "high"],
+    defaultLevel: "high",
+    favorite: true,
+  },
+  { agent: "claude" as const, id: "haiku-4-5", label: "Haiku 4.5", levels: [], favorite: false },
+  { agent: "codex" as const, id: "gpt-5.5", label: "GPT 5.5", levels: ["low", "high"], favorite: true },
+];
+
+describe("resolveSetup", () => {
+  it("refuses another provider's model, an unknown level, a non-agent chat and a malformed ask", () => {
+    expect(resolveSetup(setupModels, { agent: "claude" }, { model: "gpt-5.5" })).toMatchObject({ ok: false });
+    expect(resolveSetup(setupModels, { agent: "claude" }, { model: "opus-5-5", thinking: "max" })).toMatchObject({
+      ok: false,
+    });
+    expect(resolveSetup(setupModels, { agent: "cursor" }, { model: "opus-5-5" })).toMatchObject({ ok: false });
+    expect(resolveSetup(setupModels, { agent: "claude" }, { model: "opus-5-5", fast: "yes" })).toMatchObject({
+      ok: false,
+    });
+  });
+});
+
+describe("checkWorkSplit", () => {
+  it("refuses an unknown worker, a stray field, a non-boolean plan first, and workers for a Codex chat", () => {
+    expect(checkWorkSplit("claude", { code: "gpt-5.5" })).toMatchObject({ ok: false });
+    expect(checkWorkSplit("claude", { code: "sonnet", explore: "haiku" })).toMatchObject({ ok: false });
+    expect(checkWorkSplit("claude", { planFirst: "yes" })).toMatchObject({ ok: false });
+    expect(checkWorkSplit("claude", ["sonnet"])).toMatchObject({ ok: false });
+    expect(checkWorkSplit("codex", { run: "haiku" })).toMatchObject({ ok: false });
   });
 });

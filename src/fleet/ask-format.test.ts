@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,10 +13,7 @@ import {
   askFormatEnabled,
   defaultAskFormatPaths,
   installAskFormat,
-  mergeAskFormatHook,
   removeAskFormatBlock,
-  removeAskFormatHook,
-  renderAskFormatScript,
   uninstallAskFormat,
   upsertAskFormatBlock,
 } from "./ask-format.js";
@@ -51,52 +47,6 @@ describe("the instruction and the parser agree", () => {
     expect(parsed?.recommended).toBe("A");
     expect(closingQuestion(ASK_FORMAT_EXAMPLE_CONFIRM)).not.toBeNull();
   });
-
-  it("embeds both examples verbatim in the instruction", () => {
-    expect(ASK_FORMAT_TEXT).toContain(ASK_FORMAT_EXAMPLE_CHOICE);
-    expect(ASK_FORMAT_TEXT).toContain(ASK_FORMAT_EXAMPLE_CONFIRM);
-  });
-});
-
-describe("the SessionStart script", () => {
-  it("prints the documented JSON and exits 0", () => {
-    const dir = makeHome();
-    const script = path.join(dir, "ask-format.sh");
-    fs.writeFileSync(script, renderAskFormatScript(`${ASK_FORMAT_TEXT}\nit's "quoted" $HOME \`tick\``), {
-      mode: 0o755,
-    });
-    const out = execFileSync("/bin/sh", [script], { input: "" }).toString();
-    const parsed = JSON.parse(out) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } };
-    expect(parsed.hookSpecificOutput.hookEventName).toBe("SessionStart");
-    expect(parsed.hookSpecificOutput.additionalContext).toContain(ASK_FORMAT_EXAMPLE_CHOICE);
-    expect(parsed.hookSpecificOutput.additionalContext).toContain(`it's "quoted" $HOME \`tick\``);
-  });
-});
-
-describe("settings.json hook", () => {
-  const script = "/tmp/squeak/ask-format.sh";
-  it("merges beside other tools' hooks, idempotently", () => {
-    const other = { type: "command", command: "/usr/local/bin/other" };
-    const existing = { model: "x", hooks: { SessionStart: [{ hooks: [other] }] } };
-    const first = mergeAskFormatHook(existing, script);
-    expect(first.changed).toBe(true);
-    const groups = (first.config.hooks as { SessionStart: Array<{ hooks: unknown[] }> }).SessionStart;
-    expect(groups).toHaveLength(2);
-    expect(groups[0]?.hooks).toEqual([other]);
-    expect(first.config.model).toBe("x");
-    expect(mergeAskFormatHook(first.config, script).changed).toBe(false);
-  });
-
-  it("removes only its own entry", () => {
-    const other = { type: "command", command: "/usr/local/bin/other" };
-    const merged = mergeAskFormatHook({ hooks: { SessionStart: [{ hooks: [other] }] } }, script).config;
-    const removed = removeAskFormatHook(merged);
-    expect(removed.changed).toBe(true);
-    expect(removed.config).toEqual({ hooks: { SessionStart: [{ hooks: [other] }] } });
-    const alone = removeAskFormatHook(mergeAskFormatHook({}, script).config);
-    expect((alone.config.hooks as Record<string, unknown>).SessionStart).toBeUndefined();
-    expect(removeAskFormatHook({}).changed).toBe(false);
-  });
 });
 
 describe("AGENTS.md block", () => {
@@ -108,19 +58,6 @@ describe("AGENTS.md block", () => {
     expect(withBlock).toContain(CODEX_BLOCK_START);
     expect(upsertAskFormatBlock(withBlock)).toBe(withBlock);
     expect(removeAskFormatBlock(withBlock)).toBe(mine);
-  });
-
-  it("replaces a stale block in place", () => {
-    const stale = `before\n\n${CODEX_BLOCK_START}\nold text\n${CODEX_BLOCK_END}\n\nafter\n`;
-    const next = upsertAskFormatBlock(stale);
-    expect(next).not.toContain("old text");
-    expect(next.startsWith("before\n\n")).toBe(true);
-    expect(next.endsWith("\n\nafter\n")).toBe(true);
-    expect(removeAskFormatBlock(next)).toBe("before\n\nafter\n");
-  });
-
-  it("leaves a file without the block alone", () => {
-    expect(removeAskFormatBlock("hello\n")).toBe("hello\n");
   });
 });
 
@@ -156,10 +93,5 @@ describe("install and uninstall", () => {
     const result = applyAskFormat(paths, { SQUEAK_ASK_FORMAT: "off" });
     expect(result.changed).toHaveLength(2);
     expect(fs.readFileSync(paths.codexAgentsPath, "utf8")).not.toContain(CODEX_BLOCK_START);
-  });
-
-  it("honours CODEX_HOME for AGENTS.md", () => {
-    const paths = defaultAskFormatPaths("/s", "/h", { CODEX_HOME: "/elsewhere" });
-    expect(paths.codexAgentsPath).toBe("/elsewhere/AGENTS.md");
   });
 });

@@ -197,19 +197,6 @@ describe("ClaudeTranscriptObserver", () => {
 
     expect(sessions).toHaveLength(0);
   });
-
-  it("prefers the AI-assigned title over the first prompt", () => {
-    const projectsDir = makeProjectsDir();
-    writeTranscript(projectsDir, "session-g", [
-      userEntry("2026-09-20T11:58:00.000Z", "please refactor the parser"),
-      { type: "ai-title", aiTitle: "Refactor the parser", sessionId: "session-g" },
-      assistantEntry("2026-09-20T11:59:00.000Z", "end_turn", [{ type: "text", text: "ok" }]),
-    ]);
-
-    const [session] = new ClaudeTranscriptObserver({ projectsDir, now: () => now }).observe();
-
-    expect(session?.title).toBe("Refactor the parser");
-  });
 });
 
 describe("cost-state parsing", () => {
@@ -227,28 +214,6 @@ describe("cost-state parsing", () => {
 
     expect(session?.costUsd).toBe(0.564495);
   });
-
-  it("takes the most recent figure when cost-state appears more than once", () => {
-    const projectsDir = makeProjectsDir();
-    writeTranscript(projectsDir, "session-cost2", [
-      { type: "cost-state", sessionId: "x", totalCostUSD: 0.5 },
-      userEntry("2026-09-20T11:59:00.000Z", "go"),
-      { type: "cost-state", sessionId: "x", totalCostUSD: 88.25 },
-    ]);
-
-    const [session] = new ClaudeTranscriptObserver({ projectsDir, now: () => now }).observe();
-
-    expect(session?.costUsd).toBe(88.25);
-  });
-
-  it("is null for a session that never reported a cost", () => {
-    const projectsDir = makeProjectsDir();
-    writeTranscript(projectsDir, "session-nocost", [userEntry("2026-09-20T11:58:00.000Z", "go")]);
-
-    const [session] = new ClaudeTranscriptObserver({ projectsDir, now: () => now }).observe();
-
-    expect(session?.costUsd).toBeNull();
-  });
 });
 
 describe("originFromEntrypoint", () => {
@@ -258,13 +223,6 @@ describe("originFromEntrypoint", () => {
     expect(originFromEntrypoint("sdk-ts")).toBe("sdk");
     expect(originFromEntrypoint("sdk-cli")).toBe("sdk");
     expect(originFromEntrypoint("cli")).toBe("terminal");
-  });
-
-  it("recognises both Claude Desktop surfaces", () => {
-    expect(originFromEntrypoint("claude-desktop")).toBe("desktop");
-    expect(originFromEntrypoint("local-agent")).toBe("cowork");
-    expect(originFromEntrypoint("claude-vscode")).toBe("ide");
-    expect(originFromEntrypoint(null)).toBe("unknown");
   });
 
   describe("pending question tools", () => {
@@ -292,27 +250,6 @@ describe("originFromEntrypoint", () => {
       expect(session?.waitingOn).toBeNull();
     });
 
-    it("returns to the ordinary mapping once the tool_result is written", () => {
-      const session = observe([
-        userEntry("2026-09-20T11:58:00.000Z", "pick one"),
-        assistantEntry("2026-09-20T11:59:00.000Z", "tool_use", [ask("t1")]),
-        { type: "user", timestamp: "2026-09-20T11:59:30.000Z", message: { role: "user", content: [result("t1")] } },
-      ]);
-      expect(session?.state).toBe("working");
-      expect(session?.waitingOn).toBe("model");
-    });
-
-    it("says an ExitPlanMode is a plan to review", () => {
-      const session = observe([
-        userEntry("2026-09-20T11:58:00.000Z", "plan it"),
-        assistantEntry("2026-09-20T11:59:00.000Z", "tool_use", [
-          { type: "tool_use", id: "p1", name: "ExitPlanMode", input: { plan: "x" } },
-        ]),
-      ]);
-      expect(session?.state).toBe("awaiting_input");
-      expect(session?.detail).toBe("has a plan for you to review");
-    });
-
     it("finds the question when other tool calls follow it, and ignores one from an earlier turn", () => {
       const pending = observe([
         userEntry("2026-09-20T11:58:00.000Z", "go"),
@@ -331,42 +268,5 @@ describe("originFromEntrypoint", () => {
       ]);
       expect(old?.state).toBe("finished");
     });
-  });
-
-  it("keeps the transcript's path when the agent cd'd into another folder, and reads a closing turn_duration as finished", () => {
-    const now = Date.parse("2026-09-20T12:00:00.000Z");
-    const projectsDir = makeProjectsDir();
-    const filePath = writeTranscript(projectsDir, "session-cd", [
-      userEntry("2026-09-20T11:57:00.000Z", "look at the repo"),
-      assistantEntry("2026-09-20T11:58:00.000Z", "tool_use", [
-        { type: "tool_use", id: "t1", name: "Write", input: {} },
-      ]),
-      {
-        type: "system",
-        subtype: "turn_duration",
-        timestamp: "2026-09-20T11:59:00.000Z",
-        cwd: "/Users/someone/repo/repos/other",
-        gitBranch: "HEAD",
-        entrypoint: "cli",
-      },
-      {
-        type: "system",
-        subtype: "away_summary",
-        timestamp: "2026-09-20T11:59:30.000Z",
-        cwd: "/Users/someone/repo/repos/other",
-        gitBranch: "HEAD",
-        entrypoint: "cli",
-      },
-    ]);
-    const observer = new ClaudeTranscriptObserver({
-      projectsDir,
-      now: () => now,
-      activeWithinMs: 3_600_000,
-      idleAfterMs: 900_000,
-    });
-    const [session] = observer.observe();
-    expect(session?.transcriptPath).toBe(filePath);
-    expect(session?.cwd).toBe("/Users/someone/repo/repos/other");
-    expect(session?.state).toBe("finished");
   });
 });

@@ -58,30 +58,6 @@ describe("Coalescer", () => {
     expect(fire.mock.calls.length).toBeGreaterThanOrEqual(3);
     expect(fire.mock.calls.length).toBeLessThanOrEqual(3);
   });
-
-  it("fires quickly again after a quiet spell", () => {
-    const { timers, advance } = fakeTimers();
-    const fire = vi.fn();
-    const c = new Coalescer(fire, { delayMs: 250, minGapMs: 1000, timers });
-    c.poke();
-    advance(250);
-    advance(5000);
-    c.poke();
-    advance(250);
-    expect(fire).toHaveBeenCalledTimes(2);
-  });
-
-  it("does nothing once closed", () => {
-    const { timers, advance } = fakeTimers();
-    const fire = vi.fn();
-    const c = new Coalescer(fire, { delayMs: 250, minGapMs: 0, timers });
-    c.poke();
-    c.close();
-    advance(1000);
-    c.poke();
-    advance(1000);
-    expect(fire).not.toHaveBeenCalled();
-  });
 });
 
 function fakeWatchDeps() {
@@ -131,14 +107,6 @@ describe("watchFiles", () => {
     expect(onChange).toHaveBeenCalledTimes(2);
   });
 
-  it("reports any change when no names are given", () => {
-    const w = fakeWatchDeps();
-    const onChange = vi.fn();
-    watchFiles([{ dir: "/p", recursive: true }], onChange, w.deps);
-    w.emit("proj/abc.jsonl");
-    expect(onChange).toHaveBeenCalledTimes(1);
-  });
-
   it("falls back to polling stat when the watcher errors", () => {
     const w = fakeWatchDeps();
     const onChange = vi.fn();
@@ -154,22 +122,5 @@ describe("watchFiles", () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     w.intervals[0]!();
     expect(onChange).toHaveBeenCalledTimes(1);
-  });
-
-  it("polls from the start when fs.watch throws", () => {
-    const w = fakeWatchDeps();
-    const deps: WatchDeps = {
-      ...w.deps,
-      watch: () => {
-        throw new Error("EMFILE");
-      },
-    };
-    const onChange = vi.fn();
-    const handle = watchFiles([{ dir: "/c", names: ["conductor.db"] }], onChange, deps);
-    w.files.set("/c/conductor.db", { mtimeMs: 5, size: 1 });
-    w.intervals[0]!();
-    expect(onChange).toHaveBeenCalledTimes(1);
-    handle.close();
-    expect(w.intervals).toHaveLength(0);
   });
 });

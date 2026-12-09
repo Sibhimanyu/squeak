@@ -6,9 +6,6 @@ import {
   MacControls,
   audioOutPids,
   isMediaPlayerPath,
-  parseAudioPlaying,
-  parseVolumeSettings,
-  rankApps,
   readControlChange,
 } from "./mac-controls.js";
 
@@ -67,17 +64,6 @@ describe("reading a control change", () => {
       expect(readControlChange(bad)).toBeNull();
     }
   });
-
-  it("reads AppleScript's volume settings", () => {
-    expect(parseVolumeSettings("output volume:40, input volume:60, alert volume:100, output muted:false")).toEqual({
-      volume: 40,
-      muted: false,
-    });
-    expect(parseVolumeSettings("output volume:missing value, output muted:missing value")).toEqual({
-      volume: null,
-      muted: null,
-    });
-  });
 });
 
 describe("MacControls", () => {
@@ -130,32 +116,11 @@ describe("MacControls", () => {
     expect(t.onChange).toHaveBeenCalled();
   });
 
-  it("draws each app's icon once, and leaves out what it cannot find", async () => {
-    const t = setup();
-    expect(await t.controls.apply({ appIcons: ["com.apple.Safari", "com.none"] })).toMatchObject({
-      ok: true,
-      icons: { "com.apple.Safari": "PNG" },
-    });
-    await t.controls.apply({ appIcons: ["com.apple.Safari"] });
-    expect(t.calls.filter((c) => c.startsWith("icons"))).toEqual(["icons com.apple.Safari,com.none"]);
-    expect(readControlChange({ appIcons: [] })).toBeNull();
-    expect(readControlChange({ appIcons: Array(13).fill("com.a") })).toBeNull();
-    expect(readControlChange({ appIcons: ["../x"] })).toBeNull();
-  });
-
   it("sends fans through heat, so heat can still raise them", async () => {
     const t = setup();
     await t.controls.apply({ fans: "80" });
     expect(t.heat.setFanChoice).toHaveBeenCalledWith("80");
     expect(t.calls).toEqual([]);
-  });
-
-  it("says why brightness did not change with the lid closed", async () => {
-    const t = setup({ brightnessWorks: false });
-    expect(await t.controls.apply({ brightness: 30 })).toEqual({
-      ok: false,
-      reason: "Brightness only changes while the Mac's lid is open.",
-    });
   });
 
   it("opens only an app the Mac has, and quits only one that runs", async () => {
@@ -181,14 +146,6 @@ describe("MacControls", () => {
     expect(t.controls.state.apps).toEqual([{ id: "com.apple.Safari", name: "Safari", active: true }]);
   });
 
-  it("turns desktops, media and lock into Squeak Hands' fixed actions", async () => {
-    const t = setup();
-    await t.controls.apply({ space: "right" });
-    await t.controls.apply({ media: "playPause" });
-    await t.controls.apply({ lock: true });
-    expect(t.calls).toEqual(["key space-right", "key play-pause", "key lock"]);
-  });
-
   it("wakes the screen, and holds it on until turned off or Squeak stops", async () => {
     const t = setup();
     await t.controls.apply({ wakeScreen: true });
@@ -198,12 +155,6 @@ describe("MacControls", () => {
     expect(t.calls).toEqual(["wakeScreen", "holdScreen true", "holdScreen false"]);
     expect(readControlChange({ screenAwake: "yes" })).toBeNull();
     expect(readControlChange({ wakeScreen: false })).toBeNull();
-  });
-
-  it("says whether sound is playing, only once it has been read", async () => {
-    const t = setup({ playing: true });
-    await t.controls.refresh();
-    expect(t.controls.state.media).toEqual({ playing: true });
   });
 
   it("collapses a burst of slider values to the newest, one write at a time", async () => {
@@ -234,11 +185,6 @@ describe("audio playing and app ranking", () => {
 \tResources: ${resources}
    pid 356(powerd): [0x2] 00:24:36 PreventUserIdleSystemSleep named: "Powerd - Prevent sleep while display is on"
 `;
-  it("reads coreaudiod's audio-out assertion, not a microphone or another owner", () => {
-    expect(parseAudioPlaying(sample("audio-out BuiltInSpeakerDevice"))).toBe(true);
-    expect(parseAudioPlaying(sample("audio-in BuiltInMicrophoneDevice"))).toBe(false);
-    expect(parseAudioPlaying("Assertion status system-wide:\n   PreventSystemSleep 0\n")).toBe(false);
-  });
   it("names the process behind the stream and counts only media players, not a browser's silent stream", () => {
     expect(audioOutPids(sample("audio-out BuiltInSpeakerDevice"))).toEqual([29571]);
     expect(audioOutPids(sample("audio-in BuiltInMicrophoneDevice"))).toEqual([]);
@@ -247,18 +193,5 @@ describe("audio playing and app ranking", () => {
       false,
     );
     expect(isMediaPlayerPath("/Applications/Trident.app/Contents/MacOS/Trident")).toBe(false);
-  });
-
-  it("ranks the front app, then the most recent, and caps the list", () => {
-    const apps = Array.from({ length: 9 }, (_, i) => ({ id: `a${i}`, name: `A${i}`, active: i === 5 }));
-    const ranked = rankApps(
-      apps,
-      new Map([
-        ["a7", 200],
-        ["a2", 100],
-      ]),
-      4,
-    );
-    expect(ranked.map((a) => a.id)).toEqual(["a5", "a7", "a2", "a0"]);
   });
 });

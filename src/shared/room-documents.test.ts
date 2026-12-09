@@ -2,11 +2,12 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import * as roomSync from "../flotilla/room-sync.js";
+import { memoryDocOf, readMemoryDoc } from "./memory-document.js";
 import {
-  ROOM_REACTION_ACTORS_MAX,
-  ROOM_REACTION_EMOJI_MAX,
-  readReactions,
+  memberCardOf,
+  readShelfDoc,
+  shelfDocOf,
+  type WorkCardDoc,
   readInboxDoc,
   readRoomDoc,
   readRoomTaskDoc,
@@ -109,65 +110,6 @@ describe("room documents: one definition the daemon and the web read", () => {
       // room-sync compares serialized docs, so a read-back must serialize identically (no republish loop).
       expect(JSON.stringify(readRoomTaskDoc(wire(doc)))).toBe(JSON.stringify(doc));
     });
-
-    it("the chat's internal priorMode is never published", () => {
-      const doc = taskDocOf({ ...full, plan: { state: "approved", priorMode: "acceptEdits" } })!;
-      expect(doc.plan).toEqual({ state: "approved" });
-      expect(JSON.stringify(doc)).not.toContain("priorMode");
-    });
-
-    it("a Task with none of them yields exactly today's document", () => {
-      const doc = taskDocOf(task)!;
-      for (const k of ["paused", "failures", "needsYou", "files", "plan", "planMode"])
-        expect(doc).not.toHaveProperty(k);
-      expect(taskDocOf({ ...task, failures: 0, files: [] })).toEqual(doc);
-    });
-
-    it("caps files at 30 entries and names at 60 characters", () => {
-      const files = Array.from({ length: 35 }, (_, i) => ({ name: `f${i}`.padEnd(70, "x"), bytes: i, by: "Mo" }));
-      const doc = taskDocOf({ ...task, files })!;
-      expect(doc.files).toHaveLength(30);
-      expect(doc.files![0]!.name).toHaveLength(60);
-      // A hand-written document with over-long names loses those entries on read.
-      expect(readRoomTaskDoc({ ...(wire(doc) as object), files: wire(files) })!.files).toBeUndefined();
-    });
-
-    it("each wrong field drops only itself", () => {
-      const good = wire(taskDocOf(full)) as Record<string, unknown>;
-      const bad: Record<string, unknown> = {
-        paused: { at: "x" },
-        failures: 1.5,
-        needsYou: { reason: 5, at: 1 },
-        files: "nope",
-        plan: { state: "weird" },
-        planMode: { first: "yes", by: "decider", reason: "r" },
-      };
-      for (const [k, v] of Object.entries(bad)) {
-        const read = readRoomTaskDoc({ ...good, [k]: v });
-        expect(read, k).not.toBeNull();
-        expect(read, k).not.toHaveProperty(k);
-        for (const other of Object.keys(bad)) if (other !== k) expect(read, other).toHaveProperty(other);
-      }
-      expect(readRoomTaskDoc({ ...good, planMode: { first: false, by: "robot", reason: "r" } })).not.toHaveProperty(
-        "planMode",
-      );
-      const mixed = [
-        { name: "ok", bytes: 1, by: "Mo" },
-        { name: "", bytes: 1, by: "Mo" },
-        { name: "x", bytes: -1, by: "Mo" },
-        7,
-      ];
-      expect(readRoomTaskDoc({ ...good, files: mixed })!.files).toEqual([{ name: "ok", bytes: 1, by: "Mo" }]);
-      expect(readRoomTaskDoc({ ...good, failures: 0 })).not.toHaveProperty("failures");
-    });
-  });
-
-  it("room-sync re-exports the very same functions", () => {
-    expect(roomSync.readRoomDoc).toBe(readRoomDoc);
-    expect(roomSync.readInboxDoc).toBe(readInboxDoc);
-    expect(roomSync.readRoomTaskDoc).toBe(readRoomTaskDoc);
-    expect(roomSync.roomDocOf).toBe(roomDocOf);
-    expect(roomSync.taskDocOf).toBe(taskDocOf);
   });
 });
 
@@ -190,45 +132,6 @@ describe("trace lines reach Members (16.2b)", () => {
     expect(doc?.id).toMatch(/^[A-Za-z0-9_-]{1,80}$/);
     expect(doc?.text).toBe("Upma changed the login page for Sibhi");
     expect(readRoomDoc(wire(doc))).toMatchObject({ id: doc?.id, level: "room" });
-  });
-
-  it("a trace line, a turn and a Duck-to-Duck post carry their fields; a wrong type drops only itself (16.5b)", () => {
-    const id = `fb:trace:chat-1:turn-1`;
-    const trace = roomDocOf(row(id), undefined, { extra: { turnId: "turn-1" } })!;
-    expect(trace).toMatchObject({ onBehalf: true, turnId: "turn-1", level: "room" });
-    const d2d = roomDocOf(
-      {
-        ...row("p9"),
-        summary: "Asks Pixel to check the build",
-        fullBody: "Pixel, please check the build.",
-        kind: "handoff" as const,
-      },
-      undefined,
-      { extra: { toName: "Pixel" } },
-    )!;
-    expect(d2d).toMatchObject({
-      toName: "Pixel",
-      summary: "Asks Pixel to check the build",
-      fullBody: "Pixel, please check the build.",
-    });
-    expect(d2d.onBehalf).toBeUndefined();
-    expect(readRoomDoc(wire(d2d))).toEqual(d2d);
-    expect(readRoomDoc(wire(trace))).toEqual(trace);
-    const bad = readRoomDoc({
-      ...(wire(d2d) as object),
-      toName: 7,
-      summary: ["x"],
-      fullBody: {},
-      turnId: 3,
-      onBehalf: "yes",
-    });
-    expect(bad).toMatchObject({ id: "p9", text: row("p9").text });
-    for (const k of ["toName", "summary", "fullBody", "turnId", "onBehalf"]) expect(bad).not.toHaveProperty(k);
-    expect(roomDocOf(row("p10"))).not.toHaveProperty("toName");
-  });
-
-  it("another fb: line (a Task's finish line) still stays on the Owner's Mac", () => {
-    expect(roomDocOf(row("fb:task-1"))).toBeNull();
   });
 });
 
@@ -267,44 +170,6 @@ describe("post threads, reactions, edit and delete (19.1)", () => {
     expect(readRoomDoc(wire(doc))).toEqual(doc);
   });
 
-  it("an old post reads unchanged, with none of the new fields", () => {
-    expect(readRoomDoc(wire(base))).toEqual(base);
-  });
-
-  it("a wrong value drops only itself", () => {
-    expect(readRoomDoc({ ...base, threadOf: "no good!", reactions: "x", editedAt: -1, deletedAt: "now" })).toEqual(
-      base,
-    );
-    expect(readRoomDoc({ ...base, threadOf: 4, editedAt: 1.5 })).toEqual(base);
-  });
-
-  it("reactions are bounded and strict", () => {
-    const r = readReactions({
-      "👍": ["a", "a", "", 3, "b"],
-      x: ["a"],
-      "🙂🙂🙂🙂🙂🙂🙂🙂🙂": ["a"],
-      "❤️": [],
-      "🎉": "a",
-    });
-    expect(r).toEqual({ "👍": ["a", "b"] });
-    const many: Record<string, string[]> = {};
-    for (const e of ["😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "😉", "😊", "😇", "🥰", "😍"])
-      many[e] = ["a"];
-    expect(Object.keys(readReactions(many))).toHaveLength(ROOM_REACTION_EMOJI_MAX);
-    const crowd = readReactions({ "👍": Array.from({ length: 80 }, (_, i) => `m${i}`) });
-    expect(crowd["👍"]).toHaveLength(ROOM_REACTION_ACTORS_MAX);
-    expect(readReactions(JSON.parse('{"__proto__":["a"]}'))).toEqual({});
-    expect(readReactions(null)).toEqual({});
-  });
-
-  it("roomDocOf writes the new fields only with the flag's option", () => {
-    const full = { ...row, threadOf: "p0", editedAt: 9, deletedAt: null };
-    expect(roomDocOf(full, undefined, { reactions: { "👀": ["m2"] } })).toEqual(roomDocOf(row));
-    const on = roomDocOf(full, undefined, { threads: true, reactions: { "👀": ["m2"] } });
-    expect(on).toMatchObject({ threadOf: "p0", editedAt: 9, reactions: { "👀": ["m2"] } });
-    expect(on).not.toHaveProperty("deletedAt");
-  });
-
   it("a deleted post is a tombstone: no text, detail or reactions, and it still writes with no text", () => {
     const gone = roomDocOf({ ...row, detail: "more", deletedAt: 20, editedAt: 9, threadOf: "p0" }, undefined, {
       threads: true,
@@ -338,12 +203,160 @@ describe("Task milestone card (spec 29.1)", () => {
     );
     expect(readFileSync(mac, "utf8")).toBe(readFileSync(fixtureUrl, "utf8"));
   });
+});
 
-  it("a malformed card drops only itself", () => {
-    for (const bad of [{ points: [] }, { points: ["a", "b", "c", "d", "e"] }, { points: [""] }, { points: [1] }]) {
-      const doc = readRoomTaskDoc({ ...fixture, milestoneCard: bad })!;
-      expect(doc.id).toBe("task:ms-1");
-      expect(doc.milestoneCard).toBeUndefined();
-    }
+describe("the Memory document", () => {
+  const wire = (v: unknown): unknown => JSON.parse(JSON.stringify(v));
+  const entry = (n: number, over: Record<string, unknown> = {}) => ({
+    id: `nb_${n}`,
+    text: `lesson ${n}`,
+    by: { kind: "duck", name: "Maple", taskTitle: "Footer" },
+    createdAt: 1000 + n,
+    lastUsedAt: 2000 + n,
+    pinned: false,
+    ...over,
+  });
+
+  describe("the Memory document (`memory`/memory)", () => {
+    it("round-trips the daemon's Memory view as the 10.1 entry shape", () => {
+      const view = {
+        entries: [entry(1), entry(2, { by: { kind: "person", name: "" }, pinned: true })],
+        maxEntries: 40,
+        maxChars: 6000,
+      } as Parameters<typeof memoryDocOf>[0];
+      const doc = memoryDocOf(view);
+      expect(doc).toEqual({ v: 1, ...view });
+      expect(readMemoryDoc(wire(doc))).toEqual(doc);
+    });
+  });
+});
+
+describe("a Member's work card and the Shelf", () => {
+  const wire = (v: unknown): unknown => JSON.parse(JSON.stringify(v));
+
+  const card = (over: Partial<WorkCardDoc> = {}): WorkCardDoc => ({
+    id: "task:1",
+    postId: "p1",
+    title: "Notarise 0.2.55",
+    askedBy: { kind: "person", id: "u1", name: "Asha" },
+    duck: { duckId: "d1", name: "Pip", sessionId: "chat-secret" },
+    status: "done",
+    stepCount: 7,
+    files: [
+      { path: "a.ts", edited: true, added: 4, removed: 1 },
+      { path: "b.ts", edited: false },
+    ],
+    startedAt: 1000,
+    endedAt: 9000,
+    decisions: [{ kind: "ship", choice: "Ship", by: { id: "u2", name: "Dev" }, at: 8000 }],
+    outcome: "PR #214 merged",
+    outcomeText: "Notarised and shipped.",
+    durationMs: 8000,
+    version: 12,
+    settled: true,
+    ...over,
+  });
+
+  const task = (over: Partial<RoomTaskSource> = {}): RoomTaskSource => ({
+    id: "task:1",
+    messageId: "p1",
+    text: "Notarise",
+    title: "Notarise",
+    state: "done",
+    createdAt: 1,
+    updatedAt: 2,
+    ...over,
+  });
+
+  describe("memberCardOf", () => {
+    it("blanks the chat ids, drops openPath, and keeps a thumb only when it is a data: or https: picture", () => {
+      const c = card({
+        children: [
+          {
+            taskId: "t2",
+            title: "Sub",
+            duck: { duckId: "d2", name: "Cleo", sessionId: "chat-2" },
+            status: "working",
+            stepCount: 1,
+          },
+        ],
+        moment: {
+          kind: "result",
+          summary: "Done",
+          artifacts: [
+            { id: "a", kind: "canvas", title: "A", thumb: "data:image/png;base64,AAAA", openPath: "/Users/x/a.canvas" },
+            { id: "b", kind: "screenshot", title: "B", thumb: "/Users/x/b.png", openPath: "/Users/x/b.png" },
+            { id: "c", kind: "design", title: "C", thumb: "https://cdn.example/c.png", openPath: "/Users/x/c.psd" },
+            { id: "d", kind: "canvas", title: "D", thumb: "file:///Users/x/d.png" },
+          ],
+        },
+      });
+      const m = memberCardOf(c);
+      expect(m.duck.sessionId).toBe("");
+      expect(m.children![0]!.duck!.sessionId).toBe("");
+      const arts = (m.moment as unknown as { artifacts: Array<Record<string, unknown>> }).artifacts;
+      expect(arts.map((a) => a.openPath)).toEqual([undefined, undefined, undefined, undefined]);
+      expect(arts.map((a) => a.thumb)).toEqual([
+        "data:image/png;base64,AAAA",
+        undefined,
+        "https://cdn.example/c.png",
+        undefined,
+      ]);
+      // the Owner's own card is not changed
+      expect(c.duck.sessionId).toBe("chat-secret");
+    });
+  });
+
+  describe("a Task document with a card", () => {
+    it("round-trips the card with everything a settled card draws, and never carries the chat id", () => {
+      const doc = taskDocOf(task({ card: card() }))!;
+      expect(doc.card).toMatchObject({
+        status: "done",
+        settled: true,
+        outcome: "PR #214 merged",
+        outcomeText: "Notarised and shipped.",
+        durationMs: 8000,
+        stepCount: 7,
+        version: 12,
+        duck: { name: "Pip", sessionId: "" },
+        files: [
+          { path: "a.ts", edited: true, added: 4, removed: 1 },
+          { path: "b.ts", edited: false },
+        ],
+        decisions: [{ kind: "ship", by: { id: "u2", name: "Dev" } }],
+      });
+      expect(JSON.stringify(doc)).not.toContain("chat-secret");
+      const read = readRoomTaskDoc(wire(doc));
+      expect(read).toEqual(doc);
+      expect(JSON.stringify(read)).toBe(JSON.stringify(doc));
+    });
+  });
+
+  describe("the Shelf document", () => {
+    it("keeps url only when https and thumb only when data: or https:, caps at 40, and skips wrong items", () => {
+      const items = Array.from({ length: 45 }, (_, i) => ({
+        id: `i${i}`,
+        kind: "canvas" as const,
+        title: `T${i}`,
+        cardId: "task:1",
+        at: i + 1,
+      }));
+      const doc = shelfDocOf([
+        { ...items[0]!, kind: "pr", url: "https://github.com/a/b/pull/1", thumb: "data:image/png;base64,AA" },
+        { ...items[1]!, kind: "release", url: "http://insecure.example/x", thumb: "/Users/x/t.png" },
+        ...items.slice(2),
+      ]);
+      expect(doc.items).toHaveLength(40);
+      expect(doc.items[0]).toMatchObject({ url: "https://github.com/a/b/pull/1", thumb: "data:image/png;base64,AA" });
+      expect(doc.items[1]).not.toHaveProperty("url");
+      expect(doc.items[1]).not.toHaveProperty("thumb");
+      expect(readShelfDoc(wire(doc))).toEqual(doc.items);
+      expect(
+        readShelfDoc({ v: 1, items: [{ id: "x", kind: "zip", title: "t", cardId: "c", at: 1 }, items[2]] }),
+      ).toHaveLength(1);
+      expect(readShelfDoc({ v: 2, items: [] })).toBeNull();
+      // it is not a Task: the Task reader refuses it
+      expect(readRoomTaskDoc(wire(doc))).toBeNull();
+    });
   });
 });

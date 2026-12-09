@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ChannelDoc } from "../cloud/store.js";
@@ -127,5 +128,18 @@ describe("every core kind, on a bare Mac", () => {
     const file = path.join(import.meta.dirname, "fixtures-view", "commands-bare.json");
     if (process.env.UPDATE_GOLDEN || !fs.existsSync(file)) fs.writeFileSync(file, `${text}\n`);
     expect(JSON.stringify(JSON.parse(text))).toBe(JSON.stringify(JSON.parse(fs.readFileSync(file, "utf8"))));
+  });
+});
+
+describe("core phone command kinds", () => {
+  it("names every kind the phone handler registry handles itself, so an add-on can never shadow one", () => {
+    const source = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "remote-bridge.ts"), "utf8");
+    const start = source.indexOf("private readonly handlers");
+    const end = source.indexOf("  ]);", start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const handled = [...source.slice(start, end).matchAll(/^\s*\["([A-Za-z]+)", \(c\)/gm)].map((match) => match[1]!);
+    expect(handled.length).toBeGreaterThan(20);
+    for (const kind of handled) expect(CORE_COMMAND_KINDS.has(kind), kind).toBe(true);
   });
 });

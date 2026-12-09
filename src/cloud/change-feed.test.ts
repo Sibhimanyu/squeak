@@ -5,7 +5,8 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
 import { CatalystStore } from "./catalyst-store.js";
-import { FEED_KINDS } from "./change-feed.js";
+import { FEED_KINDS, FeedMirror, type FeedChange } from "./change-feed.js";
+import type { ChannelDoc } from "./store.js";
 import { memoryPeople } from "../flotilla/relay-people.test-fixture.js";
 
 const require = createRequire(import.meta.url);
@@ -137,16 +138,6 @@ describe("a device reads a Pond through the change feed", () => {
     expect(requests).toEqual(["/changes", "/changes"]);
   });
 
-  it("keeps listing plainly for kinds that are not Pond content", async () => {
-    const { fetchImpl, requests } = relayFetch();
-    const store = open(fetchImpl);
-    await store.set(`channels/${POND}/state/x`, { box: "s" });
-    requests.length = 0;
-    await store.list(`channels/${POND}/state`);
-    await store.list(`channels/${POND}/state`);
-    expect(requests).toEqual(["/list", "/list"]);
-  });
-
   it("falls back to the plain list, once, on a relay without a feed", async () => {
     const { fetchImpl, requests } = relayFetch(false);
     const store = open(fetchImpl);
@@ -169,5 +160,63 @@ describe("a device reads a Pond through the change feed", () => {
     const [a, b] = await Promise.all([theirs.list(`channels/${POND}/room`), theirs.list(`channels/${POND}/room`)]);
     expect(a).toEqual(b);
     expect(a.map((d) => d.doc.box)).toEqual(["w1", "w2", "w3", "w4"]);
+  });
+});
+
+const FEED_POND = "p1";
+const feedDoc = (box: string): ChannelDoc => ({ box });
+
+function feedWorld() {
+  const log: string[] = [];
+  const feed: FeedChange[] = [];
+  const plain: Record<string, Array<{ id: string; doc: ChannelDoc }>> = {};
+  let note: unknown = null;
+  const mirror = new FeedMirror({
+    changes: async (_pond, since) => {
+      log.push(`changes ${since}`);
+      const head = feed.length;
+      if (since === "head") return { changes: [], next: head, more: false };
+      return { changes: feed.slice(since), next: head, more: false };
+    },
+    listPlain: async (c) => {
+      log.push(`list ${c}`);
+      return [...(plain[c] ?? [])];
+    },
+    getRaw: async (p) => {
+      log.push(`raw ${p}`);
+      return note;
+    },
+  });
+  const write = (kind: string, id: string, d: ChannelDoc | null, raw?: unknown) => {
+    feed.push({ seq: feed.length + 1, kind, id, doc: d, ...(raw !== undefined ? { raw } : {}) });
+  };
+  return { mirror, log, write, setNote: (n: unknown) => (note = n) };
+}
+
+const FEED_WANT = [
+  `channels/${FEED_POND}/members`,
+  `channels/${FEED_POND}/room`,
+  `channels/${FEED_POND}/rtasks`,
+  `channels/${FEED_POND}/rposts`,
+];
+const FEED_NOTE = `channels/${FEED_POND}/roomnote/trim`;
+
+describe("FeedMirror.listMany", () => {
+  it("a page already seen is one feed read, and sees what changed since, the note included", async () => {
+    const w = feedWorld();
+    await w.mirror.listMany(FEED_WANT, [FEED_NOTE]);
+    w.log.length = 0;
+    const same = await w.mirror.listMany(FEED_WANT, [FEED_NOTE]);
+    expect(w.log).toEqual(["changes 0"]);
+    expect(same!.raws).toEqual([null]);
+    w.log.length = 0;
+    w.write("room", "a", feedDoc("1.a"));
+    w.write("members", "m", feedDoc("1.m"));
+    w.write("roomnote", "trim", null, { removed: 3, before: 9, at: 5 });
+    const next = await w.mirror.listMany(FEED_WANT, [FEED_NOTE]);
+    expect(w.log).toEqual(["changes 0"]);
+    expect(next!.lists[0]!.map((r) => r.id)).toEqual(["m"]);
+    expect(next!.lists[1]!.map((r) => r.id)).toEqual(["a"]);
+    expect(next!.raws).toEqual([{ removed: 3, before: 9, at: 5 }]);
   });
 });

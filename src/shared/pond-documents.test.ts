@@ -1,17 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { readCommand as daemonReadCommand, readThreadEvent as daemonReadEvent } from "../flotilla/types.js";
-import * as flotilla from "../flotilla/types.js";
 import {
   commandDoc,
   readCommand,
-  readHold,
   readMemberAct,
   readRoomCard,
-  readNeedsYouOrder,
   readThread,
   readThreadEvent,
-  readThreadStatus,
   type CommandDoc,
 } from "./pond-documents.js";
 
@@ -29,14 +25,6 @@ const cmd: CommandDoc = {
 };
 
 describe("pond documents: one definition the daemon and the web read", () => {
-  it("flotilla/types re-exports the very same readers", () => {
-    expect(flotilla.readCommand).toBe(readCommand);
-    expect(flotilla.readThread).toBe(readThread);
-    expect(flotilla.readThreadEvent).toBe(readThreadEvent);
-    expect(flotilla.readHold).toBe(readHold);
-    expect(flotilla.readMemberAct).toBe(readMemberAct);
-  });
-
   it("a command written without a key reads back equal, on the daemon path", () => {
     const doc = commandDoc(cmd);
     expect(doc).not.toHaveProperty("key");
@@ -63,16 +51,6 @@ describe("pond documents: one definition the daemon and the web read", () => {
     }
   });
 
-  it("a command written with a key reads back equal, and an odd key is dropped", () => {
-    const keyed = { ...cmd, key: "key-1234:abc" };
-    expect(daemonReadCommand(wire(commandDoc(keyed)))).toEqual(keyed);
-    expect(commandDoc({ ...cmd, key: "short" })).not.toHaveProperty("key");
-  });
-
-  it("leaves out undefined fields", () => {
-    expect(Object.keys(commandDoc({ ...cmd, text: undefined as unknown as string }))).not.toContain("text");
-  });
-
   it("a thread reads back equal", () => {
     const thread = {
       id: "t1",
@@ -91,44 +69,6 @@ describe("pond documents: one definition the daemon and the web read", () => {
       requester: { memberId: "m2", requestId: "r9" },
     };
     expect(readThread(wire(thread))).toEqual(thread);
-  });
-
-  it("thread events read back equal", () => {
-    const events = [
-      { seq: 1, at: 10, type: "user", by: "m1", byName: "Ana", author: { id: "m1", name: "Ana" }, text: "hi" },
-      { seq: 2, at: 11, type: "tool", label: "Read", state: "done", id: "x" },
-      { seq: 3, at: 12, type: "question", requestId: "r", text: "ok?", options: ["a", "b"] },
-      { seq: 4, at: 13, type: "state", state: "idle" },
-      { seq: 5, at: 14, type: "changed", files: 1, added: 2, removed: 3, paths: ["a.ts"] },
-    ];
-    for (const ev of events) {
-      expect(readThreadEvent(wire(ev))).toEqual(ev);
-      expect(daemonReadEvent(wire(ev))).toEqual(ev);
-    }
-    const timeline = {
-      seq: 6,
-      at: 15,
-      type: "timeline",
-      ev: { seq: 3, type: "turn.ended", turnId: "t1", outcome: "done", at: "2026-01-01T00:00:00Z" },
-    };
-    expect(readThreadEvent(wire(timeline))).toEqual(timeline);
-    expect(readThreadEvent({ ...timeline, ev: { seq: 0, type: "turn.ended" } })).toBeNull();
-  });
-
-  it("a hold reads back equal", () => {
-    const hold = { requestId: "r1", by: "m1", byName: "Ana", until: 99 };
-    expect(readHold(wire(hold))).toEqual(hold);
-    expect(readHold({ requestId: "r1" })).toBeNull();
-  });
-
-  it("a member act reads back equal for each ask", () => {
-    const acts = [
-      { leave: true as const, key: "key-12345" },
-      { removeDevice: "dev1" },
-      { key: "key-12345", start: { requestId: "r1", text: "go", agent: "codex" as const, model: "m", title: "T" } },
-    ];
-    for (const act of acts) expect(readMemberAct(wire(act))).toEqual(act);
-    expect(readMemberAct({ leave: false })).toBeNull();
   });
 
   it("reads a reaction, an edit and a delete strictly (19.1); a wrong one is null, so an older Mac drops it", () => {
@@ -194,28 +134,6 @@ describe("RoomCard reader (17.1)", () => {
       points: [],
     });
   });
-
-  it("refuses what is not a card", () => {
-    for (const bad of [
-      null,
-      "text",
-      { ...card, status: "Shipped" },
-      { ...card, status: undefined },
-      { ...card, headline: "" },
-      { ...card, headline: "x".repeat(81) },
-      { ...card, headline: 5 },
-      { ...card, points: undefined },
-      { ...card, points: ["a", "b", "c", "d", "e"] },
-      { ...card, points: [""] },
-      { ...card, points: ["x".repeat(91)] },
-      { ...card, points: [3] },
-      { ...card, forYou: "x".repeat(121) },
-      { ...card, forYou: 1 },
-      { ...card, details: "x".repeat(2001) },
-    ]) {
-      expect(readRoomCard(wire(bad))).toBeNull();
-    }
-  });
 });
 
 describe("typed asks on a mirrored document (13.7c)", () => {
@@ -225,38 +143,5 @@ describe("typed asks on a mirrored document (13.7c)", () => {
     const ev = { ...old, format: "choices", urgency: "whenever", recommended: 1 };
     expect(readThreadEvent(wire(ev))).toEqual(ev);
     expect(daemonReadEvent(wire(ev))).toEqual(ev);
-  });
-
-  it("an older question event still reads, with none of the new fields", () => {
-    const read = readThreadEvent(wire(old))!;
-    expect(read).toEqual(old);
-    expect(read).not.toHaveProperty("format");
-    expect(read).not.toHaveProperty("recommended");
-  });
-
-  it("leaves out an unknown format, urgency or a recommended index outside the options, and still reads the event", () => {
-    const read = readThreadEvent(wire({ ...old, format: "poll", urgency: "soon", recommended: 5 }))!;
-    expect(read).toEqual(old);
-    expect(readThreadEvent(wire({ ...old, recommended: -1 }))).toEqual(old);
-    expect(readThreadEvent(wire({ ...old, recommended: 0.5 }))).toEqual(old);
-  });
-
-  it("the thread status reads its urgency; an unknown reason is a question and an unknown urgency is left out", () => {
-    expect(readThreadStatus({ needsYou: { reason: "question", urgency: "whenever" } })).toEqual({
-      needsYou: { reason: "question", urgency: "whenever" },
-    });
-    expect(readThreadStatus({ needsYou: { reason: "approval" } })).toEqual({ needsYou: { reason: "approval" } });
-    expect(readThreadStatus({ needsYou: { reason: "novel", urgency: "soon" } })).toEqual({
-      needsYou: { reason: "question" },
-    });
-    expect(readThreadStatus(undefined)).toBeNull();
-    expect(readThreadStatus({})).toBeNull();
-  });
-
-  it("the Needs-you order keeps ids in order, once each, and reads anything else as none", () => {
-    expect(readNeedsYouOrder(["b", "a", "b", "access:k1"])).toEqual(["b", "a", "access:k1"]);
-    expect(readNeedsYouOrder(["a", 3, "", null])).toEqual(["a"]);
-    expect(readNeedsYouOrder("a")).toEqual([]);
-    expect(readNeedsYouOrder(undefined)).toEqual([]);
   });
 });

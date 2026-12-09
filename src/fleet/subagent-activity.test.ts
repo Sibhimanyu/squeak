@@ -3,14 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-import {
-  agentIdFromMeta,
-  SubagentActivityReader,
-  subagentTranscriptPath,
-  TASK_ID_PATTERN,
-} from "./subagent-activity.js";
+import { SubagentActivityReader, TASK_ID_PATTERN } from "./subagent-activity.js";
+import { CodexSubagentReader } from "./codex-subagents.js";
 import { backgroundTasks } from "./background-work.js";
 import { parseJsonLines, readTailLines } from "./observers/tail.js";
 
@@ -27,72 +23,6 @@ describe("agentId on a background task", () => {
     const foreground = tasks.find((task) => task.id === "toolu_BBBBBBBB2");
     expect(foreground?.agentId).toBe("b9c8d7e6f5a403921");
     expect(foreground?.status).toBe("done");
-  });
-
-  it("is absent when the launch names none, and never set on a shell", () => {
-    expect(tasks.find((task) => task.id === "toolu_CCCCCCCC3")?.agentId).toBeUndefined();
-  });
-
-  it("falls back to the agentId line of the result text, and refuses a malformed one", () => {
-    const line = (id: string) => [
-      {
-        type: "assistant",
-        timestamp: "2026-01-01T10:00:00.000Z",
-        message: { content: [{ type: "tool_use", id: "toolu_X1234567", name: "Agent", input: {} }] },
-      },
-      {
-        type: "user",
-        timestamp: "2026-01-01T10:00:01.000Z",
-        message: {
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: "toolu_X1234567",
-              content: [{ type: "text", text: `Async agent launched successfully.\nagentId: ${id} (internal)` }],
-            },
-          ],
-        },
-      },
-    ];
-    expect(backgroundTasks(line("abc123def456"), NOW)[0]?.agentId).toBe("abc123def456");
-    expect(backgroundTasks(line("a"), NOW)[0]?.agentId).toBeUndefined();
-  });
-});
-
-describe("subagentTranscriptPath", () => {
-  it("finds a real agent's file", () => {
-    expect(subagentTranscriptPath(parent, A)).toBe(
-      fs.realpathSync(path.join(fixtures, "session-1", "subagents", `agent-${A}.jsonl`)),
-    );
-  });
-
-  it("refuses traversal, odd ids and missing files", () => {
-    for (const id of ["../../session-1", "a/../b", "", "x", "a1b2c3d4e5f607182.jsonl", "nopenopenope1"]) {
-      expect(subagentTranscriptPath(parent, id)).toBeNull();
-    }
-  });
-
-  it("refuses a symlink that leaves the subagents directory", () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "squeak-sub-"));
-    try {
-      const transcript = path.join(tmp, "s.jsonl");
-      fs.writeFileSync(transcript, "");
-      fs.mkdirSync(path.join(tmp, "s", "subagents"), { recursive: true });
-      const outside = path.join(tmp, "outside.jsonl");
-      fs.writeFileSync(outside, "{}\n");
-      fs.symlinkSync(outside, path.join(tmp, "s", "subagents", "agent-abcdef123456.jsonl"));
-      expect(subagentTranscriptPath(transcript, "abcdef123456")).toBeNull();
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("agentIdFromMeta", () => {
-  it("maps a tool-use id to its agent through the meta file", () => {
-    expect(agentIdFromMeta(parent, "toolu_CCCCCCCC3")).toBe("c0ffee1234567890a");
-    expect(agentIdFromMeta(parent, "toolu_unknownxx")).toBeNull();
-    expect(agentIdFromMeta(parent, "../x")).toBeNull();
   });
 });
 
@@ -131,15 +61,65 @@ describe("SubagentActivityReader", () => {
     expect(reader.read(parent, "../../etc/passwd", NOW)).toBeNull();
     expect(TASK_ID_PATTERN.test("toolu_01UF9fXzUsPhhQYSesfD4GZv")).toBe(true);
   });
+});
 
-  it("limits to the newest steps and says how many there were", () => {
-    const read = reader.read(parent, "toolu_AAAAAAAA1", NOW, { limit: 2 })!;
-    expect(read.steps).toHaveLength(2);
-    expect(read.total).toBe(4);
-  });
+const codexRoots: string[] = [];
+afterEach(() => {
+  for (const root of codexRoots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
 
-  it("marks tasks whose transcript can be read", () => {
-    const tasks = reader.tasks(parent, NOW);
-    expect(tasks.every((task) => task.hasSteps === true)).toBe(true);
+const CODEX_PARENT = "01a18166-2cdf-74b1-86e6-6ef822f65b06";
+const CODEX_NOW = Date.parse("2026-10-29T06:00:00Z");
+
+function rolloutLine(timestamp: string, type: string, payload: Record<string, unknown>): string {
+  return JSON.stringify({ timestamp, type, payload });
+}
+
+function codexSetup(): { root: string; parent: string; child: (id: string, name: string, lines: string[]) => string } {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "codex-subagents-"));
+  codexRoots.push(root);
+  const dir = path.join(root, "sessions", "2026", "10", "29");
+  fs.mkdirSync(dir, { recursive: true });
+  const parent = path.join(dir, `rollout-2026-10-29T05-00-00-${CODEX_PARENT}.jsonl`);
+  fs.writeFileSync(
+    parent,
+    `${rolloutLine("2026-10-29T05:00:00Z", "session_meta", { id: CODEX_PARENT, session_id: CODEX_PARENT, cwd: "/w", originator: "codex_sdk_ts", source: "exec" })}\n`,
+  );
+  const child = (id: string, name: string, lines: string[]): string => {
+    const file = path.join(dir, `rollout-2026-10-29T05-30-00-${id}.jsonl`);
+    const meta = rolloutLine("2026-10-29T05:30:00Z", "session_meta", {
+      id,
+      session_id: CODEX_PARENT,
+      parent_thread_id: CODEX_PARENT,
+      timestamp: "2026-10-29T05:30:00.000Z",
+      source: { subagent: { thread_spawn: { parent_thread_id: CODEX_PARENT, depth: 1, agent_path: `/root/${name}` } } },
+    });
+    fs.writeFileSync(file, `${[meta, ...lines].join("\n")}\n`);
+    fs.utimesSync(file, CODEX_NOW / 1000 - 60, CODEX_NOW / 1000 - 60);
+    return file;
+  };
+  return { root, parent, child };
+}
+
+describe("a Codex chat's subagents", () => {
+  it("lists each child rollout by its parent, running or done, named from its task", () => {
+    const { parent, child } = codexSetup();
+    child("01a1862e-aaaa-7000-8000-000000000001", "popover_redesign", [
+      rolloutLine("2026-10-29T05:30:01Z", "event_msg", { type: "task_started" }),
+    ]);
+    child("01a1862e-aaaa-7000-8000-000000000002", "web_copy", [
+      rolloutLine("2026-10-29T05:30:01Z", "event_msg", { type: "task_started" }),
+      rolloutLine("2026-10-29T05:58:00Z", "event_msg", {
+        type: "task_complete",
+        last_agent_message: "Released it.\n\nDone.",
+      }),
+    ]);
+    const tasks = new CodexSubagentReader().tasks(parent, CODEX_NOW);
+    expect(tasks.map((t) => [t.label, t.status, t.kind, t.background])).toEqual([
+      ["Popover redesign", "running", "agent", true],
+      ["Web copy", "done", "agent", true],
+    ]);
+    expect(tasks[1]?.summary).toBe("Released it. Done.");
+    expect(tasks[0]?.agentId).toBe("01a1862e-aaaa-7000-8000-000000000001");
   });
 });

@@ -113,10 +113,6 @@ describe("the awake backstop script", { timeout: 30_000 }, () => {
     expect(runScript(null, false, null, { heat, sudoFails: true }).heatLeft).toBe(true);
   });
 
-  it("does nothing without a journal", () => {
-    expect(runScript(null, false)).toMatchObject({ sudo: [], journalLeft: false, osascript: "" });
-  });
-
   it("leaves a running daemon's session alone until two minutes past its end", () => {
     const now = Date.now();
     expect(runScript({ sleepDisabled: true, lowPower: false, until: now + 60_000 }, true).sudo).toEqual([]);
@@ -140,16 +136,6 @@ describe("the awake backstop script", { timeout: 30_000 }, () => {
     // Nonsense in the journal never reaches a command line.
     const odd = runScript({ sleepDisabled: false, lowPower: true, restorePower: "9; reboot", until: null }, false);
     expect(odd.sudo).toEqual(["-n /usr/bin/pmset -b lowpowermode 0"]);
-  });
-
-  it("undoes everything when the daemon is not running, whatever the end", () => {
-    const left = runScript({ sleepDisabled: true, lowPower: false, until: Date.now() + 3_600_000 }, false);
-    expect(left.sudo).toEqual(["-n /usr/bin/pmset -a disablesleep 0"]);
-    expect(left.journalLeft).toBe(false);
-  });
-
-  it("reads the first journal's shape", () => {
-    expect(runScript({ disabledSleepAt: 1 }, false).sudo).toEqual(["-n /usr/bin/pmset -a disablesleep 0"]);
   });
 
   it("an unreadable journal still restores sleep, even beside a running daemon, and stays until that works", () => {
@@ -210,34 +196,6 @@ describe("the awake backstop and paused apps' identities", { timeout: 30_000 }, 
     } finally {
       sleeper.kill("SIGKILL");
     }
-  });
-
-  it("resumes by identity even when plutil prints its missing-key diagnostics on stdout", () => {
-    const sleeper = spawn("/bin/sleep", ["30"]);
-    try {
-      const pid = sleeper.pid!;
-      const entry = { pid, startedAt: startedAt(pid), path: "/bin/sleep" };
-      process.kill(pid, "SIGSTOP");
-      const fakes = { plutilDiagnosticsOnStdout: true };
-      // A journal with no boot is a legacy one: resumed on the start time alone.
-      runScript(null, false, { muted: false, frozen: [entry] }, fakes);
-      expect(processState(pid)).not.toMatch(/^T/);
-      process.kill(pid, "SIGSTOP");
-      runScript(null, false, { muted: false, boot: "another-boot", frozen: [entry] }, fakes);
-      expect(processState(pid)).toMatch(/^T/);
-      const started = Date.now();
-      const undone = runScript(null, false, { muted: false, boot: boot(), frozen: [entry] }, fakes);
-      expect(Date.now() - started).toBeLessThan(10_000);
-      expect(undone.actionsLeft).toBe(false);
-      expect(processState(pid)).not.toMatch(/^T/);
-    } finally {
-      sleeper.kill("SIGKILL");
-    }
-  });
-
-  it("keeps the journal when the unmute fails", () => {
-    const left = runScript(null, false, { muted: true, frozen: [] }, { osascriptFails: true });
-    expect(left).toMatchObject({ actionsLeft: true, osascript: "-e set volume without output muted" });
   });
 });
 

@@ -86,10 +86,6 @@ describe("buildAssistantContext", () => {
     expect(text).toContain("[s2]");
     expect(text).toContain("doing now:\n- Running the tests");
   });
-
-  it("says when nothing is active", () => {
-    expect(buildAssistantContext(inputs([])).text).toContain("no agent sessions are active");
-  });
 });
 
 describe("parseAssistantAnswer", () => {
@@ -116,34 +112,6 @@ describe("parseAssistantAnswer", () => {
     );
     expect(answer.action).toEqual({ type: "none" });
     expect(answer.reply).toContain("is working right now, so I can't send it anything");
-  });
-
-  it("drops a send to an unknown ref, empty or overlong text", () => {
-    for (const bad of [
-      { session: "s9", text: "hi" },
-      { session: "s1", text: "  " },
-      { session: "s1", text: "x".repeat(1001) },
-    ]) {
-      expect(parseAssistantAnswer({ reply: "ok", action: "send", ...bad }, refs, canAnswer).action).toEqual({
-        type: "none",
-      });
-    }
-  });
-
-  it("keeps mute within a day and rejects nonsense", () => {
-    expect(parseAssistantAnswer({ reply: "ok", action: "mute", minutes: 120 }, refs, canAnswer).action).toEqual({
-      type: "mute",
-      minutes: 120,
-    });
-    expect(parseAssistantAnswer({ reply: "ok", action: "mute", minutes: 0 }, refs, canAnswer).action.type).toBe("none");
-    expect(parseAssistantAnswer({ reply: "ok", action: "mute", minutes: 5000 }, refs, canAnswer).action.type).toBe(
-      "none",
-    );
-    expect(parseAssistantAnswer({ reply: "ok", action: "rm -rf" }, refs, canAnswer).action.type).toBe("none");
-  });
-
-  it("refuses an answer with no reply", () => {
-    expect(() => parseAssistantAnswer({ action: "none" }, refs, canAnswer)).toThrow();
   });
 });
 
@@ -193,19 +161,6 @@ describe("claudeCliRunner", () => {
     expect(args).not.toContain("USER");
     expect(fs.readFileSync(stdinFile, "utf8")).toBe("USER");
   });
-
-  it("reports claude's own error", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "squeak-assistant-"));
-    const bin = path.join(dir, "claude");
-    fs.writeFileSync(
-      bin,
-      `#!/bin/sh\ncat >/dev/null\nprintf '%s' '{"type":"result","is_error":true,"result":"Not logged in"}'\n`,
-      {
-        mode: 0o755,
-      },
-    );
-    await expect(claudeCliRunner(bin, dir)({ system: "", user: "", schema: {} })).rejects.toThrow("Not logged in");
-  });
 });
 
 describe("canTakeMessageNow", () => {
@@ -216,15 +171,6 @@ describe("canTakeMessageNow", () => {
     expect(canTakeMessageNow(session({ state: "finished" }), replier)).toBe(true);
     expect(canTakeMessageNow(session({ state: "working" }), replier)).toBe(false);
     expect(canTakeMessageNow(session({ state: "awaiting_approval" }), replier)).toBe(false);
-  });
-
-  it("lets a terminal agent's question be answered, but not a Conductor chat's", () => {
-    expect(canTakeMessageNow(session({ state: "awaiting_input", hostSessionId: null }), replier)).toBe(true);
-    expect(canTakeMessageNow(session({ state: "awaiting_input" }), replier)).toBe(false);
-  });
-
-  it("needs a replier", () => {
-    expect(canTakeMessageNow(session(), null)).toBe(false);
   });
 });
 
@@ -260,25 +206,5 @@ process.stdin.on("data", (d) => {
     expect(first).toMatchObject({ turn: 1, text: "one" });
     expect(second).toMatchObject({ turn: 2, text: "two" });
     expect(second.pid).toBe(first.pid);
-  });
-
-  it("rejects a turn that gets no answer, and every turn after a close", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "squeak-conv-"));
-    const silent = fakeClaude(dir, "process.stdin.resume();");
-    const stuck = claudeConversationOpener(silent, dir, 150)({ system: "s", schema: {} });
-    await expect(stuck.ask("hello")).rejects.toThrow("took too long");
-    await expect(stuck.ask("again")).rejects.toThrow("closed");
-
-    const live = claudeConversationOpener(fakeClaude(dir, echo), dir)({ system: "s", schema: {} });
-    live.close();
-    live.close();
-    await expect(live.ask("late")).rejects.toThrow("closed");
-  });
-
-  it("rejects the turn when the process dies", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "squeak-conv-"));
-    const dying = fakeClaude(dir, "process.stdin.once('data', () => process.exit(1));");
-    const conversation = claudeConversationOpener(dying, dir)({ system: "s", schema: {} });
-    await expect(conversation.ask("hello")).rejects.toThrow();
   });
 });

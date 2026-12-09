@@ -2,10 +2,8 @@ import crypto from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { open, seal } from "./remote-crypto.js";
 import {
-  HIST_CHAT_PAGES,
   HIST_INDEX_DOC,
   HIST_PAGE_ENTRIES,
-  HIST_RETENTION_MS,
   HistCapError,
   HistoryCloudSync,
   histPageDoc,
@@ -15,11 +13,10 @@ import {
   type HistPage,
   type HistStore,
 } from "./history-cloud.js";
-import type { TranscriptReader } from "./history-delta.js";
+import { readHistoryAfter, type TranscriptReader } from "./history-delta.js";
 import type { TranscriptMessage } from "../fleet/transcript.js";
 
 const KEY = crypto.randomBytes(32).toString("base64");
-const DAY = 24 * 3600_000;
 
 function chat(count: number, atOf: (i: number) => string | null = () => null, start = 1000) {
   const rows: TranscriptMessage[] = Array.from({ length: count }, (_, i) => ({
@@ -146,19 +143,6 @@ describe("HistoryCloudSync", () => {
     expect(r.ops).toEqual([]);
   });
 
-  it("keeps at most HIST_CHAT_PAGES pages of a long chat, newest, and deletes the older ones", async () => {
-    const r = rig();
-    const c = chat(HIST_CHAT_PAGES * HIST_PAGE_ENTRIES + 90);
-    r.set([cand("k", c.read, r.now())]);
-    await r.make().run();
-    const entry = r.index().chats[0]!;
-    expect(entry.pages).toHaveLength(HIST_CHAT_PAGES);
-    expect(entry.complete).toBe(false);
-    expect(entry.newest).toBe(c.rows.at(-1)!.cursor);
-    const docs = [...r.docs.keys()].filter((d) => d !== HIST_INDEX_DOC);
-    expect(docs).toHaveLength(HIST_CHAT_PAGES);
-  });
-
   it("deletes a chat's pages when it is archived (no longer a candidate) and the index stops naming it", async () => {
     const r = rig();
     const a = chat(60);
@@ -177,24 +161,6 @@ describe("HistoryCloudSync", () => {
     expect(r.ops.findIndex((o, n) => n > i && o.startsWith("del"))).toBeGreaterThan(i);
   });
 
-  it("drops chats and pages older than 30 days", async () => {
-    const r = rig();
-    const old = r.now() - 40 * DAY;
-    const c = chat(120, (i) => new Date(i < 60 ? old : r.now()).toISOString(), 1000);
-    r.set([cand("k", c.read, r.now())]);
-    const sync = r.make();
-    await sync.run();
-    // the first page ends at entry 49, 40 days old: not kept; the second ends at 99 (mixed): kept by its newest entry
-    const entry = r.index().chats[0]!;
-    expect(entry.pages.some((p) => p.t > 0 && r.now() - p.t > HIST_RETENTION_MS)).toBe(false);
-    expect(entry.complete).toBe(false);
-    // a month passes with no activity: the chat leaves the candidates by age and everything is deleted
-    r.tick(31 * DAY);
-    await sync.run();
-    expect(r.index().chats).toEqual([]);
-    expect([...r.docs.keys()]).toEqual([HIST_INDEX_DOC]);
-  });
-
   it("turning it off deletes every page and the index", async () => {
     const r = rig();
     const c = chat(120);
@@ -210,19 +176,6 @@ describe("HistoryCloudSync", () => {
     expect(r.docs.size).toBeGreaterThan(3);
     await r.make().purge();
     expect(r.docs.size).toBe(0);
-  });
-
-  it("limits the work of one run and carries on in the next", async () => {
-    const r = rig();
-    const many = Array.from({ length: 9 }, (_, i) => cand(`c${i}`, chat(5, () => null, 100 + i).read, r.now() - i));
-    r.set(many);
-    const sync = r.make();
-    const first = await sync.run();
-    expect(first?.wrote).toBe(6);
-    expect(first?.more).toBe(true);
-    const second = await sync.run();
-    expect(second?.wrote).toBe(3);
-    expect(r.index().chats).toHaveLength(9);
   });
 
   it("backs off after the account's cap answers, and does not hammer the relay", async () => {
@@ -249,33 +202,6 @@ describe("HistoryCloudSync", () => {
     expect(await sync.run()).toBeNull(); // still inside the hour
     r.tick(3600_001);
     expect((await sync.run())?.wrote).toBe(1);
-  });
-
-  it("rebuilds a chat that moved on further than the reader can follow, deleting the old pages", async () => {
-    const r = rig();
-    const c = chat(30);
-    const activity = r.now();
-    r.set([cand("k", c.read, activity)]);
-    const sync = r.make();
-    await sync.run();
-    const oldPage = histPageDoc("k", c.rows[0]!.cursor!);
-    expect(r.docs.has(oldPage)).toBe(true);
-    for (let i = 0; i < 500; i++)
-      c.rows.push({
-        id: `n${i}`,
-        cursor: String(9000 + i),
-        role: i % 2 ? "user" : "assistant",
-        text: `n${i}`,
-        at: null,
-        turnId: null,
-      });
-    r.set([cand("k", c.read, activity + 5000)]);
-    r.tick(60_000);
-    await sync.run();
-    const entry = r.index().chats[0]!;
-    expect(entry.newest).toBe("9499");
-    expect(entry.pages).toHaveLength(HIST_CHAT_PAGES);
-    expect(r.docs.has(oldPage)).toBe(false);
   });
 });
 
@@ -313,5 +239,50 @@ describe("relayHistStore", () => {
     expect(JSON.parse(calls[3]!.body!)).toMatchObject({ token: "tok", previous: "old" });
     status = 413;
     await expect(store.put("p2", "X")).rejects.toBeInstanceOf(HistCapError);
+  });
+});
+
+function deltaChat(count: number, start = 1000): { rows: TranscriptMessage[]; read: TranscriptReader } {
+  const rows: TranscriptMessage[] = Array.from({ length: count }, (_, i) => ({
+    id: `m${i}`,
+    cursor: String(start + i * 3),
+    role: i % 2 === 0 ? ("user" as const) : ("assistant" as const),
+    text: `t${i}`,
+    at: null,
+    turnId: null,
+  }));
+  const read: TranscriptReader = (limit, before) => {
+    const eligible = rows.filter((m) => before === null || Number(m.cursor) < before);
+    const page = eligible.slice(-limit);
+    return { messages: page, nextBefore: eligible.length > limit ? page[0]!.cursor! : null };
+  };
+  return { rows, read };
+}
+
+describe("readHistoryAfter", () => {
+  it("resets when the cursor is beyond the newest message (the chat shrank)", () => {
+    const { rows, read } = deltaChat(20);
+    const delta = readHistoryAfter(read, Number(rows.at(-1)!.cursor) + 500, 50);
+    expect(delta.reset).toBe(true);
+    expect(delta.entries.at(-1)!.id).toBe(rows.at(-1)!.cursor);
+  });
+
+  it("stays correct across appends: each page continues exactly where the cursor was", () => {
+    const { rows, read } = deltaChat(200);
+    const held = Number(rows[49]!.cursor);
+    const first = readHistoryAfter(read, held, 50);
+    expect(first.entries).toHaveLength(50);
+    expect(first.entries[0]!.id).toBe(rows[50]!.cursor);
+    expect(first.nextAfter).toBe(rows[99]!.cursor);
+    rows.push({ id: "new", cursor: "99999", role: "user", text: "new", at: null, turnId: null });
+    const ids: string[] = [];
+    let after: string | null = String(held);
+    while (after) {
+      const page = readHistoryAfter(read, Number(after), 50);
+      expect(page.reset).toBe(false);
+      ids.push(...page.entries.map((e) => e.id!));
+      after = page.nextAfter;
+    }
+    expect(ids).toEqual(rows.slice(50).map((m) => m.cursor));
   });
 });

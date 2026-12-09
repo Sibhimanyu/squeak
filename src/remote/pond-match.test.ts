@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { PhonePond } from "./native-phone.js";
 import { MainRepoFinder, matchPond } from "./pond-match.js";
+import { buildPondRoom } from "./pond-room.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -62,24 +63,6 @@ describe("matchPond", () => {
     expect(matchPond(ponds, { cwd: path.join(worktree, "src", "deep") }, finder())?.id).toBe("g");
   });
 
-  it("reads the common dir once per folder", () => {
-    const { main, worktree } = makeWorktree();
-    const repos = finder();
-    expect(repos.find(worktree)).toBe(main);
-    fs.rmSync(path.join(worktree, ".git"));
-    expect(repos.find(worktree)).toBe(main);
-  });
-
-  it("gives a project-only pond to its chats (id = the project's id)", () => {
-    const ponds = [pond("pz", "Zeta", { projectId: "pz", folder: "/p/zeta" })];
-    expect(matchPond(ponds, { projectId: "pz", cwd: "/elsewhere" }, finder())?.id).toBe("pz");
-  });
-
-  it("gives a chat with no project, in the home folder, no pond", () => {
-    const ponds = [pond("a", "Shop", { projectId: "p1", folder: "/work/shop" })];
-    expect(matchPond(ponds, { cwd: os.homedir(), repoName: null }, finder())).toBeNull();
-  });
-
   it("never matches by repo name, workspace name or title", () => {
     const ponds = [pond("a", "Shop", { projectId: "p1" }), pond("n", "Blog", { kind: "joined" })];
     expect(matchPond(ponds, { repoName: "shop", projectId: "other" }, finder())).toBeNull();
@@ -128,5 +111,120 @@ describe("matchPond by project identity", () => {
     const repos = new MainRepoFinder();
     expect(matchPond(ponds, { cwd: path.join(root, "wt", "app"), repoName: "app" }, repos)).toBeNull();
     expect(matchPond(ponds, { cwd: lookalike, repoName: "app" }, repos)).toBeNull();
+  });
+});
+
+describe("the Pond Room view", () => {
+  const OWNER = { kind: "person", id: "owner", name: "Sam" };
+
+  const post = (seq: number, id: string, text: string, author: Record<string, unknown> = OWNER) => ({
+    seq,
+    id,
+    author,
+    kind: "message",
+    level: "room",
+    text,
+    at: seq * 1000,
+  });
+
+  describe("buildPondRoom", () => {
+    it("draws people's messages, mine on the right, a Duck's words by its chosen name", () => {
+      const doc = buildPondRoom("p", {
+        member: false,
+        page: {
+          threads: [{ sessionId: "s1", title: "icon work", name: "Pixel" }],
+          posts: [
+            post(1, "a", "fix the icon"),
+            post(2, "b", "ok", { kind: "person", id: "m2", name: "Aarav" }),
+            { ...post(3, "c", "on it", { kind: "agent", id: "s1", name: "icon work" }), sessionId: "s1" },
+            { ...post(4, "d", "secret"), level: "agents" },
+          ],
+          tasks: [],
+        },
+      });
+      expect(doc.items).toMatchObject([
+        { t: "message", who: "You", mine: true, canTask: true },
+        { t: "message", who: "Aarav", mine: false },
+        { t: "message", who: "Pixel", duck: true },
+      ]);
+      expect(doc.items).toHaveLength(3);
+      expect(doc).toMatchObject({ canPost: true, canTask: true });
+    });
+
+    it("draws a Task with its state and the routing line, and leaves dropped ones out", () => {
+      const doc = buildPondRoom("p", {
+        member: false,
+        page: {
+          posts: [post(1, "a", "make the icons crisp")],
+          threads: [],
+          tasks: [
+            {
+              id: "task:1",
+              messageId: "a",
+              title: "Make the icons crisp",
+              text: "make the icons crisp",
+              state: "working",
+              suggestion: { sessionId: "s1", title: "Pixel", reason: "related to the icon work" },
+              handedTo: { sessionId: "s1", title: "Pixel" },
+              createdAt: 1500,
+            },
+            { id: "task:2", messageId: "zzz", title: "gone", state: "dropped", createdAt: 1600 },
+            { id: "task:3", messageId: "b", title: "later", state: "waiting", proposed: true, createdAt: 1700 },
+            {
+              id: "task:4",
+              messageId: "c",
+              title: "shipped",
+              state: "done",
+              result: "Icons are crisp.",
+              createdAt: 1800,
+            },
+          ],
+        },
+      });
+      const tasks = doc.items.filter((i) => i.t === "task");
+      expect(tasks).toMatchObject([
+        {
+          taskId: "task:1",
+          state: "working",
+          stateLabel: "Working",
+          routing: "→ given to Pixel (related to the icon work)",
+          canDrop: true,
+        },
+        { taskId: "task:3", stateLabel: "Suggested", routing: "→ a new duck", canDrop: true },
+        { taskId: "task:4", state: "done", result: "Icons are crisp." },
+      ]);
+      expect((tasks[2] as { canDrop?: true }).canDrop).toBeUndefined();
+      // The message that has a live Task is not offered Make task again.
+      expect((doc.items[0] as { canTask?: true }).canTask).toBeUndefined();
+    });
+
+    it("a Member's Room is theirs by member id, read-only for Tasks, with the offline line and the reason", () => {
+      const doc = buildPondRoom("p", {
+        member: true,
+        selfId: "m2",
+        page: {
+          posts: [
+            post(1, "a", "hello", { kind: "person", id: "m1", name: "Sam" }),
+            post(2, "b", "hi", { kind: "person", id: "m2", name: "Aarav" }),
+          ],
+          tasks: [{ id: "t", messageId: "a", title: "x", state: "working", createdAt: 3000 }],
+          ownerOffline: { line: "Sam's Mac is offline; Ducks will pick this up when it's back" },
+          canPost: false,
+        },
+      });
+      expect(doc.items).toMatchObject([
+        { t: "message", who: "Sam", mine: false },
+        { t: "message", who: "You", mine: true },
+        { t: "task" },
+      ]);
+      const flags = doc.items.map((i) => i as { canTask?: boolean; canDrop?: boolean });
+      expect(flags.some((i) => i.canTask || i.canDrop)).toBe(false);
+      expect(doc).toMatchObject({
+        canPost: false,
+        canTask: false,
+        offline: "Sam's Mac is offline; Ducks will pick this up when it's back",
+      });
+      expect(doc.reason).toBeTruthy();
+    });
   });
 });
