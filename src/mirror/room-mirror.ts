@@ -145,7 +145,18 @@ export type MirrorInboundResult =
   | { ok: true; postId: string; duplicate: boolean }
   | { ok: false; reason: "not-bound" | "not-linked" | "not-member" | "refused" | "rejected"; message: string };
 
-type Op = { kind: "post" | "edit"; as: MirrorKind; postId: string; msg: MirrorMessage };
+export type Op = { kind: "post" | "edit"; as: MirrorKind; postId: string; msg: MirrorMessage };
+
+/** What a second feed needs of the mirror (see `RoomMirror.sink`). */
+export interface MirrorSink {
+  bindings(pondId: string): Array<{ pondId: string; platform: string; target: string }>;
+  adapter(platform: string): MirrorAdapter | undefined;
+  threadsOn(pondId: string, platform: string): boolean;
+  duckSender(name: string, seed: string | null): MirrorSender;
+  enqueue(adapter: MirrorAdapter, op: Op): void;
+  members: MirrorMembersPort;
+  accounts: MirrorAccountsPort;
+}
 interface Lane {
   running: Promise<void> | null;
   /** The queue row being sent now: a change to the same post waits behind it instead of merging into it. */
@@ -526,6 +537,22 @@ export class RoomMirror {
     return (this.o.now ?? Date.now)();
   }
 
+  /**
+   * The seam a second feed goes out through (the Duck-thread feed, `duck-thread-mirror.ts`): the same outbox, lanes, retries
+   * and sender rules as every Room post, nothing of its own.
+   */
+  sink(): MirrorSink {
+    return {
+      bindings: (pondId) => this.o.store.enabledBindings(pondId),
+      adapter: (platform) => this.byPlatform.get(platform),
+      threadsOn: (pondId, platform) => this.o.threadsOn?.(pondId, platform) ?? true,
+      duckSender: (name, seed) => this.duckSender(name, seed),
+      enqueue: (adapter, op) => this.enqueue(adapter, op),
+      members: this.o.members,
+      accounts: this.o.accounts,
+    };
+  }
+
   private laneOf(platform: string, pondId: string): Lane {
     const key = laneKey(platform, pondId);
     let lane = this.lanes.get(key);
@@ -732,8 +759,12 @@ export class RoomMirror {
     this.o.store.setMessage(adapter.platform, op.msg.pondId, op.postId, id ?? "", op.as);
     // A reply into a thread whose chat is not known yet: the pair is kept so the thread's first inbound record finds it.
     const thread = op.msg.thread;
-    // A Task's first line opens the thread its later lines go into.
-    if (id && /^task:[^#]+$/.test(op.postId)) this.o.store.setThread(adapter.platform, op.msg.pondId, op.postId, id);
+    // A Task's first line, and a Duck thread's own root line, open the thread their later lines go into.
+    if (id && /^(task|dt-root):[^#]+$/.test(op.postId))
+      this.o.store.setThread(adapter.platform, op.msg.pondId, op.postId, id);
+    // A line sent under a root (`threadUnder`) keeps the pair, so the thread's first inbound record finds its root.
+    if (thread && op.msg.threadUnder)
+      this.o.store.setThread(adapter.platform, op.msg.pondId, op.msg.threadUnder, thread.rootExternalId);
     const root = thread ? this.o.postById(op.postId)?.threadOf : undefined;
     if (thread && root) this.o.store.setThread(adapter.platform, op.msg.pondId, root, thread.rootExternalId);
   }

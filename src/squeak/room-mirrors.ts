@@ -18,6 +18,7 @@ import { DEFAULT_POLICY, type PondPolicy } from "../shared/pond-policy.js";
 import type { Role } from "../shared/pond-wire.js";
 import { MirrorStore } from "../mirror/mirror-store.js";
 import type { AsksPort } from "../mirror/ask-card.js";
+import type { DuckThreadPort } from "../mirror/duck-thread-mirror.js";
 import type { SuggestionsPort } from "../mirror/suggestion-card.js";
 import type { Room } from "../native/room.js";
 import type { NativeStore } from "../native/store.js";
@@ -137,6 +138,8 @@ export function startRoomMirrors(d: {
   suggestions?: SuggestionsPort;
   /** The question and Allow / Deny cards' Task side (RoomTasks). Absent: no ask cards. */
   asks?: AsksPort;
+  /** The Duck-thread feed (`native/duck-thread-port.ts`). Absent: a Duck's thread is not mirrored. */
+  duckThreads?: DuckThreadPort;
   /** Who a linked Squeak account is in a Pond (Flotilla's Member documents). Absent: only the Owner can post from Cliq. */
   members?: Parameters<typeof memberPort>[0];
   /** The support folder (where `cliq-mirror-state.json` lives): per-channel threads state feeds the mirror's `threadsOn`. */
@@ -161,6 +164,7 @@ export function startRoomMirrors(d: {
       reconcile: !d.settings,
       ...(d.suggestions ? { suggestions: d.suggestions } : {}),
       ...(d.asks ? { asks: d.asks } : {}),
+      ...(d.duckThreads ? { duckThreads: d.duckThreads } : {}),
       store: new MirrorStore(d.store.sharedDb()),
       ...(d.supportDir ? { threadsOn: cliqThreadsOn(new MirrorStore(d.store.sharedDb()), d.supportDir) } : {}),
       room: d.room,

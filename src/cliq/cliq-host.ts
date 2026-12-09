@@ -138,7 +138,12 @@ export function mirrorHooks(
         ...(room.action ? { action: room.action } : {}),
         ...(accountId ? { accountId } : {}),
         ...(room.chatType === "thread"
-          ? { chatType: "thread", parentChatId: room.parentChatId, title: room.title }
+          ? {
+              chatType: "thread",
+              parentChatId: room.parentChatId,
+              title: room.title,
+              ...(room.parentMessageId ? { parentMessageId: room.parentMessageId } : {}),
+            }
           : {}),
       });
       if (people && answer.reason === "not-linked" && room.orgId) await people.nudge(person).catch(() => undefined);
