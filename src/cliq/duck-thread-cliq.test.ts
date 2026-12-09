@@ -42,7 +42,8 @@ function tmp(): string {
 function fakeThread(pondId: string) {
   const events: TimelineEvent[] = [];
   const listeners = new Set<(sessionId: string) => void>();
-  const sent: Array<{ sessionId: string; text: string; clientNonce: string; author?: { id: string; name: string } }> = [];
+  const sent: Array<{ sessionId: string; text: string; clientNonce: string; author?: { id: string; name: string } }> =
+    [];
   const state = { threadPostId: null as string | null, answers: [] as string[] };
   let seq = 0;
   const add = (b: TimelineBody): void => {
@@ -81,7 +82,10 @@ function fakeThread(pondId: string) {
   };
   let turn = 0;
   /** The person types in the Mac's panel (or a send arrives): the turn starts; fires like the host's event does. */
-  const personSays = (text: string, o: { nonce?: string; author?: { id: string; name: string; initial: string; kind: "person" } } = {}): string => {
+  const personSays = (
+    text: string,
+    o: { nonce?: string; author?: { id: string; name: string; initial: string; kind: "person" } } = {},
+  ): string => {
     const turnId = `t${++turn}`;
     add({
       type: "turn.started",
@@ -120,7 +124,9 @@ function setup(
   opts: { members?: MirrorMembersPort; mstore?: MirrorStore; store?: NativeStore; editFails?: boolean } = {},
 ): Rig {
   const store = opts.store ?? new NativeStore(":memory:");
-  const project = store.listProjects()[0] ?? store.createProject({ name: "app", rootPath: tmp(), defaultBranch: "main", kind: "folder" });
+  const project =
+    store.listProjects()[0] ??
+    store.createProject({ name: "app", rootPath: tmp(), defaultBranch: "main", kind: "folder" });
   const mstore = opts.mstore ?? new MirrorStore(new Database(":memory:"));
   mstore.setBinding({ pondId: project.id, platform: "cliq", target: cliqTarget("squeakpond", "CT_1"), enabled: true });
   const posted: NewRoomPost[] = [];
@@ -220,7 +226,11 @@ describe("a Duck's thread goes out to one Cliq thread", () => {
     const [root, owner, duck] = t.sent as [MirrorMessage, MirrorMessage, MirrorMessage];
     expect(root).toMatchObject({ text: "Thread with You", sender: { kind: "duck", name: "Pip" } });
     expect(root.thread).toBeUndefined();
-    expect(owner).toMatchObject({ postId: `dt:p-${turn}`, text: "hi", sender: { kind: "person", name: "Sib", self: true } });
+    expect(owner).toMatchObject({
+      postId: `dt:p-${turn}`,
+      text: "hi",
+      sender: { kind: "person", name: "Sib", self: true },
+    });
     expect(duck).toMatchObject({ postId: `dt:d-r-${turn}`, text: "Hello Sib", sender: { kind: "duck", name: "Pip" } });
     // Both entries went under the root's message, in the one thread.
     expect(owner.threadUnder).toBe(root.postId);
@@ -258,7 +268,9 @@ describe("a Duck's thread goes out to one Cliq thread", () => {
 
   it("posts a Member's line as '<Name> · via Squeak' in a thread of their own", async () => {
     const t = setup();
-    const turn = t.thread.personSays("can you check the build?", { author: { id: "m1", name: "Asha", initial: "A", kind: "person" } });
+    const turn = t.thread.personSays("can you check the build?", {
+      author: { id: "m1", name: "Asha", initial: "A", kind: "person" },
+    });
     t.thread.duckAnswers(turn, "On it");
     await vi.waitFor(() => expect(t.sent).toHaveLength(3));
     expect(t.sent[0]).toMatchObject({ text: "Thread with Asha" });
@@ -337,7 +349,9 @@ describe("a reply in a Duck's Cliq thread", () => {
     const turn = t.thread.personSays("hi");
     t.thread.duckAnswers(turn, "Hello");
     await vi.waitFor(() => expect(t.sent).toHaveLength(3));
-    const heard = t.running.service.receive(inThread(t.ids[0]!, { userId: "777", accountId: "acct-asha", text: "psst" }));
+    const heard = t.running.service.receive(
+      inThread(t.ids[0]!, { userId: "777", accountId: "acct-asha", text: "psst" }),
+    );
     expect(heard.ok).toBe(false);
     if (!heard.ok) {
       expect(heard.reason).toBe("refused");
@@ -352,7 +366,9 @@ describe("a reply in a Duck's Cliq thread", () => {
     const turn = t.thread.personSays("hi");
     t.thread.duckAnswers(turn, "Hello");
     await vi.waitFor(() => expect(t.sent).toHaveLength(3));
-    const heard = t.running.service.receive(inThread(t.ids[0]!, { userId: "777", accountId: "acct-asha", name: "Asha", text: "me too" }));
+    const heard = t.running.service.receive(
+      inThread(t.ids[0]!, { userId: "777", accountId: "acct-asha", name: "Asha", text: "me too" }),
+    );
     expect(heard).toMatchObject({ ok: true });
     await vi.waitFor(() => expect(t.thread.sent).toHaveLength(1));
     expect(t.thread.sent[0]!.author).toMatchObject({ name: "Asha" });
@@ -466,7 +482,9 @@ describe("an Owner's edit or delete in Cliq of a post the Room sent as them", ()
   it("deletes the Room post (a tombstone)", async () => {
     const t = setup();
     const { post, external } = await ownerPost(t);
-    expect(t.running.service.receive(msg({ messageId: external, action: "deleted", text: "" }))).toMatchObject({ ok: true });
+    expect(t.running.service.receive(msg({ messageId: external, action: "deleted", text: "" }))).toMatchObject({
+      ok: true,
+    });
     expect(t.store.roomPostById(post.id)!.deletedAt).not.toBeNull();
   });
 
@@ -612,6 +630,9 @@ describe("history reconcile reads threads, from the newest mirrored time", () =>
       now: () => 1_800_000_000_000,
     });
     await reconciler.trigger("manual");
-    expect(run).toHaveBeenCalledWith("history", expect.objectContaining({ fromtime: String(1_800_000_000_000 - 86_400_000) }));
+    expect(run).toHaveBeenCalledWith(
+      "history",
+      expect.objectContaining({ fromtime: String(1_800_000_000_000 - 86_400_000) }),
+    );
   });
 });

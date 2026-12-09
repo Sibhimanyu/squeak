@@ -788,6 +788,14 @@ parent = chat.get("parent_resource");
 if(parent != null)
 {
 	record.put("parentchatid",parent.get("id"));
+	if(parent.get("message_id") != null)
+	{
+		record.put("parentmessageid",parent.get("message_id"));
+	}
+}
+if(record.get("parentmessageid") == null && message.get("parent_message_id") != null)
+{
+	record.put("parentmessageid",message.get("parent_message_id"));
 }
 title = "";
 if(chat.get("title") != null)

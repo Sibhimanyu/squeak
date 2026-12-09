@@ -63,7 +63,11 @@ export interface DuckThreadPort {
   /** The Duck's current chat, or null when the Duck is gone. */
   sessionOf(duckId: string): string | null;
   /** The person's words as a thread turn on the Duck's chat (origin `thread`, never a Room post). */
-  send(sessionId: string, text: string, o: { author?: { id: string; name: string }; clientNonce: string }): Promise<unknown>;
+  send(
+    sessionId: string,
+    text: string,
+    o: { author?: { id: string; name: string }; clientNonce: string },
+  ): Promise<unknown>;
   /** Answers on a Duck-thread ask card (the Task id is `dt_<duck id>`). Absent: the card has no taps. */
   asks?: AsksPort;
 }
@@ -152,7 +156,9 @@ export class DuckThreadMirror {
       }
       if (item.kind === "tools") continue;
       if (item.kind === "person") {
-        who = item.author.me ? { key: OWNER, name: item.author.name } : { key: squashKey(item.author.name), name: item.author.name };
+        who = item.author.me
+          ? { key: OWNER, name: item.author.name }
+          : { key: squashKey(item.author.name), name: item.author.name };
         afterRoom = false;
       } else if (item.kind === "duck" && afterRoom) continue;
       if (Date.parse(item.at) < since) continue;
@@ -190,7 +196,12 @@ export class DuckThreadMirror {
   }
 
   /** The thread's root for this Duck and person, made once: the Room message it hangs from, else the Duck's own line. */
-  private rootFor(platform: string, pondId: string, snap: DuckThreadSnapshot, who: { key: string; name: string }): string {
+  private rootFor(
+    platform: string,
+    pondId: string,
+    snap: DuckThreadSnapshot,
+    who: { key: string; name: string },
+  ): string {
     const store = this.o.store;
     const have = store.duckThreadRoot(platform, pondId, snap.duckId, who.key);
     if (have) return have;
@@ -287,7 +298,8 @@ export class DuckThreadMirror {
     if (!dt) return null;
     if (!store.getBinding(m.pondId, m.platform)?.enabled)
       return { ok: false, reason: "not-bound", message: "This Pond is not mirrored here." };
-    const accountId = sink.accounts.accountOf(m.platform, m.externalUser.orgId, m.externalUser.userId) ?? m.externalUser.accountId;
+    const accountId =
+      sink.accounts.accountOf(m.platform, m.externalUser.orgId, m.externalUser.userId) ?? m.externalUser.accountId;
     if (!accountId) return { ok: false, reason: "not-linked", message: "Connect Squeak first." };
     const member = sink.members.memberOf(m.pondId, accountId);
     if (!member) return { ok: false, reason: "not-member", message: "Only members of this Pond can post here." };
@@ -306,8 +318,13 @@ export class DuckThreadMirror {
     store.setMessage(m.platform, m.pondId, postId, m.externalMessageId, "line");
     const author = member.role === "owner" ? undefined : { id: member.memberId, name: m.externalUser.name };
     void port
-      .send(sessionId, m.text, { ...(author ? { author } : {}), clientNonce: `${DT_NONCE_PREFIX}${m.externalMessageId}` })
-      .catch((error: unknown) => logger.warn("duck thread mirror: a Cliq reply did not reach the Duck", { error: String(error) }));
+      .send(sessionId, m.text, {
+        ...(author ? { author } : {}),
+        clientNonce: `${DT_NONCE_PREFIX}${m.externalMessageId}`,
+      })
+      .catch((error: unknown) =>
+        logger.warn("duck thread mirror: a Cliq reply did not reach the Duck", { error: String(error) }),
+      );
     return { ok: true, postId, duplicate: false };
   }
 }
