@@ -439,6 +439,9 @@ export interface RunningCliqMirror {
   waiter: ResultWaiter;
   /** Reads Cliq's history and imports what the Room missed; also the hook outbound reconcile hangs off (`onReconcile`). */
   reconciler: CliqReconciler;
+  /** The live mirror and Duck-thread feed, handed to outbound reconcile so it enqueues into the same outbox. */
+  mirror: RoomMirror;
+  duckThreads: DuckThreadMirror | null;
   stop(): void;
 }
 
@@ -667,7 +670,7 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
   logger.info("cliq room mirror on", { bound: d.store.listBindings(CLIQ_PLATFORM).length });
   const cardOf = (messageId: string): { pondId: string; postId: string } | null =>
     d.store.cardOfMessage(CLIQ_PLATFORM, messageId);
-  return { service, taps, cardOf, waiter: parts.waiter, reconciler, stop };
+  return { service, taps, cardOf, waiter: parts.waiter, reconciler, mirror, duckThreads, stop };
 }
 
 /**

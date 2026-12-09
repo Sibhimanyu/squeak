@@ -18,6 +18,10 @@ import { duckImageUrl } from "../shared/duck-colour.js";
 import { DEFAULT_POLICY, type PondPolicy } from "../shared/pond-policy.js";
 import type { Role } from "../shared/pond-wire.js";
 import { MirrorStore } from "../mirror/mirror-store.js";
+import { reconcileOutbound } from "../mirror/outbound-reconcile.js";
+
+/** How many of a Pond's newest Room posts one outbound reconcile pass looks at. */
+const OUTBOUND_RECONCILE_POSTS = 2_000;
 import type { AsksPort } from "../mirror/ask-card.js";
 import type { ControlsPort } from "../mirror/task-control-card.js";
 import type { DuckThreadPort } from "../mirror/duck-thread-mirror.js";
@@ -202,6 +206,7 @@ export function startRoomMirrors(d: {
     // @mentions: the Owner is seeded from the Room's own name; people heard in Cliq are kept in squeak.db across restarts.
     const cliqStore = new CliqStore(d.store.sharedDb());
     const ownerCliqId = config.cliqTwoWay.ownerId;
+    const mirrorStore = new MirrorStore(d.store.sharedDb());
     const running = startCliqMirror({
       people: {
         storage: { load: () => cliqStore.listCliqPeople(), save: (name, id) => cliqStore.setCliqPerson(name, id) },
@@ -223,8 +228,8 @@ export function startRoomMirrors(d: {
       ...(d.asks ? { asks: d.asks } : {}),
       ...(d.controls ? { controls: d.controls } : {}),
       ...(d.duckThreads ? { duckThreads: d.duckThreads } : {}),
-      store: new MirrorStore(d.store.sharedDb()),
-      ...(d.supportDir ? { threadsOn: cliqThreadsOn(new MirrorStore(d.store.sharedDb()), d.supportDir) } : {}),
+      store: mirrorStore,
+      ...(d.supportDir ? { threadsOn: cliqThreadsOn(mirrorStore, d.supportDir) } : {}),
       room: d.room,
       ...(d.personAvatar
         ? {
@@ -238,6 +243,30 @@ export function startRoomMirrors(d: {
       ...(d.taskCards ? { taskCards: d.taskCards } : {}),
     });
     if (running) {
+      running.reconciler.onReconcile(() => {
+        reconcileOutbound({
+          platform: CLIQ_PLATFORM,
+          store: mirrorStore,
+          mirror: running.mirror,
+          ...(running.duckThreads ? { duckThreadMirror: running.duckThreads } : {}),
+          // The newest posts only (the window is at most 7 days; `since` in roomPosts is a seq, not a time).
+          postsInPond: (pondId, since) =>
+            d.store.roomPosts(pondId, { limit: OUTBOUND_RECONCILE_POSTS }).filter((r) => r.at >= since),
+          tasksInPond: (pondId) =>
+            d.store.roomTaskRows(pondId).map((r) => {
+              try {
+                const t = JSON.parse(r.data) as { updatedAt?: number; createdAt?: number };
+                const at = t.updatedAt ?? t.createdAt;
+                return typeof at === "number" ? { id: r.id, at } : r.id;
+              } catch {
+                return r.id;
+              }
+            }),
+          duckSessionsInPond: (pondId) =>
+            d.store.listDucks(pondId).flatMap((duck) => (duck.currentSessionId ? [duck.currentSessionId] : [])),
+          ...(d.duckThreads ? { duckThreads: d.duckThreads } : {}),
+        });
+      });
       d.link.inbound = async (body) => {
         // A linked person (the daemon found their account on the relay): read their Membership before they are heard.
         const accountId = typeof body.accountId === "string" ? body.accountId : "";
