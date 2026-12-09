@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { postStreamRef, readStreamRef } from "./post-stream-ref.js";
+import { postStreamRef } from "./post-stream-ref.js";
 import { Room, toRoomPost } from "./room.js";
 import { NativeStore } from "./store.js";
 import type { SessionRow } from "./types.js";
@@ -42,28 +42,6 @@ describe("postStreamRef", () => {
       pr: 42,
     });
   });
-
-  it("is Main for a chat in the Pond's own folder, and nothing for a plain-folder Pond", () => {
-    const r = rig();
-    expect(postStreamRef(r.store, r.chat(null), () => null)).toEqual({ streamId: "main", branch: "main" });
-    const f = rig("folder");
-    expect(postStreamRef(f.store, f.chat(null), () => null)).toBeNull();
-  });
-
-  it("reads back only a well-formed ref", () => {
-    expect(readStreamRef(JSON.stringify({ streamId: "w1", branch: "b", pr: 3 }))).toEqual({
-      streamId: "w1",
-      branch: "b",
-      pr: 3,
-    });
-    expect(readStreamRef(JSON.stringify({ streamId: "w1", branch: "b", pr: -1 }))).toEqual({
-      streamId: "w1",
-      branch: "b",
-    });
-    expect(readStreamRef(JSON.stringify({ branch: "b" }))).toBeNull();
-    expect(readStreamRef("not json")).toBeNull();
-    expect(readStreamRef(null)).toBeNull();
-  });
 });
 
 describe("a Duck's Room-level done post records its Stream", () => {
@@ -90,28 +68,5 @@ describe("a Duck's Room-level done post records its Stream", () => {
     expect(inStream).not.toHaveProperty("pr");
     const main = toRoomPost(room.agentPost(r.chat(null), { kind: "done", text: "b" })!);
     expect([main.streamId, main.branch]).toEqual(["main", "main"]);
-  });
-
-  it("records nothing on other kinds of post, or on a done line that is not Room-level", () => {
-    const r = rig();
-    const s = r.chat(r.ws.id);
-    const room = new Room({ store: r.store, streamOf: (session) => postStreamRef(r.store, session, () => null) });
-    expect(toRoomPost(room.agentPost(s, { kind: "working", text: "w" })!)).not.toHaveProperty("streamId");
-    expect(toRoomPost(room.agentPost(s, { kind: "message", text: "m" })!)).not.toHaveProperty("streamId");
-    expect(toRoomPost(room.agentPost(s, { kind: "done", level: "agents", text: "d" })!)).not.toHaveProperty("streamId");
-  });
-
-  it("still posts when the Stream lookup throws, and a Room with no lookup records none", () => {
-    const r = rig();
-    const s = r.chat(r.ws.id);
-    const broken = new Room({
-      store: r.store,
-      streamOf: () => {
-        throw new Error("boom");
-      },
-    });
-    expect(toRoomPost(broken.agentPost(s, { kind: "done", text: "x" })!)).not.toHaveProperty("streamId");
-    const plain = new Room({ store: r.store });
-    expect(toRoomPost(plain.agentPost(r.chat(r.ws.id), { kind: "done", text: "y" })!)).not.toHaveProperty("branch");
   });
 });

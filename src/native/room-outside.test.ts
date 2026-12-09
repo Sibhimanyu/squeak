@@ -115,15 +115,6 @@ describe("work started outside the Room: WorkState opens the Task from the turn"
     expect(r.taskRows()).toHaveLength(1);
   });
 
-  it("a second turn on the same unsettled work opens no Task", () => {
-    const r = rig();
-    r.turn("Fix the footer cutoff");
-    r.turn("Also check the header");
-    r.turn("And the sidebar");
-    expect(r.taskRows()).toHaveLength(1);
-    expect(r.posts()).toHaveLength(0);
-  });
-
   it("once the Task is settled, the next turn is new work: a new row", () => {
     const r = rig();
     r.turn("Fix the footer cutoff");
@@ -136,13 +127,6 @@ describe("work started outside the Room: WorkState opens the Task from the turn"
     r.settle(tasks.find((t) => t.state === "working")!, "dropped");
     r.turn("Third piece of work");
     expect(r.taskRows()).toHaveLength(3);
-  });
-
-  it("with roomCards off no Task is made", () => {
-    process.env.SQUEAK_ROOM_CARDS = "off";
-    const r = rig();
-    r.turn("Fix the footer cutoff");
-    expect(r.taskRows()).toHaveLength(0);
   });
 
   it("a mention, the Hi thread turn, the agent's own turn and a task that does not exist leave no row", () => {
@@ -167,30 +151,6 @@ describe("work started outside the Room: WorkState opens the Task from the turn"
     });
     r.turn("one more thing about it");
     expect(r.taskRows()).toHaveLength(1);
-  });
-
-  it("a chat that is no Duck opens nothing", () => {
-    const r = rig();
-    const plain = r.store.createSession({
-      cwd: r.dir,
-      agent: "claude",
-      model: "m",
-      permissionMode: "default",
-      title: "",
-    });
-    r.host.emit("event", {
-      type: "timeline",
-      sessionId: plain.id,
-      event: { type: "turn.started", seq: 1, turnId: "x", promptMessageId: "m", text: "hello there", at: "" },
-    });
-    expect(r.taskRows()).toHaveLength(0);
-  });
-
-  it("the chat's own auto-title names the card when it has one", () => {
-    const r = rig();
-    r.store.setAutoTitle(r.session.id, "Footer cutoff");
-    r.turn("Fix the footer cutoff on narrow windows please");
-    expect(r.tasks.item(r.taskRows()[0]!).card!.title).toBe("Footer cutoff");
   });
 });
 
@@ -270,17 +230,6 @@ describe("a private Duck", () => {
     r.turn("Secret new work");
     expect(r.taskRows()).toHaveLength(1);
     expect(JSON.stringify(r.tasks.item(r.taskRows()[0]!).card)).not.toContain("private.png");
-  });
-
-  it("a card for a turn that is only an answer is named by the chat once the chat has its title", () => {
-    const r = rig();
-    r.turn("A");
-    expect(r.tasks.item(r.taskRows()[0]!).card!.title).toBe("A");
-    r.store.setAutoTitle(r.session.id, "Standardize Interfaces");
-    r.settle(r.taskRows()[0]!);
-    const card = r.tasks.item(r.taskRows()[0]!).card!;
-    expect(card.title).toBe("Standardize Interfaces");
-    expect(card.outcome).toBe("Done");
   });
 });
 

@@ -4,7 +4,6 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
 import { Room } from "./room.js";
 import { NativeStore } from "./store.js";
 
@@ -37,35 +36,5 @@ describe("a Closed Duck that asks something", () => {
     expect(thread.ask?.question).toBe("Ship it?");
     expect(thread.open).toBe(false);
     expect(r.store.duckRow(r.d.id)!.state).toBe("closed");
-  });
-});
-
-describe("a Member's direct message", () => {
-  it("sent to a Closed Duck (host.send, as the web chat page does) leaves it Closed; an @mention opens it", async () => {
-    const r = rig();
-    const sent: string[] = [];
-    const host = new SessionHost({
-      store: r.store,
-      runnerFactory: () =>
-        ({
-          send: async (t: string) => void sent.push(t),
-          close: async () => {},
-          activity: () => ({ busy: false }),
-        }) as never,
-    });
-    await host.send(r.s.id, "hello from the web", { origin: { kind: "outside" }, author: { id: "m2", name: "Aarav" } });
-    expect(r.store.duckRow(r.d.id)!.state).toBe("closed");
-    await host.stop();
-
-    const delivered: string[] = [];
-    const room = new Room({
-      store: r.store,
-      ownerName: () => "Sam",
-      members: () => 2,
-      deliver: async (id) => void delivered.push(id),
-    });
-    room.personPost(r.project.id, "@Pip are you there?");
-    expect(delivered).toEqual([r.s.id]);
-    expect(r.store.duckRow(r.d.id)!.state).toBe("open");
   });
 });

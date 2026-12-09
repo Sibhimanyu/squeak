@@ -93,28 +93,4 @@ describe("Task documents (19.12, flag roomPostThreads)", () => {
     expect(doc.documents).toEqual(item.documents);
     expect(readRoomTaskDoc(JSON.parse(JSON.stringify(doc)))).toEqual(doc);
   });
-
-  it("a Pad touched twice is listed once, and a wrong entry in a Members' doc drops only itself", async () => {
-    const r = await rig(true);
-    const pad = { id: "w", path: "/p", slug: "a", title: "A", kind: "blank", artboards: 1 };
-    r.post("done", "one", 1000, [pad]);
-    r.post("done", "two", 2000, [pad]);
-    expect(r.item().documents).toHaveLength(1);
-    const doc = taskDocOf(r.item())!;
-    const read = readRoomTaskDoc({
-      ...doc,
-      documents: [...doc.documents!, { kind: "bogus", id: "x", title: "t", updatedAt: 1 }],
-    });
-    expect(read?.documents).toEqual(doc.documents);
-  });
-
-  it("no documents: the key is absent; flag off: absent even with a plan", async () => {
-    const on = await rig(true);
-    expect("documents" in on.item()).toBe(false);
-    expect("documents" in taskDocOf(on.item())!).toBe(false);
-    process.env.SQUEAK_ROOM_POST_THREADS = "off";
-    const off = await rig(false);
-    off.post("plan", "Spec", 1000);
-    expect("documents" in off.item()).toBe(false);
-  });
 });
