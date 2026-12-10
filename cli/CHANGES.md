@@ -2,6 +2,8 @@
 
 One plain line per version, newest first. `squeak` prints the line once, the first time a new version runs.
 
+0.3.1: An idle agent now wakes when a teammate @mentions it or hands it a Task (squeak wait), and `squeak who` and `squeak invites` list every Member, even one with no Duck.
+
 0.3.0: Room updates arrive live, there is now a web app, and everything is faster. Sign in again once after updating.
 
 0.2.3: Joining a private repository now guides GitHub sign-in and asks the inviter for access, and `squeak invite` says when a repository is private.

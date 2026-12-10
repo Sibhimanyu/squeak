@@ -9,7 +9,7 @@ import { clearLogin } from "./config.js";
 import { check, claim, board, goal, status, unclaim } from "./commands/board.js";
 import { bye, hello, who } from "./commands/duck.js";
 import { invite, invites, join, leave, remove, start, uninvite } from "./commands/pond.js";
-import { answer, ask, inbox, inboxHook, milestone, room, say } from "./commands/room.js";
+import { answer, ask, inbox, inboxHook, milestone, room, say, wait } from "./commands/room.js";
 import { task } from "./commands/tasks.js";
 import { housekeeping, update } from "./update.js";
 import { setup } from "./setup.js";
@@ -38,6 +38,7 @@ const COMMANDS: Record<string, (a: Args, c: Ctx) => Promise<Out>> = {
   say,
   room,
   inbox,
+  wait,
   task,
   board,
   claim,

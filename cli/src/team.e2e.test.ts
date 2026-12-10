@@ -68,6 +68,19 @@ describe("invite and join", () => {
     expect(after.exitCode).toBe(1);
   });
 
+  it("does not resend an invite to someone who is already a Member, and lists Members even with no Duck", async () => {
+    const { sibhi, priya, s, p } = await team();
+    await priya.run(p, "bye");
+    const again = await sibhi.run(s, "invite", "priya@acme.com");
+    expect(again.exitCode).toBe(0);
+    expect(again.stdout).toContain("Priya is already a Member of acme/payments");
+    const who = await sibhi.run(s, "who");
+    expect(who.stdout).toContain("Priya (Member): no Duck right now");
+    const invites = await sibhi.run(s, "invites");
+    expect(invites.stdout).toContain("No invites waiting");
+    expect(invites.stdout).toContain("Members: Sibhi (Owner), Priya (Member).");
+  });
+
   it("lists and cancels invites", async () => {
     const sibhi = new Person(relay, "Sibhi", "sibhi@acme.com", sibhiHarness);
     const s = sibhi.checkout();
@@ -202,6 +215,25 @@ describe("the Inbox", () => {
     await priya.run(p, "say", `@${ember} the API is yours`);
     const r = await waiting;
     expect(r.stdout).toContain(`${pip} (Priya's Codex) mentioned you: @${ember} the API is yours`);
+  });
+
+  it("squeak wait sleeps through unrelated Room talk and wakes on a mention, then a second wait is refused while one runs", async () => {
+    const { sibhi, priya, s, p, ember, pip } = await team();
+    await sibhi.run(s, "inbox");
+    const waiting = sibhi.run(s, "wait");
+    let woke = false;
+    void waiting.then(() => (woke = true));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await priya.run(p, "say", "just thinking out loud");
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(woke).toBe(false);
+    const second = await sibhi.run(s, "wait");
+    expect(second.stdout).toContain("already running");
+    await priya.run(p, "say", `@${ember.toLowerCase()} the API is yours`);
+    const r = await waiting;
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toContain(`${pip} (Priya's Codex) mentioned you: @${ember.toLowerCase()} the API is yours`);
+    expect(r.stdout).toContain("then run squeak wait again");
   });
 
   it("--wait gives up quietly when nothing arrives", async () => {

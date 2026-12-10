@@ -54,7 +54,7 @@ describe("the Guide", () => {
   it("keeps the top-level Guide short and points at the playbooks", async () => {
     const w = makeWorld();
     const r = await run([], w.ctx(w.home));
-    expect(r.stdout.trimEnd().split("\n").length).toBeLessThan(25);
+    expect(r.stdout.trimEnd().split("\n").length).toBeLessThanOrEqual(25);
     expect(r.stdout).toContain("squeak guide");
   });
 

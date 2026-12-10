@@ -145,6 +145,7 @@ as on a Duck everywhere, including in `warnings`). Kinds the relay writes itself
   position is the CLI's (`after`); the relay keeps none.
 - `GET /cli/ponds/<id>/check?paths=<comma-separated>` (with `x-squeak-duck`) → `{overlaps:[{path, duck, claim}]}`
   against other Ducks' Claims.
+- Waking: `squeak wait` (ADR 0002) is the same held `inbox?wait=` request, repeated with no limit, ending only for `why` in `mention`, `task`, `answer`, `question`; other items advance its position but stay unread in the Inbox.
 - Waiting: `squeak inbox --wait N` is `inbox?wait=` requests of at most 50 s each (one request per 50 s while idle), asking
   again from the same `after` until an item arrives or N seconds pass. There is no other live channel.
 

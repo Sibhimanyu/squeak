@@ -23,6 +23,8 @@ import { setupHint } from "../setup.js";
 import type { Out, Pond, PondState } from "../types.js";
 import { sayHello } from "./duck.js";
 
+const roleName = (r: string): string => (r === "owner" ? "Owner" : "Member");
+
 interface Invite {
   pond: { id: string; name: string; remote: string };
   from: { name: string };
@@ -256,6 +258,15 @@ export async function invite(a: Args, c: Ctx): Promise<Out> {
     throw new CliError("Give the email address to invite.", "Run `squeak invite priya@acme.com`.", "bad_request");
   }
   const s = await openSession(c, a);
+  const roster = await s.call<PondState>("GET", `/cli/ponds/${s.pond().id}/state`);
+  const already = roster.members.find((m) => m.email?.toLowerCase() === email.trim().toLowerCase());
+  if (already) {
+    return {
+      data: { alreadyMember: true, member: already.name },
+      lines: [`${already.name} is already a Member of ${roster.pond.name}. No invite was sent.`],
+      next: "squeak who",
+    };
+  }
   const remote = s.pond().remote;
   const repo = githubRepoOf(remote);
   const github = flag(a, "github")?.replace(/^@/, "");
@@ -323,11 +334,16 @@ export async function invites(a: Args, c: Ctx): Promise<Out> {
       "GET",
       `/cli/ponds/${st.pond.id}/invites`,
     );
+    const roster = await callPlain<PondState>(api, "GET", `/cli/ponds/${st.pond.id}/state`);
+    const members = roster.members.map((m) => `${m.name} (${roleName(m.role)})`).join(", ");
     return {
-      data: { invites: r.invites },
-      lines: r.invites.length
-        ? r.invites.map((i) => `${i.email} is invited to ${st.pond?.name}.`)
-        : [`Nobody is waiting on an invite to ${st.pond.name}.`],
+      data: { invites: r.invites, members: roster.members },
+      lines: [
+        ...(r.invites.length
+          ? r.invites.map((i) => `${i.email} is invited to ${st.pond?.name}.`)
+          : [`No invites waiting for ${st.pond.name}.`]),
+        `Members: ${members}.`,
+      ],
       next: "squeak invite <email>",
     };
   }

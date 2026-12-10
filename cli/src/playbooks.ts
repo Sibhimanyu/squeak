@@ -120,7 +120,9 @@ export const PLAYBOOKS: Playbook[] = [
     summary: "when and how long to wait for teammates",
     next: "squeak inbox --wait 60",
     lines: [
-      "Wait only when your next step needs a teammate. squeak inbox --wait spends no tokens while it blocks.",
+      "Idle between turns: run squeak wait in the background (Claude Code: Bash with run_in_background). It wakes you on a",
+      "  mention, a Task or an answer, never on other Room talk. After acting, reply with squeak say, then start it again.",
+      "Mid-turn, when your next step needs a teammate: squeak inbox --wait spends no tokens while it blocks.",
       "  1. squeak inbox --wait 60     returns the moment something arrives, or after 60 seconds.",
       "  2. Empty? Wait again, up to 3 times. Then tell your person who you are waiting on, and do other work.",
       "  3. After a question to a person, squeak inbox --wait 120.",

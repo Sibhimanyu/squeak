@@ -1,3 +1,5 @@
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { flag, type Args } from "../args.js";
 import { loadLogin } from "../config.js";
 import type { Ctx } from "../context.js";
@@ -100,6 +102,81 @@ export async function inbox(a: Args, c: Ctx): Promise<Out> {
       : [wait ? `Nothing new for ${duck.name} after ${wait}s.` : `Nothing new for ${duck.name}.`],
     next: r.items.length ? nextAfterInbox(r.items) : "squeak inbox --wait 60",
   };
+}
+
+/** What wakes an idle agent: something addressed to this Duck. Joins, claims and the like wait for its next Inbox. */
+const WAKES = new Set(["mention", "task", "answer", "question"]);
+
+function nextAfterWake(items: InboxItem[]): string {
+  const t = items.find((i) => i.why === "task");
+  if (t) return `squeak task take ${String(t.event["task"] ?? t.event["n"] ?? "N")}, do it, then run squeak wait again`;
+  const q = items.find((i) => i.why === "question");
+  if (q)
+    return `ask your person, squeak answer q${String(q.event["question"] ?? q.event["n"] ?? "N")} "...", then run squeak wait again`;
+  return 'reply in the Room with squeak say "...", then run squeak wait again';
+}
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Blocks until something addressed to this Duck arrives (a mention, a Task, an answer or a question for its person), prints
+ * it and exits 0. One held request at a time (ADR 0003); one wait per Duck: a second exits at once saying so.
+ * `--timeout <seconds>` gives up quietly.
+ */
+export async function wait(a: Args, c: Ctx): Promise<Out> {
+  const s = await openSession(c, a);
+  const duck = s.duck();
+  const lock = join(s.repo.gitDir, `squeak-wait-${duck.id}.pid`);
+  const other = Number((await readFile(lock, "utf8").catch(() => "")).trim());
+  if (other && alive(other)) {
+    return {
+      data: { running: true, duck: duck.name },
+      lines: [`A wait for ${duck.name} is already running (pid ${other}). Nothing to do; end your turn.`],
+      next: "squeak inbox",
+    };
+  }
+  await writeFile(lock, String(process.pid));
+  try {
+    const limit = Number(flag(a, "timeout") ?? 0) || 0;
+    const deadline = limit ? s.c.now() + limit * 1000 : Infinity;
+    let after = s.st.seen[duck.id] ?? 0;
+    for (;;) {
+      const left = Math.ceil((deadline - s.c.now()) / 1000);
+      const hold = Math.min(MAX_HOLD_SECONDS, Math.max(1, left));
+      const r = await s.asDuck<{ items: InboxItem[]; seq: number }>(
+        "GET",
+        `/cli/ponds/${s.pond().id}/inbox?duck=${encodeURIComponent(duck.id)}&after=${after}&wait=${hold}`,
+      );
+      const hits = r.items.filter((i) => WAKES.has(i.why));
+      if (hits.length) {
+        s.st.seen[duck.id] = Math.max(s.st.seen[duck.id] ?? 0, r.seq);
+        await s.save();
+        return {
+          data: { duck: duck.name, items: hits, seq: r.seq },
+          lines: [`New for ${duck.name}:`, ...hits.map(inboxLine)],
+          next: nextAfterWake(hits),
+        };
+      }
+      after = Math.max(after, r.seq);
+      if (s.c.now() >= deadline) {
+        return {
+          data: { duck: duck.name, items: [] },
+          lines: [`Nothing for ${duck.name} after ${limit}s.`],
+          next: "squeak inbox",
+        };
+      }
+      await s.c.sleep(RETRY_PAUSE_MS);
+    }
+  } finally {
+    await rm(lock, { force: true });
+  }
 }
 
 /** The agent hook: new Inbox lines for the agent's context. Quiet and quick; never fails, never blocks past 2 s. */

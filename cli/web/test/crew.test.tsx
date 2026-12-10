@@ -102,3 +102,17 @@ describe("a Pond's Board", () => {
     expect(board.textContent).toContain("src/refunds/shared/**");
   });
 });
+
+describe("a Duck's card", () => {
+  it("carries the Duck's coloured duck, whoever owns it", async () => {
+    const el = await mount(
+      <PondPage api={fakeApi(stateOf([["a/**"], ["b/**"]]))} me={me} id="pd1" tab="board" onEnded={() => {}} />,
+    );
+    const cards = [...el.querySelectorAll(".duckcard")];
+    expect(cards.length).toBe(2);
+    for (const card of cards) {
+      const glyph = card.querySelector<HTMLElement>("svg.duckglyph path");
+      expect(glyph, card.textContent ?? "").not.toBeNull();
+    }
+  });
+});

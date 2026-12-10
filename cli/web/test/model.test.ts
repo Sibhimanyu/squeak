@@ -147,3 +147,12 @@ describe("live-ish polling", () => {
     stop();
   });
 });
+
+describe("the hello line", () => {
+  it("says your for the Duck's owner and the owner's first name for everyone else", () => {
+    const hello = [ev(1, { kind: "hello", duck: ember })];
+    const text = (me: { userId: string }) => roomItems(hello, me).map((i) => (i.type === "note" ? i.text : ""));
+    expect(text(sibhi)).toEqual(["Ember (your Claude) said hello"]);
+    expect(text(priya)).toEqual(["Ember (Sibhi's Claude) said hello"]);
+  });
+});

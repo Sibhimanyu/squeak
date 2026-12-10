@@ -350,9 +350,7 @@ select:focus {
   display: inline-block;
   width: 24px;
   height: 21px;
-  background: var(--c);
-  mask: url(brand/squeak-duck-silhouette.svg) center / contain no-repeat;
-  -webkit-mask: url(brand/squeak-duck-silhouette.svg) center / contain no-repeat;
+  color: var(--c);
 }
 .duckglyph.small {
   width: 20px;

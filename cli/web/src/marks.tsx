@@ -1,4 +1,5 @@
 // The state marks (DESIGN.md "State marks"): the pixel tide only while working, a triangle for waiting, nothing for idle.
+import { DUCK_PATHS, DUCK_VIEWBOX } from "./duck-paths.js";
 import type { Mark } from "./model.js";
 
 export function Triangle() {
@@ -86,7 +87,19 @@ export function Avatar({ name, uid, big }: { name: string; uid: string; big?: bo
     </span>
   );
 }
-/** The brand duck silhouette, tinted by its person's colour (never redrawn: the mask is brand/logo/svg). */
+/** The brand duck silhouette, tinted by its person's colour. Inline SVG: it paints with the page, with nothing to fetch. */
 export function DuckGlyph({ uid, small }: { uid: string; small?: boolean }) {
-  return <span class={`duckglyph${small ? " small" : ""}`} style={crewStyle(uid)} aria-hidden="true" />;
+  return (
+    <svg
+      class={`duckglyph${small ? " small" : ""}`}
+      style={crewStyle(uid)}
+      viewBox={DUCK_VIEWBOX}
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      {DUCK_PATHS.map((d) => (
+        <path key={d.slice(0, 24)} d={d} />
+      ))}
+    </svg>
+  );
 }

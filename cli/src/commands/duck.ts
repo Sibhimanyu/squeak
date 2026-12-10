@@ -62,6 +62,17 @@ export async function bye(a: Args, c: Ctx): Promise<Out> {
   };
 }
 
+/** One line per Member: their role and Ducks, or "no Duck right now". */
+export function memberLines(state: PondState): string[] {
+  return state.members.map((m) => {
+    const ducks = state.ducks
+      .filter((d) => typeof d.owner === "object" && d.owner?.userId === m.userId)
+      .map((d) => d.name);
+    const role = m.role === "owner" ? "Owner" : "Member";
+    return `  ${m.name} (${role}): ${ducks.length ? `Ducks ${ducks.join(", ")}` : "no Duck right now"}`;
+  });
+}
+
 export async function who(a: Args, c: Ctx): Promise<Out> {
   const s = await openSession(c, a);
   const state = await s.call<PondState>("GET", `/cli/ponds/${s.pond().id}/state`);
@@ -72,5 +83,6 @@ export async function who(a: Args, c: Ctx): Promise<Out> {
     return `${duckLabel(d)}${mine.has(d.id) ? " (you)" : ""} · ${bits.join(" · ")}`;
   });
   if (!lines.length) lines.push("Nobody has said hello in this Pond yet.");
+  lines.push("Members (joined = Member; a Member may have no Duck right now):", ...memberLines(state));
   return { data: { ducks: state.ducks, members: state.members }, lines, next: "squeak board" };
 }
