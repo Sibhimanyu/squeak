@@ -5,7 +5,7 @@
 // Everything else is the API server's. The function holds no state and makes no storage call: what it needs from the backend
 // (a sign-in's code, approval, a web token) goes through bridge.js, signed.
 const crypto = require("node:crypto");
-const { confirmPage, messagePage } = require("./approve-page");
+const { confirmPage, donePage, messagePage } = require("./approve-page");
 const { BridgeError } = require("./bridge");
 const { isTransient } = require("./retry");
 
@@ -90,7 +90,7 @@ function createLoginFunction(deps) {
     res.end(body);
   };
   const busyPage = (res) => html(res, 503, messagePage("Squeak is busy for a moment. Reload to try again."));
-  const expiredPage = (res) => html(res, 410, messagePage("This sign-in expired. Start again from your agent."));
+  const expiredPage = (res) => html(res, 410, messagePage("This sign-in expired. Ask your agent to start again."));
 
   /**
    * The link the terminal prints. Not signed in: straight to Catalyst's own hosted login and back here. Signed in: one confirm
@@ -129,7 +129,18 @@ function createLoginFunction(deps) {
       });
     }
     const want = confirmToken(id, user.userId);
-    if (method === "GET") return html(res, 200, confirmPage({ code, request: id, token: want }));
+    if (method === "GET")
+      return html(
+        res,
+        200,
+        confirmPage({
+          code,
+          request: id,
+          token: want,
+          who: user.email || user.name || "",
+          signOutUrl: `/__catalyst/auth/logout?redirect_url=${encodeURIComponent(`${deps.publicPath || ""}/approve?request=${encodeURIComponent(id)}`)}`,
+        }),
+      );
     const given = Buffer.from(form.get("token") || "");
     const have = Buffer.from(want);
     if (given.length !== have.length || !crypto.timingSafeEqual(given, have))
@@ -142,7 +153,7 @@ function createLoginFunction(deps) {
       if (isTransient(e)) return busyPage(res);
       throw e;
     }
-    return html(res, 200, messagePage("Signed in. You can go back to your agent."));
+    return html(res, 200, donePage());
   }
 
   async function handoff(c) {
