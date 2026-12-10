@@ -51,9 +51,12 @@ describe("agent-driven sign-in", () => {
     expect(r.stdout).not.toMatch(/\b(401|404|50\d)\b/);
   });
 
-  it("start without sign-in waits for the person: exit 2 with the link and code", async () => {
-    const r = await agent().run("start", "--json");
-    expect(r.exitCode).toBe(2);
+  it("start without sign-in returns at once with the link and code, and never waits", async () => {
+    const a = agent();
+    const t0 = relay.now();
+    const r = await a.run("start", "--json");
+    expect(relay.now()).toBe(t0);
+    expect(r.exitCode).toBe(0);
     const body = JSON.parse(r.stdout) as { state: string; url: string; code: string; next: string };
     expect(body.state).toBe("waiting_for_signin");
     expect(body.url).toContain("request=");
@@ -61,11 +64,20 @@ describe("agent-driven sign-in", () => {
     expect(body.next).toBe("squeak login --wait");
   });
 
+  it("login without --wait also returns at once", async () => {
+    const a = agent();
+    await a.run("start");
+    const t0 = relay.now();
+    const r = await a.run("login", "--json");
+    expect(r.exitCode).toBe(0);
+    expect(relay.now()).toBe(t0);
+  });
+
   it("login --wait keeps the same code, then completes once the person approves", async () => {
     const a = agent();
     const first = JSON.parse((await a.run("start", "--json")).stdout) as { code: string };
     const again = await a.run("login", "--wait", "--json");
-    expect(again.exitCode).toBe(2);
+    expect(again.exitCode).toBe(0);
     expect((JSON.parse(again.stdout) as { code: string }).code).toBe(first.code);
 
     await a.approve();

@@ -93,7 +93,7 @@ export async function run(argv: string[], ctx: Partial<Ctx> = {}): Promise<Resul
       // The relay no longer accepts the stored sign-in: sign in again, then redo what was asked.
       await clearLogin(c);
       const again = await login({ ...a, pos: [], flags: { ...a.flags } }, c);
-      if (again.exitCode) return renderOut(again, a.json);
+      if ((again.data as { state?: string }).state === "waiting_for_signin") return renderOut(again, a.json);
       return renderOut(await command({ ...a, pos: rest }, c), a.json);
     }
   } catch (err) {
