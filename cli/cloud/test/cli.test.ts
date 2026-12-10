@@ -65,7 +65,9 @@ describe("signing in the CLI from a browser", () => {
     // signed in: one confirm naming the code, then done
     relay.browserSession({ email: "priya@acme.com", name: "Priya Nair" });
     const confirm = await (await fetch(start.url)).text();
-    expect(confirm).toContain(`Sign in the Squeak CLI with code ${start.code}?`);
+    expect(confirm).toContain("Sign in the Squeak CLI");
+    expect(confirm).toContain(start.code);
+    expect(confirm).toContain("Signed in as priya@acme.com");
     expect(confirm).toContain("Approve");
     // a post that does not carry this person's own confirm token approves nothing
     const forged = await fetch(start.url, {
@@ -472,6 +474,7 @@ describe("the sign-in page and the web handoff", () => {
   it("says an expired link is expired", async () => {
     const r = await fetch(`${relay.url}/approve?request=${"a".repeat(30)}`);
     expect(r.status).toBe(410);
+    expect(await r.text()).toContain("This sign-in expired. Ask your agent to start again.");
   });
 
   it("hands a signed-in browser back to the web app with a web token in the fragment, and only to the configured origin", async () => {

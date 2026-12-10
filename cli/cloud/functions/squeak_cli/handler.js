@@ -9,7 +9,7 @@ const scoped = require("./scoped");
 const { runCli, isBrowserRoute } = require("./routes");
 const crypto = require("node:crypto");
 const { CliError } = require("./events");
-const { confirmPage, messagePage } = require("./approve-page");
+const { confirmPage, donePage, messagePage } = require("./approve-page");
 const { isTransient, failureLine } = require("./retry");
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -180,7 +180,7 @@ function createCliBackend(deps) {
       code = await signin.show(id);
     } catch (e) {
       if (e instanceof CliError)
-        return html(res, e.status, messagePage("This sign-in expired. Start again from your agent."));
+        return html(res, e.status, messagePage("This sign-in expired. Ask your agent to start again."));
       throw e;
     }
     let user;
@@ -204,7 +204,7 @@ function createCliBackend(deps) {
     }
     await rememberName(user);
     const want = confirmToken(id, user.userId);
-    if (method === "GET") return html(res, 200, confirmPage({ code, request: id, token: want }));
+    if (method === "GET") return html(res, 200, confirmPage({ code, request: id, token: want, email: user.email }));
     const given = Buffer.from(form.get("token") || "");
     const have = Buffer.from(want);
     if (given.length !== have.length || !crypto.timingSafeEqual(given, have))
@@ -216,7 +216,7 @@ function createCliBackend(deps) {
         return html(res, e.status, messagePage("That did not work. Start again from your agent."));
       throw e;
     }
-    return html(res, 200, messagePage("Signed in. You can go back to your agent."));
+    return html(res, 200, donePage());
   }
 
   async function handoff(c) {
