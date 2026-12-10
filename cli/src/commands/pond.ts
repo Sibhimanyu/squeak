@@ -1,12 +1,21 @@
 import { mkdir } from "node:fs/promises";
 import { basename, join as joinPath } from "node:path";
-import { createApi } from "../api.js";
-import type { Args } from "../args.js";
+import { createApi, type Api } from "../api.js";
+import { flag, type Args } from "../args.js";
 import { accountOf, ensureLogin, signedInLine } from "./account.js";
 import { requireLogin } from "../config.js";
 import type { Ctx } from "../context.js";
 import { CliError } from "../errors.js";
-import { cloneRemote, findRepo, requireRepo } from "../git.js";
+import {
+  checkRepoAccess,
+  cloneRemote,
+  findRepo,
+  githubRepoOf,
+  githubSigninSteps,
+  repoVisibility,
+  requireRepo,
+  gh,
+} from "../git.js";
 import { normaliseRemote, pondNameFor, repoDirName } from "../remote.js";
 import { callPlain, openSession } from "../session.js";
 import { readState, writeState } from "../state.js";
@@ -95,6 +104,63 @@ export async function start(a: Args, c: Ctx): Promise<Out> {
   return { data, lines, next: made ? "squeak invite <email>" : "squeak board", more: hint };
 }
 
+/**
+ * Before cloning, find out whether this person's git can open the repository. Signed out of GitHub: say how to sign in.
+ * Signed in but not allowed: ask the inviter (when there is a live invite) and wait. Undefined means go ahead.
+ */
+async function guardRepoAccess(
+  c: Ctx,
+  api: Api,
+  remote: string,
+  invitePondId: string | undefined,
+): Promise<Out | undefined> {
+  const access = await checkRepoAccess(c, remote);
+  if (access.state === "ok") return undefined;
+  const again = `squeak join ${remote}`;
+  const haveClone = "Already cloned it? Run `squeak join` inside that folder and nothing is cloned.";
+  if (access.state === "signin") {
+    throw new CliError(
+      `This machine isn't signed in to GitHub, so Git can't open ${remote}.`,
+      `${githubSigninSteps(access)}\n${haveClone}`,
+      "github_signin_needed",
+      false,
+      again,
+    );
+  }
+  let inviter = "";
+  if (invitePondId) {
+    try {
+      const r = await callPlain<{ inviter: { name: string } }>(
+        api,
+        "POST",
+        `/cli/ponds/${invitePondId}/access-request`,
+        {
+          githubLogin: access.login,
+        },
+      );
+      inviter = r.inviter.name;
+    } catch {
+      inviter = "";
+    }
+  }
+  const repo = githubRepoOf(remote) ?? remote;
+  const lines = inviter
+    ? [
+        `Asked ${inviter} to give @${access.login} access to ${repo}. Tell your person you are waiting on ${inviter}.`,
+        `Once ${inviter} says it's done, run \`${again}\` again.`,
+      ]
+    : [
+        `@${access.login} can't see ${repo} on GitHub. Tell your person to ask the Owner to give @${access.login} access.`,
+        `Once they say it's done, run \`${again}\` again.`,
+      ];
+  lines.push(haveClone);
+  return {
+    data: { state: "waiting_for_repo_access", githubLogin: access.login, repo, ...(inviter ? { inviter } : {}) },
+    lines,
+    next: again,
+  };
+}
+
 /** `join <pond>`: accept an invite; clone the repository first when this folder isn't it. */
 export async function join(a: Args, c: Ctx): Promise<Out> {
   const target = a.pos[0];
@@ -117,6 +183,12 @@ export async function join(a: Args, c: Ctx): Promise<Out> {
   if (remote) {
     const found = await callPlain<{ ponds: Pond[] }>(api, "GET", `/cli/ponds?remote=${encodeURIComponent(remote)}`);
     pond = found.ponds[0];
+    const here = await findRepo(c);
+    const needsClone = !here || here.remote !== remote;
+    if (pond && needsClone) {
+      const waiting = await guardRepoAccess(c, api, remote, undefined);
+      if (waiting) return waiting;
+    }
     if (!pond) {
       const { invites } = await callPlain<{ invites: Invite[] }>(
         api,
@@ -130,6 +202,10 @@ export async function join(a: Args, c: Ctx): Promise<Out> {
           "Ask the Owner to run `squeak invite <your email>`. If the invite went to another address, run `squeak logout` and sign in with that one.",
           "invite_required",
         );
+      }
+      if (needsClone) {
+        const waiting = await guardRepoAccess(c, api, remote, invite.pond.id);
+        if (waiting) return waiting;
       }
       pond = (await callPlain<{ pond: Pond }>(api, "POST", `/cli/ponds/${invite.pond.id}/join`)).pond;
       lines.push(`${login.name} joined Pond ${pond.name}.`);
@@ -180,19 +256,57 @@ export async function invite(a: Args, c: Ctx): Promise<Out> {
     throw new CliError("Give the email address to invite.", "Run `squeak invite priya@acme.com`.", "bad_request");
   }
   const s = await openSession(c, a);
+  const remote = s.pond().remote;
+  const repo = githubRepoOf(remote);
+  const github = flag(a, "github")?.replace(/^@/, "");
+  const extra: string[] = [];
+  let visibility: "public" | "private" | "unknown" = "unknown";
+  if (repo) {
+    visibility = await repoVisibility(c, remote);
+    if (github) {
+      const put = await gh(c, ["api", "-X", "PUT", `repos/${repo}/collaborators/${github}`, "-f", "permission=push"]);
+      if (!put.ok) {
+        throw new CliError(
+          put.missing
+            ? `Can't give @${github} access: GitHub's CLI (gh) isn't installed here.`
+            : `GitHub wouldn't give @${github} access to ${repo}${put.err ? `: ${put.err.split("\n").pop()}` : "."}`,
+          put.missing
+            ? "Have your person install it (`brew install gh` or https://cli.github.com) and sign in with `! gh auth login`. Nothing was invited."
+            : "Check the username, and that your person can add collaborators to the repository. Nothing was invited.",
+          "github_access_failed",
+        );
+      }
+      extra.push(`Gave @${github} access to ${repo}: GitHub emails them an invitation to accept.`);
+    } else if (visibility === "private") {
+      extra.push(
+        `${repo} is private on GitHub. ${email} needs access to join. Ask your person for their GitHub username, then run \`squeak invite ${email} --github <login>\`.`,
+      );
+    } else if (visibility === "unknown") {
+      extra.push(
+        `Squeak couldn't check whether ${repo} is private (GitHub's CLI is missing or not signed in). ${email} may need access to the repository to join.`,
+      );
+    }
+  }
   const r = await s.call<{
     invite: { email: string; expiresAt: number | string };
     pasteLine: string;
     mailed?: boolean;
-  }>("POST", `/cli/ponds/${s.pond().id}/invites`, { email });
+  }>("POST", `/cli/ponds/${s.pond().id}/invites`, { email, ...(github ? { githubLogin: github } : {}) });
   return {
-    data: { invite: r.invite, pasteLine: r.pasteLine, mailed: r.mailed === true },
+    data: {
+      invite: r.invite,
+      pasteLine: r.pasteLine,
+      mailed: r.mailed === true,
+      ...(repo ? { repo: { name: repo, visibility } } : {}),
+      ...(github ? { githubLogin: github } : {}),
+    },
     lines: [
       r.mailed
         ? `Invite emailed to ${r.invite.email}. You can also send them this line:`
         : "The invite is saved, but the email couldn't be sent. Send them this line yourself:",
       r.pasteLine,
       "The invite lasts 7 days.",
+      ...extra,
     ],
     next: "squeak invites",
   };

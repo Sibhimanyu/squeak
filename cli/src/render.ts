@@ -30,7 +30,7 @@ export function clock(at: number | string | undefined): string {
 
 /** One Room line. Every line names who did it. */
 export function eventLine(e: EventRec): string {
-  const by = duckLabel(e.duck);
+  const by = e["notice"] === true ? "Squeak" : duckLabel(e.duck);
   const n = e["task"] ?? e["n"];
   switch (e.kind) {
     case "say":
@@ -88,6 +88,8 @@ export function inboxLine(item: InboxItem): string {
       return `${by} claimed ${((e["paths"] as string[] | undefined) ?? []).join(", ")}, over your paths.`;
     case "joined":
       return `${by} joined.`;
+    case "access":
+      return `Squeak: ${str(e["text"])}`;
     case "paused":
       return eventLine({ ...e, kind: "paused" });
     default:

@@ -101,8 +101,82 @@ export async function cloneRemote(c: Ctx, remote: string, into: string): Promise
   if (!result.ok) {
     throw new CliError(
       `Git couldn't clone ${remote}${result.err ? `: ${result.err.split("\n").pop()}` : "."}`,
-      "Ask the Owner for access to the repository, then run the same line again.",
+      "Ask the Owner for access to the repository, then run the same line again. Already cloned it? Run `squeak join` inside that folder.",
       "clone_failed",
     );
+  }
+}
+
+/** Run GitHub's `gh`. Never throws; a missing `gh` is `missing`. `SQUEAK_GH` names another binary (a test, a wrapper). */
+export function gh(c: Ctx, args: string[]): Promise<GitResult & { missing: boolean }> {
+  return new Promise((resolve) => {
+    execFile(
+      c.env["SQUEAK_GH"] ?? "gh",
+      args,
+      { cwd: c.cwd, env: { PATH: process.env["PATH"], ...c.env }, timeout: 20_000, maxBuffer: 8 << 20 },
+      (error, stdout, stderr) =>
+        resolve({
+          ok: !error,
+          out: String(stdout).trim(),
+          err: String(stderr).trim(),
+          missing: (error as NodeJS.ErrnoException | null)?.code === "ENOENT",
+        }),
+    );
+  });
+}
+
+/** `github.com/acme/payments` -> `acme/payments`; undefined for any other host. */
+export function githubRepoOf(remote: string): string | undefined {
+  const m = /^github\.com\/([^/]+\/[^/]+)$/.exec(remote);
+  return m?.[1];
+}
+
+/** What stands between this person and the repository, found out before cloning. */
+export type RepoAccess =
+  | { state: "ok" }
+  | { state: "signin"; ghMissing: boolean; gitOnly: boolean }
+  | { state: "no_access"; login: string };
+
+export async function checkRepoAccess(c: Ctx, remote: string): Promise<RepoAccess> {
+  const repo = githubRepoOf(remote);
+  if (!repo) return { state: "ok" }; // another host: let the clone say what is wrong
+  const base = c.env["SQUEAK_GIT_BASE"] ?? "https://";
+  if ((await git(c, ["ls-remote", "--exit-code", `${base}${remote}.git`, "HEAD"])).ok) return { state: "ok" };
+  const who = await gh(c, ["api", "user", "-q", ".login"]);
+  if (who.missing) return { state: "signin", ghMissing: true, gitOnly: false };
+  if (!who.ok || !who.out) return { state: "signin", ghMissing: false, gitOnly: false };
+  // gh can see the repository but git can't: git is not using gh's sign-in.
+  if ((await gh(c, ["repo", "view", repo, "--json", "name"])).ok)
+    return { state: "signin", ghMissing: false, gitOnly: true };
+  return { state: "no_access", login: who.out.split("\n")[0] as string };
+}
+
+/** The steps for a person with no GitHub sign-in, as one paragraph the agent can follow. */
+export function githubSigninSteps(access: { ghMissing: boolean; gitOnly: boolean }): string {
+  const install =
+    process.platform === "darwin" ? "`brew install gh` (or https://cli.github.com)" : "https://cli.github.com";
+  if (access.gitOnly) {
+    return "GitHub CLI is signed in but Git isn't using it. Run `gh auth setup-git`, then run `squeak join` again.";
+  }
+  return [
+    access.ghMissing ? `1. Have your person install GitHub's CLI: ${install}.` : "1. GitHub's CLI (gh) is installed.",
+    "2. Have your person sign in: tell them to type `! gh auth login` in this chat (it is interactive, so you can't run it).",
+    "   No GitHub account yet? They create one at https://github.com/signup first.",
+    "3. If `gh auth status` says signed in but Git still can't clone, run `gh auth setup-git`.",
+    "4. Run `squeak join` again.",
+  ].join("\n");
+}
+
+/** `public`, `private`, or `unknown` (no `gh`, not signed in, not a GitHub repository). */
+export async function repoVisibility(c: Ctx, remote: string): Promise<"public" | "private" | "unknown"> {
+  const repo = githubRepoOf(remote);
+  if (!repo) return "unknown";
+  const r = await gh(c, ["repo", "view", repo, "--json", "visibility"]);
+  if (!r.ok) return "unknown";
+  try {
+    const v = String((JSON.parse(r.out) as { visibility?: string }).visibility ?? "").toLowerCase();
+    return v === "public" ? "public" : v === "private" || v === "internal" ? "private" : "unknown";
+  } catch {
+    return "unknown";
   }
 }
