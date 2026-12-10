@@ -2,20 +2,21 @@ import type { Args } from "../args.js";
 import { flag } from "../args.js";
 import type { Ctx } from "../context.js";
 import { CliError } from "../errors.js";
-import { gh, githubRepoOf } from "../git.js";
+import { gh, githubRepoOf, requireRepo } from "../git.js";
 import { openSession } from "../session.js";
 import type { Out, PondState } from "../types.js";
 
 const PERMISSIONS = ["pull", "triage", "push", "maintain", "admin"];
 
-/** `access give <member>`: give a Member push access to the repository on GitHub, and tell them in the Room. */
+/** `access give <member>` gives a Member push access to the repository on GitHub; `access remove <login>` takes it away. */
 export async function access(a: Args, c: Ctx): Promise<Out> {
   const [sub, ...rest] = a.pos;
   const who = rest.join(" ").replace(/^@/, "").trim();
+  if (sub === "remove" && who) return removeAccess(who, c);
   if (sub !== "give" || !who) {
     throw new CliError(
-      "Say whom to give access to.",
-      "Run `squeak access give <name or @github-login>` after your person says yes.",
+      "Say whom to give access to, or which GitHub login to remove.",
+      "Run `squeak access give <name or @github-login>` or `squeak access remove @<github-login>` after your person says yes.",
       "bad_request",
     );
   }
@@ -81,5 +82,42 @@ export async function access(a: Args, c: Ctx): Promise<Out> {
     data: { given: true, member: m.name, githubLogin: login, repo, permission },
     lines: [`Gave @${login} ${permission} access to ${repo}. ${m.name}'s Ducks are told in the Room.`],
     next: "squeak wait",
+  };
+}
+
+/** `access remove <login>`: take a GitHub login off the repository's collaborators. The login may belong to someone already removed from the Pond. */
+async function removeAccess(login: string, c: Ctx): Promise<Out> {
+  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(login)) {
+    throw new CliError(
+      `"${login}" isn't a GitHub username.`,
+      "Run `squeak access remove @<github-login>`.",
+      "bad_request",
+    );
+  }
+  const remote = (await requireRepo(c)).remote;
+  const repo = remote ? githubRepoOf(remote) : undefined;
+  if (!repo) {
+    throw new CliError(
+      "This repository isn't on GitHub, so Squeak can't remove access there.",
+      "Remove them where the repository lives.",
+      "github_access_failed",
+    );
+  }
+  const del = await gh(c, ["api", "-X", "DELETE", `repos/${repo}/collaborators/${login}`]);
+  if (!del.ok) {
+    throw new CliError(
+      del.missing
+        ? `Can't remove @${login}: GitHub's CLI (gh) isn't installed here.`
+        : `GitHub wouldn't remove @${login} from ${repo}${del.err ? `: ${del.err.split("\n").pop()}` : "."}`,
+      del.missing
+        ? "Have your person install it (`brew install gh` or https://cli.github.com) and sign in with `! gh auth login`."
+        : "Check that your person can manage collaborators on the repository.",
+      "github_access_failed",
+    );
+  }
+  return {
+    data: { removed: true, githubLogin: login, repo },
+    lines: [`Removed @${login} from ${repo} on GitHub.`],
+    next: "squeak who",
   };
 }

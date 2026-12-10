@@ -64,6 +64,10 @@ const err = (status, code, message, extra) => new CliError(status, code, message
 const notFound = (what = "pond") => err(404, "not_found", `There is no such ${what}.`);
 const notMember = () => err(403, "not_member", "You are not in this Pond.");
 const notOwner = () => err(403, "not_owner", "Only the Pond's Owner can do that.");
+const removedFrom = (P, userId) => {
+  const r = (P.core.removed || {})[userId];
+  return r && err(403, "removed_from_pond", `${r.by} removed you from ${P.core.meta.name}.`);
+};
 const duckGone = () => err(410, "duck_gone", "That Duck has said goodbye. Say hello again to carry on.");
 
 /** A GitHub username: letters, digits and hyphens, at most 39. Anything else is not one. */
@@ -91,6 +95,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
       meta: item.meta,
       members: item.members || {},
       invites: item.invites || {},
+      removed: item.removed || {},
       state: { ...emptyState(), ...(item.state || {}) },
       recent: item.recent || [],
     },
@@ -223,7 +228,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
   async function open(pondId, user, { duckId, withState = true } = {}) {
     const P = await loadPond(pondId);
     if (!P) throw notFound();
-    if (!P.core.members[user.userId]) throw notMember();
+    if (!P.core.members[user.userId]) throw removedFrom(P, user.userId) || notMember();
     if (withState) {
       if (duckId) {
         const d = P.core.state.ducks[duckId];
@@ -700,6 +705,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     await mutate(P, (draft, write) => {
       if (Object.keys(draft.members).length >= MAX_MEMBERS) throw err(400, "bad_request", "This Pond is full.");
       draft.members[user.userId] = member;
+      if (draft.removed) delete draft.removed[user.userId];
       delete draft.invites[h];
       write({
         at: t,
@@ -722,13 +728,39 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     return { pond: pondView(P.core.meta, "member") };
   }
 
-  /** Takes a person out: their row, their index entry and every Duck of theirs (each says goodbye). */
-  async function dropMember(P, userId, reason) {
+  /**
+   * Takes a person out: their row, their index entry and every Duck of theirs (each says goodbye, which reopens its Tasks).
+   * One Room notice says who went and which Tasks are open again. A removed person is remembered, so their agents are told why.
+   */
+  async function dropMember(P, userId, reason, by) {
     await mutate(
       P,
       (draft, write) => {
+        const gone = draft.members[userId];
+        const ducks = Object.values(draft.state.ducks).filter((d) => d.owner.userId === userId);
+        const ids = new Set(ducks.map((d) => d.id));
+        const reopened = Object.values(draft.state.tasks)
+          .filter((t) => t.state !== "done" && t.by && ids.has(t.by.id))
+          .map((t) => t.n)
+          .sort((a, b) => a - b);
         delete draft.members[userId];
-        for (const d of Object.values(draft.state.ducks)) if (d.owner.userId === userId) sayBye(write, d, reason);
+        if (reason === "removed") (draft.removed = draft.removed || {})[userId] = { at: clock(), by: by.name };
+        for (const d of ducks) sayBye(write, d, reason);
+        const name = (gone && gone.name) || "A Member";
+        const list = reopened.map((n) => `#${n}`).join(", ");
+        const tail = reopened.length
+          ? `; Task${reopened.length > 1 ? "s" : ""} ${list} ${reopened.length > 1 ? "are" : "is"} open again.`
+          : ".";
+        write({
+          at: clock(),
+          kind: "say",
+          notice: true,
+          person: false,
+          text: `${name} ${reason === "removed" ? "was removed" : "left"}${tail}`,
+          mentions: [],
+          wakes: false,
+          inbox: [{ all: true, why: reason }],
+        });
       },
       { force: true },
     );
@@ -744,13 +776,13 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     if (me.role !== "owner") throw notOwner();
     if (!core.members[userId]) throw notFound("member");
     if (userId === user.userId) throw err(400, "bad_request", "An Owner can't be removed.");
-    await dropMember(P, userId, "removed");
+    await dropMember(P, userId, "removed", me);
   }
 
   async function leave(pondId, user) {
     const { P, me } = await open(pondId, user, { withState: false });
     if (me.role === "owner") throw err(400, "bad_request", "An Owner can't leave a Pond yet.");
-    await dropMember(P, user.userId, "left");
+    await dropMember(P, user.userId, "left", me);
   }
 
   // ---- Ducks -----------------------------------------------------------------------------------------------------------

@@ -6,7 +6,7 @@ import { callPlain } from "../session.js";
 import { createApi } from "../api.js";
 import { requireLogin } from "../config.js";
 import type { Ctx } from "../context.js";
-import { CliError } from "../errors.js";
+import { CliError, RemovedFromPond } from "../errors.js";
 import { findRepo } from "../git.js";
 import { clock, eventLine, inboxLine, OVERLAP_NEXT, warningLine } from "../render.js";
 import { openSession, type Session } from "../session.js";
@@ -255,8 +255,8 @@ export async function inboxHook(a: Args, c: Ctx): Promise<string> {
   });
   try {
     return await Promise.race([work(), timeout]);
-  } catch {
-    return "";
+  } catch (err) {
+    return err instanceof RemovedFromPond ? err.message + "\n" : "";
   } finally {
     clearTimeout(timer);
   }

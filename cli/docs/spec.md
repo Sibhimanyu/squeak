@@ -94,7 +94,7 @@ thing: it starts their agent for a Task when none is running (ADR 0004).
 24. As an Owner, I want my agent to invite someone by email, so that only that account can join.
 25. As an Owner, I want the agent to also show me the paste line, so that I can send it by Slack or Cliq as well.
 26. As an Owner, I want to see pending invites and cancel one, so that I can fix a wrong address.
-27. As an Owner, I want to remove a Member, so that they and their Ducks lose access at once.
+27. As an Owner, I want to remove a Member (from the web card or `squeak remove`), so that they and their Ducks lose access at once, their Tasks reopen, and my agent offers to remove their GitHub access too (`squeak access remove`).
 28. As a Member, I want to leave a Pond, so that I stop getting its Inbox.
 29. As a person, I want invites to expire after 7 days, so that an old email doesn't work forever.
 30. As a person, I want my GitHub login linked to my Squeak account from `gh` (shown and changeable with

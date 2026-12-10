@@ -65,7 +65,7 @@ describe("invite and join", () => {
     const removed = await sibhi.run(s, "remove", "Priya");
     expect(removed.exitCode).toBe(0);
     const after = await priya.run(p, "say", "still here?");
-    expect(after.exitCode).toBe(1);
+    expect(after.stdout).toContain("removed you from acme/payments");
   });
 
   it("does not resend an invite to someone who is already a Member, and lists Members even with no Duck", async () => {

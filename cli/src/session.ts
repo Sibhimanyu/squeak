@@ -3,7 +3,7 @@ import { flag, type Args } from "./args.js";
 import { type Stored, requireLogin } from "./config.js";
 import type { Ctx } from "./context.js";
 import { loadDevice, rememberClone, sessionIdOf } from "./device.js";
-import { CliError } from "./errors.js";
+import { CliError, RemovedFromPond } from "./errors.js";
 import { type Repo, requireRepo, snapshot } from "./git.js";
 import { type LocalDuck, type LocalState, pickDuck, readState, writeState } from "./state.js";
 import type { EventRec, Warning } from "./types.js";
@@ -35,14 +35,27 @@ export async function openSession(c: Ctx, a: Args, login?: Stored): Promise<Sess
   const repo = await requireRepo(c);
   const st = await readState(repo.gitDir);
   const api = createApi(c, stored.token);
+  /** Removed from the Pond: this folder forgets it (the Pond and every Duck here) before the agent is told. */
+  const forgetIfRemoved = async (err: unknown): Promise<unknown> => {
+    if (err instanceof RemovedFromPond) {
+      delete st.pond;
+      st.ducks = [];
+      st.seen = {};
+      await writeState(repo.gitDir, st);
+    }
+    return err;
+  };
   const s: Session = {
     c,
     a,
     login: stored,
     api,
     call: async (method, path, body) => {
-      const r = await callPlain(api, method, path, body);
-      return r as never;
+      try {
+        return (await callPlain(api, method, path, body)) as never;
+      } catch (err) {
+        throw await forgetIfRemoved(err);
+      }
     },
     repo,
     st,
@@ -79,7 +92,7 @@ export async function openSession(c: Ctx, a: Args, login?: Stored): Promise<Sess
             true,
           );
         }
-        throw explain(err);
+        throw await forgetIfRemoved(explain(err));
       }
     },
     async beat() {
@@ -94,7 +107,7 @@ export async function openSession(c: Ctx, a: Args, login?: Stored): Promise<Sess
           ...(device ? { device: device.id } : {}),
         });
       } catch (err) {
-        if (err instanceof CliError && err.code === "duck_gone") throw err;
+        if (err instanceof RemovedFromPond || (err instanceof CliError && err.code === "duck_gone")) throw err;
         // A missed heartbeat must not fail the command.
       }
     },

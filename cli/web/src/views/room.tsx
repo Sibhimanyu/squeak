@@ -3,6 +3,7 @@ import type { Api } from "../api.js";
 import { askedOf, ago, insertMention, mentionAt, mentionOptions, roomItems, type RoomItem } from "../model.js";
 import type { Me } from "../types.js";
 import { DuckGlyph, Avatar, Triangle } from "../marks.js";
+import { routeHash } from "../router.js";
 import type { PondData } from "./pond.js";
 import { PinnedQuestion } from "./answer.js";
 
@@ -34,6 +35,26 @@ export function Room({
       <div class="room-head">
         <h2>Room</h2>
         <span class="muted">Newest first</span>
+        <button
+          class="icon-btn"
+          onClick={() => {
+            window.location.hash = routeHash({ name: "pond", id: data.pond.id, tab: "room" });
+          }}
+          aria-label="Open the Room"
+          title="Open the Room"
+        >
+          <svg
+            viewBox="0 0 20 20"
+            width="18"
+            height="18"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            aria-hidden="true"
+          >
+            <path d="M12 3h5v5M8 17H3v-5M17 3l-6 6M3 17l6-6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
       </div>
       {pinQuestions &&
         asked.map((q) => (
@@ -50,7 +71,7 @@ export function Room({
   );
 }
 
-function Item({ it, now }: { it: RoomItem; now: number }) {
+export function Item({ it, now }: { it: RoomItem; now: number }) {
   if (it.type === "note") return <p class="note">{it.text}</p>;
   if (it.type === "line")
     return (
@@ -105,7 +126,7 @@ function Item({ it, now }: { it: RoomItem; now: number }) {
 
 const safeHref = (u: string): string => (/^https?:\/\//.test(u) ? u : "#");
 
-function Composer({
+export function Composer({
   api,
   me,
   data,

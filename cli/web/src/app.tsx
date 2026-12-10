@@ -103,7 +103,9 @@ export function App({ config, storage }: { config: AppConfig; storage: KeyValueS
 
   const { me, api } = auth;
   return (
-    <div class={`shell${route.name === "pond" ? " on-pond" : ""}`}>
+    <div
+      class={`shell${route.name === "pond" ? " on-pond" : ""}${route.name === "pond" && route.tab === "room" ? " on-room" : ""}`}
+    >
       <header class="top">
         <a class="brand" href="#/ponds" aria-label="Squeak Ponds">
           <img

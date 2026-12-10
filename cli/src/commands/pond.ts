@@ -388,10 +388,20 @@ export async function remove(a: Args, c: Ctx): Promise<Out> {
     );
   }
   await s.call("DELETE", `/cli/ponds/${s.pond().id}/members/${m.userId}`);
+  const repo = githubRepoOf(s.pond().remote);
+  const login = m.github;
+  const ask = repo
+    ? login
+      ? `Also remove @${login} from ${repo} on GitHub? If yes: \`squeak access remove @${login}\`.`
+      : `If ${m.name} had GitHub access to ${repo}, ask them for their login, then run \`squeak access remove @<login>\` once your person says yes.`
+    : undefined;
   return {
-    data: { removed: m.name },
-    lines: [`${s.login.name} removed ${m.name}. They and their Ducks lost access.`],
-    next: "squeak who",
+    data: { removed: m.name, ...(repo ? { repo, ...(login ? { githubLogin: login } : {}) } : {}) },
+    lines: [
+      `${s.login.name} removed ${m.name}. Their Ducks left, and their Tasks are open again.`,
+      ...(ask ? [ask] : []),
+    ],
+    next: ask && login ? `ask your person: ${ask}` : "squeak who",
   };
 }
 

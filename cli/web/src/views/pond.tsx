@@ -19,6 +19,8 @@ export function useNarrow(): boolean {
 }
 import type { BoardDuck, Invite, Me, Member, Pond, PondEvent, PondState } from "../types.js";
 import { Room } from "./room.js";
+import { FullRoom } from "./full-room.js";
+import { MemberMenu } from "./member-menu.js";
 import { Board } from "./board.js";
 import { Tasks } from "./tasks.js";
 import { InviteButton } from "./people.js";
@@ -120,6 +122,7 @@ export function PondPage({
     );
 
   const reload = () => refresh(true);
+  if (tab === "room") return <FullRoom api={api} me={me} data={data} onPosted={reload} onEnded={onEnded} />;
   return <Crew api={api} me={me} data={data} id={id} tab={tab} reload={reload} onEnded={onEnded} />;
 }
 
@@ -141,6 +144,7 @@ function Crew({
   onEnded: () => void;
 }) {
   const narrow = useNarrow();
+  const [removed, setRemoved] = useState<string | null>(null);
   const asked = askedOf(data.state, me);
   const ducks = boardOrder(data.state.ducks);
   const now = Date.now();
@@ -186,6 +190,14 @@ function Crew({
             asked.map((q) => (
               <PinnedQuestion key={q.n} api={api} pondId={id} q={q} onPosted={reload} onEnded={onEnded} />
             ))}
+          {removed && (
+            <p class="removed-note" role="status">
+              {removed} was removed.
+              {data.pond.remote.startsWith("github.com/")
+                ? ` They still have GitHub access to ${data.pond.remote.replace(/^github\.com\//, "")}; ask your agent to remove it.`
+                : ""}
+            </p>
+          )}
           <h2>People and their Ducks</h2>
           <div class="crew">
             {people.map((p) => {
@@ -211,6 +223,19 @@ function Crew({
                       )}
                     </div>
                   </div>
+                  {data.pond.role === "owner" && p.role === "member" && p.userId !== me.userId && (
+                    <MemberMenu
+                      api={api}
+                      pondId={id}
+                      userId={p.userId}
+                      name={p.name}
+                      onRemoved={async (name) => {
+                        setRemoved(name);
+                        await reload();
+                      }}
+                      onEnded={onEnded}
+                    />
+                  )}
                   {p.userId === me.userId &&
                     (mine.length === 0 ? (
                       <div class="starter">

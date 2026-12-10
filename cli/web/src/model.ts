@@ -99,7 +99,7 @@ export function roomItems(events: PondEvent[], me: Pick<Me, "userId">, questions
     const base = { key: e.seq, at: e.at };
     switch (e.kind) {
       case "say":
-        if (e.auto) out.push({ ...base, type: "note", text: e.text ?? "" });
+        if (e.auto || e.notice) out.push({ ...base, type: "note", text: e.text ?? "" });
         else
           out.push({
             ...base,

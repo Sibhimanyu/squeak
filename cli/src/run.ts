@@ -1,6 +1,6 @@
 import { parseArgs, type Args } from "./args.js";
 import { defaultCtx, type Ctx } from "./context.js";
-import { CliError, ExpiredSignIn } from "./errors.js";
+import { CliError, ExpiredSignIn, RemovedFromPond } from "./errors.js";
 import { GUIDE_LINES, GUIDE_NEXT } from "./guide.js";
 import { guide } from "./commands/guide.js";
 import type { Out } from "./types.js";
@@ -113,6 +113,9 @@ export async function run(argv: string[], ctx: Partial<Ctx> = {}): Promise<Resul
     }
   } catch (err) {
     if (name === "inbox" && a.flags["hook"] === true) return { stdout: "", exitCode: 0 };
+    // Told once, then forgotten: the agent has nothing to fix, so this is not a failure.
+    if (err instanceof RemovedFromPond)
+      return renderOut({ data: { error: err.code, message: err.message }, lines: [err.message] }, a.json);
     const e =
       err instanceof CliError
         ? err

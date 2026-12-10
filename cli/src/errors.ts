@@ -30,3 +30,10 @@ export function serviceUnavailable(): CliError {
     "Try again in a few minutes; tell your person Squeak's service is down.",
   );
 }
+
+/** The Owner removed this person from the Pond. Not a failure: the agent is told once, exits 0, and the folder forgets the Pond. */
+export class RemovedFromPond extends CliError {
+  constructor(who: string) {
+    super(`${who} Stop working on it for this Pond; tell your person.`, undefined, "removed_from_pond");
+  }
+}

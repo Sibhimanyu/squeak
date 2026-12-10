@@ -1,6 +1,6 @@
 import type { Ctx } from "./context.js";
 import { DEFAULT_RELAY } from "./context.js";
-import { CliError, ExpiredSignIn, serviceUnavailable } from "./errors.js";
+import { CliError, ExpiredSignIn, RemovedFromPond, serviceUnavailable } from "./errors.js";
 
 export class ApiError extends Error {
   constructor(
@@ -83,6 +83,8 @@ export function explain(err: unknown): unknown {
       return new ExpiredSignIn();
     case "not_member":
       return new CliError(err.message, "Ask the Owner to invite you, then run `squeak join <owner/repo>`.", err.code);
+    case "removed_from_pond":
+      return new RemovedFromPond(err.message);
     case "not_owner":
       return new CliError(err.message, "Only the Pond's Owner can do that.", err.code);
     case "invite_required":

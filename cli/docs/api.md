@@ -14,7 +14,7 @@ to this. Change it here first, then both sides. Words as in `cli/GLOSSARY.md`.
 - Auth: `x-squeak-cli: <token>`. A CLI token is `ct.<userId>.<expMs>.<emailBase64url>.<mac>`, the same shape as the app
   token, but signed under `SQUEAK_CLI_KEY` with its own MAC domain tag (`squeak-cli-token`), so no app token ever verifies here. It lasts 90 days. A missing, bad or expired token gives `401 {error:"not_signed_in"}`.
 - Errors: `{error: "<code>", message: "<one plain sentence>"}`. Codes: `not_signed_in` 401, `not_member` 403,
-  `not_owner` 403, `not_found` 404, `invite_required` 403, `wrong_email` 403 (includes `invitedEmail` masked like
+  `not_owner` 403, `removed_from_pond` 403 (the Owner removed this caller; the message names who and which Pond), `not_found` 404, `invite_required` 403, `wrong_email` 403 (includes `invitedEmail` masked like
   `p***@acme.com`), `duck_gone` 410, `bad_request` 400, `busy` 503 with `Retry-After: 2` (the CLI retries those 3 times, doubling the wait each time, with jitter),
   `store_missing` 503 (the backend's table is not set up; not retried).
 - Busy: the backend allows at most 8 storage calls in flight. Past that, or when Catalyst itself answers 429, a request is
@@ -82,7 +82,9 @@ relay: lower-case host and path, no scheme, no user, no `.git`, `git@host:a/b` w
 - `GET /cli/ponds/<id>/access-wait?after=<seq>&wait=<seconds ≤ 50>` → `{items:[{why:"access_given", event}], seq}`: holds until a
   notice newer than `after` was given to the caller. For a Member with no Duck yet (`squeak wait` before the clone).
 - `DELETE /cli/ponds/<id>/members/<userId>` (owner) → `204`. The person and their Ducks lose access at once; their Ducks
-  say goodbye.
+  say goodbye, so their Taken Tasks go back to Open, and one `say` with `notice:true` lists them ("Priya was removed; Tasks #1,
+  #2 are open again."). The Pond remembers the removal: the person's next call, and a held `inbox` or `events` request,
+  ends with `removed_from_pond`. Joining again (after a new invite) clears it.
 - `POST /cli/ponds/<id>/leave` → `204` (an Owner can't leave in v1).
 
 ## Ducks

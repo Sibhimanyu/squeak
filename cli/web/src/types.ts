@@ -100,6 +100,8 @@ export interface PondEvent {
   what?: string;
   paths?: string[];
   auto?: boolean;
+  /** A line from Squeak itself (someone removed, access given), not from a Duck or a person. */
+  notice?: boolean;
   milestone?: boolean;
   harness?: string;
 }

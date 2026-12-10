@@ -28,6 +28,7 @@ export interface Api {
   post(id: string, body: Record<string, unknown>): Promise<Result<PondEvent>>;
   invite(id: string, email: string): Promise<Result<{ invite: Invite; pasteLine: string; mailed: boolean }>>;
   cancelInvite(id: string, email: string): Promise<Result<null>>;
+  removeMember(id: string, userId: string): Promise<Result<null>>;
 }
 
 export function createApi(base: string, token: string, fetchImpl: typeof fetch = fetch): Api {
@@ -67,5 +68,7 @@ export function createApi(base: string, token: string, fetchImpl: typeof fetch =
     post: (id, body) => call("POST", `${p(id)}/events`, body, (j) => j.event as PondEvent),
     invite: (id, email) => call("POST", `${p(id)}/invites`, { email }),
     cancelInvite: (id, email) => call("DELETE", `${p(id)}/invites/${encodeURIComponent(email)}`, undefined, () => null),
+    removeMember: (id, userId) =>
+      call("DELETE", `${p(id)}/members/${encodeURIComponent(userId)}`, undefined, () => null),
   };
 }
