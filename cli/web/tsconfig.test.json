@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "types": ["node"], "noUnusedLocals": false },
-  "include": ["src", "test", "scripts/dev.ts", "../../cloud/catalyst-relay/test/cli-relay-fixture.ts"]
+  "include": ["src", "test", "scripts/dev.ts", "../cloud/test/cli-fixture.ts"]
 }

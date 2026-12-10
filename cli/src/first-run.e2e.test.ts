@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startCliRelay, type CliRelay } from "../../cloud/catalyst-relay/test/cli-relay-fixture.js";
+import { startCliRelay, type CliRelay } from "../cloud/test/cli-fixture.js";
 import { Person, priyaHarness, sibhiHarness } from "./e2e.test-support.js";
 import { cleanupWorlds, sh } from "./world.test-support.js";
 

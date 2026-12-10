@@ -16,5 +16,5 @@
     "isolatedModules": true,
     "skipLibCheck": true
   },
-  "include": ["src/**/*.ts", "../cloud/catalyst-relay/test/cli-relay-fixture.ts"]
+  "include": ["src/**/*.ts", "cloud/test/cli-fixture.ts"]
 }

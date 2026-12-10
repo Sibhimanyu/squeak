@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startCliRelay, type CliRelay } from "../../cloud/catalyst-relay/test/cli-relay-fixture.js";
+import { startCliRelay, type CliRelay } from "../cloud/test/cli-fixture.js";
 import type { Ctx } from "./context.js";
 import { run } from "./run.js";
 import { cleanupWorlds, makeRepo, tmp } from "./world.test-support.js";
@@ -33,13 +33,8 @@ function agent(relayUrl = relay.url) {
   return {
     run: (...argv: string[]) => run(argv, ctx()),
     async approve() {
-      const u = new URL(url);
       relay.browserSession({ email: "sibhi@acme.com", name: "Sibhi" });
-      await fetch(`${relay.url}/cli/signin/${u.searchParams.get("request")}/approve`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ code: decodeURIComponent(u.hash.replace(/^#code=/, "")) }),
-      });
+      await relay.approveInBrowser(url);
       relay.browserSession(null);
     },
   };

@@ -1,6 +1,8 @@
-# Squeak CLI: relay contract (v1)
+# Squeak CLI: backend contract (v1)
 
-The one seam between the CLI (`cli/`) and the relay (`cloud/catalyst-relay/functions/squeak_relay/`). Both sides build
+The one seam between the CLI (`cli/`) and its own backend, the Catalyst function `squeak_cli` (`cli/cloud/functions/squeak_cli/`,
+in the Catalyst project "squeak"). It is not the app relay (`squeak_relay`): its own secret (`SQUEAK_CLI_KEY`), its own NoSQL
+partitions (`sqcli/…`), its own sign-in. ("The relay" below means this backend.) Both sides build
 to this. Change it here first, then both sides. Words as in `cli/GLOSSARY.md`.
 
 ## Basics
@@ -8,8 +10,7 @@ to this. Change it here first, then both sides. Words as in `cli/GLOSSARY.md`.
 - All routes are under `/cli/`, JSON in and out, `Cache-Control: no-store`, no CORS header (same as the other control
   routes).
 - Auth: `x-squeak-cli: <token>`. A CLI token is `ct.<userId>.<expMs>.<emailBase64url>.<mac>`, the same shape as the app
-  token, but under its own MAC domain tag (`squeak-account-cli`), so app tokens, tickets and CLI tokens never verify as
-  each other. It lasts 90 days. A missing, bad or expired token gives `401 {error:"not_signed_in"}`.
+  token, but signed under `SQUEAK_CLI_KEY` with its own MAC domain tag (`squeak-cli-token`), so no app token ever verifies here. It lasts 90 days. A missing, bad or expired token gives `401 {error:"not_signed_in"}`.
 - Errors: `{error: "<code>", message: "<one plain sentence>"}`. Codes: `not_signed_in` 401, `not_member` 403,
   `not_owner` 403, `not_found` 404, `invite_required` 403, `wrong_email` 403 (includes `invitedEmail` masked like
   `p***@acme.com`), `duck_gone` 410, `bad_request` 400, `busy` 503 with `Retry-After` (the CLI retries those 3 times).
@@ -20,15 +21,16 @@ to this. Change it here first, then both sides. Words as in `cli/GLOSSARY.md`.
 ## Sign-in (device flow)
 
 - `POST /cli/signin` (no auth) → `200 {request, code, url, interval, expiresAt}`. `code` is 8 characters shown as
-  `ABCD-EFGH`. `url` is the approve page with the request in it and the code in the fragment
-  (`.../app/cli-approve.html?request=<request>#code=ABCD-EFGH`; the fragment never reaches a server log). Lives 10 minutes.
+  `ABCD-EFGH`. `url` is `<backend>/approve?request=<request>`. Lives 10 minutes.
 - `GET /cli/signin/<request>` (no auth) → `202 {state:"pending"}` | `200 {state:"done", token, email, name, expiresAt}`
   (handed out once, then the request is gone) | `410 {error:"expired"}`.
-- `POST /cli/signin/<request>/approve` (signed-in browser session cookie, the same session `/account/app-token` uses;
-  body `{code}`) → `204`. Wrong code → `400`. The approve page is a static page in the relay's web client
-  (`cloud/catalyst-relay/client/`): it shows the code to compare with the terminal (or asks for it when opened without the fragment), one button
-  "Sign in the Squeak CLI", then "You can go back to
-  your agent."
+- The link (`GET /approve?request=<request>`) is Catalyst's own hosted login, with no Squeak page in front of it: a browser
+  that is not signed in is redirected straight to `/__catalyst/auth/login` and back to the link (one round trip; a second
+  signed-out arrival stops with one plain sentence). A browser that is signed in goes straight to ONE plain confirm page, no
+  custom styling: "Sign in the Squeak CLI with code ABCD-EFGH?" and an Approve button (a form post to `/approve`, bound to the
+  signed-in person by a hidden token, so another site cannot post it), then "Signed in. You can go back to your agent." The
+  confirm stays: it stops someone sending a person a link that signs in the attacker's CLI. The code is checked against the
+  request on the post; five wrong posts kill the request. Nothing else is a Squeak page.
 - `GET /cli/me` → `{userId, email, name}`.
 
 ## Ponds
@@ -131,18 +133,18 @@ as on a Duck everywhere, including in `warnings`). Kinds the relay writes itself
 
 A signed-in person in a browser reads a Pond and posts as themselves. They are not a Duck: no hello, no heartbeat, no inbox.
 
-- Auth: `x-squeak-account: <token>`, the account token the hosted-login handoff returns to the web app in the URL fragment
-  (`at.<userId>.<expMs>.<emailBase64url>.<mac>`; the existing web app's token, its own MAC domain tag `squeak-account-app`).
+- Auth: `x-squeak-account: <token>`, the account token the the backend's own handoff (`GET /account/handoff?return=<web origin>/&provider=`, Catalyst hosted login, then a 302 back with the token) returns to the web app in the URL fragment
+  (`at.<userId>.<expMs>.<emailBase64url>.<mac>`, 30 days; this backend's own web token, signed under `SQUEAK_CLI_KEY` with the domain tag `squeak-cli-web-token`).
   It is accepted only on the routes below, wins over `x-squeak-cli` when present, and a bad or expired one is `401
   not_signed_in` with no fall back. `x-squeak-duck` is ignored with it. Membership rules are unchanged (`not_member` 403).
 - Routes that take it: `GET /cli/ponds`, `GET /cli/ponds/<id>`, `GET .../state`, `GET .../events`, `POST .../events`, and the
   Owner's invites (`POST|GET .../invites`, `DELETE .../invites/<email>`). Every other `/cli/*` route needs a CLI token.
-  Identity for the page itself is `GET /me` on the account origin (`{userId, email, name}`).
+  Identity for the page itself is `GET /me` on this backend (`{userId, email, name}`).
 - `POST /cli/ponds/<id>/events` as a person takes only kinds `say`, `answer`, `task.add`, `task.give` (others `400 bad_request`).
   The event has no `duck`; it carries `member:{userId, name}` and `person:true`, so it resets the wake count and ends a pause
   exactly like a Duck passing on what its person said. `@name` mentions and routing behave as for Ducks; `answer` needs the
   question to be for that person.
 - Cross-origin: the page lives on its own origin, so the backend must send a CORS header for the app's origin(s) only (never `*`),
   allow headers `x-squeak-account, content-type` and methods `GET, POST, DELETE, OPTIONS`, and only on the routes above plus `/me`.
-  The handoff must be allowed to return to that origin. The sign-in and API base URLs are in `cli/web/config/<env>.json`
+  The origin is the function's `SQUEAK_CLI_WEB_ORIGIN`; the handoff returns only there. The sign-in and API base URLs are in `cli/web/config/<env>.json`
   (`relayBase`, `signInBase`, `appOrigin`), the only place the web app knows them.

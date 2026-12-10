@@ -1,6 +1,6 @@
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CliRelay } from "../../cloud/catalyst-relay/test/cli-relay-fixture.js";
+import type { CliRelay } from "../cloud/test/cli-fixture.js";
 import type { Ctx } from "./context.js";
 import { run, type Result } from "./run.js";
 import { makeRepo, tmp } from "./world.test-support.js";
@@ -49,12 +49,7 @@ export class Person {
           const url = new URL(this.pendingUrl);
           this.pendingUrl = undefined;
           this.relay.browserSession({ email: this.email, name: this.name });
-          const code = decodeURIComponent(url.hash.replace(/^#code=/, ""));
-          await fetch(`${this.relay.url}/cli/signin/${url.searchParams.get("request")}/approve`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ code }),
-          });
+          await this.relay.approveInBrowser(url.toString());
           this.relay.browserSession(null);
         }
         const hook = this.onSleep;

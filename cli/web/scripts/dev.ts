@@ -8,7 +8,7 @@ import { createServer, request } from "node:http";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { startCliRelay } from "../../../cloud/catalyst-relay/test/cli-relay-fixture";
+import { startCliRelay } from "../../cloud/test/cli-fixture";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dist = path.join(here, "..", "dist");

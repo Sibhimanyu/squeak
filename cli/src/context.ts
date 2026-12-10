@@ -19,7 +19,7 @@ export interface Ctx {
 }
 
 /** The relay's AppSail origin: `APPSAIL_RELAY_URL` in `src/cloud/location.ts`, where the daemon and Macs send device traffic. */
-export const DEFAULT_RELAY = "https://squeak-relay-50047538056.development.catalystappsail.in";
+export const DEFAULT_RELAY = "https://squeak-cli-60083782173.development.catalystserverless.in/server/squeak_cli";
 
 export function defaultCtx(): Ctx {
   return {
