@@ -22,6 +22,7 @@ const duck = (d: typeof ember, claim: string[]): BoardDuck => ({
   claim,
   changed: [],
   state: "idle",
+  status: "away",
 });
 const stateOf = (claims: [string[], string[]], asked = true): PondState => ({
   pond,
@@ -30,6 +31,7 @@ const stateOf = (claims: [string[], string[]], asked = true): PondState => ({
     { ...priya, email: "p@x.com", role: "member" },
   ],
   ducks: [duck(ember, claims[0]), duck(pip, claims[1])],
+  counts: { ducks: 2, working: 0, waiting: 0, needs_you: 0, away: 2 },
   tasks: [],
   questions: asked ? [{ n: 1, to: priya, from: ember, text: "Refunds in EUR or USD?", answered: false }] : [],
   seq: 5,
@@ -125,6 +127,30 @@ describe("a Duck's card", () => {
       const glyph = card.querySelector<HTMLElement>("svg.duckglyph path");
       expect(glyph, card.textContent ?? "").not.toBeNull();
     }
+  });
+});
+
+describe("what a Duck is doing now", () => {
+  it("shows its status, what it is on, for how long, and its latest update", async () => {
+    const state = stateOf([["a/**"], ["b/**"]]);
+    const now = Date.now();
+    state.ducks[1] = {
+      ...state.ducks[1]!,
+      status: "working",
+      doing: "Add the refund route",
+      since: now - 25 * 60 * 1000,
+      update: { text: "Route compiles", at: now - 2 * 60 * 1000 },
+    };
+    state.counts = { ducks: 2, working: 1, waiting: 0, needs_you: 0, away: 1 };
+    const el = await mount(<PondPage api={fakeApi(state)} me={me} id="pd1" tab="board" onEnded={() => {}} />);
+    expect(el.querySelector(".phero")?.textContent).toContain("2 Ducks · 1 working · 1 away");
+    const card = [...el.querySelectorAll(".duckcard")].find((c) => c.textContent?.includes("Pip"))!;
+    expect(card.textContent).toContain("Working");
+    expect(card.textContent).toContain("Add the refund route");
+    expect(card.textContent).toContain("On this for 25 min");
+    expect(card.textContent).toContain("Route compiles");
+    const other = [...el.querySelectorAll(".duckcard")].find((c) => c.textContent?.includes("Ember"))!;
+    expect(other.textContent).toContain("No goal set");
   });
 });
 

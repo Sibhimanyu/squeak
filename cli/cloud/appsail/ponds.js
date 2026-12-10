@@ -1069,8 +1069,19 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
       .map((d) => {
         const seen = P.seen[d.id] || {};
         const taken = Object.values(core.state.tasks).find((x) => x.state === "taken" && x.by && x.by.id === d.id);
+        const live = (listening.get(`${P.id}/${d.id}`) || 0) > 0;
+        const active = isActive(d, P.seen, t);
+        // working: seen lately and not parked; waiting: a live `squeak wait`; needs_you: an open Question for a
+        // person; away: session closed or not seen.
+        const status =
+          waiting.has(d.id) && (active || live) ? "needs_you" : live ? "waiting" : active ? "working" : "away";
+        const doing = d.goal || (taken && taken.title);
         return {
           ...duckView(P, d, t),
+          status,
+          ...(doing ? { doing } : {}),
+          ...(doing && d.goal && d.goalAt ? { since: d.goalAt } : {}),
+          ...(d.update ? { update: d.update } : {}),
           ...(d.goal ? { goal: d.goal } : {}),
           ...(seen.branch ? { branch: seen.branch } : {}),
           claim: d.claim || [],
@@ -1083,10 +1094,13 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     const tasks = Object.values(core.state.tasks)
       .sort((a, b) => a.n - b.n)
       .map(({ createdBy: _c, paths: _p, ...task }) => task);
+    const counts = { ducks: ducks.length, working: 0, waiting: 0, needs_you: 0, away: 0 };
+    for (const d of ducks) counts[d.status] += 1;
     return {
       pond: pondView(core.meta, me.role),
       members: Object.values(core.members).map((m) => memberView(m, core.meta.remote)),
       ducks,
+      counts,
       tasks,
       questions: Object.values(core.state.questions)
         .sort((a, b) => a.n - b.n)

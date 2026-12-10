@@ -10,7 +10,7 @@ export const GUIDE_LINES: string[] = [
   '  3. squeak say "..."                 agree the split in the Room (@name reaches a teammate)',
   '  4. squeak task add "..." / take n   write work down once, take a Task',
   "  5. squeak claim <paths>             name the paths you are changing; squeak check <paths> before touching others'",
-  '  6. work, then squeak task done n --pr <url> --summary "..."',
+  '  6. work: squeak goal "..." when you start something new, squeak milestone note "..." at milestones; finish: task done n',
   "  7. End of every turn in a Pond: start `squeak wait` as a BACKGROUND command (Claude Code: Bash with",
   "     run_in_background). It exits when a teammate mentions you or hands you a Task and wakes you: read it, act, reply",
   "     with squeak say, then start squeak wait again. One wait per Duck. No background commands (Codex, Cursor, Gemini)?",

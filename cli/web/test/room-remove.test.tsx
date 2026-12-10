@@ -22,6 +22,7 @@ const duck = (id: string, name: string, owner: typeof priya, goal?: string): Boa
   claim: [],
   changed: [],
   state: "idle",
+  status: "away",
   ...(goal ? { goal } : {}),
 });
 const stateOf = (role: "owner" | "member", asked: boolean): PondState => ({
@@ -31,6 +32,7 @@ const stateOf = (role: "owner" | "member", asked: boolean): PondState => ({
     { ...priya, email: "p@x.com", role: "member" },
   ],
   ducks: [duck("d1", "Ember", sibhi, "Ship refunds"), duck("d2", "Pip", priya)],
+  counts: { ducks: 2, working: 0, waiting: 0, needs_you: 0, away: 2 },
   tasks: [],
   questions: asked
     ? [{ n: 1, to: priya, from: duck("d1", "Ember", sibhi), text: "Refunds in EUR or USD?", answered: false }]

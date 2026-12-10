@@ -116,7 +116,7 @@ export function FullRoom({
                       </span>
                       {(d.goal || d.intent) && <p class="muted small">{d.goal || d.intent}</p>}
                     </div>
-                    <StateMark mark={markOf(d.state)} />
+                    <StateMark mark={markOf(d.status)} />
                   </div>
                 ))}
               </section>

@@ -94,6 +94,19 @@ describe("invite and join", () => {
   });
 });
 
+describe("hello and the goal", () => {
+  it("points a Duck with no goal at squeak goal, and stops once it has one", async () => {
+    const { sibhi, s, ember } = await team();
+    const again = await sibhi.run(s, "hello", "--as", ember);
+    expect(again.stdout).toContain('squeak goal "<what you\'re doing>"');
+    await sibhi.run(s, "goal", "Add refunds", "--as", ember);
+    const later = await sibhi.run(s, "hello", "--as", ember);
+    expect(later.stdout).not.toContain("squeak goal");
+    const second = await sibhi.run(s, "hello", "--harness", "codex", "--goal", "Fix tests");
+    expect(second.stdout).not.toContain("squeak goal");
+  });
+});
+
 describe("two Ducks in one folder", () => {
   it("need --as once there are two, and each speaks as itself", async () => {
     const { sibhi, s, ember } = await team();

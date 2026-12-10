@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { askedOf, ago, boardOrder, harnessLabel, markOf, starterPrompt } from "../model.js";
+import {
+  STATUS_LABEL,
+  askedOf,
+  ago,
+  boardOrder,
+  countText,
+  harnessLabel,
+  markOf,
+  span,
+  starterPrompt,
+} from "../model.js";
 import type { Api } from "../api.js";
 import { mergeEvents } from "../model.js";
 import { startPolling } from "../poller.js";
@@ -180,6 +190,7 @@ function Crew({
             </a>
             <h1>{data.pond.name}</h1>
             <div class="mono remote">{data.pond.remote}</div>
+            <p class="counts">{countText(data.state.counts)}</p>
           </div>
           <InviteButton api={api} data={data} onChanged={reload} onEnded={onEnded} />
         </div>
@@ -261,10 +272,23 @@ function Crew({
                           <b>{d.name}</b>
                           <span class="muted">{harnessLabel(d.harness)}</span>
                           <span class="slot">
-                            <StateMark mark={markOf(d.state)} />
+                            <StateMark mark={markOf(d.status)} />
+                            <span class={`status ${d.status}`}>{STATUS_LABEL[d.status]}</span>
                           </span>
                         </div>
-                        {d.goal ? <p class="g">{d.goal}</p> : d.intent ? <p class="g muted">{d.intent}</p> : null}
+                        {d.doing ? (
+                          <p class="g">{d.doing}</p>
+                        ) : d.intent ? (
+                          <p class="g muted">{d.intent}</p>
+                        ) : (
+                          <p class="g muted">No goal set</p>
+                        )}
+                        {d.since && d.status !== "away" && <p class="muted small">On this for {span(d.since, now)}</p>}
+                        {d.update && (
+                          <p class="update small">
+                            <span class="muted">{ago(d.update.at, now)}</span> {d.update.text}
+                          </p>
+                        )}
                         {(d.branch || d.claim.length > 0) && (
                           <div class="chips">
                             {d.branch && <span class="chip">{d.branch}</span>}
@@ -282,7 +306,7 @@ function Crew({
                             {t ? `: ${t.title}` : ""}
                           </a>
                         )}
-                        {d.state === "idle" && <p class="muted small">Seen {ago(d.lastSeen, now)}</p>}
+                        {d.status === "away" && <p class="muted small">Seen {ago(d.lastSeen, now)}</p>}
                       </article>
                     );
                   })}

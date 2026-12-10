@@ -34,6 +34,15 @@ export interface DuckRef {
   owner: DuckOwner;
 }
 export type DuckState = "working" | "waiting" | "idle";
+/** What a Duck is doing, computed by the relay: the page only draws it. */
+export type DuckStatus = "working" | "waiting" | "needs_you" | "away";
+export interface DuckCounts {
+  ducks: number;
+  working: number;
+  waiting: number;
+  needs_you: number;
+  away: number;
+}
 export interface BoardDuck extends DuckRef {
   model?: string;
   intent?: string;
@@ -45,6 +54,13 @@ export interface BoardDuck extends DuckRef {
   changed: string[];
   task?: number;
   state: DuckState;
+  status: DuckStatus;
+  /** The goal, or the title of the Task it took. */
+  doing?: string;
+  /** When the goal (or Task) started. */
+  since?: number;
+  /** Its last Milestone or Room line, kept to one line. */
+  update?: { text: string; at: number };
 }
 export type TaskState = "open" | "taken" | "blocked" | "done";
 export interface TaskRef {
@@ -75,6 +91,7 @@ export interface PondState {
   pond: Pond;
   members: Member[];
   ducks: BoardDuck[];
+  counts: DuckCounts;
   tasks: Task[];
   questions: Question[];
   seq: number;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import type { Api } from "../api.js";
-import { PASTE_LINE, ago, askedOf, pondOrder, summarise, type PondSummary } from "../model.js";
+import { PASTE_LINE, ago, askedOf, countText, pondOrder, summarise, type PondSummary } from "../model.js";
 import type { Me, Pond, PondState, Question } from "../types.js";
 import { Avatar, DuckGlyph, StateMark, Triangle, pondColour } from "../marks.js";
 import { AnswerBox } from "./answer.js";
@@ -113,7 +113,7 @@ export function PondsList({ api, me, onEnded }: { api: Api; me: Me; onEnded: () 
       <h1>Your Ponds</h1>
       <ul class="pcards">
         {list.map(({ s: p, state }) => {
-          const working = state ? state.ducks.filter((d) => d.state === "working") : [];
+          const working = state ? state.ducks.filter((d) => d.status === "working") : [];
           return (
             <li key={p.id}>
               <a class="pc" href={`#/ponds/${p.id}/board`} style={{ "--pc": pondColour(p.id) }}>
@@ -127,11 +127,12 @@ export function PondsList({ api, me, onEnded }: { api: Api; me: Me; onEnded: () 
                   ))}
                 </div>
                 <div class="body">
+                  {state && <p class="counts">{countText(state.counts)}</p>}
                   {working.map((d) => (
                     <div class="wrow" key={d.id}>
                       <DuckGlyph uid={d.owner.userId} small />
                       <span>
-                        <b>{d.name}</b> {d.goal ?? d.intent ?? ""}
+                        <b>{d.name}</b> {d.doing ?? d.intent ?? ""}
                       </span>
                       <StateMark mark="tide" />
                     </div>

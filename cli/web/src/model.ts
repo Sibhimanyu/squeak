@@ -4,7 +4,8 @@
 import type {
   BoardDuck,
   DuckRef,
-  DuckState,
+  DuckCounts,
+  DuckStatus,
   Me,
   Member,
   PondEvent,
@@ -34,15 +35,43 @@ export function duckLabel(duck: DuckRef, me: Pick<Me, "userId">): string {
 
 /** The mark a Board Duck carries: the animated pixel glyph only when working, a triangle for waiting, nothing for idle. */
 export type Mark = "tide" | "triangle" | "none";
-export const markOf = (state: DuckState): Mark =>
-  state === "working" ? "tide" : state === "waiting" ? "triangle" : "none";
+export const markOf = (status: DuckStatus): Mark =>
+  status === "working" ? "tide" : status === "needs_you" ? "triangle" : "none";
 
-/** Working first, then waiting, then idle; within one, the relay's order (most recently seen first). Stable. */
+/** The small label on a Duck card, one word per status. */
+export const STATUS_LABEL: Record<DuckStatus, string> = {
+  working: "Working",
+  waiting: "Waiting",
+  needs_you: "Needs you",
+  away: "Away",
+};
+
+/** "3 Ducks · 2 working · 1 waiting": zero parts are left out; "No Ducks" when there are none. */
+export function countText(c: DuckCounts): string {
+  if (c.ducks === 0) return "No Ducks";
+  const parts = [`${c.ducks} ${c.ducks === 1 ? "Duck" : "Ducks"}`];
+  if (c.working) parts.push(`${c.working} working`);
+  if (c.waiting) parts.push(`${c.waiting} waiting`);
+  if (c.needs_you) parts.push(`${c.needs_you} ${c.needs_you === 1 ? "needs" : "need"} you`);
+  if (c.away) parts.push(`${c.away} away`);
+  return parts.join(" · ");
+}
+
+/** "25 min", "2 h": how long since a goal or Task started. */
+export const span = (from: number, now: number): string => {
+  const m = Math.max(0, Math.round((now - from) / 60000));
+  if (m < 1) return "under a minute";
+  if (m < 60) return `${m} min`;
+  const h = Math.round(m / 60);
+  return h < 24 ? `${h} h` : `${Math.round(h / 24)} d`;
+};
+
+/** Needs you first, then working, waiting, away; within one, the relay's order (most recently seen first). Stable. */
 export function boardOrder(ducks: BoardDuck[]): BoardDuck[] {
-  const rank: Record<DuckState, number> = { working: 0, waiting: 1, idle: 2 };
+  const rank: Record<DuckStatus, number> = { needs_you: 0, working: 1, waiting: 2, away: 3 };
   return ducks
     .map((d, i) => ({ d, i }))
-    .sort((a, b) => rank[a.d.state] - rank[b.d.state] || a.i - b.i)
+    .sort((a, b) => rank[a.d.status] - rank[b.d.status] || a.i - b.i)
     .map((x) => x.d);
 }
 
@@ -295,7 +324,7 @@ export const summarise = (state: PondState, lastEventAt: number, me: Pick<Me, "u
   remote: state.pond.remote,
   role: state.pond.role,
   activityAt: Math.max(lastEventAt, state.pond.createdAt),
-  working: state.ducks.filter((d) => d.state === "working").length,
+  working: state.ducks.filter((d) => d.status === "working").length,
   forMe: state.questions.filter((q) => !q.answered && q.to.userId === me.userId).length,
 });
 

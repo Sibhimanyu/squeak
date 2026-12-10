@@ -55,6 +55,18 @@ await q({
   pr: "https://github.com/acme/payments/pull/41",
 });
 
+// A third Duck holds a live `squeak wait` (Waiting) and a fourth was never given a goal.
+const wren = (await call(priya, "POST", `${p}/ducks`, { harness: "claude-code" })).duck;
+await call(priya, "POST", `${p}/events`, { kind: "goal", text: "Review the invoice PR" }, wren.id);
+// Held requests end after 50 s, so Wren asks again, as `squeak wait` does.
+void (async () => {
+  for (;;)
+    await fetch(`${relay.url}${p}/inbox?duck=${wren.id}&after=999999&wait=50`, {
+      headers: { "x-squeak-cli": priya },
+    }).catch(() => undefined);
+})();
+await call(sibhi, "POST", `/cli/ponds/${pond.id}/ducks`, { harness: "codex" });
+
 const token = await relay.webToken("priya@acme.com", "Priya Nair");
 const types: Record<string, string> = {
   ".html": "text/html",

@@ -45,19 +45,39 @@ export async function hello(a: Args, c: Ctx): Promise<Out> {
   const account = accountOf(s.login);
   const linked = await linkGithub(s.c, s.api, s.login);
   const existing = as ? s.st.ducks.find((d) => d.name.toLowerCase() === as.replace(/^@/, "").toLowerCase()) : undefined;
+  const given = flag(a, "goal") ?? flag(a, "intent");
   if (!existing) {
     const hi = await sayHello(s);
-    return { ...hi, data: { account, ...hi.data }, lines: [signedInLine(account), ...linked, ...hi.lines] };
+    // A goal given with --goal rides on the first hello (--intent already did).
+    if (given && !flag(a, "intent")) await s.post("goal", { text: given });
+    return {
+      ...hi,
+      data: { account, ...hi.data },
+      lines: [signedInLine(account), ...linked, ...hi.lines, ...(given ? [] : [NO_GOAL_LINE])],
+      next: given ? (hi.next ?? "squeak board") : GOAL_NEXT,
+    };
   }
-  const intent = flag(a, "intent");
-  if (intent) await s.post("goal", { text: intent });
-  else await s.beat();
+  let hasGoal = Boolean(given);
+  if (given) await s.post("goal", { text: given });
+  else {
+    await s.beat();
+    const state = await s.call<PondState>("GET", `/cli/ponds/${s.pond().id}/state`);
+    hasGoal = Boolean(state.ducks.find((d) => d.id === existing.id)?.goal);
+  }
   return {
     data: { account, duck: existing, pond: s.pond() },
-    lines: [signedInLine(account), ...linked, `You're ${existing.name} again in Pond ${s.pond().name}.`],
-    next: "squeak board",
+    lines: [
+      signedInLine(account),
+      ...linked,
+      `You're ${existing.name} again in Pond ${s.pond().name}.`,
+      ...(hasGoal ? [] : [NO_GOAL_LINE]),
+    ],
+    next: hasGoal ? "squeak board" : GOAL_NEXT,
   };
 }
+
+const NO_GOAL_LINE = "Your card shows no goal yet, so teammates can't see what you're doing.";
+const GOAL_NEXT = 'squeak goal "<what you\'re doing>"';
 
 export async function bye(a: Args, c: Ctx): Promise<Out> {
   const s = await openSession(c, a);

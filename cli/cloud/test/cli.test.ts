@@ -410,6 +410,56 @@ describe("questions for a person", () => {
   });
 });
 
+describe("what each Duck is doing", () => {
+  const byName = (s: any, name: string) => s.ducks.find((d: any) => d.name === name);
+  // read as Sibhi without a Duck, so looking does not make Ember look present
+  const look = async (t: { sibhi: string; p: string }) => (await call(t.sibhi, "GET", `${t.p}/state`)).json;
+
+  it("is computed for every state: working, away, waiting on squeak wait, needing a person", async () => {
+    const t = await team();
+    let s = await look(t);
+    expect([byName(s, t.ember.name).status, byName(s, t.pip.name).status]).toEqual(["working", "working"]);
+    expect(s.counts).toEqual({ ducks: 2, working: 2, waiting: 0, needs_you: 0, away: 0 });
+
+    relay.advance(20 * 60 * 1000);
+    s = await look(t);
+    expect([byName(s, t.ember.name).status, byName(s, t.pip.name).status]).toEqual(["away", "away"]);
+    expect(s.counts).toMatchObject({ working: 0, away: 2 });
+
+    const head = s.seq;
+    const held = call(t.priya, "GET", `${t.p}/inbox?duck=${t.pip.id}&after=${head}&wait=20`);
+    await new Promise((r) => setTimeout(r, 150));
+    s = await look(t);
+    expect(byName(s, t.pip.name).status).toBe("waiting");
+    expect(s.counts).toMatchObject({ waiting: 1, away: 1 });
+    await t.ev("s", { kind: "say", text: "hello @Pip" });
+    await held;
+
+    await t.ev("s", { kind: "ask", to: "Priya", text: "Which currency?" });
+    s = await look(t);
+    expect(byName(s, t.ember.name).status).toBe("needs_you");
+    expect(s.counts).toMatchObject({ needs_you: 1 });
+  });
+
+  it("shows the Task it took as its goal, with when it started and its latest update", async () => {
+    const t = await team();
+    await t.ev("p", { kind: "task.add", title: "Add the refund route" });
+    relay.advance(25 * 60 * 1000);
+    await t.ev("p", { kind: "task.take", task: 1 });
+    relay.advance(60 * 1000);
+    await t.ev("p", { kind: "milestone", what: "note", text: "Route compiles\nTests next" });
+    const pip = byName(await t.state(), t.pip.name);
+    expect(pip).toMatchObject({
+      goal: "Add the refund route",
+      doing: "Add the refund route",
+      since: relay.now() - 60 * 1000,
+      update: { text: "Route compiles Tests next", at: relay.now() },
+    });
+    // a Duck that never set a goal has nothing to show
+    expect(byName(await t.state(), t.ember.name)).not.toHaveProperty("doing");
+  });
+});
+
 describe("Ducks waking each other", () => {
   it("pause after eight in a row with nobody speaking, and a person's word starts them again", async () => {
     const t = await team();

@@ -484,6 +484,11 @@ function apply(state, ev) {
         task.state = "taken";
         task.by = ev.duck;
         delete task.reason;
+        // Taking a Task is starting something: the Duck's goal becomes the Task's title.
+        if (state.ducks[ev.duck.id]) {
+          state.ducks[ev.duck.id].goal = task.title;
+          state.ducks[ev.duck.id].goalAt = ev.at;
+        }
       }
       break;
     case "task.release":
@@ -516,7 +521,10 @@ function apply(state, ev) {
       if (state.ducks[ev.duck.id]) state.ducks[ev.duck.id].claim = [];
       break;
     case "goal":
-      if (state.ducks[ev.duck.id]) state.ducks[ev.duck.id].goal = ev.text;
+      if (state.ducks[ev.duck.id]) {
+        state.ducks[ev.duck.id].goal = ev.text;
+        state.ducks[ev.duck.id].goalAt = ev.at;
+      }
       break;
     case "ask":
       state.questions[String(ev.question)] = {
@@ -536,10 +544,22 @@ function apply(state, ev) {
     default:
       break;
   }
+  noteUpdate(state, ev);
   if (ev.person) {
     state.streak = 0;
     state.paused = false;
   } else if (ev.wakes) state.streak += 1;
+}
+
+/** A Duck's latest update: its last Milestone or Room line, kept to one line, with when. */
+function noteUpdate(state, ev) {
+  const d = ev.duck && state.ducks[ev.duck.id];
+  if (!d || ev.person || ev.notice || ev.auto) return;
+  let text = "";
+  if (ev.kind === "say" || ev.kind === "milestone") text = ev.text;
+  else if (ev.kind === "task.done") text = ev.summary || `Finished Task #${ev.task}`;
+  if (!text) return;
+  d.update = { text: String(text).replace(/\s+/g, " ").trim().slice(0, 160), at: ev.at };
 }
 
 /** The Pond's open question numbers each Duck is waiting on. */

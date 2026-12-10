@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   boardOrder,
+  countText,
   insertMention,
   markOf,
   mentionAt,
@@ -64,13 +65,31 @@ describe("the Room", () => {
 });
 
 describe("the Board", () => {
-  const duck = (name: string, state: BoardDuck["state"]) => ({ ...pip, name, state }) as BoardDuck;
-  it("animates only working, shows a triangle for waiting and nothing for idle", () => {
-    expect([markOf("working"), markOf("waiting"), markOf("idle")]).toEqual(["tide", "triangle", "none"]);
+  const duck = (name: string, status: BoardDuck["status"]) => ({ ...pip, name, status }) as BoardDuck;
+  it("animates only working, shows a triangle when a person is needed and nothing otherwise", () => {
+    expect([markOf("working"), markOf("waiting"), markOf("needs_you"), markOf("away")]).toEqual([
+      "tide",
+      "none",
+      "triangle",
+      "none",
+    ]);
   });
-  it("lists working first, then waiting, then idle, keeping the relay's order inside each", () => {
-    const order = boardOrder([duck("a", "idle"), duck("b", "working"), duck("c", "waiting"), duck("d", "working")]);
-    expect(order.map((d) => d.name)).toEqual(["b", "d", "c", "a"]);
+  it("lists needs you first, then working, waiting, away, keeping the relay's order inside each", () => {
+    const order = boardOrder([
+      duck("a", "away"),
+      duck("b", "working"),
+      duck("c", "waiting"),
+      duck("d", "working"),
+      duck("e", "needs_you"),
+    ]);
+    expect(order.map((d) => d.name)).toEqual(["e", "b", "d", "c", "a"]);
+  });
+  it("counts Ducks as '3 Ducks · 2 working · 1 waiting', leaves zero parts out and says No Ducks for none", () => {
+    expect(countText({ ducks: 3, working: 2, waiting: 1, needs_you: 0, away: 0 })).toBe(
+      "3 Ducks · 2 working · 1 waiting",
+    );
+    expect(countText({ ducks: 1, working: 0, waiting: 0, needs_you: 1, away: 0 })).toBe("1 Duck · 1 needs you");
+    expect(countText({ ducks: 0, working: 0, waiting: 0, needs_you: 0, away: 0 })).toBe("No Ducks");
   });
   it("groups Tasks open, taken, blocked, done and drops empty groups", () => {
     const t = (n: number, state: Task["state"]) => ({ n, title: "x", state }) as Task;

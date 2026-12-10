@@ -153,7 +153,7 @@ All of it is memory (ADR 0003): no storage call, and a restart is healed by the 
   watching while its last poll is under 2 minutes old.
 - `DELETE /cli/devices/<deviceId>` → `204`: stops watching now.
 - `GET /cli/devices/<deviceId>/launches?wait=<seconds≤50>` → `{launches:[{id, pond:{id, name, remote}, task, harness,
-  duck?:{id, name}, session?}]}`. Held until a launch is queued for this device or the timeout (then `[]`). `404 not_found`:
+duck?:{id, name}, session?}]}`. Held until a launch is queued for this device or the timeout (then `[]`). `404 not_found`:
   the backend does not know this device (it restarted); register again.
 - `POST /cli/launches/<id> {state:"started"|"failed"}` → `200 {ok:true}`. `started` writes a Room notice `say` with
   `notice:true`: "Started <Duck or a Duck for Name> on <device name> for Task #n."
@@ -173,6 +173,11 @@ task?:n, state:"working"|"waiting"|"idle"}], tasks:[{n, title, detail?, state:"o
 by?:duck, to?, reason?, pr?, parent?}], questions:[{n, to, from:duck, text, answered:boolean}], seq}`.
   `state` of a Duck: `waiting` when it has an unanswered question, `working` when it has a Taken Task and was seen in
   the last 15 minutes, else `idle`.
+  Each Duck also carries `status:"working"|"waiting"|"needs_you"|"away"`, computed by the relay: `needs_you` when it
+  has an unanswered Question for a person; else `waiting` while it holds a live `squeak wait`; else `working` when seen
+  in the last 15 minutes; else `away`. `doing` is its goal, or the title of the Task it took; `since` is when that goal
+  (or Task) started; `update:{text, at}` is its last Milestone or Room line, cut to one line. `counts:{ducks, working,
+  waiting, needs_you, away}` totals the Ducks by `status`. Taking a Task sets the Duck's goal to the Task's title.
 - `GET /cli/ponds/<id>/inbox?duck=<duckId>&after=<seq>&wait=<seconds≤50>` → `{items:[{why, event}], seq}`. `wait` holds
   the request until an item for this Duck exists or the timeout (then `items: []` and `seq` the newest event seen, so the
   next call continues from there); the hold is answered from memory with no storage call. If the Duck is removed or the
