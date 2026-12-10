@@ -68,7 +68,7 @@ describe("signing in the CLI from a browser", () => {
     expect(confirm).toContain("Sign in the Squeak CLI");
     expect(confirm).toContain(start.code);
     expect(confirm).toContain("Signed in as priya@acme.com");
-    expect(confirm).toContain(`${LOGOUT_BASE}?servicename=ZohoCatalyst&amp;serviceurl=`);
+    expect(confirm).toContain("/account/logout?return=");
     expect(confirm).toContain("Approve");
     // a post that does not carry this person's own confirm token approves nothing
     const forged = await fetch(start.url, {
@@ -148,18 +148,39 @@ describe("a Pond made under Squeak 0.2", () => {
 });
 
 describe("signing out of the hosted login", () => {
-  it("sends the browser through the hosted login's logout and back to the app, and only to the app", async () => {
-    const ok = await fetch(`${relay.signInUrl}/account/logout?return=${encodeURIComponent(`${WEB_ORIGIN}/`)}`, {
-      redirect: "manual",
-    });
-    expect(ok.status).toBe(302);
-    expect(ok.headers.get("location")).toBe(
-      `${LOGOUT_BASE}?servicename=ZohoCatalyst&serviceurl=${encodeURIComponent(`${WEB_ORIGIN}/`)}`,
+  const back = `${WEB_ORIGIN}/`;
+  const hop = async (url: string, cookie = "") => fetch(url, { redirect: "manual", headers: cookie ? { cookie } : {} });
+
+  it("ends the project-domain session, then the portal's, then returns to the app, and only to the app", async () => {
+    const first = await hop(`${relay.signInUrl}/account/logout?return=${encodeURIComponent(back)}`);
+    expect(first.status).toBe(302);
+    const toProject = new URL(first.headers.get("location")!);
+    expect(toProject.pathname).toBe("/accounts/p/1/logout");
+    const next = toProject.searchParams.get("serviceurl")!;
+    expect(next.startsWith(`${relay.signInUrl}/account/logout?stage=portal`)).toBe(true);
+    const second = await hop(next);
+    expect(second.headers.get("location")).toBe(
+      `${LOGOUT_BASE}?servicename=ZohoCatalyst&serviceurl=${encodeURIComponent(back)}`,
     );
-    const evil = await fetch(`${relay.signInUrl}/account/logout?return=https%3A%2F%2Fevil.test%2F`, {
-      redirect: "manual",
-    });
-    expect(evil.status).toBe(400);
+    expect((await hop(`${relay.signInUrl}/account/logout?return=https%3A%2F%2Fevil.test%2F`)).status).toBe(400);
+  });
+
+  it("makes the next sign-in show the hosted login even when a session cookie survived the sign-out", async () => {
+    relay.browserSession({ email: "sibhi@acme.com", name: "Sibhi Raj" }); // the stale session that would re-enter instantly
+    const out = await hop(`${relay.signInUrl}/account/logout?return=${encodeURIComponent(back)}`);
+    const guard = /squeak_signed_out=1/.exec(out.headers.get("set-cookie") || "");
+    expect(guard).not.toBeNull();
+    const handoff = `${relay.signInUrl}/account/handoff?return=${encodeURIComponent(back)}`;
+    const again = await hop(handoff, "squeak_signed_out=1");
+    expect(again.status).toBe(302);
+    expect(again.headers.get("set-cookie")).toMatch(/squeak_signed_out=;.*Max-Age=0/);
+    const loc = new URL(again.headers.get("location")!);
+    expect(loc.pathname).toBe("/accounts/p/1/logout");
+    expect(decodeURIComponent(loc.searchParams.get("serviceurl")!)).toContain("/__catalyst/auth/login");
+    // A fresh login comes back with the guard gone: now the handoff signs in.
+    const after = await hop(`${handoff}&n=1`);
+    expect(after.headers.get("location")).toContain("#squeak-token=");
+    relay.browserSession(null);
   });
 });
 

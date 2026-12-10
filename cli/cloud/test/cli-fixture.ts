@@ -140,6 +140,7 @@ export async function startCliRelay(): Promise<CliRelay> {
     bridge: createBridge({ apiUrl, key: RELAY_KEY, now: () => clock.t }),
     currentUser: async () => session.user,
     logoutBase: LOGOUT_BASE,
+    publicUrl: signInUrl,
     webOrigins: [WEB_ORIGIN],
     log: () => undefined,
   });

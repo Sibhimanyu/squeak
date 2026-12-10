@@ -85,6 +85,42 @@ function createLoginFunction(deps) {
       ? `${deps.logoutBase}?servicename=ZohoCatalyst&serviceurl=${encodeURIComponent(back)}`
       : `/__catalyst/auth/logout?redirect_url=${encodeURIComponent(back)}`;
 
+  /**
+   * The project-domain logout: the same URL the Catalyst Web SDK's signOut uses (`/accounts/p/<ZAID>/logout`, on THIS origin, so the
+   * IAM proxy clears the project-domain session cookie, not just the portal's). Then on to `next`, an absolute URL.
+   */
+  const zaid = /\/accounts\/p\/(\d+)\/logout/.exec(String(deps.logoutBase || ""))?.[1];
+  const projectOrigin = (() => {
+    try {
+      return new URL(String(deps.publicUrl)).origin;
+    } catch {
+      return "";
+    }
+  })();
+  const projectLogout = (next) =>
+    zaid
+      ? `${projectOrigin}/accounts/p/${zaid}/logout?servicename=ZohoCatalyst&serviceurl=${encodeURIComponent(next)}`
+      : next;
+  const publicBase = () => `${deps.publicUrl || ""}${deps.publicUrl ? "" : deps.publicPath || ""}`;
+  /** Sign-out chain: project-domain logout, then this function's stage=portal hop, then the portal logout, then `back`. */
+  const signOutChain = (back) =>
+    projectLogout(`${publicBase()}/account/logout?stage=portal&return=${encodeURIComponent(back)}`);
+
+  /** Marks "this browser signed out"; the next handoff then ends any surviving session and shows the hosted login. */
+  const GUARD = "squeak_signed_out";
+  const hasGuard = (req) => new RegExp(`(?:^|;\\s*)${GUARD}=1`).test(String((req.headers || {}).cookie || ""));
+  const guardCookie = (on) =>
+    `${GUARD}=${on ? "1" : ""}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${on ? 3600 : 0}`;
+  /** A sign-out may come back to the app, or to this function's own approve page. */
+  const logoutReturn = (value) => {
+    const back = handoffReturn(value);
+    if (back) return back;
+    const own = `${publicBase()}/approve?request=`;
+    return deps.publicUrl && String(value).startsWith(own) && /^[\w=%.-]*$/.test(String(value).slice(own.length))
+      ? String(value)
+      : null;
+  };
+
   const html = (res, status, body) => {
     res.writeHead(status, {
       ...NO_STORE,
@@ -116,6 +152,15 @@ function createLoginFunction(deps) {
       if (isTransient(e)) return busyPage(res);
       throw e;
     }
+    if (method === "GET" && hasGuard(req) && url.searchParams.get("n") !== "1") {
+      const again = `${deps.publicPath || ""}/approve?request=${encodeURIComponent(id)}&n=1`;
+      return send(res, 302, undefined, {
+        ...NO_STORE,
+        "Set-Cookie": guardCookie(false),
+        Location: projectLogout(`${projectOrigin}/__catalyst/auth/login?redirect_url=${encodeURIComponent(again)}`),
+        "Referrer-Policy": "no-referrer",
+      });
+    }
     let user;
     try {
       user = await whoIsThis();
@@ -145,9 +190,7 @@ function createLoginFunction(deps) {
           request: id,
           token: want,
           who: user.email || user.name || "",
-          signOutUrl: logoutTo(
-            `${deps.publicUrl || ""}${deps.publicUrl ? "" : deps.publicPath || ""}/approve?request=${encodeURIComponent(id)}`,
-          ),
+          signOutUrl: `${publicBase()}/account/logout?return=${encodeURIComponent(`${publicBase()}/approve?request=${encodeURIComponent(id)}`)}`,
         }),
       );
     const given = Buffer.from(form.get("token") || "");
@@ -176,6 +219,20 @@ function createLoginFunction(deps) {
         Location: `${back}#squeak-signin=${word}`,
         "Referrer-Policy": "no-referrer",
       });
+    if (hasGuard(c.req) && url.searchParams.get("n") !== "1") {
+      // This browser signed out: end any session that survived, then show the hosted login (never an instant return).
+      const hint = HANDOFF_PROVIDERS.includes(url.searchParams.get("provider"))
+        ? `&provider=${url.searchParams.get("provider")}`
+        : "";
+      const again = `${deps.handoffPath ?? url.pathname}?return=${encodeURIComponent(back)}${hint}&n=1`;
+      const login = `${projectOrigin}/__catalyst/auth/login?redirect_url=${encodeURIComponent(again)}${hint}`;
+      return send(res, 302, undefined, {
+        ...NO_STORE,
+        "Set-Cookie": guardCookie(false),
+        Location: projectLogout(login),
+        "Referrer-Policy": "no-referrer",
+      });
+    }
     let user;
     try {
       user = await whoIsThis();
@@ -214,12 +271,14 @@ function createLoginFunction(deps) {
   /** Sign out of the hosted login too (its session cookie lives on this origin, so the web app can only end it by passing through here). */
   function logout(c) {
     const { res, url } = c;
-    const back = handoffReturn(url.searchParams.get("return"));
+    const back = logoutReturn(url.searchParams.get("return"));
     if (!back)
       return send(res, 400, { error: "bad_request", message: "That return address is not allowed." }, NO_STORE);
+    const portal = url.searchParams.get("stage") === "portal";
     return send(res, 302, undefined, {
       ...NO_STORE,
-      Location: logoutTo(back),
+      "Set-Cookie": guardCookie(true),
+      Location: portal ? logoutTo(back) : signOutChain(back),
       "Referrer-Policy": "no-referrer",
     });
   }
