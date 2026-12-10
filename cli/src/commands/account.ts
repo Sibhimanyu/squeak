@@ -1,20 +1,23 @@
 import { ApiError, createApi, explain } from "../api.js";
 import type { Args } from "../args.js";
 import { has } from "../args.js";
-import { clearLogin, loadLogin, requireLogin, saveLogin, type Stored } from "../config.js";
+import {
+  clearLogin,
+  clearPending,
+  loadLogin,
+  loadPending,
+  type PendingSignin,
+  requireLogin,
+  saveLogin,
+  savePending,
+  type Stored,
+} from "../config.js";
 import type { Ctx } from "../context.js";
-import { CliError } from "../errors.js";
+import { serviceUnavailable } from "../errors.js";
 import { findRepo } from "../git.js";
 import { readState } from "../state.js";
 import type { Out } from "../types.js";
 
-interface SigninStart {
-  request: string;
-  code: string;
-  url: string;
-  interval: number;
-  expiresAt: number;
-}
 interface SigninDone {
   state: "pending" | "done";
   token?: string;
@@ -23,46 +26,75 @@ interface SigninDone {
   expiresAt?: number;
 }
 
-/** Device sign-in: open the browser, always print the link and code, poll until the person approves. */
-export async function deviceLogin(c: Ctx, a: Args): Promise<Stored> {
-  const api = createApi(c);
-  let start: SigninStart;
-  try {
-    start = (await api.call<SigninStart>("POST", "/cli/signin")).body;
-  } catch (err) {
-    throw explain(err);
-  }
-  c.progress(`Sign in to Squeak: open ${start.url}\nCode: ${start.code}\nWaiting for you to sign in...\n`);
-  if (!has(a, "no-open")) c.openUrl(start.url);
-  const interval = Math.max(1, start.interval || 2) * 1000;
-  while (c.now() < start.expiresAt) {
-    await c.sleep(interval);
-    try {
-      const r = (await api.call<SigninDone>("GET", `/cli/signin/${encodeURIComponent(start.request)}`)).body;
-      if (r.state === "done" && r.token) {
-        const stored: Stored = {
-          token: r.token,
-          email: r.email ?? "",
-          name: r.name ?? "",
-          expiresAt: r.expiresAt ?? c.now() + 90 * 86_400_000,
-        };
-        await saveLogin(c, stored);
-        return stored;
-      }
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 410) break;
-      throw explain(err);
-    }
-  }
-  throw new CliError(
-    `The sign-in at ${start.url} ran out of time (code ${start.code}).`,
-    "Run `squeak login` again and finish within 10 minutes.",
-    "signin_expired",
-  );
+const SIGNIN_WAIT_MS = 90_000;
+
+/** Signed in, or a request waiting for a person to approve (the Out says what to show them). */
+export type SignIn = { login: Stored } | { waiting: Out };
+
+function waitingOut(p: PendingSignin): Out {
+  return {
+    data: { state: "waiting_for_signin", url: p.url, code: p.code, expiresAt: p.expiresAt },
+    lines: [
+      "Sign-in needs your person. Show them this link and code, then run `squeak login --wait`:",
+      p.url,
+      `Code: ${p.code}`,
+    ],
+    next: "squeak login --wait",
+    exitCode: 2,
+  };
 }
 
-export async function ensureLogin(c: Ctx, a: Args): Promise<Stored> {
-  return (await loadLogin(c)) ?? (await deviceLogin(c, a));
+/**
+ * Device sign-in in two phases, because an agent's tool call times out. Create (or resume) the request, open the
+ * browser, poll for about 90 seconds; if the person hasn't approved yet, keep the request on disk and say so.
+ */
+export async function signIn(c: Ctx, a: Args): Promise<SignIn> {
+  const api = createApi(c);
+  for (let round = 0; round < 2; round++) {
+    let p = await loadPending(c);
+    if (!p) {
+      try {
+        p = (await api.call<PendingSignin>("POST", "/cli/signin")).body;
+      } catch (err) {
+        throw explain(err);
+      }
+      await savePending(c, p);
+      c.progress(`${waitingOut(p).lines.join("\n")}\n`);
+      if (!has(a, "no-open")) c.openUrl(p.url);
+    }
+    const interval = Math.max(1, p.interval || 2) * 1000;
+    const deadline = Math.min(p.expiresAt, c.now() + SIGNIN_WAIT_MS);
+    let expired = false;
+    while (!expired) {
+      try {
+        const r = (await api.call<SigninDone>("GET", `/cli/signin/${encodeURIComponent(p.request)}`)).body;
+        if (r.state === "done" && r.token) {
+          const stored: Stored = {
+            token: r.token,
+            email: r.email ?? "",
+            name: r.name ?? "",
+            expiresAt: r.expiresAt ?? c.now() + 90 * 86_400_000,
+          };
+          await saveLogin(c, stored);
+          await clearPending(c);
+          return { login: stored };
+        }
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 410) expired = true;
+        else throw explain(err);
+      }
+      if (expired || c.now() >= deadline) break;
+      await c.sleep(interval);
+    }
+    if (!expired && c.now() < p.expiresAt) return { waiting: waitingOut(p) };
+    await clearPending(c); // ran out: the next round starts a fresh request
+  }
+  throw serviceUnavailable();
+}
+
+export async function ensureLogin(c: Ctx, a: Args): Promise<SignIn> {
+  const stored = await loadLogin(c);
+  return stored ? { login: stored } : signIn(c, a);
 }
 
 export async function login(a: Args, c: Ctx): Promise<Out> {
@@ -74,10 +106,11 @@ export async function login(a: Args, c: Ctx): Promise<Out> {
       next: "squeak start",
     };
   }
-  const s = await deviceLogin(c, a);
+  const r = await signIn(c, a);
+  if ("waiting" in r) return r.waiting;
   return {
-    data: { signedIn: true, name: s.name, email: s.email },
-    lines: [`${s.name || s.email} signed in to Squeak.`],
+    data: { signedIn: true, name: r.login.name, email: r.login.email },
+    lines: [`${r.login.name || r.login.email} signed in to Squeak.`],
     next: "squeak start",
   };
 }

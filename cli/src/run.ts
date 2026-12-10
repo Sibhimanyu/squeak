@@ -1,10 +1,11 @@
 import { parseArgs, type Args } from "./args.js";
 import { defaultCtx, type Ctx } from "./context.js";
-import { CliError } from "./errors.js";
+import { CliError, ExpiredSignIn } from "./errors.js";
 import { GUIDE_LINES, GUIDE_NEXT } from "./guide.js";
 import { guide } from "./commands/guide.js";
 import type { Out } from "./types.js";
 import { login, logout, whoami } from "./commands/account.js";
+import { clearLogin } from "./config.js";
 import { check, claim, board, goal, status, unclaim } from "./commands/board.js";
 import { bye, hello, who } from "./commands/duck.js";
 import { invite, invites, join, leave, remove, start, uninvite } from "./commands/pond.js";
@@ -55,6 +56,10 @@ function guideOut(): Out {
   return { data: { guide: GUIDE_LINES.join("\n") }, lines: GUIDE_LINES, next: GUIDE_NEXT };
 }
 
+function renderOut(out: Out, json: boolean): Result {
+  return { stdout: render(out, json), exitCode: out.exitCode ?? 0 };
+}
+
 function render(out: Out, json: boolean): string {
   if (json) return JSON.stringify({ ...out.data, ...(out.next ? { next: out.next } : {}) }) + "\n";
   if (!out.lines.length && !out.next) return "";
@@ -81,7 +86,16 @@ export async function run(argv: string[], ctx: Partial<Ctx> = {}): Promise<Resul
       throw new CliError(`There's no command called ${name}.`, "Run `squeak` for the Guide.", "unknown_command");
     }
     if (a.flags["help"] === true) return { stdout: render(guideOut(), a.json), exitCode: 0 };
-    return { stdout: render(await command({ ...a, pos: rest }, c), a.json), exitCode: 0 };
+    try {
+      return renderOut(await command({ ...a, pos: rest }, c), a.json);
+    } catch (err) {
+      if (!(err instanceof ExpiredSignIn) || name === "login") throw err;
+      // The relay no longer accepts the stored sign-in: sign in again, then redo what was asked.
+      await clearLogin(c);
+      const again = await login({ ...a, pos: [], flags: { ...a.flags } }, c);
+      if (again.exitCode) return renderOut(again, a.json);
+      return renderOut(await command({ ...a, pos: rest }, c), a.json);
+    }
   } catch (err) {
     if (name === "inbox" && a.flags["hook"] === true) return { stdout: "", exitCode: 0 };
     const e =
@@ -90,11 +104,18 @@ export async function run(argv: string[], ctx: Partial<Ctx> = {}): Promise<Resul
         : new CliError(err instanceof Error ? err.message : String(err), undefined, "error");
     if (a.json) {
       return {
-        stdout: JSON.stringify({ error: e.code, message: e.message, ...(e.fix ? { fix: e.fix } : {}) }) + "\n",
+        stdout:
+          JSON.stringify({
+            error: e.code,
+            message: e.message,
+            ...(e.fix ? { fix: e.fix } : {}),
+            ...(e.next ? { next: e.next } : {}),
+          }) + "\n",
         exitCode: 1,
       };
     }
     const text = [e.message, ...(e.fix ? [`Fix: ${e.fix}`] : [])];
+    if (e.next) text.push(`Next: ${e.next}`);
     if (e.guide) text.push("", ...GUIDE_LINES, `Next: ${GUIDE_NEXT}`);
     return { stdout: text.join("\n") + "\n", exitCode: 1 };
   }

@@ -83,4 +83,6 @@ export interface Out {
   next?: string;
   /** More `Next:` lines after the first, e.g. the one-time setup suggestion. */
   more?: string[];
+  /** Exit code; 0 when absent. 2 means "not finished, run the Next command" (sign-in waiting for a person). */
+  exitCode?: number;
 }

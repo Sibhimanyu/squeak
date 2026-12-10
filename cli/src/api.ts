@@ -1,6 +1,6 @@
 import type { Ctx } from "./context.js";
 import { DEFAULT_RELAY } from "./context.js";
-import { CliError } from "./errors.js";
+import { CliError, ExpiredSignIn, serviceUnavailable } from "./errors.js";
 
 export class ApiError extends Error {
   constructor(
@@ -46,11 +46,7 @@ export function createApi(c: Ctx, token?: string): Api {
         try {
           res = await c.fetch(base + path, init);
         } catch {
-          throw new CliError(
-            `Squeak couldn't be reached at ${base}.`,
-            "Check the connection and run the command again.",
-            "offline",
-          );
+          throw serviceUnavailable();
         }
         if (res.status === 503 && attempt < MAX_BUSY_RETRIES) {
           const wait = Number(res.headers.get("retry-after"));
@@ -64,9 +60,12 @@ export function createApi(c: Ctx, token?: string): Api {
         } catch {
           body = {};
         }
+        // A sign-in route needs no token; if the relay answers it with 401/404 the route isn't served at all.
+        if (!token && (res.status === 401 || res.status === 404 || (res.status >= 502 && res.status !== 503)))
+          throw serviceUnavailable();
         if (res.status >= 400) {
           const code = typeof body["error"] === "string" ? body["error"] : res.status === 503 ? "busy" : "error";
-          const message = typeof body["message"] === "string" ? body["message"] : `Squeak answered ${res.status}.`;
+          const message = typeof body["message"] === "string" ? body["message"] : "Squeak could not do that.";
           throw new ApiError(res.status, code, message, body);
         }
         return { status: res.status, body: body as T };
@@ -80,7 +79,7 @@ export function explain(err: unknown): unknown {
   if (!(err instanceof ApiError)) return err;
   switch (err.code) {
     case "not_signed_in":
-      return new CliError("Your sign-in has expired.", "Run `squeak login`.", err.code, true);
+      return new ExpiredSignIn();
     case "not_member":
       return new CliError(err.message, "Ask the Owner to invite you, then run `squeak join <owner/repo>`.", err.code);
     case "not_owner":
@@ -98,6 +97,7 @@ export function explain(err: unknown): unknown {
     case "busy":
       return new CliError("Squeak is busy right now.", "Wait a minute and run the command again.", err.code);
     default:
+      if (err.status >= 502) return serviceUnavailable();
       return new CliError(err.message, undefined, err.code);
   }
 }

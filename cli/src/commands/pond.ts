@@ -22,7 +22,9 @@ interface Invite {
 
 /** `start`: sign in if needed, find or make this repository's Pond, say hello. */
 export async function start(a: Args, c: Ctx): Promise<Out> {
-  const login = await ensureLogin(c, a);
+  const signed = await ensureLogin(c, a);
+  if ("waiting" in signed) return signed.waiting;
+  const login = signed.login;
   const repo = await requireRepo(c);
   if (!repo.remote) {
     throw new CliError(
@@ -102,7 +104,9 @@ export async function join(a: Args, c: Ctx): Promise<Out> {
       "bad_request",
     );
   }
-  const login = await ensureLogin(c, a);
+  const signed = await ensureLogin(c, a);
+  if ("waiting" in signed) return signed.waiting;
+  const login = signed.login;
   const api = createApi(c, login.token);
   const looksLikeRemote = target.includes("/");
   const remote = looksLikeRemote ? normaliseRemote(target) : undefined;

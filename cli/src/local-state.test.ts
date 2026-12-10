@@ -52,10 +52,10 @@ describe("two Ducks in one folder", () => {
     const { w, repo } = await twoDucks();
     // The relay is out of reach on purpose: getting as far as the network means the Duck was accepted.
     const offline = await run(["say", "hi", "--as", "pip"], w.ctx(repo));
-    expect(offline.stdout).toContain("couldn't be reached");
+    expect(offline.stdout).toContain("isn't reachable");
     w.env["SQUEAK_DUCK"] = "Ember";
     const viaEnv = await run(["say", "hi"], w.ctx(repo));
-    expect(viaEnv.stdout).toContain("couldn't be reached");
+    expect(viaEnv.stdout).toContain("isn't reachable");
     const wrong = await run(["say", "hi", "--as", "Zed"], w.ctx(repo));
     expect(wrong.stdout).toContain("No Duck called Zed");
   });

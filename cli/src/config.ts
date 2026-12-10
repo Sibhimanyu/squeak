@@ -44,3 +44,32 @@ export async function clearLogin(c: Ctx): Promise<boolean> {
   await rm(file(c), { force: true });
   return had;
 }
+
+export interface PendingSignin {
+  request: string;
+  code: string;
+  url: string;
+  interval: number;
+  expiresAt: number;
+}
+
+const pendingFile = (c: Ctx) => join(configDir(c), "cli-pending.json");
+
+/** The sign-in request waiting for a person, if it is still valid. */
+export async function loadPending(c: Ctx): Promise<PendingSignin | undefined> {
+  try {
+    const p = JSON.parse(await readFile(pendingFile(c), "utf8")) as PendingSignin;
+    return p.request && p.expiresAt > c.now() ? p : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function savePending(c: Ctx, p: PendingSignin): Promise<void> {
+  await mkdir(configDir(c), { recursive: true });
+  await writeFile(pendingFile(c), JSON.stringify(p) + "\n", { mode: 0o600 });
+}
+
+export async function clearPending(c: Ctx): Promise<void> {
+  await rm(pendingFile(c), { force: true });
+}
