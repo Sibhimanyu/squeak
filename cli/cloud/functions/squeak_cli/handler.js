@@ -2,6 +2,7 @@
 // browser's session cookie, which only exists on a function origin, so they stay here:
 //   GET|POST /approve            the CLI sign-in's confirm page (cli/docs/api.md, "Sign-in")
 //   GET      /account/handoff    the web app's sign-in: hosted login, then a 302 back with a web token in the fragment
+//   GET      /account/logout     the web app's sign-out: ends the hosted-login session, then a 302 back to the app
 // Everything else is the API server's. The function holds no state and makes no storage call: what it needs from the backend
 // (a sign-in's code, approval, a web token) goes through bridge.js, signed.
 const crypto = require("node:crypto");
@@ -202,6 +203,19 @@ function createLoginFunction(deps) {
     });
   }
 
+  /** Sign out of the hosted login too (its session cookie lives on this origin, so the web app can only end it by passing through here). */
+  function logout(c) {
+    const { res, url } = c;
+    const back = handoffReturn(url.searchParams.get("return"));
+    if (!back)
+      return send(res, 400, { error: "bad_request", message: "That return address is not allowed." }, NO_STORE);
+    return send(res, 302, undefined, {
+      ...NO_STORE,
+      Location: `/__catalyst/auth/logout?redirect_url=${encodeURIComponent(back)}`,
+      "Referrer-Policy": "no-referrer",
+    });
+  }
+
   return async function handle(req, res) {
     const url = new URL(req.url || "/", "http://cli");
     const route = url.pathname.replace(/\/+$/, "") || "/";
@@ -210,6 +224,7 @@ function createLoginFunction(deps) {
     try {
       if (route === "/approve" && (method === "GET" || method === "POST")) return await approve(c);
       if (route === "/account/handoff" && method === "GET") return await handoff(c);
+      if (route === "/account/logout" && method === "GET") return logout(c);
       // Squeak 0.2.x called its API on this function's address. It moved to AppSail; tell those clients plainly (not a bare 404).
       if (route === "/cli" || route.startsWith("/cli/"))
         return send(

@@ -260,6 +260,46 @@ select:focus {
   white-space: nowrap;
 }
 
+.profile {
+  position: relative;
+}
+.profile-trigger {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 50%;
+}
+.profile-card {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  width: min(260px, calc(100vw - 24px));
+  display: grid;
+  gap: 4px;
+  padding: 14px;
+  background: var(--white);
+  color: var(--ink);
+  border-radius: 14px;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 8px 24px rgb(24 25 27 / 12%);
+}
+.profile-card b {
+  overflow-wrap: anywhere;
+}
+.profile-card .muted {
+  overflow-wrap: anywhere;
+  margin-bottom: 8px;
+}
+.profile-card button {
+  min-height: 44px;
+}
+
 .page {
   max-width: 1280px;
   margin: 0 auto;

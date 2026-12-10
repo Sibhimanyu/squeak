@@ -8,7 +8,7 @@ export interface KeyValueStore {
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
 }
-export type Provider = "zoho" | "google" | "email";
+export type Provider = "zoho" | "email";
 
 const TOKEN_KEY = "squeak-cli-web-token";
 const NOTE_KEY = "squeak-cli-web-note";
@@ -78,4 +78,9 @@ export function clearToken(storage: KeyValueStore): void {
 export function handoffUrl(config: AppConfig, provider: Provider): string {
   const params = new URLSearchParams({ return: `${config.appOrigin}/`, provider });
   return `${config.signInBase}/account/handoff?${params}`;
+}
+
+/** Ends the hosted-login session on the relay's origin (the token alone is not the session), then returns to this app's sign-in. */
+export function logoutUrl(config: AppConfig): string {
+  return `${config.signInBase}/account/logout?${new URLSearchParams({ return: `${config.appOrigin}/` })}`;
 }

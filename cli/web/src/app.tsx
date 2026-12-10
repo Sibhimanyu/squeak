@@ -1,11 +1,19 @@
 import { useEffect, useState } from "preact/hooks";
 import { createApi, type Api } from "./api.js";
 import type { AppConfig } from "./config.js";
-import { clearToken, handoffUrl, readSigninNote, readToken, type KeyValueStore, type Provider } from "./session.js";
+import {
+  clearToken,
+  handoffUrl,
+  logoutUrl,
+  readSigninNote,
+  readToken,
+  type KeyValueStore,
+  type Provider,
+} from "./session.js";
 import { parseRoute, type Route } from "./router.js";
 import type { Me } from "./types.js";
 import { PondsList } from "./views/ponds.js";
-import { Avatar } from "./marks.js";
+import { ProfileMenu } from "./profile-menu.js";
 import { PondPage } from "./views/pond.js";
 
 type Auth =
@@ -16,7 +24,6 @@ type Auth =
 
 const PROVIDERS: { id: Provider; label: string }[] = [
   { id: "zoho", label: "Continue with Zoho" },
-  { id: "google", label: "Continue with Google" },
   { id: "email", label: "Continue with email" },
 ];
 
@@ -48,6 +55,8 @@ export function App({ config, storage }: { config: AppConfig; storage: KeyValueS
   const signOut = () => {
     clearToken(storage);
     setAuth({ status: "signed-out" });
+    // The token is not the session: end the hosted login too, or the next "Continue" signs straight back in.
+    window.location.assign(logoutUrl(config));
   };
   const sessionEnded = () => {
     clearToken(storage);
@@ -107,13 +116,7 @@ export function App({ config, storage }: { config: AppConfig; storage: KeyValueS
             height="24"
           />
         </a>
-        <span class="who">
-          <span class="who-name">{me.name || me.email}</span>
-          <Avatar name={me.name || me.email} uid={me.userId} />
-          <button class="link" onClick={signOut}>
-            Sign out
-          </button>
-        </span>
+        <ProfileMenu me={me} onSignOut={signOut} />
       </header>
       {route.name === "ponds" ? (
         <PondsList api={api} me={me} onEnded={sessionEnded} />

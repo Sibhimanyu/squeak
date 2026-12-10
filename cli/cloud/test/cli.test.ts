@@ -1,7 +1,7 @@
 // The Squeak CLI's relay routes (cli/docs/api.md), driven over HTTP against the real handler with in-memory stores: what a
 // person or their agent would notice, one behaviour at a time.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startCliRelay, WEB_ORIGIN, type CliRelay } from "./cli-fixture";
+import { startCliRelay, userIdOf, WEB_ORIGIN, type CliRelay } from "./cli-fixture";
 
 const REMOTE = "github.com/acme/payments";
 const HOUR = 60 * 60 * 1000;
@@ -114,6 +114,52 @@ describe("an older Squeak still calling the login function", () => {
     const j = (await r.json()) as { error: string; message: string };
     expect(j.error).toBe("update_required");
     expect(j.message).toMatch(/npx -y squeak-cli@latest/);
+  });
+});
+
+describe("a Pond made under Squeak 0.2", () => {
+  it("is listed for its Owner, shows its Member, and its invite still works", async () => {
+    const { createHash } = await import("node:crypto");
+    const h = (e: string) => createHash("sha256").update(e).digest("hex").slice(0, 32);
+    const sibhi = await relay.signIn("sibhi@acme.com", "Sibhi Raj");
+    const uid = userIdOf("sibhi@acme.com");
+    const put = (pk: string, doc: string, v: unknown) => relay.seedRow(`sqcli/${pk}`, doc, JSON.stringify(v));
+    const meta = { id: "cpOLD", name: "inventory", remote: "github.com/acme/inventory", ownerId: uid, createdAt: 5 };
+    put("cli/cpOLD", "meta", meta);
+    put("cli/cpOLD", `m:${uid}`, { userId: uid, name: "Sibhi Raj", email: "sibhi@acme.com", role: "owner", at: 5 });
+    const inv = {
+      email: "harini@acme.com",
+      from: { userId: uid, name: "Sibhi Raj" },
+      expiresAt: relay.now() + HOUR,
+      at: 5,
+    };
+    put("cli/cpOLD", `inv:${h("harini@acme.com")}`, inv);
+    put("cli-user/" + uid, "cpOLD", { role: "owner" });
+    put("cli-invite/" + h("harini@acme.com"), "cpOLD", { expiresAt: inv.expiresAt });
+    put("cli-remote/" + h(meta.remote), "cpOLD", 1);
+    const list = await call(sibhi, "GET", "/cli/ponds");
+    expect(list.json.ponds.map((p: any) => p.name)).toEqual(["inventory"]);
+    const detail = (await call(sibhi, "GET", "/cli/ponds/cpOLD")).json;
+    expect(detail.invites.map((i: any) => i.email)).toEqual(["harini@acme.com"]);
+    const harini = await relay.signIn("harini@acme.com", "Harini");
+    expect((await call(harini, "GET", "/cli/invites")).json.invites.map((i: any) => i.pond.id)).toEqual(["cpOLD"]);
+    expect((await call(harini, "POST", "/cli/ponds/cpOLD/join")).status).toBe(200);
+  });
+});
+
+describe("signing out of the hosted login", () => {
+  it("sends the browser through Catalyst's logout and back to the app, and only to the app", async () => {
+    const ok = await fetch(`${relay.signInUrl}/account/logout?return=${encodeURIComponent(`${WEB_ORIGIN}/`)}`, {
+      redirect: "manual",
+    });
+    expect(ok.status).toBe(302);
+    expect(ok.headers.get("location")).toBe(
+      `/__catalyst/auth/logout?redirect_url=${encodeURIComponent(`${WEB_ORIGIN}/`)}`,
+    );
+    const evil = await fetch(`${relay.signInUrl}/account/logout?return=https%3A%2F%2Fevil.test%2F`, {
+      redirect: "manual",
+    });
+    expect(evil.status).toBe(400);
   });
 });
 

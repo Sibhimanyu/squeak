@@ -28,6 +28,7 @@ const ev = require("./events");
 const { normEmail, EMAIL_STRICT } = require("./ids");
 const { maskEmail, buildInviteMail } = require("./mail");
 const { createDocs } = require("./docs");
+const { createLegacy } = require("./legacy");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const INVITE_TTL_MS = 7 * DAY_MS;
@@ -268,7 +269,74 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     return u && u.ponds ? u.ponds : {};
   }
 
+  // ---- Ponds made under Squeak 0.2 ---------------------------------------------------------------------------------------
+
+  const legacy = createLegacy(store);
+  const adopting = new Map();
+
+  /** Copies one 0.2 Pond into 0.3's storage (state item, log, each Member's list, invites, repository index). Idempotent. */
+  async function adoptPond(id) {
+    if (await loadPond(id)) return;
+    const old = await legacy.readPond(id);
+    if (!old) return;
+    const { meta, state, recent, events } = old;
+    const members = {};
+    for (const m of Object.values(old.members)) members[m.userId] = m;
+    const invites = old.invites;
+    const P = makeP(id, { meta, members, invites, state, recent, seen: old.seen }, false);
+    if (events.length)
+      await store.insert(
+        `ev/${id}`,
+        events.map((e) => ({ doc: pad(e.seq), json: JSON.stringify(e) })),
+      );
+    await commit(P, P.core, []);
+    ponds.set(id, P);
+    missingPonds.delete(id);
+    for (const m of Object.values(members)) {
+      const had = (await userDoc(m.userId)) || { name: m.name, email: m.email, ponds: {} };
+      had.ponds = {
+        ...(had.ponds || {}),
+        [id]: { role: m.role, name: meta.name, remote: meta.remote, createdAt: meta.createdAt },
+      };
+      await docs.save(`user/${m.userId}`, "u", had);
+    }
+    for (const inv of Object.values(invites)) {
+      const ik = `invite/${normEmail(inv.email)}`;
+      const waiting = (await docs.get(ik, "i")) || {};
+      waiting[id] = {
+        from: { name: inv.from.name },
+        expiresAt: inv.expiresAt,
+        pond: { id, name: meta.name, remote: meta.remote },
+      };
+      await docs.save(ik, "i", waiting);
+    }
+    const rk = `remote/${hash(meta.remote)}`;
+    const r = (await docs.get(rk, "r")) || { ponds: [] };
+    if (!r.ponds.includes(id)) await docs.save(rk, "r", { ponds: [...r.ponds, id] });
+  }
+
+  /** Once per person per start: brings in the 0.2 Ponds this account is a Member of or invited to. A failure is retried next time. */
+  function adoptFor(user) {
+    const k = `${user.userId}\u0000${normEmail(user.email)}`;
+    if (!adopting.has(k)) {
+      const run = (async () => {
+        const ids = new Set([
+          ...(await legacy.pondIdsOfUser(user.userId)),
+          ...(await legacy.pondIdsOfInvite(user.email)),
+        ]);
+        for (const id of ids) await adoptPond(id);
+      })();
+      adopting.set(k, run);
+      run.catch((e) => {
+        adopting.delete(k);
+        log(`legacy: ${String((e && e.message) || e).slice(0, 120)}`);
+      });
+    }
+    return adopting.get(k).catch(() => undefined);
+  }
+
   async function listPonds(user, remote) {
+    await adoptFor(user);
     const out = Object.entries(await myPonds(user.userId))
       .map(([id, p]) => ({ id, name: p.name, remote: p.remote, role: p.role, createdAt: p.createdAt }))
       .filter((p) => !remote || p.remote === remote);
@@ -415,6 +483,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
 
   /** The caller's own pending invites; with `remote`, only that repository's (and a refusal when it is for another address). */
   async function myInvites(user, remote) {
+    await adoptFor(user);
     const t = clock();
     const waiting = (await docs.get(`invite/${normEmail(user.email)}`, "i")) || {};
     const out = [];

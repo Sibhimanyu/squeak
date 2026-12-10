@@ -58,6 +58,8 @@ export interface CliRelay {
   resetStoreCalls(): void;
   stallStore(): () => void;
   restart(): void;
+  /** Puts a raw row in the store, as left there by an earlier Squeak. */
+  seedRow(pk: string, doc: string, json: string): void;
   flush(): Promise<void>;
   close(): Promise<void>;
 }
@@ -168,6 +170,7 @@ export async function startCliRelay(): Promise<CliRelay> {
         release();
       };
     },
+    seedRow: (pk, doc, json) => void rows.set(k(pk, doc), json),
     restart() {
       backend.close();
       backend = makeApi();
