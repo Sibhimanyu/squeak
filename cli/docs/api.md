@@ -53,7 +53,7 @@ relay: lower-case host and path, no scheme, no user, no `.git`, `git@host:a/b` w
 
 ## Invites and membership
 
-- `POST /cli/ponds/<id>/invites {email}` (owner) → `201 {invite:{email, expiresAt}, pasteLine, mailed}` (`mailed` false when the email could not be sent). Sends the email through
+- `POST /cli/ponds/<id>/invites {email, githubLogin?}` (owner; `githubLogin` is recorded on the invite when the inviter has given that GitHub user repository access) → `201 {invite:{email, expiresAt}, pasteLine, mailed}` (`mailed` false when the email could not be sent). Sends the email through
   the existing Catalyst Mail path. `pasteLine` is:
   `Use Squeak to join <ownerName> on <remote>. Run \`npx -y squeak-cli@latest join <remote>\``.
   Invites last 7 days; inviting the same email again renews it.
@@ -65,6 +65,12 @@ relay: lower-case host and path, no scheme, no user, no `.git`, `git@host:a/b` w
   in as the wrong person: a stranger can't know the Pond's id).
 - `POST /cli/ponds/<id>/join` → `200 {pond}` when there is a live invite for the caller's email; otherwise
   `invite_required`. When there's an invite for that Pond under a different email: `wrong_email`.
+- `POST /cli/ponds/<id>/access-request {githubLogin}` → `200 {requested, inviter:{name}}`. For a signed-in account holding a live
+  invite to that Pond (matched by email; else `403 invite_required`): posts one Squeak notice in the Room (`say` with `notice:true`,
+  no Duck) addressed to the inviter's Ducks (inbox `why:"access"`): "<name> (<email>) accepted your invite but can't see <repo>
+  on GitHub. Their GitHub username is @login. Ask your person before giving access: `gh api -X PUT
+  repos/<owner>/<repo>/collaborators/<login> -f permission=push`." Idempotent per invite and login (`requested:false` on a repeat, or
+  when the invite already carries that `githubLogin`). Used by `squeak join` when the person's git can't open the repository.
 - `DELETE /cli/ponds/<id>/members/<userId>` (owner) → `204`. The person and their Ducks lose access at once; their Ducks
   say goodbye.
 - `POST /cli/ponds/<id>/leave` → `204` (an Owner can't leave in v1).

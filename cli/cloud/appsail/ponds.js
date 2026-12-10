@@ -61,6 +61,10 @@ const notMember = () => err(403, "not_member", "You are not in this Pond.");
 const notOwner = () => err(403, "not_owner", "Only the Pond's Owner can do that.");
 const duckGone = () => err(410, "duck_gone", "That Duck has said goodbye. Say hello again to carry on.");
 
+/** A GitHub username: letters, digits and hyphens, at most 39. Anything else is not one. */
+const githubLoginOf = (v) =>
+  typeof v === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(v.trim()) ? v.trim() : "";
+
 function createCliPonds({ store, now, mail, log = () => {}, random = Math.random }) {
   const clock = () => (now ? now() : Date.now());
   const docs = createDocs(store);
@@ -331,7 +335,14 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     const h = hash(email);
     if (!core.invites[h] && liveInvites(core, t).length >= MAX_INVITES)
       throw err(400, "bad_request", "This Pond has too many open invites. Cancel one first.");
-    const doc = { email, from: { userId: user.userId, name: me.name }, expiresAt: t + INVITE_TTL_MS, at: t };
+    const github = githubLoginOf(body.githubLogin);
+    const doc = {
+      email,
+      from: { userId: user.userId, name: me.name },
+      expiresAt: t + INVITE_TTL_MS,
+      at: t,
+      ...(github ? { github } : {}),
+    };
     await mutate(
       P,
       (draft) => {
@@ -422,6 +433,47 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
       }
     }
     return out.sort((a, b) => b.expiresAt - a.expiresAt);
+  }
+
+  /**
+   * An invited person who can't see the repository on GitHub asks the inviter's Ducks to arrange access: one Room notice
+   * per invite and GitHub login, addressed to the inviter. Needs a live invite for the caller's email.
+   */
+  async function accessRequest(pondId, user, body) {
+    const P = await loadPond(pondId);
+    if (!P) throw notFound();
+    const t = clock();
+    const h = hash(normEmail(user.email));
+    const inv = P.core.invites[h];
+    if (!inv || inv.expiresAt <= t)
+      throw err(403, "invite_required", "You need an invite from the Pond's Owner to ask for access.");
+    const login = githubLoginOf(body.githubLogin);
+    if (!login) throw err(400, "bad_request", "Give your GitHub username as githubLogin.");
+    let requested = false;
+    if (!(inv.github && inv.github.toLowerCase() === login.toLowerCase())) {
+      const repo = P.core.meta.remote.replace(/^github\.com\//, "");
+      await mutate(P, (draft, write) => {
+        const mine = draft.invites[h];
+        const asked = (mine.asked = mine.asked || []);
+        if (asked.includes(login.toLowerCase())) return;
+        asked.push(login.toLowerCase());
+        requested = true;
+        write({
+          at: t,
+          kind: "say",
+          notice: true,
+          person: false,
+          text:
+            `${displayName(user)} (${normEmail(user.email)}) accepted your invite but can't see ${repo} on GitHub. ` +
+            `Their GitHub username is @${login}. Ask your person before giving access: ` +
+            `\`gh api -X PUT repos/${repo}/collaborators/${login} -f permission=push\`.`,
+          mentions: [],
+          wakes: false,
+          inbox: [{ user: inv.from.userId, why: "access" }],
+        });
+      });
+    }
+    return { requested, inviter: { name: inv.from.name } };
   }
 
   async function join(pondId, user) {
@@ -748,6 +800,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     listPondInvites,
     cancelInvite,
     myInvites,
+    accessRequest,
     join,
     removeMember,
     leave,

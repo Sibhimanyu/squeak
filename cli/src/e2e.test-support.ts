@@ -23,7 +23,13 @@ export class Person {
     harnessEnv: Record<string, string>,
   ) {
     mkdirSync(join(this.home, ".config"), { recursive: true });
-    this.env = { HOME: this.home, PATH: process.env["PATH"] ?? "", SQUEAK_RELAY_URL: relay.url, ...harnessEnv };
+    this.env = {
+      HOME: this.home,
+      PATH: process.env["PATH"] ?? "",
+      SQUEAK_RELAY_URL: relay.url,
+      SQUEAK_GH: "/nonexistent/gh",
+      ...harnessEnv,
+    };
   }
 
   /** A fresh checkout of the repository in its own folder. */

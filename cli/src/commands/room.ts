@@ -78,6 +78,7 @@ function nextAfterInbox(items: InboxItem[]): string {
   if (t) return `squeak task take ${String(t.event["task"] ?? t.event["n"] ?? "N")}; more: squeak guide task`;
   if (items.some((i) => i.why === "paused" || i.paused)) return "squeak guide waiting";
   if (items.some((i) => i.why === "claim")) return OVERLAP_NEXT;
+  if (items.some((i) => i.why === "access")) return "squeak guide access";
   return "squeak inbox --wait 60";
 }
 

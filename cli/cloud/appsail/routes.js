@@ -75,6 +75,12 @@ const TABLE = [
   ],
   [
     "POST",
+    new RegExp(`^/cli/ponds/(${ID})/access-request$`),
+    true,
+    async (x, c, user, m) => ({ status: 200, body: await x.ponds.accessRequest(m[1], user, await c.body()) }),
+  ],
+  [
+    "POST",
     new RegExp(`^/cli/ponds/(${ID})/join$`),
     true,
     async (x, _c, user, m) => ({ status: 200, body: await x.ponds.join(m[1], user) }),
