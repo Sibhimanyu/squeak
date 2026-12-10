@@ -6,6 +6,7 @@ const { NoSQL, NoSQLItem, NoSQLEnum, NoSQLMarshall } = require("@zcatalyst/nosql
 const { Mail } = require("@zcatalyst/mail");
 const { CONSTANTS } = require("@zcatalyst/utils");
 const { createCliBackend } = require("./handler");
+const { adminAppOf } = require("./app-access");
 const { createGate, withRetry, isTransient, busyError } = require("./retry");
 
 /** Every SDK call of this instance goes through one gate: capped in flight, transient failures (Catalyst 429s) retried (retry.js). */
@@ -228,6 +229,8 @@ const set = (v) => (v && v !== "REPLACED_AT_DEPLOY" ? v : undefined);
 
 async function handleRequest(req, res, publicPath) {
   const app = await zcAuth.init(req);
+  // The store and mail act as the project, not as whoever is signed in (adminAppOf).
+  const admin = await adminAppOf(zcAuth, req).catch(() => app);
   const handle = createCliBackend({
     key: set(process.env.SQUEAK_CLI_KEY),
     // A public URL is transport configuration: the Catalyst gateway removes the function prefix from req.url.
@@ -241,8 +244,8 @@ async function handleRequest(req, res, publicPath) {
     // Catalyst's gateway answers CORS (preflight included) from the project's CORS domain list; a second header from here would make
     // the browser refuse the answer.
     cors: false,
-    store: storeFor(app),
-    mail: mailerFor(app),
+    store: storeFor(admin),
+    mail: mailerFor(admin),
     currentUser: currentUserOf(req, app),
     log: (s) => console.error(s),
   });
