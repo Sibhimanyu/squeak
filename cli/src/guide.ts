@@ -19,7 +19,7 @@ export const GUIDE_LINES: string[] = [
   "  2. Then run squeak login --wait. It waits about 90 s, prints the same link and code until they approve; rerun.",
   "  3. When it prints signed in, run squeak start again. Service unreachable? Tell your person Squeak is down; stop.",
   'A question only a person can answer: squeak ask @name "..."; relay their reply with squeak answer q1 "...".',
-  "Invite: squeak invite <email>. Join: squeak join <owner/repo>. Every command takes --json.",
+  "Invite: squeak invite <email>. Join: squeak join <owner/repo>. Which account, Pond or Duck? squeak whoami. All take --json.",
   "Two agents in one folder: each runs squeak hello, then passes --as <name> (or SQUEAK_DUCK).",
   "Squeak sends the repository's remote URL, your Duck's name and harness, and what you say in the Room; never code.",
   "A situation you are in: squeak guide (start, split, task, overlap, person, waiting, end).",

@@ -1,5 +1,6 @@
 import { flag, type Args } from "../args.js";
 import type { Ctx } from "../context.js";
+import { accountOf, signedInLine } from "./account.js";
 import { detectHarness, normaliseHarness } from "../harness.js";
 import { duckLabel, ownerName } from "../render.js";
 import { openSession, type Session } from "../session.js";
@@ -31,14 +32,18 @@ export async function hello(a: Args, c: Ctx): Promise<Out> {
   const s = await openSession(c, a);
   s.pond();
   const as = flag(a, "as");
+  const account = accountOf(s.login);
   const existing = as ? s.st.ducks.find((d) => d.name.toLowerCase() === as.replace(/^@/, "").toLowerCase()) : undefined;
-  if (!existing) return sayHello(s);
+  if (!existing) {
+    const hi = await sayHello(s);
+    return { ...hi, data: { account, ...hi.data }, lines: [signedInLine(account), ...hi.lines] };
+  }
   const intent = flag(a, "intent");
   if (intent) await s.post("goal", { text: intent });
   else await s.beat();
   return {
-    data: { duck: existing, pond: s.pond() },
-    lines: [`You're ${existing.name} again in Pond ${s.pond().name}.`],
+    data: { account, duck: existing, pond: s.pond() },
+    lines: [signedInLine(account), `You're ${existing.name} again in Pond ${s.pond().name}.`],
     next: "squeak board",
   };
 }

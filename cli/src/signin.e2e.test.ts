@@ -96,4 +96,15 @@ describe("agent-driven sign-in", () => {
     expect(r.stdout).toContain("made Pond acme/payments");
     expect(r.stdout).toMatch(/You're \w+ \(/);
   });
+
+  it("start and whoami both show the account's email", async () => {
+    const a = agent();
+    await a.run("start");
+    await a.approve();
+    await a.run("login", "--wait");
+    const started = await a.run("start");
+    expect(started.stdout).toContain("Signed in as Sibhi (sibhi@acme.com).");
+    const who = JSON.parse((await a.run("whoami", "--json")).stdout) as { account: { name: string; email: string } };
+    expect(who.account).toEqual({ name: "Sibhi", email: "sibhi@acme.com" });
+  });
 });
