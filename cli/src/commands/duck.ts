@@ -1,6 +1,6 @@
 import { flag, type Args } from "../args.js";
 import type { Ctx } from "../context.js";
-import { accountOf, signedInLine } from "./account.js";
+import { accountOf, linkGithub, signedInLine } from "./account.js";
 import { detectHarness, normaliseHarness } from "../harness.js";
 import { duckLabel, ownerName } from "../render.js";
 import { openSession, type Session } from "../session.js";
@@ -33,17 +33,18 @@ export async function hello(a: Args, c: Ctx): Promise<Out> {
   s.pond();
   const as = flag(a, "as");
   const account = accountOf(s.login);
+  const linked = await linkGithub(s.c, s.api, s.login);
   const existing = as ? s.st.ducks.find((d) => d.name.toLowerCase() === as.replace(/^@/, "").toLowerCase()) : undefined;
   if (!existing) {
     const hi = await sayHello(s);
-    return { ...hi, data: { account, ...hi.data }, lines: [signedInLine(account), ...hi.lines] };
+    return { ...hi, data: { account, ...hi.data }, lines: [signedInLine(account), ...linked, ...hi.lines] };
   }
   const intent = flag(a, "intent");
   if (intent) await s.post("goal", { text: intent });
   else await s.beat();
   return {
     data: { account, duck: existing, pond: s.pond() },
-    lines: [signedInLine(account), `You're ${existing.name} again in Pond ${s.pond().name}.`],
+    lines: [signedInLine(account), ...linked, `You're ${existing.name} again in Pond ${s.pond().name}.`],
     next: "squeak board",
   };
 }

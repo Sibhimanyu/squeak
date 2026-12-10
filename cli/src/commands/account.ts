@@ -1,4 +1,4 @@
-import { ApiError, createApi, explain } from "../api.js";
+import { type Api, ApiError, createApi, explain } from "../api.js";
 import type { Args } from "../args.js";
 import { has } from "../args.js";
 import {
@@ -14,7 +14,7 @@ import {
 } from "../config.js";
 import type { Ctx } from "../context.js";
 import { serviceUnavailable } from "../errors.js";
-import { findRepo } from "../git.js";
+import { findRepo, gh } from "../git.js";
 import { readState } from "../state.js";
 import type { Out } from "../types.js";
 
@@ -112,6 +112,25 @@ export function signedInLine(account: { name: string; email: string }): string {
   return `Signed in as ${name || email}.`;
 }
 
+/**
+ * Links the GitHub account `gh` is signed in as to the Squeak account, once: self-reported, no token leaves the machine.
+ * Returns the line to print, or nothing when already linked, switched off, or `gh` isn't signed in.
+ */
+export async function linkGithub(c: Ctx, api: Api, stored: Stored): Promise<string[]> {
+  if (stored.github || stored.githubOff) return [];
+  const who = await gh(c, ["api", "user", "-q", ".login"]);
+  const name = who.ok ? (who.out.split("\n")[0] ?? "").trim() : "";
+  if (!name) return [];
+  try {
+    await api.call("PUT", "/cli/me/github", { body: { login: name } });
+  } catch {
+    return [];
+  }
+  stored.github = name;
+  await saveLogin(c, stored);
+  return [`Linked GitHub @${name}.`];
+}
+
 export async function ensureLogin(c: Ctx, a: Args): Promise<SignIn> {
   const stored = await loadLogin(c);
   return stored ? { login: stored } : signIn(c, a);
@@ -123,7 +142,7 @@ export async function login(a: Args, c: Ctx): Promise<Out> {
     const account = accountOf(existing);
     return {
       data: { signedIn: true, name: account.name, email: account.email, account },
-      lines: [signedInLine(account)],
+      lines: [signedInLine(account), ...(await linkGithub(c, createApi(c, existing.token), existing))],
       next: "squeak start",
     };
   }
@@ -132,9 +151,45 @@ export async function login(a: Args, c: Ctx): Promise<Out> {
   const account = accountOf(r.login);
   return {
     data: { signedIn: true, name: account.name, email: account.email, account },
-    lines: [signedInLine(account)],
+    lines: [signedInLine(account), ...(await linkGithub(c, createApi(c, r.login.token), r.login))],
     next: "squeak start",
   };
+}
+
+/** `github`: show the linked GitHub login; `github <login>` sets it; `github --unlink` clears it and stops auto-linking. */
+export async function github(a: Args, c: Ctx): Promise<Out> {
+  const stored = await requireLogin(c);
+  const api = createApi(c, stored.token);
+  const set = (a.pos[0] ?? "").replace(/^@/, "");
+  try {
+    if (has(a, "unlink")) {
+      await api.call("DELETE", "/cli/me/github", {});
+      await saveLogin(c, { ...stored, github: undefined, githubOff: true });
+      return {
+        data: { github: "" },
+        lines: ["Unlinked GitHub from your Squeak account."],
+        next: "squeak github <login>",
+      };
+    }
+    if (set) {
+      await api.call("PUT", "/cli/me/github", { body: { login: set } });
+      await saveLogin(c, { ...stored, github: set, githubOff: undefined });
+      return { data: { github: set }, lines: [`Linked GitHub @${set}.`], next: "squeak start" };
+    }
+    const me = (await api.call<{ github?: string }>("GET", "/cli/me")).body;
+    const linked = me.github ?? "";
+    return {
+      data: { github: linked },
+      lines: [
+        linked
+          ? `GitHub @${linked} is linked to your Squeak account.`
+          : "No GitHub account is linked to your Squeak account.",
+      ],
+      next: linked ? "squeak github --unlink" : "squeak github <login>",
+    };
+  } catch (err) {
+    throw explain(err);
+  }
 }
 
 export async function logout(_a: Args, c: Ctx): Promise<Out> {

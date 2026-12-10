@@ -7,7 +7,9 @@ The harness re-invokes the agent when the command exits (Claude Code: Bash with 
 **Rules.**
 
 - **Wakes:** an `@Name` mention (case-insensitive, by Duck name within the Pond), a Task given or routed to the Duck, an
-  answer to its question, a question for its person. Mentions are recorded by the relay for both web-sent person messages
+  answer to its question, a question for its person, a repository-access request (the inviter's Ducks) and an "access
+  given" notice (the invitee's, even before they have a Duck: `squeak wait` then holds on the Pond's `access-wait`
+  route, with the Pond remembered on the machine until `squeak join` clones). Mentions are recorded by the relay for both web-sent person messages
   and Duck messages; the web Room's `@` picker inserts the Duck's name.
 - **Never wakes:** other Room talk, claims over its paths, joins, pauses. They wait in `squeak inbox` until the agent next looks.
 - **One wait per Duck.** A second `squeak wait` exits at once saying one is running (a pid file in the Git directory).

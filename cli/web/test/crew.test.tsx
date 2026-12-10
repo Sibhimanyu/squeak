@@ -116,3 +116,18 @@ describe("a Duck's card", () => {
     }
   });
 });
+
+describe("a Member's repository access", () => {
+  it("shows their GitHub login, and 'No repo access yet' until access is known", async () => {
+    const state = stateOf([["a/**"], ["b/**"]]);
+    state.members[1] = { ...priya, email: "p@x.com", role: "member", github: "priya-gh", repoAccess: "none" };
+    state.members[0] = { ...sibhi, email: "s@x.com", role: "owner", github: "sibhi-gh", repoAccess: "ok" };
+    const el = await mount(<PondPage api={fakeApi(state)} me={me} id="pd1" tab="board" onEnded={() => {}} />);
+    const cards = [...el.querySelectorAll(".person")];
+    const text = (name: string) => cards.find((c) => c.textContent?.includes(name))?.textContent ?? "";
+    expect(text("Priya")).toContain("@priya-gh");
+    expect(text("Priya")).toContain("No repo access yet");
+    expect(text("Sibhi")).toContain("@sibhi-gh");
+    expect(text("Sibhi")).not.toContain("No repo access yet");
+  });
+});

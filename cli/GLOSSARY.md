@@ -14,7 +14,8 @@ _Avoid_: Project, team, workspace
 
 **Member**:
 A person, identified by their account, who joined a Pond from an email invite. Pond roles: Owner (made the Pond,
-invites and removes) and Member.
+invites and removes) and Member. A Member may link a GitHub login to their account (self-reported from `gh`); it
+shows beside them, with "No repo access yet" until the repository can be opened.
 _Avoid_: User, collaborator, guest
 
 **Duck**:

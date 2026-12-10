@@ -238,7 +238,15 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     role,
     createdAt: meta.createdAt,
   });
-  const memberView = (m) => ({ userId: m.userId, name: m.name, email: m.email, role: m.role });
+  /** A Member as every surface sees them: GitHub login when linked, and `repoAccess` ("ok" or "none") once Squeak knows. */
+  const memberView = (m) => ({
+    userId: m.userId,
+    name: m.name,
+    email: m.email,
+    role: m.role,
+    ...(m.github ? { github: m.github } : {}),
+    ...(m.role === "owner" ? { repoAccess: "ok" } : m.repoAccess ? { repoAccess: m.repoAccess } : {}),
+  });
   const displayName = (user) => (user.name && user.name.trim()) || user.email.split("@")[0];
 
   // ---- people ----------------------------------------------------------------------------------------------------------
@@ -260,6 +268,33 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     const had = (await userDoc(user.userId)) || { name: displayName(user), email: user.email, ponds: {} };
     mutateFn(had.ponds);
     await docs.save(`user/${user.userId}`, "u", had);
+  }
+
+  /** Links (or, with "", unlinks) the GitHub login a person says is theirs, and shows it on their Member row in each Pond. */
+  async function setGithub(user, value) {
+    const login = value === "" ? "" : githubLoginOf(value);
+    if (value !== "" && !login) throw err(400, "bad_request", "That is not a GitHub username.");
+    const had = (await userDoc(user.userId)) || { name: displayName(user), email: user.email, ponds: {} };
+    const changed = (had.github || "") !== login;
+    if (changed) {
+      if (login) had.github = login;
+      else delete had.github;
+      await docs.save(`user/${user.userId}`, "u", had);
+      for (const id of Object.keys(had.ponds || {})) {
+        const P = await loadPond(id);
+        if (!P || !P.core.members[user.userId]) continue;
+        await mutate(
+          P,
+          (draft) => {
+            const m = draft.members[user.userId];
+            if (login) m.github = login;
+            else delete m.github;
+          },
+          { force: true },
+        );
+      }
+    }
+    return { github: login, changed };
   }
 
   // ---- Ponds -----------------------------------------------------------------------------------------------------------
@@ -353,13 +388,21 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     if (Object.keys(await myPonds(user.userId)).length >= MAX_PONDS_PER_USER)
       throw err(400, "bad_request", "You are in as many Ponds as Squeak allows.");
     const t = clock();
+    const github = ((await userDoc(user.userId)) || {}).github;
     const meta = { id: newPondId(), name, remote: body.remote, ownerId: user.userId, createdAt: t };
     const P = makeP(
       meta.id,
       {
         meta,
         members: {
-          [user.userId]: { userId: user.userId, name: displayName(user), email: user.email, role: "owner", at: t },
+          [user.userId]: {
+            userId: user.userId,
+            name: displayName(user),
+            email: user.email,
+            role: "owner",
+            at: t,
+            ...(github ? { github } : {}),
+          },
         },
       },
       false,
@@ -504,53 +547,125 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     return out.sort((a, b) => b.expiresAt - a.expiresAt);
   }
 
+  const repoOf = (core) => core.meta.remote.replace(/^github\.com\//, "");
+
   /**
-   * An invited person who can't see the repository on GitHub asks the inviter's Ducks to arrange access: one Room notice
-   * per invite and GitHub login, addressed to the inviter. Needs a live invite for the caller's email.
+   * A Member who can't open the repository on GitHub asks the inviter's Ducks to arrange access: one Room notice per GitHub
+   * login, addressed to the inviter. The caller is a Member (0.3.2 joins first), or still holds a live invite (0.2.3 clients).
    */
   async function accessRequest(pondId, user, body) {
     const P = await loadPond(pondId);
     if (!P) throw notFound();
     const t = clock();
+    const member = P.core.members[user.userId];
     const h = hash(normEmail(user.email));
     const inv = P.core.invites[h];
-    if (!inv || inv.expiresAt <= t)
+    if (!member && (!inv || inv.expiresAt <= t))
       throw err(403, "invite_required", "You need an invite from the Pond's Owner to ask for access.");
-    const login = githubLoginOf(body.githubLogin);
+    const login = githubLoginOf(body.githubLogin) || (member && member.github) || "";
     if (!login) throw err(400, "bad_request", "Give your GitHub username as githubLogin.");
+    const inviter = member
+      ? member.invitedBy || {
+          userId: P.core.meta.ownerId,
+          name: (P.core.members[P.core.meta.ownerId] || {}).name || "the Owner",
+        }
+      : inv.from;
     let requested = false;
-    if (!(inv.github && inv.github.toLowerCase() === login.toLowerCase())) {
-      const repo = P.core.meta.remote.replace(/^github\.com\//, "");
+    // An invite that already carries this login means the inviter has given that user access (0.2.3 clients).
+    if (member || (inv.github || "").toLowerCase() !== login.toLowerCase()) {
+      const repo = repoOf(P.core);
       await mutate(P, (draft, write) => {
-        const mine = draft.invites[h];
-        const asked = (mine.asked = mine.asked || []);
+        const row = member ? draft.members[user.userId] : draft.invites[h];
+        const asked = (row.asked = row.asked || []);
         if (asked.includes(login.toLowerCase())) return;
         asked.push(login.toLowerCase());
+        if (member) {
+          row.github = row.github || login;
+          if (row.repoAccess !== "ok") row.repoAccess = "none";
+        }
         requested = true;
+        const name = displayName(user);
         write({
           at: t,
           kind: "say",
           notice: true,
           person: false,
           text:
-            `${displayName(user)} (${normEmail(user.email)}) accepted your invite but can't see ${repo} on GitHub. ` +
-            `Their GitHub username is @${login}. Ask your person before giving access: ` +
-            `\`gh api -X PUT repos/${repo}/collaborators/${login} -f permission=push\`.`,
+            `${name} (${normEmail(user.email)}) can't open ${repo} on GitHub. GitHub username: @${login}. ` +
+            `Ask your person: "${name} (@${login}) needs access to ${repo}. Give push access?" ` +
+            `If yes, run \`squeak access give @${login}\`.`,
+          access: { login, repo, member: name },
           mentions: [],
           wakes: false,
-          inbox: [{ user: inv.from.userId, why: "access" }],
+          inbox: [{ user: inviter.userId, why: "access" }],
         });
       });
     }
-    return { requested, inviter: { name: inv.from.name } };
+    return { requested, inviter: { name: inviter.name } };
   }
 
-  async function join(pondId, user) {
+  /**
+   * A Member says they gave another Member repository access on GitHub: the Pond records it ("access given") and the
+   * invitee's Ducks, and their person, get a Room notice that wakes them.
+   */
+  async function accessGiven(pondId, user, body) {
+    const { P, me, core } = await open(pondId, user, { withState: false });
+    const target = core.members[String(body.member || "")];
+    if (!target) throw notFound("member");
+    const login = githubLoginOf(body.login) || target.github || "";
+    const permission = ["pull", "triage", "push", "maintain", "admin"].includes(body.permission)
+      ? body.permission
+      : "push";
+    const repo = repoOf(core);
+    const t = clock();
+    let seq = 0;
+    await mutate(P, (draft, write) => {
+      const row = draft.members[target.userId];
+      if (login && !row.github) row.github = login;
+      row.repoAccess = "ok";
+      const text = `Access given to ${repo}. Run \`squeak join ${core.meta.remote}\` to clone.`;
+      const e = write({
+        at: t,
+        kind: "say",
+        notice: true,
+        person: false,
+        text,
+        access: { login, repo, remote: core.meta.remote, member: target.name, by: me.name, permission, given: true },
+        mentions: [],
+        wakes: false,
+        inbox: [{ user: target.userId, why: "access_given" }],
+      });
+      row.accessGiven = { seq: e.seq, at: t, text };
+      seq = e.seq;
+    });
+    return { given: true, seq, member: { userId: target.userId, name: target.name } };
+  }
+
+  /** A Member with no Duck yet holds here until someone gives them repository access (`squeak wait` before the clone). */
+  async function accessWait(pondId, user, after, waitMs = 0) {
+    return poll(pondId, user, undefined, waitMs, async (P) => {
+      const g = (P.core.members[user.userId] || {}).accessGiven;
+      if (g && g.seq > after) {
+        const event = { seq: g.seq, at: g.at, kind: "say", notice: true, person: false, text: g.text };
+        return { done: true, body: { items: [{ why: "access_given", event }], seq: g.seq } };
+      }
+      return { done: false, body: { items: [], seq: Math.max(after, 0) } };
+    });
+  }
+
+  async function join(pondId, user, body = {}) {
     const P = await loadPond(pondId);
     if (!P) throw notFound();
     const t = clock();
     const had = P.core.members[user.userId];
-    if (had) return { pond: pondView(P.core.meta, had.role) };
+    const state = body.repoAccess === "ok" || body.repoAccess === "none" ? body.repoAccess : "";
+    if (had) {
+      if (state && had.role !== "owner" && had.repoAccess !== state && !(state === "none" && had.repoAccess === "ok"))
+        await mutate(P, (draft) => {
+          draft.members[user.userId].repoAccess = state;
+        });
+      return { pond: pondView(P.core.meta, had.role) };
+    }
     const h = hash(normEmail(user.email));
     const inv = P.core.invites[h];
     if (!inv || inv.expiresAt <= t) {
@@ -558,7 +673,17 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
       if (other) throw wrongEmail(other);
       throw err(403, "invite_required", "You need an invite from the Pond's Owner to join.");
     }
-    const member = { userId: user.userId, name: displayName(user), email: user.email, role: "member", at: t };
+    const github = ((await userDoc(user.userId)) || {}).github;
+    const member = {
+      userId: user.userId,
+      name: displayName(user),
+      email: user.email,
+      role: "member",
+      at: t,
+      invitedBy: { userId: inv.from.userId, name: inv.from.name },
+      ...(github ? { github } : {}),
+      ...(state ? { repoAccess: state } : {}),
+    };
     await mutate(P, (draft, write) => {
       if (Object.keys(draft.members).length >= MAX_MEMBERS) throw err(400, "bad_request", "This Pond is full.");
       draft.members[user.userId] = member;
@@ -870,6 +995,9 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     cancelInvite,
     myInvites,
     accessRequest,
+    accessGiven,
+    accessWait,
+    setGithub,
     join,
     removeMember,
     leave,

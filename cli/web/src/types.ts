@@ -12,6 +12,10 @@ export interface Member {
   name: string;
   email: string;
   role: "owner" | "member";
+  /** The GitHub login they linked, when they did. */
+  github?: string;
+  /** "none" until the repository can be opened ("ok"); absent when Squeak doesn't know. */
+  repoAccess?: "ok" | "none";
 }
 export interface Invite {
   email: string;

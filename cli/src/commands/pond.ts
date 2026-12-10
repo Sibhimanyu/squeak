@@ -2,11 +2,12 @@ import { mkdir } from "node:fs/promises";
 import { basename, join as joinPath } from "node:path";
 import { createApi, type Api } from "../api.js";
 import { flag, type Args } from "../args.js";
-import { accountOf, ensureLogin, signedInLine } from "./account.js";
-import { requireLogin } from "../config.js";
+import { accountOf, ensureLogin, linkGithub, signedInLine } from "./account.js";
+import { clearPendingAccess, requireLogin, savePendingAccess } from "../config.js";
 import type { Ctx } from "../context.js";
 import { CliError } from "../errors.js";
 import {
+  type RepoAccess,
   checkRepoAccess,
   cloneRemote,
   findRepo,
@@ -82,7 +83,7 @@ export async function start(a: Args, c: Ctx): Promise<Out> {
   await writeState(repo.gitDir, st);
   const s = await openSession(c, a, login);
   const account = accountOf(login);
-  const lines: string[] = [signedInLine(account)];
+  const lines: string[] = [signedInLine(account), ...(await linkGithub(c, api, login))];
   const data: Record<string, unknown> = { account, pond: st.pond, made, joined };
   lines.push(
     made
@@ -107,17 +108,16 @@ export async function start(a: Args, c: Ctx): Promise<Out> {
 }
 
 /**
- * Before cloning, find out whether this person's git can open the repository. Signed out of GitHub: say how to sign in.
- * Signed in but not allowed: ask the inviter (when there is a live invite) and wait. Undefined means go ahead.
+ * What a Member who can't open the repository does next. Signed out of GitHub: say how to sign in. Signed in but not
+ * allowed: ask the inviter by the linked login, remember the wait for `squeak wait`, and return the waiting answer.
  */
-async function guardRepoAccess(
+async function waitForRepoAccess(
   c: Ctx,
   api: Api,
+  access: Exclude<RepoAccess, { state: "ok" }>,
+  pond: Pond,
   remote: string,
-  invitePondId: string | undefined,
-): Promise<Out | undefined> {
-  const access = await checkRepoAccess(c, remote);
-  if (access.state === "ok") return undefined;
+): Promise<Out> {
   const again = `squeak join ${remote}`;
   const haveClone = "Already cloned it? Run `squeak join` inside that folder and nothing is cloned.";
   if (access.state === "signin") {
@@ -130,26 +130,20 @@ async function guardRepoAccess(
     );
   }
   let inviter = "";
-  if (invitePondId) {
-    try {
-      const r = await callPlain<{ inviter: { name: string } }>(
-        api,
-        "POST",
-        `/cli/ponds/${invitePondId}/access-request`,
-        {
-          githubLogin: access.login,
-        },
-      );
-      inviter = r.inviter.name;
-    } catch {
-      inviter = "";
-    }
+  try {
+    const r = await callPlain<{ inviter: { name: string } }>(api, "POST", `/cli/ponds/${pond.id}/access-request`, {
+      githubLogin: access.login,
+    });
+    inviter = r.inviter.name;
+  } catch {
+    // No inviter to name: the lines below say who to ask.
   }
   const repo = githubRepoOf(remote) ?? remote;
+  await savePendingAccess(c, { pondId: pond.id, remote, repo, ...(inviter ? { inviter } : {}) });
   const lines = inviter
     ? [
-        `Asked ${inviter} to give @${access.login} access to ${repo}. Tell your person you are waiting on ${inviter}.`,
-        `Once ${inviter} says it's done, run \`${again}\` again.`,
+        `Asked ${inviter} to give @${access.login} access to ${repo}.`,
+        `Tell your person you are waiting on ${inviter}, then start \`squeak wait\` as a background command. It exits when access is given; then run \`${again}\` to clone.`,
       ]
     : [
         `@${access.login} can't see ${repo} on GitHub. Tell your person to ask the Owner to give @${access.login} access.`,
@@ -157,9 +151,9 @@ async function guardRepoAccess(
       ];
   lines.push(haveClone);
   return {
-    data: { state: "waiting_for_repo_access", githubLogin: access.login, repo, ...(inviter ? { inviter } : {}) },
+    data: { state: "waiting_for_repo_access", githubLogin: access.login, repo, pond, ...(inviter ? { inviter } : {}) },
     lines,
-    next: again,
+    next: inviter ? "squeak wait" : again,
   };
 }
 
@@ -180,17 +174,15 @@ export async function join(a: Args, c: Ctx): Promise<Out> {
   const looksLikeRemote = target.includes("/");
   const remote = looksLikeRemote ? normaliseRemote(target) : undefined;
   let pond: Pond | undefined;
+  let waiting: Out | undefined;
   const account = accountOf(login);
-  const lines: string[] = [signedInLine(account)];
+  const lines: string[] = [signedInLine(account), ...(await linkGithub(c, api, login))];
   if (remote) {
     const found = await callPlain<{ ponds: Pond[] }>(api, "GET", `/cli/ponds?remote=${encodeURIComponent(remote)}`);
     pond = found.ponds[0];
     const here = await findRepo(c);
     const needsClone = !here || here.remote !== remote;
-    if (pond && needsClone) {
-      const waiting = await guardRepoAccess(c, api, remote, undefined);
-      if (waiting) return waiting;
-    }
+    let invitedTo: string | undefined;
     if (!pond) {
       const { invites } = await callPlain<{ invites: Invite[] }>(
         api,
@@ -205,17 +197,25 @@ export async function join(a: Args, c: Ctx): Promise<Out> {
           "invite_required",
         );
       }
-      if (needsClone) {
-        const waiting = await guardRepoAccess(c, api, remote, invite.pond.id);
-        if (waiting) return waiting;
-      }
-      pond = (await callPlain<{ pond: Pond }>(api, "POST", `/cli/ponds/${invite.pond.id}/join`)).pond;
-      lines.push(`${login.name} joined Pond ${pond.name}.`);
-    } else lines.push(`${login.name} is already in Pond ${pond.name}.`);
+      invitedTo = invite.pond.id;
+    }
+    // Member first, then the repository: a person Squeak can't clone for yet is still in the Pond.
+    const access: RepoAccess = needsClone ? await checkRepoAccess(c, remote) : { state: "ok" };
+    const joined = (
+      await callPlain<{ pond: Pond }>(api, "POST", `/cli/ponds/${(pond?.id ?? invitedTo) as string}/join`, {
+        repoAccess: access.state === "ok" ? "ok" : "none",
+      })
+    ).pond;
+    lines.push(pond ? `${login.name} is already in Pond ${pond.name}.` : `${login.name} joined Pond ${joined.name}.`);
+    pond = joined;
+    if (access.state === "ok" && access.accepted)
+      lines.push(`Accepted GitHub's invitation to ${githubRepoOf(remote)}.`);
+    if (access.state !== "ok") waiting = await waitForRepoAccess(c, api, access, pond, remote);
   } else {
-    pond = (await callPlain<{ pond: Pond }>(api, "POST", `/cli/ponds/${encodeURIComponent(target)}/join`)).pond;
+    pond = (await callPlain<{ pond: Pond }>(api, "POST", `/cli/ponds/${encodeURIComponent(target)}/join`, {})).pond;
     lines.push(`${login.name} joined Pond ${pond.name}.`);
   }
+  if (waiting) return { ...waiting, lines: [...lines, ...waiting.lines] };
   const wanted = normaliseRemote(pond.remote);
 
   // Land in the right folder: this repository if we're in it, otherwise clone it with the person's own git.
@@ -235,6 +235,7 @@ export async function join(a: Args, c: Ctx): Promise<Out> {
     where = into;
     lines.push(`Cloned ${wanted} into ${basename(into)}.`);
   }
+  await clearPendingAccess(c);
   const st = await readState(repo.gitDir);
   st.pond = { id: pond.id, name: pond.name, remote: pond.remote };
   await writeState(repo.gitDir, st);

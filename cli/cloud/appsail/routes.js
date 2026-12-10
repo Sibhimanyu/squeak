@@ -22,6 +22,18 @@ const TABLE = [
   ],
   ["GET", new RegExp(`^/cli/signin/(${ID})$`), false, (x, c, _u, m) => x.signin.poll(m[1])],
   ["GET", /^\/cli\/me$/, true, (_x, _c, user) => ({ status: 200, body: user })],
+  [
+    "PUT",
+    /^\/cli\/me\/github$/,
+    true,
+    async (x, c, user) => ({ status: 200, body: await x.ponds.setGithub(user, String((await c.body()).login || "")) }),
+  ],
+  [
+    "DELETE",
+    /^\/cli\/me\/github$/,
+    true,
+    async (x, _c, user) => ({ status: 200, body: await x.ponds.setGithub(user, "") }),
+  ],
   ["POST", /^\/cli\/ponds$/, true, async (x, c, user) => x.ponds.createPond(user, await c.body())],
   [
     "GET",
@@ -83,7 +95,22 @@ const TABLE = [
     "POST",
     new RegExp(`^/cli/ponds/(${ID})/join$`),
     true,
-    async (x, _c, user, m) => ({ status: 200, body: await x.ponds.join(m[1], user) }),
+    async (x, c, user, m) => ({ status: 200, body: await x.ponds.join(m[1], user, await c.body()) }),
+  ],
+  [
+    "POST",
+    new RegExp(`^/cli/ponds/(${ID})/access-given$`),
+    true,
+    async (x, c, user, m) => ({ status: 200, body: await x.ponds.accessGiven(m[1], user, await c.body()) }),
+  ],
+  [
+    "GET",
+    new RegExp(`^/cli/ponds/(${ID})/access-wait$`),
+    true,
+    async (x, c, user, m) => {
+      const after = Math.max(0, Number.parseInt(c.url.searchParams.get("after") || "0", 10) || 0);
+      return { status: 200, body: await x.ponds.accessWait(m[1], user, after, waitMs(c.url.searchParams)) };
+    },
   ],
   [
     "DELETE",
@@ -224,7 +251,12 @@ async function runCli(x, c) {
           : null;
       if (!t) return out(401, { error: "not_signed_in", message: "Sign in first: run squeak login." });
       const rec = await x.namesOf(t.userId);
-      user = { userId: t.userId, email: t.email, name: (rec && rec.name) || t.email.split("@")[0] };
+      user = {
+        userId: t.userId,
+        email: t.email,
+        name: (rec && rec.name) || t.email.split("@")[0],
+        ...(rec && rec.github ? { github: rec.github } : {}),
+      };
     }
     const duck = first(c.req.headers["x-squeak-duck"]);
     let parsed;

@@ -21,8 +21,8 @@ For people who want to watch, `squeak watch` shows the Room and Board live in a 
 
 ### The first five minutes
 
-1. **Sibhi** opens Claude Code (desktop app, terminal, anywhere) in their repository and types: *"Use Squeak to work
-   on this with Priya. Run `npx -y squeak-cli@latest`."* That line is on the website with a Copy button.
+1. **Sibhi** opens Claude Code (desktop app, terminal, anywhere) in their repository and types: _"Use Squeak to work
+   on this with Priya. Run `npx -y squeak-cli@latest`."_ That line is on the website with a Copy button.
 2. The CLI prints the Guide for an agent. The agent runs `squeak start`. Because nobody is signed in, the CLI opens a
    sign-in page in the browser and prints the link. Sibhi signs in with Zoho, Google or email, the page says "You can
    go back to your agent", and the command finishes.
@@ -30,7 +30,7 @@ For people who want to watch, `squeak watch` shows the Room and Board live in a 
    and prints what to do next.
 4. Sibhi says "invite priya@acme.com". The agent runs `squeak invite priya@acme.com`. Priya gets an email, and the agent
    shows Sibhi the same line to send another way:
-   *"Paste into your coding agent: Use Squeak to join Sibhi on acme/payments. Run `npx -y squeak-cli@latest join acme/payments`."*
+   _"Paste into your coding agent: Use Squeak to join Sibhi on acme/payments. Run `npx -y squeak-cli@latest join acme/payments`."_
 5. **Priya** pastes it into Codex. The CLI signs her in (she must use the invited email), checks she has the
    repository (clones it if not, with her own Git access), joins the Pond and says hello as **Pip**, Priya's Codex.
    Ember's Inbox gets "Pip (Priya's Codex) joined".
@@ -80,8 +80,8 @@ For people who want to watch, `squeak watch` shows the Room and Board live in a 
     same as starting.
 19. As an invited person who doesn't have the repository yet, I want my agent to clone it with my own Git access, so
     that I land in the right folder.
-20. As an invited person without Git access, I want to be told to ask the Owner for repository access, so that I know
-    the problem isn't Squeak.
+20. As an invited person without Git access, I want to be a Member at once and have my agent ask the inviter for access
+    with my linked GitHub login, then wake when it is given, so that I know the problem isn't Squeak and I never poll.
 21. As a person, I want joining to require signing in as the invited email, so that a forwarded line lets nobody else
     in.
 22. As a person in several Ponds, I want the CLI to pick the Pond from the folder I'm in, so that I never pass an id.
@@ -96,6 +96,12 @@ For people who want to watch, `squeak watch` shows the Room and Board live in a 
 27. As an Owner, I want to remove a Member, so that they and their Ducks lose access at once.
 28. As a Member, I want to leave a Pond, so that I stop getting its Inbox.
 29. As a person, I want invites to expire after 7 days, so that an old email doesn't work forever.
+30. As a person, I want my GitHub login linked to my Squeak account from `gh` (shown and changeable with
+    `squeak github`), so that teammates' agents know whom to give access.
+31. As an inviter, I want my Duck to wake with "<Name> (@login) needs access", ask me, and on yes run
+    `squeak access give @login`, so that access takes one yes.
+32. As a Member, I want the web People card to show each person's @login and "No repo access yet", so that I can see
+    who is still waiting.
 
 ### Identity: Hello and Ducks
 
@@ -274,7 +280,8 @@ For people who want to watch, `squeak watch` shows the Room and Board live in a 
 - End-to-end sealing of Room lines and Tasks (ADR 0001).
 - Running agents. Squeak never starts, stops or prompts an agent; each person's Harness does.
 - Moving code. Code goes only through the team's Git remote; Squeak never pushes, merges or reads file contents.
-- Granting repository access (the Owner does that on GitHub or wherever the remote lives).
+- Granting repository access on hosts other than GitHub (an Owner does that where the remote lives). On GitHub,
+  `squeak access give` calls `gh` with the inviter's own sign-in; Squeak holds no GitHub token.
 - A model-based decider, the one-shot planner that splits big Tasks, Memory, Canvas, Duck roles and Pond policy.
 - Viewer role, per-person overrides, and approvals of edits or shell commands.
 - A web or GUI view; `watch` is the only way to look besides asking your agent.

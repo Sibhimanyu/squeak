@@ -133,7 +133,7 @@ export function githubRepoOf(remote: string): string | undefined {
 
 /** What stands between this person and the repository, found out before cloning. */
 export type RepoAccess =
-  | { state: "ok" }
+  | { state: "ok"; accepted?: boolean }
   | { state: "signin"; ghMissing: boolean; gitOnly: boolean }
   | { state: "no_access"; login: string };
 
@@ -145,10 +145,28 @@ export async function checkRepoAccess(c: Ctx, remote: string): Promise<RepoAcces
   const who = await gh(c, ["api", "user", "-q", ".login"]);
   if (who.missing) return { state: "signin", ghMissing: true, gitOnly: false };
   if (!who.ok || !who.out) return { state: "signin", ghMissing: false, gitOnly: false };
+  // Access may be given but waiting for the person to accept GitHub's invitation: accept it, then look again.
+  if (await acceptRepoInvitation(c, repo)) {
+    if ((await git(c, ["ls-remote", "--exit-code", `${base}${remote}.git`, "HEAD"])).ok)
+      return { state: "ok", accepted: true };
+  }
   // gh can see the repository but git can't: git is not using gh's sign-in.
   if ((await gh(c, ["repo", "view", repo, "--json", "name"])).ok)
     return { state: "signin", ghMissing: false, gitOnly: true };
   return { state: "no_access", login: who.out.split("\n")[0] as string };
+}
+
+/** Accepts a pending GitHub invitation to `repo` (`owner/name`) with the person's own `gh`. True when one was accepted. */
+export async function acceptRepoInvitation(c: Ctx, repo: string): Promise<boolean> {
+  const found = await gh(c, [
+    "api",
+    "user/repository_invitations",
+    "-q",
+    `.[] | select(.repository.full_name | ascii_downcase == "${repo.toLowerCase()}") | .id`,
+  ]);
+  const id = found.ok ? (found.out.split("\n")[0] ?? "").trim() : "";
+  if (!/^\d+$/.test(id)) return false;
+  return (await gh(c, ["api", "-X", "PATCH", `user/repository_invitations/${id}`])).ok;
 }
 
 /** The steps for a person with no GitHub sign-in, as one paragraph the agent can follow. */

@@ -48,7 +48,7 @@ export interface Question {
 
 export interface PondState {
   pond: Pond;
-  members: { userId: string; name: string; email?: string; role: string }[];
+  members: { userId: string; name: string; email?: string; role: string; github?: string; repoAccess?: string }[];
   ducks: Duck[];
   tasks: TaskRec[];
   questions: Question[];

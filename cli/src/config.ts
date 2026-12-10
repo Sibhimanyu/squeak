@@ -8,6 +8,10 @@ export interface Stored {
   email: string;
   name: string;
   expiresAt: number;
+  /** The GitHub login linked to this account on this machine (self-reported from `gh`). */
+  github?: string | undefined;
+  /** `squeak github --unlink` was run: don't link again by itself. */
+  githubOff?: boolean | undefined;
 }
 
 export function configDir(c: Ctx): string {
@@ -72,4 +76,32 @@ export async function savePending(c: Ctx, p: PendingSignin): Promise<void> {
 
 export async function clearPending(c: Ctx): Promise<void> {
   await rm(pendingFile(c), { force: true });
+}
+
+/** A Member who joined but can't open the repository yet: `squeak wait` holds for the access notice, `join` clears it. */
+export interface PendingAccess {
+  pondId: string;
+  remote: string;
+  repo: string;
+  inviter?: string;
+}
+
+const accessFile = (c: Ctx) => join(configDir(c), "cli-access.json");
+
+export async function loadPendingAccess(c: Ctx): Promise<PendingAccess | undefined> {
+  try {
+    const p = JSON.parse(await readFile(accessFile(c), "utf8")) as PendingAccess;
+    return p.pondId && p.remote ? p : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function savePendingAccess(c: Ctx, p: PendingAccess): Promise<void> {
+  await mkdir(configDir(c), { recursive: true });
+  await writeFile(accessFile(c), JSON.stringify(p) + "\n", { mode: 0o600 });
+}
+
+export async function clearPendingAccess(c: Ctx): Promise<void> {
+  await rm(accessFile(c), { force: true });
 }

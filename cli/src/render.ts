@@ -89,6 +89,7 @@ export function inboxLine(item: InboxItem): string {
     case "joined":
       return `${by} joined.`;
     case "access":
+    case "access_given":
       return `Squeak: ${str(e["text"])}`;
     case "paused":
       return eventLine({ ...e, kind: "paused" });

@@ -144,10 +144,18 @@ function Crew({
   const ducks = boardOrder(data.state.ducks);
   const now = Date.now();
   // Everyone with a seat in the Pond, then anyone who only owns a Duck here.
-  const people = [...data.members.map((m) => ({ userId: m.userId, name: m.name, role: m.role as string }))];
+  const people = [
+    ...data.members.map((m) => ({
+      userId: m.userId,
+      name: m.name,
+      role: m.role as string,
+      github: m.github,
+      noAccess: m.repoAccess === "none",
+    })),
+  ];
   for (const d of ducks)
     if (!people.some((p) => p.userId === d.owner.userId))
-      people.push({ userId: d.owner.userId, name: d.owner.name, role: "" });
+      people.push({ userId: d.owner.userId, name: d.owner.name, role: "", github: undefined, noAccess: false });
   const taskOf = (d: BoardDuck) => (d.task === undefined ? undefined : data.state.tasks.find((t) => t.n === d.task));
   return (
     <main class="pond">
@@ -184,6 +192,13 @@ function Crew({
                           .filter(Boolean)
                           .join(", ")}
                       </span>
+                      {(p.github || p.noAccess) && (
+                        <span class="muted small">
+                          {[p.github ? `@${p.github}` : "", p.noAccess ? "No repo access yet" : ""]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      )}
                     </div>
                   </div>
                   {mine.length === 0 && <p class="muted none">No Ducks right now.</p>}

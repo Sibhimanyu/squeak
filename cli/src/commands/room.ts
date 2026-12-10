@@ -1,13 +1,17 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { flag, type Args } from "../args.js";
-import { loadLogin } from "../config.js";
+import { loadLogin, loadPendingAccess } from "../config.js";
+import { callPlain } from "../session.js";
+import { createApi } from "../api.js";
+import { requireLogin } from "../config.js";
 import type { Ctx } from "../context.js";
 import { CliError } from "../errors.js";
 import { findRepo } from "../git.js";
 import { clock, eventLine, inboxLine, OVERLAP_NEXT, warningLine } from "../render.js";
 import { openSession, type Session } from "../session.js";
 import { readState } from "../state.js";
+import type { PendingAccess } from "../config.js";
 import type { EventRec, InboxItem, Out, PondState, Warning } from "../types.js";
 
 /** The longest the relay holds one inbox request (its `wait` limit). */
@@ -105,11 +109,21 @@ export async function inbox(a: Args, c: Ctx): Promise<Out> {
 }
 
 /** What wakes an idle agent: something addressed to this Duck. Joins, claims and the like wait for its next Inbox. */
-const WAKES = new Set(["mention", "task", "answer", "question"]);
+const WAKES = new Set(["mention", "task", "answer", "question", "access", "access_given"]);
 
 function nextAfterWake(items: InboxItem[]): string {
   const t = items.find((i) => i.why === "task");
   if (t) return `squeak task take ${String(t.event["task"] ?? t.event["n"] ?? "N")}, do it, then run squeak wait again`;
+  const acc = items.find((i) => i.why === "access");
+  if (acc) {
+    const info = (acc.event["access"] ?? {}) as { login?: string };
+    return `ask your person (see the notice), on yes run squeak access give @${info.login ?? "<login>"}, then run squeak wait again`;
+  }
+  const given = items.find((i) => i.why === "access_given");
+  if (given) {
+    const info = (given.event["access"] ?? {}) as { remote?: string };
+    return `squeak join ${info.remote ?? "<owner/repo>"} to clone, then run squeak wait`;
+  }
   const q = items.find((i) => i.why === "question");
   if (q)
     return `ask your person, squeak answer q${String(q.event["question"] ?? q.event["n"] ?? "N")} "...", then run squeak wait again`;
@@ -131,6 +145,12 @@ const alive = (pid: number): boolean => {
  * `--timeout <seconds>` gives up quietly.
  */
 export async function wait(a: Args, c: Ctx): Promise<Out> {
+  const repo = await findRepo(c);
+  const here = repo ? await readState(repo.gitDir) : undefined;
+  if (!here?.pond || here.ducks.length === 0) {
+    const pending = await loadPendingAccess(c);
+    if (pending) return waitForAccess(a, c, pending);
+  }
   const s = await openSession(c, a);
   const duck = s.duck();
   const lock = join(s.repo.gitDir, `squeak-wait-${duck.id}.pid`);
@@ -176,6 +196,33 @@ export async function wait(a: Args, c: Ctx): Promise<Out> {
     }
   } finally {
     await rm(lock, { force: true });
+  }
+}
+
+/** A Member who joined but can't clone yet has no Duck: hold for the "access given" notice addressed to them. */
+async function waitForAccess(a: Args, c: Ctx, pending: PendingAccess): Promise<Out> {
+  const login = await requireLogin(c);
+  const api = createApi(c, login.token);
+  const limit = Number(flag(a, "timeout") ?? 0) || 0;
+  const deadline = limit ? c.now() + limit * 1000 : Infinity;
+  for (;;) {
+    const hold = Math.min(MAX_HOLD_SECONDS, Math.max(1, Math.ceil((deadline - c.now()) / 1000)));
+    const r = await callPlain<{ items: InboxItem[]; seq: number }>(
+      api,
+      "GET",
+      `/cli/ponds/${pending.pondId}/access-wait?after=0&wait=${hold}`,
+    );
+    if (r.items.length) {
+      return {
+        data: { items: r.items, seq: r.seq, repo: pending.repo },
+        lines: ["New for you:", ...r.items.map(inboxLine)],
+        next: `squeak join ${pending.remote}`,
+      };
+    }
+    if (c.now() >= deadline) {
+      return { data: { items: [] }, lines: [`Nothing yet after ${limit}s.`], next: "squeak wait" };
+    }
+    await c.sleep(RETRY_PAUSE_MS);
   }
 }
 

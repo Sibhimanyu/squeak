@@ -38,7 +38,10 @@ to this. Change it here first, then both sides. Words as in `cli/GLOSSARY.md`.
   signed-in person by a hidden token, so another site cannot post it), then "Signed in. You can go back to your agent." The
   confirm stays: it stops someone sending a person a link that signs in the attacker's CLI. The code is checked against the
   request on the post; five wrong posts kill the request. Nothing else is a Squeak page.
-- `GET /cli/me` → `{userId, email, name}`.
+- `GET /cli/me` → `{userId, email, name, github?}`. `github` is the GitHub login the person linked (self-reported from `gh`;
+  Squeak holds no GitHub token).
+- `PUT /cli/me/github {login}` → `200 {github, changed}`; `DELETE /cli/me/github` → `200 {github:""}`. The login shows on the
+  person's Member row in every Pond they are in.
 
 ## Ponds
 
@@ -49,7 +52,7 @@ relay: lower-case host and path, no scheme, no user, no `.git`, `git@host:a/b` w
 - `POST /cli/ponds {remote, name}` → `201 {pond}`. When the caller is already a Member of a Pond with that remote →
   `200 {pond, existing:true}`.
 - `GET /cli/ponds?remote=<remote>` → `{ponds:[Pond]}`, only Ponds the caller is a Member of.
-- `GET /cli/ponds/<id>` → `{pond, members:[{userId, name, email, role}], invites:[...] (owner only)}`.
+- `GET /cli/ponds/<id>` → `{pond, members:[{userId, name, email, role, github?, repoAccess?}], invites:[...] (owner only)}`. `repoAccess` is `"ok"` (an Owner, access given, or the clone worked) or `"none"` (asked, not given yet); absent when Squeak doesn't know.
 
 ## Invites and membership
 
@@ -63,14 +66,21 @@ relay: lower-case host and path, no scheme, no user, no `.git`, `git@host:a/b` w
   email. With `?remote=<remote>` only that repository's; when there is none for the caller but the repository's Pond has
   a live invite for another address, `403 wrong_email` with `invitedEmail` (this is how `join <remote>` learns it signed
   in as the wrong person: a stranger can't know the Pond's id).
-- `POST /cli/ponds/<id>/join` → `200 {pond}` when there is a live invite for the caller's email; otherwise
-  `invite_required`. When there's an invite for that Pond under a different email: `wrong_email`.
-- `POST /cli/ponds/<id>/access-request {githubLogin}` → `200 {requested, inviter:{name}}`. For a signed-in account holding a live
-  invite to that Pond (matched by email; else `403 invite_required`): posts one Squeak notice in the Room (`say` with `notice:true`,
-  no Duck) addressed to the inviter's Ducks (inbox `why:"access"`): "<name> (<email>) accepted your invite but can't see <repo>
-  on GitHub. Their GitHub username is @login. Ask your person before giving access: `gh api -X PUT
-  repos/<owner>/<repo>/collaborators/<login> -f permission=push`." Idempotent per invite and login (`requested:false` on a repeat, or
-  when the invite already carries that `githubLogin`). Used by `squeak join` when the person's git can't open the repository.
+- `POST /cli/ponds/<id>/join {repoAccess?: "ok"|"none"}` → `200 {pond}` when there is a live invite for the caller's email (or they are
+  already a Member: then it only records `repoAccess`); otherwise `invite_required`. When there's an invite for that Pond under a different
+  email: `wrong_email`. The Member row keeps who invited them and their linked GitHub login. `squeak join` joins first, then checks the
+  repository, so a person who can't open it is a Member already.
+- `POST /cli/ponds/<id>/access-request {githubLogin}` → `200 {requested, inviter:{name}}`. For a Member (or, from 0.2.3 clients, a
+  holder of a live invite): sets their `repoAccess` to `none` and posts one Squeak notice in the Room (`say` with `notice:true`, no
+  Duck, `access:{login, repo, member}`) addressed to the inviter's Ducks (inbox `why:"access"`, which wakes them): "<name> (<email>)
+  can't open <repo> on GitHub. GitHub username: @login. Ask your person: "<name> (@login) needs access to <repo>. Give push access?"
+  If yes, run `squeak access give @login`." Idempotent per Member and login (`requested:false` on a repeat).
+- `POST /cli/ponds/<id>/access-given {member: userId, login?, permission?}` (any Member) → `200 {given, seq, member}`. Sets the
+  member's `repoAccess` to `ok`, records it, and posts a notice addressed to that person's Ducks (inbox `why:"access_given"`,
+  which wakes them): "Access given to <repo>. Run `squeak join <remote>` to clone." `squeak access give` runs
+  `gh api -X PUT repos/<o>/<r>/collaborators/<login> -f permission=<push by default>` first.
+- `GET /cli/ponds/<id>/access-wait?after=<seq>&wait=<seconds ≤ 50>` → `{items:[{why:"access_given", event}], seq}`: holds until a
+  notice newer than `after` was given to the caller. For a Member with no Duck yet (`squeak wait` before the clone).
 - `DELETE /cli/ponds/<id>/members/<userId>` (owner) → `204`. The person and their Ducks lose access at once; their Ducks
   say goodbye.
 - `POST /cli/ponds/<id>/leave` → `204` (an Owner can't leave in v1).
@@ -101,22 +111,22 @@ as on a Duck everywhere, including in `warnings`). Kinds the relay writes itself
 `question:<n>`, task events name `task`.
 
 - `POST /cli/ponds/<id>/events` (with `x-squeak-duck`) body `{kind, person?, ...}` → `201 {event, warnings:[…],
-  routed?}`. `person:true` means the Duck is passing on what its person said (it resets the wake count).
+routed?}`. `person:true` means the Duck is passing on what its person said (it resets the wake count).
 
-| kind | fields | effect |
-|---|---|---|
-| `say` | `text` | A Room line. `@name` mentions are parsed by the relay into `mentions:[duckId or userId]`. |
-| `task.add` | `title, detail?, to?, paths?, parent?` | New Task `#n` (per-Pond number). With `to`: given. Without: routed (below). |
-| `task.give` | `task, to` | Gives a Task to a Duck or person. |
-| `task.take` / `task.release` | `task` | Taken by the sender / back to Open. |
-| `task.block` | `task, reason` | Blocked. |
-| `task.done` | `task, summary?, pr?` | Done. The event is itself the Milestone (`milestone:true`). |
-| `claim` | `paths:[glob]` | Sets the sender's Claim (replaces). Overlaps go in `warnings` and a Room line. |
-| `unclaim` | | Clears it. |
-| `goal` | `text` | The sender's goal on the Board. |
-| `ask` | `to (person name or userId), text` | A question for a person: `q<n>`. |
-| `answer` | `question, text` | Answers `q<n>`; goes to the Duck that asked. Always counts as `person:true`. |
-| `milestone` | `what: "pr.opened"|"pr.merged"|"note", text, pr?` | A Milestone (`milestone:true`). |
+| kind                         | fields                                 | effect                                                                                    |
+| ---------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------ | ------------------------------- |
+| `say`                        | `text`                                 | A Room line. `@name` mentions are parsed by the relay into `mentions:[duckId or userId]`. |
+| `task.add`                   | `title, detail?, to?, paths?, parent?` | New Task `#n` (per-Pond number). With `to`: given. Without: routed (below).               |
+| `task.give`                  | `task, to`                             | Gives a Task to a Duck or person.                                                         |
+| `task.take` / `task.release` | `task`                                 | Taken by the sender / back to Open.                                                       |
+| `task.block`                 | `task, reason`                         | Blocked.                                                                                  |
+| `task.done`                  | `task, summary?, pr?`                  | Done. The event is itself the Milestone (`milestone:true`).                               |
+| `claim`                      | `paths:[glob]`                         | Sets the sender's Claim (replaces). Overlaps go in `warnings` and a Room line.            |
+| `unclaim`                    |                                        | Clears it.                                                                                |
+| `goal`                       | `text`                                 | The sender's goal on the Board.                                                           |
+| `ask`                        | `to (person name or userId), text`     | A question for a person: `q<n>`.                                                          |
+| `answer`                     | `question, text`                       | Answers `q<n>`; goes to the Duck that asked. Always counts as `person:true`.              |
+| `milestone`                  | `what: "pr.opened"                     | "pr.merged"                                                                               | "note", text, pr?` | A Milestone (`milestone:true`). |
 
 - `warnings`: `{kind:"overlap", path, duck:{id,name,harness,owner}, claim}` and `{kind:"paused"}`.
 - Routing an unaddressed `task.add`: score each active Duck, overlap between the Task's `paths` (or paths named in its
@@ -132,8 +142,8 @@ as on a Duck everywhere, including in `warnings`). Kinds the relay writes itself
 ## Reading
 
 - `GET /cli/ponds/<id>/state` → `{pond, members, ducks:[Duck & {goal?, branch?, claim:[glob], changed:[path],
-  task?:n, state:"working"|"waiting"|"idle"}], tasks:[{n, title, detail?, state:"open"|"taken"|"blocked"|"done",
-  by?:duck, to?, reason?, pr?, parent?}], questions:[{n, to, from:duck, text, answered:boolean}], seq}`.
+task?:n, state:"working"|"waiting"|"idle"}], tasks:[{n, title, detail?, state:"open"|"taken"|"blocked"|"done",
+by?:duck, to?, reason?, pr?, parent?}], questions:[{n, to, from:duck, text, answered:boolean}], seq}`.
   `state` of a Duck: `waiting` when it has an unanswered question, `working` when it has a Taken Task and was seen in
   the last 15 minutes, else `idle`.
 - `GET /cli/ponds/<id>/inbox?duck=<duckId>&after=<seq>&wait=<seconds≤50>` → `{items:[{why, event}], seq}`. `wait` holds
@@ -156,7 +166,7 @@ A signed-in person in a browser reads a Pond and posts as themselves. They are n
 - Auth: `x-squeak-account: <token>`, the account token the the backend's own handoff (`GET /account/handoff?return=<web origin>/&provider=`, Catalyst hosted login, then a 302 back with the token) returns to the web app in the URL fragment
   (`at.<userId>.<expMs>.<emailBase64url>.<mac>`, 30 days; this backend's own web token, signed under `SQUEAK_CLI_KEY` with the domain tag `squeak-cli-web-token`).
   It is accepted only on the routes below, wins over `x-squeak-cli` when present, and a bad or expired one is `401
-  not_signed_in` with no fall back. `x-squeak-duck` is ignored with it. Membership rules are unchanged (`not_member` 403).
+not_signed_in` with no fall back. `x-squeak-duck` is ignored with it. Membership rules are unchanged (`not_member` 403).
 - Routes that take it: `GET /cli/ponds`, `GET /cli/ponds/<id>`, `GET .../state`, `GET .../events`, `POST .../events`, and the
   Owner's invites (`POST|GET .../invites`, `DELETE .../invites/<email>`). Every other `/cli/*` route needs a CLI token.
   Identity for the page itself is `GET /me` on this backend (`{userId, email, name}`).

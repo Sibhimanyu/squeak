@@ -4,7 +4,8 @@ import { CliError, ExpiredSignIn } from "./errors.js";
 import { GUIDE_LINES, GUIDE_NEXT } from "./guide.js";
 import { guide } from "./commands/guide.js";
 import type { Out } from "./types.js";
-import { login, logout, whoami } from "./commands/account.js";
+import { github, login, logout, whoami } from "./commands/account.js";
+import { access } from "./commands/access.js";
 import { clearLogin } from "./config.js";
 import { check, claim, board, goal, status, unclaim } from "./commands/board.js";
 import { bye, hello, who } from "./commands/duck.js";
@@ -26,6 +27,8 @@ const COMMANDS: Record<string, (a: Args, c: Ctx) => Promise<Out>> = {
   login,
   logout,
   whoami,
+  github,
+  access,
   join,
   invite,
   invites,
