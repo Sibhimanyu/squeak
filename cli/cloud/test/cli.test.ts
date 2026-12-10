@@ -68,6 +68,7 @@ describe("signing in the CLI from a browser", () => {
     expect(confirm).toContain("Sign in the Squeak CLI");
     expect(confirm).toContain(start.code);
     expect(confirm).toContain("Signed in as priya@acme.com");
+    expect(confirm).toContain("/__catalyst/auth/logout?redirect_url=");
     expect(confirm).toContain("Approve");
     // a post that does not carry this person's own confirm token approves nothing
     const forged = await fetch(start.url, {

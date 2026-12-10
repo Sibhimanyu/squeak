@@ -204,7 +204,18 @@ function createCliBackend(deps) {
     }
     await rememberName(user);
     const want = confirmToken(id, user.userId);
-    if (method === "GET") return html(res, 200, confirmPage({ code, request: id, token: want, email: user.email }));
+    if (method === "GET")
+      return html(
+        res,
+        200,
+        confirmPage({
+          code,
+          request: id,
+          token: want,
+          who: user.email || user.name || "",
+          signOutUrl: `/__catalyst/auth/logout?redirect_url=${encodeURIComponent(`${deps.publicPath || ""}/approve?request=${encodeURIComponent(id)}`)}`,
+        }),
+      );
     const given = Buffer.from(form.get("token") || "");
     const have = Buffer.from(want);
     if (given.length !== have.length || !crypto.timingSafeEqual(given, have))
