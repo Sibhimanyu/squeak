@@ -29,7 +29,7 @@ export interface Ctx {
 }
 
 /** The CLI backend API (Catalyst AppSail); `cli/cloud/target.json` is the one place it is set (set-target.mjs). */
-export const DEFAULT_RELAY = "https://squeak-cli-api-60083782173.development.catalystappsail.in";
+export const DEFAULT_RELAY = "https://squeak-cli-api-50048786182.development.catalystappsail.in";
 
 export function defaultCtx(): Ctx {
   return {

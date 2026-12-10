@@ -1,6 +1,6 @@
 {
   "env": "development",
-  "appOrigin": "https://squeak-cli.onslate.in",
-  "relayBase": "https://squeak-cli-api-60083782173.development.catalystappsail.in",
+  "appOrigin": "https://squeak-cli-jjjyzuog.onslate.in",
+  "relayBase": "https://squeak-cli-api-50048786182.development.catalystappsail.in",
   "signInBase": "https://squeak-cli-60083782173.development.catalystserverless.in/server/squeak_cli"
 }

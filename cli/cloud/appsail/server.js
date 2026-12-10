@@ -5,8 +5,9 @@
 // UNVERIFIED against a live deploy: `catalyst.initialize(req, {scope:"admin"})` from the AppSail request's gateway headers,
 // `app.nosql().table()` and `app.email().sendMail()` as in the zcatalyst-sdk-node typings; the first deploy checks /health.
 const http = require("node:http");
-const catalyst = require("zcatalyst-sdk-node");
-const { NoSQLItem, NoSQLEnum, NoSQLMarshall } = require("zcatalyst-sdk-node/lib/no-sql");
+const { zcAuth } = require("@zcatalyst/auth");
+const { NoSQL, NoSQLItem, NoSQLEnum, NoSQLMarshall } = require("@zcatalyst/nosql");
+const { Mail } = require("@zcatalyst/mail");
 const { createCliBackend } = require("./handler");
 const { isTransient } = require("./retry");
 
@@ -30,7 +31,7 @@ function classify(e) {
   if (status === 404 && /table/i.test(String((e && e.message) || ""))) e.storeMissing = true;
   return e;
 }
-const table = () => app().nosql().table(TABLE);
+const table = () => new NoSQL(app()).table(TABLE);
 const call = async (fn) => {
   try {
     return await fn(table());
@@ -117,16 +118,14 @@ const mailFrom = set(process.env.SQUEAK_MAIL_FROM);
 const mail = mailFrom
   ? {
       send: ({ to, subject, html }) =>
-        app()
-          .email()
-          .sendMail({
-            from_email: mailFrom,
-            to_email: [to],
-            subject,
-            content: html,
-            html_mode: true,
-            display_name: "Squeak",
-          }),
+        new Mail(app()).sendMail({
+          from_email: mailFrom,
+          to_email: [to],
+          subject,
+          content: html,
+          html_mode: true,
+          display_name: "Squeak",
+        }),
     }
   : undefined;
 
@@ -145,9 +144,9 @@ const handle = createCliBackend({
   log: (...a) => console.error(...a),
 });
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   try {
-    lastApp = catalyst.initialize(req, { scope: "admin" });
+    lastApp = await zcAuth.init(req, { type: "auto", appName: "squeak-admin", scope: "admin" });
   } catch (e) {
     console.error(`sdk init failed: ${String((e && e.message) || e).slice(0, 160)}`);
   }
