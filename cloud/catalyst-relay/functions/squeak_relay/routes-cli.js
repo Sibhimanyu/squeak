@@ -176,6 +176,12 @@ const TABLE = [
 
 function originOf(x, req) {
   if (x.deps.cliApproveBase) return String(x.deps.cliApproveBase).replace(/\/+$/, "");
+  // On AppSail the approve page (a browser-session page) lives on the account origin, the function, not on this host.
+  try {
+    if (process.env.SQUEAK_ACCOUNT_URL) return new URL(process.env.SQUEAK_ACCOUNT_URL).origin;
+  } catch {
+    // an unusable setting falls back to this host
+  }
   const host = first(req.headers["x-forwarded-host"]) || first(req.headers.host) || "localhost";
   const proto =
     first(req.headers["x-forwarded-proto"]) || (/^(localhost|127\.0\.0\.1)(:|$)/.test(host) ? "http" : "https");

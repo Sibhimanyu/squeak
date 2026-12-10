@@ -47,6 +47,18 @@ async function team() {
 }
 
 describe("signing in the CLI from a browser", () => {
+  it("points the approve link at the account origin when the relay runs on AppSail", async () => {
+    process.env.SQUEAK_ACCOUNT_URL = "https://acct.development.catalystserverless.in/server/squeak_relay";
+    try {
+      const start = (await call(null, "POST", "/cli/signin")).json;
+      expect(start.url).toMatch(
+        /^https:\/\/acct\.development\.catalystserverless\.in\/app\/cli-approve\.html\?request=/,
+      );
+    } finally {
+      delete process.env.SQUEAK_ACCOUNT_URL;
+    }
+  });
+
   it("is pending until approved, hands out the token once, and refuses a stale or wrong request", async () => {
     const start = (await call(null, "POST", "/cli/signin")).json;
     expect(start.code).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
@@ -268,13 +280,16 @@ describe("claims", () => {
       {
         kind: "overlap",
         path: "src/api/**",
-        duck: { id: t.pip.id, name: "Pip", owner: expect.any(Object) },
+        duck: { id: t.pip.id, name: "Pip", harness: "codex", owner: expect.any(Object) },
         claim: "src/**",
       },
     ]);
     expect((await t.inbox("p")).items.map((i: any) => i.why)).toContain("claim");
     const room = (await call(t.sibhi, "GET", `${t.p}/events?after=0`)).json.events;
     expect(room.at(-1)).toMatchObject({ kind: "say", text: expect.stringContaining("overlaps Pip") });
+    // every event names its Duck with the harness, so a reader can say "Pip (Priya's Codex)" without another call
+    expect(room.find((e: any) => e.kind === "hello" && e.duck.id === t.pip.id).duck.harness).toBe("codex");
+    expect(room.find((e: any) => e.kind === "claim" && e.duck.id === t.pip.id).duck.harness).toBe("codex");
     const check = await call(t.sibhi, "GET", `${t.p}/check?paths=src/pay/a.ts,README.md`, undefined, t.ember.id);
     expect(check.json.overlaps).toMatchObject([{ path: "src/pay/a.ts", claim: "src/**", duck: { name: "Pip" } }]);
     // the Board shows who is where

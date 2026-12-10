@@ -78,8 +78,8 @@ relay: lower-case host and path, no scheme, no user, no `.git`, `git@host:a/b` w
 Everything that happens in a Pond is an event in one append-only log with the Pond's `seq`. The Room is the log shown
 as lines; Tasks, the Board and questions are state derived from it on the relay.
 
-`Event = {seq, at, kind, duck?:{id, name, owner:{userId, name}}, person:boolean, ...fields}` (`owner` is the same
-`{userId, name}` as on a Duck everywhere, including in `warnings`). Kinds the relay writes itself: `hello` and `bye`
+`Event = {seq, at, kind, duck?:{id, name, harness, owner:{userId, name}}, person:boolean, ...fields}` (`harness` and `owner` are the same
+as on a Duck everywhere, including in `warnings`). Kinds the relay writes itself: `hello` and `bye`
 (`reason`: goodbye | unseen | removed | left), `join` (`member:{userId, name}`, a person joined), `paused`, and a `say` with
 `auto:true` for the Room line of an overlapping claim. Numbers are in the event: `task.add` has `task:<n>`, `ask` has
 `question:<n>`, task events name `task`.
@@ -102,7 +102,7 @@ as lines; Tasks, the Board and questions are state derived from it on the relay.
 | `answer` | `question, text` | Answers `q<n>`; goes to the Duck that asked. Always counts as `person:true`. |
 | `milestone` | `what: "pr.opened"|"pr.merged"|"note", text, pr?` | A Milestone (`milestone:true`). |
 
-- `warnings`: `{kind:"overlap", path, duck:{id,name,owner}, claim}` and `{kind:"paused"}`.
+- `warnings`: `{kind:"overlap", path, duck:{id,name,harness,owner}, claim}` and `{kind:"paused"}`.
 - Routing an unaddressed `task.add`: score each active Duck, overlap between the Task's `paths` (or paths named in its
   title or detail) and the Duck's Claim first, then word overlap with the Duck's goal and intent. The best above a
   threshold gets it (`routed: {to:{id,name}, why:"paths"|"goal"}`); otherwise it stays Open for everyone. No model.

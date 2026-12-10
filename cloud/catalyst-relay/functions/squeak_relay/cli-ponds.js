@@ -410,7 +410,7 @@ function createCliPonds({ store, feed, now, mail, log = () => {}, random = Math.
     const stored = await write(pondId, state, {
       at: clock(),
       kind: "hello",
-      duck,
+      duck: duckRef({ ...duck, harness }),
       person: false,
       harness,
       ...(model ? { model } : {}),

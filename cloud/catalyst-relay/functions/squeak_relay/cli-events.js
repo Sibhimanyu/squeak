@@ -90,7 +90,7 @@ function pickName(state, random = Math.random) {
   }
 }
 
-const duckRef = (d) => ({ id: d.id, name: d.name, owner: d.owner });
+const duckRef = (d) => ({ id: d.id, name: d.name, harness: d.harness, owner: d.owner });
 
 // ---- paths -------------------------------------------------------------------------------------------------------
 

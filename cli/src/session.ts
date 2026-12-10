@@ -41,7 +41,6 @@ export async function openSession(c: Ctx, a: Args, login?: Stored): Promise<Sess
     api,
     call: async (method, path, body) => {
       const r = await callPlain(api, method, path, body);
-      await annotate(s, r);
       return r as never;
     },
     repo,
@@ -63,7 +62,6 @@ export async function openSession(c: Ctx, a: Args, login?: Stored): Promise<Sess
       const duck = s.duck();
       try {
         const r = await api.call<T>(method, path, { duck: duck.id, ...(body === undefined ? {} : { body }) });
-        await annotate(s, r.body);
         return r.body;
       } catch (err) {
         if (err instanceof ApiError && err.code === "duck_gone") {
@@ -103,48 +101,5 @@ export async function callPlain<T>(api: Api, method: string, path: string, body?
     return (await api.call<T>(method, path, body === undefined ? {} : { body })).body;
   } catch (err) {
     throw explain(err);
-  }
-}
-
-interface Anon {
-  id?: unknown;
-  name?: unknown;
-  owner?: unknown;
-  harness?: unknown;
-}
-
-function missingHarness(value: unknown, into: Anon[] = []): Anon[] {
-  if (Array.isArray(value)) for (const v of value) missingHarness(v, into);
-  else if (value && typeof value === "object") {
-    const o = value as Anon;
-    if (typeof o.id === "string" && typeof o.name === "string" && o.owner && o.harness === undefined) into.push(o);
-    for (const v of Object.values(value)) if (v && typeof v === "object") missingHarness(v, into);
-  }
-  return into;
-}
-
-/** The relay names a Duck in events as {id, name, owner}; the harness ("Priya's Codex") comes from the Pond's Ducks.
- * Fill it in from this folder's own Ducks, from the response itself, or from one read of the Pond's state. */
-export async function annotate(s: Session, body: unknown): Promise<void> {
-  const missing = missingHarness(body);
-  if (!missing.length) return;
-  const known = new Map<string, string>(s.st.ducks.map((d) => [d.id, d.harness]));
-  const fromList = (list: unknown) => {
-    if (Array.isArray(list))
-      for (const d of list as Anon[])
-        if (typeof d.id === "string" && typeof d.harness === "string") known.set(d.id, d.harness);
-  };
-  fromList((body as { ducks?: unknown }).ducks);
-  if (missing.some((m) => !known.has(m.id as string)) && s.st.pond) {
-    try {
-      const state = await s.api.call<{ ducks?: unknown }>("GET", `/cli/ponds/${s.st.pond.id}/state`);
-      fromList(state.body.ducks);
-    } catch {
-      // Without the harness the label says "agent"; the line still names who did it.
-    }
-  }
-  for (const m of missing) {
-    const h = known.get(m.id as string);
-    if (h) m.harness = h;
   }
 }
