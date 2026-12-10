@@ -79,6 +79,12 @@ function createLoginFunction(deps) {
       .update(`squeak-cli-approve\n${request}\n${userId}`)
       .digest("base64url");
 
+  /** Where Catalyst's hosted login ends its session (the accounts domain's logout for this project) and returns to `back`. */
+  const logoutTo = (back) =>
+    deps.logoutBase
+      ? `${deps.logoutBase}?servicename=ZohoCatalyst&serviceurl=${encodeURIComponent(back)}`
+      : `/__catalyst/auth/logout?redirect_url=${encodeURIComponent(back)}`;
+
   const html = (res, status, body) => {
     res.writeHead(status, {
       ...NO_STORE,
@@ -139,7 +145,9 @@ function createLoginFunction(deps) {
           request: id,
           token: want,
           who: user.email || user.name || "",
-          signOutUrl: `/__catalyst/auth/logout?redirect_url=${encodeURIComponent(`${deps.publicPath || ""}/approve?request=${encodeURIComponent(id)}`)}`,
+          signOutUrl: logoutTo(
+            `${deps.publicUrl || ""}${deps.publicUrl ? "" : deps.publicPath || ""}/approve?request=${encodeURIComponent(id)}`,
+          ),
         }),
       );
     const given = Buffer.from(form.get("token") || "");
@@ -211,7 +219,7 @@ function createLoginFunction(deps) {
       return send(res, 400, { error: "bad_request", message: "That return address is not allowed." }, NO_STORE);
     return send(res, 302, undefined, {
       ...NO_STORE,
-      Location: `/__catalyst/auth/logout?redirect_url=${encodeURIComponent(back)}`,
+      Location: logoutTo(back),
       "Referrer-Policy": "no-referrer",
     });
   }

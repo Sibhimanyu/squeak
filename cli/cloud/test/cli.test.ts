@@ -1,7 +1,7 @@
 // The Squeak CLI's relay routes (cli/docs/api.md), driven over HTTP against the real handler with in-memory stores: what a
 // person or their agent would notice, one behaviour at a time.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startCliRelay, userIdOf, WEB_ORIGIN, type CliRelay } from "./cli-fixture";
+import { LOGOUT_BASE, startCliRelay, userIdOf, WEB_ORIGIN, type CliRelay } from "./cli-fixture";
 
 const REMOTE = "github.com/acme/payments";
 const HOUR = 60 * 60 * 1000;
@@ -68,7 +68,7 @@ describe("signing in the CLI from a browser", () => {
     expect(confirm).toContain("Sign in the Squeak CLI");
     expect(confirm).toContain(start.code);
     expect(confirm).toContain("Signed in as priya@acme.com");
-    expect(confirm).toContain("/__catalyst/auth/logout?redirect_url=");
+    expect(confirm).toContain(`${LOGOUT_BASE}?servicename=ZohoCatalyst&amp;serviceurl=`);
     expect(confirm).toContain("Approve");
     // a post that does not carry this person's own confirm token approves nothing
     const forged = await fetch(start.url, {
@@ -148,13 +148,13 @@ describe("a Pond made under Squeak 0.2", () => {
 });
 
 describe("signing out of the hosted login", () => {
-  it("sends the browser through Catalyst's logout and back to the app, and only to the app", async () => {
+  it("sends the browser through the hosted login's logout and back to the app, and only to the app", async () => {
     const ok = await fetch(`${relay.signInUrl}/account/logout?return=${encodeURIComponent(`${WEB_ORIGIN}/`)}`, {
       redirect: "manual",
     });
     expect(ok.status).toBe(302);
     expect(ok.headers.get("location")).toBe(
-      `/__catalyst/auth/logout?redirect_url=${encodeURIComponent(`${WEB_ORIGIN}/`)}`,
+      `${LOGOUT_BASE}?servicename=ZohoCatalyst&serviceurl=${encodeURIComponent(`${WEB_ORIGIN}/`)}`,
     );
     const evil = await fetch(`${relay.signInUrl}/account/logout?return=https%3A%2F%2Fevil.test%2F`, {
       redirect: "manual",

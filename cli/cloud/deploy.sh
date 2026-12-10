@@ -12,6 +12,7 @@
 #                         unset = no invite email)
 #   SQUEAK_CLI_WEB_ORIGIN the CLI web app's origin (the handoff return, and CORS if the API answers it); default: target.json
 #   SQUEAK_CLI_PUBLIC_URL the login function's public URL, in the sign-in link (default: target.json publicUrl)
+#   SQUEAK_CLI_LOGOUT_URL the hosted login's logout (https://<auth_domain>/accounts/p/<ZAID>/logout, from /__catalyst/sdk/init.js); default: target.json logoutUrl
 #   SQUEAK_CLI_API_URL    the AppSail service's public URL (default: target.json apiUrl)
 #   SQUEAK_CATALYST_PROJECT_ID  default: projectId in target.json
 # Console steps this needs first: see "Before the first deploy" in cli/docs/adr/0003-catalyst-usage.md.
@@ -25,6 +26,8 @@ PUBLIC_URL="${SQUEAK_CLI_PUBLIC_URL:-$(node -p "require('$TARGET').publicUrl")}"
 API_URL="${SQUEAK_CLI_API_URL:-$(node -p "require('$TARGET').apiUrl")}"
 API_NAME="$(node -p "require('$TARGET').apiName || 'squeak-cli-api'")"
 WEB_ORIGIN="${SQUEAK_CLI_WEB_ORIGIN:-$(node -p "require('$TARGET').webOrigin")}"
+LOGOUT_URL="${SQUEAK_CLI_LOGOUT_URL:-$(node -p "require('$TARGET').logoutUrl || ''")}"
+export SQUEAK_CLI_LOGOUT_URL="$LOGOUT_URL"
 export SQUEAK_CLI_PUBLIC_URL="$PUBLIC_URL" SQUEAK_CLI_API_URL="$API_URL" SQUEAK_CLI_WEB_ORIGIN="$WEB_ORIGIN"
 
 command -v catalyst >/dev/null || { echo "catalyst CLI not found (npm i -g zcatalyst-cli)"; exit 1; }
@@ -99,6 +102,8 @@ Object.assign(fnCfg.deployment.env_variables, {
   SQUEAK_CLI_KEY: key,
   SQUEAK_CLI_WEB_ORIGIN: process.env.SQUEAK_CLI_WEB_ORIGIN,
   SQUEAK_CLI_API_URL: process.env.SQUEAK_CLI_API_URL,
+  SQUEAK_CLI_PUBLIC_URL: process.env.SQUEAK_CLI_PUBLIC_URL,
+  SQUEAK_CLI_LOGOUT_URL: process.env.SQUEAK_CLI_LOGOUT_URL,
 });
 fs.writeFileSync(fnCfgPath, JSON.stringify(fnCfg, null, 2) + "\n", { mode: 0o600 });
 '

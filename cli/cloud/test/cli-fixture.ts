@@ -37,6 +37,8 @@ const { createBridge } = require(`${login}bridge.js`);
 /** The secret the fixture's backend signs tokens under (the real one is SQUEAK_CLI_KEY). */
 export const RELAY_KEY = "k".repeat(43);
 /** The web app's origin the fixture's backend allows (CORS and the handoff return). */
+/** Where the fixture's hosted login ends its session (the real one is the accounts domain). */
+export const LOGOUT_BASE = "https://accounts.test/accounts/p/1/logout";
 export const WEB_ORIGIN = "https://squeak-cli.test";
 
 export interface CliRelay {
@@ -137,6 +139,7 @@ export async function startCliRelay(): Promise<CliRelay> {
     key: RELAY_KEY,
     bridge: createBridge({ apiUrl, key: RELAY_KEY, now: () => clock.t }),
     currentUser: async () => session.user,
+    logoutBase: LOGOUT_BASE,
     webOrigins: [WEB_ORIGIN],
     log: () => undefined,
   });

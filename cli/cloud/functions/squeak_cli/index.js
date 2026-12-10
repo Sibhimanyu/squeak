@@ -102,6 +102,8 @@ async function handleRequest(req, res, publicPath) {
     key: set(process.env.SQUEAK_CLI_KEY),
     // A public URL is transport configuration: the Catalyst gateway removes the function prefix from req.url.
     publicPath,
+    publicUrl: set(process.env.SQUEAK_CLI_PUBLIC_URL),
+    logoutBase: set(process.env.SQUEAK_CLI_LOGOUT_URL),
     handoffPath: `${publicPath}/account/handoff`,
     bridge: createBridge({
       apiUrl: set(process.env.SQUEAK_CLI_API_URL),
