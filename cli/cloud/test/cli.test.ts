@@ -107,6 +107,16 @@ describe("signing in the CLI from a browser", () => {
   });
 });
 
+describe("an older Squeak still calling the login function", () => {
+  it("is told to update, not given a bare 404", async () => {
+    const r = await fetch(`${relay.signInUrl}/cli/signin`, { method: "POST" });
+    expect(r.status).toBe(426);
+    const j = (await r.json()) as { error: string; message: string };
+    expect(j.error).toBe("update_required");
+    expect(j.message).toMatch(/npx -y squeak-cli@latest/);
+  });
+});
+
 describe("making a Pond", () => {
   it("makes one per remote and gives the same Pond back the second time", async () => {
     const token = await relay.signIn("sibhi@acme.com", "Sibhi Raj");

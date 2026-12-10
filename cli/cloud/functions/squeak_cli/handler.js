@@ -210,6 +210,17 @@ function createLoginFunction(deps) {
     try {
       if (route === "/approve" && (method === "GET" || method === "POST")) return await approve(c);
       if (route === "/account/handoff" && method === "GET") return await handoff(c);
+      // Squeak 0.2.x called its API on this function's address. It moved to AppSail; tell those clients plainly (not a bare 404).
+      if (route === "/cli" || route.startsWith("/cli/"))
+        return send(
+          res,
+          426,
+          {
+            error: "update_required",
+            message: "This version of Squeak is out of date. Run `npx -y squeak-cli@latest`, then sign in again.",
+          },
+          NO_STORE,
+        );
       return send(res, 404, { error: "not_found", message: "There is no such page." }, NO_STORE);
     } catch (e) {
       log(`login failed: ${route} ${(e && e.name) || "Error"} ${String((e && e.message) || "").slice(0, 120)}`);
