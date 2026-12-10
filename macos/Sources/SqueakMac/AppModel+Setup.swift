@@ -161,7 +161,8 @@ extension AppModel {
             phonePaired: !(channels.remote?.activeDevices.isEmpty ?? true),
             connectBusy: daemon.busy || setup.hooksBusy,
             pendingInvitations: PondsModel.shared.pendingInvitationCount,
-            ownPonds: PondsModel.shared.ownPondCount, joinedPonds: PondsModel.shared.joinedPondCount)
+            ownPonds: PondsModel.shared.ownPondCount, joinedPonds: PondsModel.shared.joinedPondCount,
+            cloud: cloudOn)
     }
 
     var setupFlow: SetupFlow { SetupFlow(setupFlowFacts, progress: setup.progress) }

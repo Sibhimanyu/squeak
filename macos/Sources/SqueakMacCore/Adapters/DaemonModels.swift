@@ -577,9 +577,13 @@ public struct DaemonState: Decodable, Sendable, Equatable {
     public var deskGlance: DeskGlanceState?
     /// The Figcraft add-on's live renders (the Stage shows one for an open design); nil when the daemon sends none.
     public var figcraft: FigcraftState?
+    /// Whether the daemon's hosted cloud is on (`/state.cloud`: `false` when the `cloud` switch is off, an object when it is on).
+    /// Off, the Mac hides sign-in, the account, Pond sharing, devices and Cliq setup; it decides nothing else. A daemon that
+    /// says nothing is taken as on, as before the switch existed.
+    public var cloud = true
 
     enum CodingKeys: String, CodingKey {
-        case pondStreams, pondMemory, railAddons, deskGlance, figcraft
+        case cloud, pondStreams, pondMemory, railAddons, deskGlance, figcraft
         case generatedAt, notices, active, others, archived, claudeLimits, codexUsage, awake, keepAwake, awakeLidReady, hotspot, heat, power
         case awakeLidActions, awakeOpenActions, awakeLidClosedNow, awakeLastEnd, awakeSleepProblem, awakeRules, hostWorkspaces, ducklingsRunning
         case oldWorkspaces = "conductorWorkspaces"
@@ -628,6 +632,7 @@ public struct DaemonState: Decodable, Sendable, Equatable {
         railAddons = (c.lenient([Failable<DaemonRailAddon>].self, .railAddons) ?? []).compactMap(\.value)
         deskGlance = c.lenient(DeskGlanceState.self, .deskGlance)
         figcraft = c.lenient(FigcraftState.self, .figcraft)
+        cloud = c.lenient(Bool.self, .cloud) ?? true
     }
 
     public init(generatedAt: Date? = nil, sessions: [DaemonSession], claudeUsage: ProviderUsage? = nil, codexUsage: ProviderUsage? = nil) {

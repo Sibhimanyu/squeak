@@ -391,3 +391,62 @@ describe("Mac-changing routes go through the injected machine", () => {
     expect(set).toHaveBeenCalledWith(2);
   });
 });
+
+describe("a Mac that was signed in to the cloud, with the cloud switch off", () => {
+  const signedIn = (dir: string): Partial<SqueakConfig> => {
+    fs.writeFileSync(
+      path.join(dir, "cloud.json"),
+      JSON.stringify({
+        active: "hosted",
+        hosted: {
+          url: "https://squeak-60083782173.development.catalystserverless.in/server/squeak_relay",
+          macKey: "k".repeat(32),
+          macId: "mac-1",
+          email: "pat@example.com",
+        },
+      }),
+    );
+    return { remoteProjectId: "squeak-test" };
+  };
+
+  /** Every request that would leave the machine, by url (loopback is the app answering itself). */
+  function outbound(): string[] {
+    const seen: string[] = [];
+    vi.stubGlobal("fetch", (input: unknown, init?: unknown) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.startsWith("http://127.0.0.1:") && !url.startsWith("http://127.0.0.1:8479")) {
+        return realFetch(input as string, init as RequestInit);
+      }
+      if (!url.startsWith("http://127.0.0.1:")) seen.push(url);
+      return Promise.reject(new Error("offline"));
+    });
+    return seen;
+  }
+
+  it("starts its cloud parts, makes no request, and says cloud: false", async () => {
+    vi.stubEnv("SQUEAK_CLOUD", "");
+    const seen = outbound();
+    const h = await make(signedIn);
+    const parts = h.app as unknown as { remote: unknown; hosted: { start(): void } };
+    expect(parts.remote).toBeNull();
+    parts.hosted.start();
+    const state = await get(h, "/state");
+    expect((state.body as { cloud?: unknown }).cloud).toBe(false);
+    expect((await get(h, "/control/cloud")).status).toBe(404);
+    expect(await post(h, "/control/remote/account/link", { token: "a".repeat(40) })).toMatchObject({
+      body: { ok: false, reason: "Cloud features are off in this version." },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(seen).toEqual([]);
+  });
+
+  it("with the switch on, the saved cloud is used again", async () => {
+    vi.stubEnv("SQUEAK_CLOUD", "on");
+    outbound();
+    const h = await make(signedIn);
+    expect((h.app as unknown as { remote: unknown }).remote).not.toBeNull();
+    const state = await get(h, "/state");
+    expect((state.body as { cloud?: { hosted?: unknown } }).cloud?.hosted).toBeDefined();
+    expect((await get(h, "/control/cloud")).status).toBe(200);
+  });
+});

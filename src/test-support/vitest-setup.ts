@@ -4,6 +4,10 @@ import { afterAll } from "vitest";
 import { installLogCanary } from "./log-canary.js";
 import { clearGuardViolations, guardViolations, installTestSafetyGuard } from "./safety-guard.js";
 
+// The `cloud` switch is off by default (docs/flags.md); the suite exercises the cloud code with it on, and the tests of
+// the off state clear it themselves (`src/cloud/cloud-off.test.ts`).
+process.env.SQUEAK_CLOUD = "on";
+
 installTestSafetyGuard();
 installLogCanary();
 clearGuardViolations();

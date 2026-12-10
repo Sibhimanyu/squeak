@@ -33,6 +33,15 @@ export interface FlagDefinition {
 
 export const FLAGS = [
   {
+    name: "cloud",
+    env: "SQUEAK_CLOUD",
+    default: false,
+    description:
+      "Squeak's hosted cloud: account sign-in, shared Ponds and Members, the phone and web channel, history and live uploads, Cliq's two-way mirror. Off (the default while the cloud is rebuilt) the daemon makes no cloud request at all; set SQUEAK_CLOUD=on to bring it back.",
+    stage: "off-switch",
+    parse: "on-word",
+  },
+  {
     name: "remote.verbose",
     env: "SQUEAK_REMOTE_VERBOSE",
     default: true,

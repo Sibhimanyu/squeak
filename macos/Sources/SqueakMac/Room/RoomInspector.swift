@@ -23,7 +23,7 @@ struct RoomPeopleView: View {
                     Text(verbatim: "People \u{00B7} \(detail?.members.count ?? 1)").font(.system(size: 12)).foregroundStyle(Theme.subtle).padding(.horizontal, 6)
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
-                    if chrome.can.allows(.invite), let pond {
+                    if model.cloudOn, chrome.can.allows(.invite), let pond {
                         Button("Invite") { ponds.startInvite(pondId: pond.id, account: model.account) }
                             .buttonStyle(SecondaryButtonStyle()).controlSize(.small)
                             .disabled(!ponds.freshness(pond).canWrite)

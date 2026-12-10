@@ -18,10 +18,13 @@ public enum MacSwitcherMenu {
         case settings
     }
 
-    public static func items(signedInEmail: String?, cloudAvailable: Bool, daemonHealthy: Bool) -> [Item] {
+    /// `cloudOn` is the daemon's `/state.cloud`: false offers no account and no sign-in at all.
+    public static func items(signedInEmail: String?, cloudAvailable: Bool, daemonHealthy: Bool, cloudOn: Bool = true) -> [Item] {
         var out: [Item] = []
         if !daemonHealthy { out.append(.serviceDown) }
-        if let email = signedInEmail, !email.isEmpty {
+        if !cloudOn {
+            // No account row, no sign-in: the cloud is off in this version.
+        } else if let email = signedInEmail, !email.isEmpty {
             out.append(.account(email: email, initial: initial(of: email)))
         } else {
             out.append(cloudAvailable ? .signIn : .signInInSettings)

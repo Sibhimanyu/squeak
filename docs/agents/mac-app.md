@@ -50,6 +50,7 @@ Read before touching `macos/`, the session timeline or control routes. Full deta
   and commands. It is served on the token-gated
   `/control/session/<key>/activity`, since thinking is session content, and
   the window refreshes only the feed each poll so drafts and scroll survive.
+- **`/state.cloud` is `false` while the `cloud` flag is off** (docs/flags.md; object `{hosted}` when on). The Mac keys everything off `AppModel.cloudOn`: Settings hides Account, Devices and Zoho Cliq (`SettingsSection.needsCloud`, `SettingsSearch`), first run has no Account or Phone step (`SetupFlow.listedStages`), the sidebar menu has no sign-in (`MacSwitcherMenu`), a Pond has no Invite or sharing chip (`PondDashboardHeader`). Tests: `CloudOffTests`.
 - Squeak for Mac, the iPhone app and the daemon's other surfaces all read the same
   daemon: `127.0.0.1:8477/state` and the token-gated `/control/*` routes.
 - **Squeak for Mac is native** (`macos/`, SwiftUI/AppKit, `LSUIElement` menu-bar

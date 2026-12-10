@@ -1,3 +1,4 @@
+import { cloudEnabled } from "../cloud/enabled.js";
 import { isUnclaimedHeadless } from "./active.js";
 import { isLooping, isStalled } from "./attention.js";
 import type { ClaudeLimits } from "./claude-limits.js";
@@ -81,9 +82,18 @@ function pondsProvider({ pondStreams, pondMemory, pondBoard, railAddons }: Fleet
   };
 }
 
-/** The hosted cloud's state; no `cloud` key when nothing hosts one. */
+/**
+ * The hosted cloud's state; no `cloud` key when nothing hosts one. With the `cloud` switch off the key is `false`: the
+ * one word every surface keys off to hide sign-in, sharing, devices and Cliq setup (surfaces decide nothing themselves).
+ */
 function cloudProvider({ cloudHosted }: FleetStateSources): StateProvider {
-  return { name: "cloud", provide: () => (cloudHosted ? { cloud: { hosted: cloudHosted() } } : {}) };
+  return {
+    name: "cloud",
+    provide: () => {
+      if (!cloudEnabled()) return { cloud: false };
+      return cloudHosted ? { cloud: { hosted: cloudHosted() } } : {};
+    },
+  };
 }
 
 /** Totals across the fleet: tracked count, needs-you notices, running helpers, the duck's mood. */

@@ -1634,6 +1634,9 @@ final class AppModel {
     private(set) var pondMemoryUnseen: [String: Int] = [:]
     /// The add-ons with an icon on a Pond's rail (`/state.railAddons`).
     private(set) var railAddons: [DaemonRailAddon] = []
+    /// `/state.cloud`: false while the daemon's hosted cloud is off. Sign-in, the account, sharing, devices and Cliq setup are
+    /// then not drawn; nothing here decides it, the daemon does. True until the daemon says otherwise.
+    private(set) var cloudOn = true
     /// Each Pond's Streams by NATIVE project id (`/state.pondStreams`), read by `pollPondStreams`; the sidebar only draws it.
     private(set) var pondStreams: [String: [PondStream]] = [:]
     /// `/state.deskGlance` (spec 27): the daemon's mood word and needs-you list the floating duck draws; read in the same
@@ -1721,6 +1724,7 @@ final class AppModel {
         if state.awakeRules != awakeRules { awakeRules = state.awakeRules }
         if state.pondMemory != pondMemoryUnseen { pondMemoryUnseen = state.pondMemory }
         if state.railAddons != railAddons { railAddons = state.railAddons }
+        if state.cloud != cloudOn { cloudOn = state.cloud }
     }
 
     /// Saves the iPhone hotspot's name and password (the daemon keeps the password in the Keychain).
@@ -2356,7 +2360,7 @@ final class AppModel {
     /// Opens the main window on a Settings page (⌘, , the menu-bar panel, the sidebar's Settings row).
     func openSettings(_ section: SettingsSection? = nil) {
         Signposts.interval(Signposts.Name.settingsOpen) {
-            location = .settings(section ?? lastSettingsSection)
+            location = .settings(shown(section ?? lastSettingsSection))
             showConversationWindow()
         }
     }
@@ -2369,7 +2373,12 @@ final class AppModel {
 
     /// Switches the page without opening a window (captures, which host the window themselves).
     func openSettingsInPlace(_ section: SettingsSection) {
-        location = .settings(section)
+        location = .settings(shown(section))
+    }
+
+    /// A page the cloud's absence hides (`SettingsSection.needsCloud`) opens General instead, so no link lands on a missing page.
+    private func shown(_ section: SettingsSection) -> SettingsSection {
+        cloudOn || !section.needsCloud ? section : .general
     }
 
     /// Shows the permission explainer in the conversation window (a menu-bar tip's destination).

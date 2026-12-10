@@ -6,6 +6,7 @@
 // Not under addons/: Telegram and Cliq share channel plumbing (src/channels/); a later move is noted in docs/agents/layout.md.
 import path from "node:path";
 
+import { cloudEnabled } from "../cloud/enabled.js";
 import type { CliqChannel } from "./channel.js";
 import type { CliqWebhook } from "./client.js";
 import { buildCliqLinks, createCliqChannel, type CliqHostDeps } from "./cliq-host.js";
@@ -217,7 +218,8 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
   function theChannel(): CliqChannel | null {
     if (built) return channel;
     built = true;
-    if (!config.cliqWebhookUrl) return null;
+    // Cliq's channel reads the cloud's inbox and mirrors the Room: off with the `cloud` switch.
+    if (!cloudEnabled() || !config.cliqWebhookUrl) return null;
     channel = createCliqChannel({
       links: cliqLinks(),
       config,
@@ -249,6 +251,7 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
   return {
     start: () => {
       // A daemon restarted by the wizard (new token or owner) tells the host, which kept running with no mirror.
+      if (!cloudEnabled()) return;
       if (config.cliqTwoWay) reloadHostMirror();
       theChannel()?.start();
     },
@@ -293,7 +296,10 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
     },
     nativeRoutes: { mirrorInbound: (body) => deps.nativeHost.mirrorInbound(body) },
     cli: { relay: runCliqRelay, mirror: runCliqMirror },
-    state: () => ({ oneWay: Boolean(config.cliqWebhookUrl), twoWay: Boolean(config.cliqTwoWay) }),
+    state: () =>
+      cloudEnabled()
+        ? { oneWay: Boolean(config.cliqWebhookUrl), twoWay: Boolean(config.cliqTwoWay) }
+        : { oneWay: false, twoWay: false },
     channelMirrored: cliqChannelMirrored(config.supportDir),
     roomSink: (allowed) => ({
       channel: "cliq",
@@ -301,6 +307,7 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
       push: (card) => theChannel()!.pushRoomCard(card.text, card.buttons),
     }),
     post: (text) => {
+      if (!cloudEnabled()) return;
       theChannel();
       void webhook?.post(text).catch(() => null);
     },
@@ -309,7 +316,8 @@ export function cliqModule(deps: CliqModuleDeps): CliqModule {
     linked,
     wizard,
     pondViews,
-    railAddon: () => (pondViews.started() ? { id: "cliq", title: "Cliq", ready: pondViews.setup() } : null),
+    railAddon: () =>
+      cloudEnabled() && pondViews.started() ? { id: "cliq", title: "Cliq", ready: pondViews.setup() } : null,
     active: () => theChannel() !== null,
   };
 }

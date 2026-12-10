@@ -29,6 +29,9 @@ public enum SettingsSection: String, CaseIterable, Hashable, Sendable, Identifia
         }
     }
 
+    /// Pages about the hosted cloud: sign-in, devices and Cliq's setup. They are not listed while the daemon says `cloud: false`.
+    public var needsCloud: Bool { self == .account || self == .iphone || self == .cliq }
+
     /// Sidebar groups, in order.
     public enum Group: String, CaseIterable, Sendable, Identifiable {
         case you, agents, mac, devices, extensions, about
@@ -92,12 +95,12 @@ public enum SettingsSection: String, CaseIterable, Hashable, Sendable, Identifia
 
 /// The "Finish setting up" card: shown only while a listed first-run step is still to do (a skipped one is a decision).
 public enum SetupCard {
-    public static func remaining(_ flow: SetupFlow) -> [SetupStage] { SetupStage.listed.filter { flow.state($0) == .todo } }
+    public static func remaining(_ flow: SetupFlow) -> [SetupStage] { flow.listedStages.filter { flow.state($0) == .todo } }
     public static func isVisible(_ flow: SetupFlow) -> Bool { !remaining(flow).isEmpty }
 
     /// Steps finished, out of the listed ones (a skipped step is not finished).
     public static func progress(_ flow: SetupFlow) -> (done: Int, total: Int) {
-        (SetupStage.listed.filter { flow.state($0) == .done }.count, SetupStage.listed.count)
+        (flow.listedStages.filter { flow.state($0) == .done }.count, flow.listedStages.count)
     }
 
     /// The ring's fill, 0...1 (0 with no steps listed).

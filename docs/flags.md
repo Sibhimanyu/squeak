@@ -36,6 +36,15 @@ These also default to on and accept `off`, `0`, `false` or `no`.
   `streams`, `open_stream` and `leave_stream`; Main is read-only for them. The name is from the earlier "own branch"
   design and is kept so Macs and phones keep reading it.
 
+`cloud` / `SQUEAK_CLOUD` is **off by default** (owner decision 2026-12-10: the Catalyst project is being rebuilt for the Squeak CLI).
+Set it to `on`, `1`, `true` or `yes` (or `flags.json` to true) to bring the hosted cloud back. Off, the daemon makes no request
+to the relay, `squeak-live`, Data Streams or the Firebase relay: no account sign-in, no Pond sharing or Members sync, no phone or
+web channel, no Room-to-Cliq mirror, no history or live uploads, no avatar fetch. The seam is `activeLocation`
+(`src/cloud/config.ts`), which answers null; `relayFetch`, the hosted sign-in, a joined Pond's store and the Cliq module check
+`cloudEnabled()` (`src/cloud/enabled.ts`) too. `/state.cloud` is `false` (the Mac and web draw no sign-in, sharing, devices or
+Cliq setup from it); the `/control/cloud*` routes answer 404 and account link answers "Cloud features are off in this version."
+Telegram, local Ducks, chats, Room and Tasks are unchanged. The session host reads the same flag.
+
 `ownDucks` / `SQUEAK_OWN_DUCKS` is **Beta** and off by default. Set it to `on`, `1`, `true` or `yes` to let a Member
 run a Duck on their own Mac in a joined Git Pond, but only when the Owner has also set the Pond's `runOwnDucks` policy to
 Members for them (docs/ponds.md, spec 26.1); the flag alone changes nothing for a Pond whose policy says off.
