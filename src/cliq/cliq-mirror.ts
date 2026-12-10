@@ -793,6 +793,7 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
     ownerId: d.env.ownerId,
     ...(d.preparePeople ? { preparePeople: d.preparePeople } : {}),
     state: cliqStore,
+    ...(d.contract ? { ready: () => d.contract!.isCurrent("incoming") } : {}),
   });
   // Only the host asks for the timer (`reconcile`): a test that starts a mirror never reads Cliq's history unasked.
   const stopReconcile = d.reconcile ? reconciler.start() : () => undefined;

@@ -45,6 +45,8 @@ export interface CliqReconcilerOptions {
   ownerId: string;
   now?: () => number;
   intervalMs?: number;
+  /** False while the pasted handler cannot read history (a stale contract): a pass reads nothing; the gate triggers one once it can. */
+  ready?: () => boolean;
 }
 
 /**
@@ -93,6 +95,10 @@ export class CliqReconciler {
   }
 
   private run(reason: ReconcileReason): Promise<ReconcileReport> {
+    if (this.o.ready && !this.o.ready()) {
+      this.schedule();
+      return Promise.resolve({ imported: 0, skipped: 0, refused: 0, failed: 0 });
+    }
     this.running = this.pass(reason)
       .then(async (report) => {
         for (const hook of this.hooks) {
