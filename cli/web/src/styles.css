@@ -1006,13 +1006,13 @@ select:focus {
 }
 
 /* removing a Member: the small menu on their card */
-.ph {
+.person {
   position: relative;
 }
 .member-menu {
   position: absolute;
-  top: -6px;
-  right: -8px;
+  top: 10px;
+  right: 8px;
 }
 .dots {
   min-width: 44px;
