@@ -1,0 +1,32 @@
+{
+  "name": "squeak-cli",
+  "version": "0.1.0",
+  "description": "Squeak for any coding agent: a shared Room, Board and Tasks for the agents working on one Git repository.",
+  "type": "module",
+  "bin": {
+    "squeak": "dist/bin.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/bin.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Sibhimanyu/squeak.git",
+    "directory": "cli"
+  },
+  "homepage": "https://github.com/Sibhimanyu/squeak#readme",
+  "keywords": [
+    "coding-agents",
+    "claude-code",
+    "codex",
+    "cursor",
+    "squeak"
+  ]
+}

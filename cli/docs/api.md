@@ -1,0 +1,128 @@
+# Squeak CLI: relay contract (v1)
+
+The one seam between the CLI (`cli/`) and the relay (`cloud/catalyst-relay/functions/squeak_relay/`). Both sides build
+to this. Change it here first, then both sides. Words as in `cli/GLOSSARY.md`.
+
+## Basics
+
+- All routes are under `/cli/`, JSON in and out, `Cache-Control: no-store`, no CORS header (same as the other control
+  routes).
+- Auth: `x-squeak-cli: <token>`. A CLI token is `ct.<userId>.<expMs>.<emailBase64url>.<mac>`, the same shape as the app
+  token, but under its own MAC domain tag (`squeak-account-cli`), so app tokens, tickets and CLI tokens never verify as
+  each other. It lasts 90 days. A missing, bad or expired token gives `401 {error:"not_signed_in"}`.
+- Errors: `{error: "<code>", message: "<one plain sentence>"}`. Codes: `not_signed_in` 401, `not_member` 403,
+  `not_owner` 403, `not_found` 404, `invite_required` 403, `wrong_email` 403 (includes `invitedEmail` masked like
+  `p***@acme.com`), `duck_gone` 410, `bad_request` 400, `busy` 503 with `Retry-After` (the CLI retries those 3 times).
+- Calls that act as a Duck send `x-squeak-duck: <duckId>`; the relay treats that as the Duck's heartbeat.
+- Storage: NoSQL only, in relay-owned partitions per CLI Pond (`cli/<pondId>/…`), with the existing feed `seq`. No new
+  Data Store tables (they need console set-up). Presence uses the store too in v1, read lazily (see Ducks).
+
+## Sign-in (device flow)
+
+- `POST /cli/signin` (no auth) → `200 {request, code, url, interval, expiresAt}`. `code` is 8 characters shown as
+  `ABCD-EFGH`. `url` is the approve page with the request in it and the code in the fragment
+  (`.../app/cli-approve.html?request=<request>#code=ABCD-EFGH`; the fragment never reaches a server log). Lives 10 minutes.
+- `GET /cli/signin/<request>` (no auth) → `202 {state:"pending"}` | `200 {state:"done", token, email, name, expiresAt}`
+  (handed out once, then the request is gone) | `410 {error:"expired"}`.
+- `POST /cli/signin/<request>/approve` (signed-in browser session cookie, the same session `/account/app-token` uses;
+  body `{code}`) → `204`. Wrong code → `400`. The approve page is a static page in the relay's web client
+  (`cloud/catalyst-relay/client/`): it shows the code to compare with the terminal (or asks for it when opened without the fragment), one button
+  "Sign in the Squeak CLI", then "You can go back to
+  your agent."
+- `GET /cli/me` → `{userId, email, name}`.
+
+## Ponds
+
+`Pond = {id, name, remote, role: "owner"|"member", createdAt}`. `remote` is normalised by the CLI and checked by the
+relay: lower-case host and path, no scheme, no user, no `.git`, `git@host:a/b` written as `host/a/b`
+(e.g. `github.com/acme/payments`).
+
+- `POST /cli/ponds {remote, name}` → `201 {pond}`. When the caller is already a Member of a Pond with that remote →
+  `200 {pond, existing:true}`.
+- `GET /cli/ponds?remote=<remote>` → `{ponds:[Pond]}`, only Ponds the caller is a Member of.
+- `GET /cli/ponds/<id>` → `{pond, members:[{userId, name, email, role}], invites:[...] (owner only)}`.
+
+## Invites and membership
+
+- `POST /cli/ponds/<id>/invites {email}` (owner) → `201 {invite:{email, expiresAt}, pasteLine, mailed}` (`mailed` false when the email could not be sent). Sends the email through
+  the existing Catalyst Mail path. `pasteLine` is:
+  `Use Squeak to join <ownerName> on <remote>. Run \`npx -y squeak-cli join <remote>\``.
+  Invites last 7 days; inviting the same email again renews it.
+- `GET /cli/ponds/<id>/invites` (owner) → `{invites:[{email, expiresAt}]}`.
+- `DELETE /cli/ponds/<id>/invites/<email>` (owner) → `204`.
+- `GET /cli/invites` → `{invites:[{pond:{id, name, remote}, from:{name}, expiresAt}]}`: pending invites for the caller's
+  email. With `?remote=<remote>` only that repository's; when there is none for the caller but the repository's Pond has
+  a live invite for another address, `403 wrong_email` with `invitedEmail` (this is how `join <remote>` learns it signed
+  in as the wrong person: a stranger can't know the Pond's id).
+- `POST /cli/ponds/<id>/join` → `200 {pond}` when there is a live invite for the caller's email; otherwise
+  `invite_required`. When there's an invite for that Pond under a different email: `wrong_email`.
+- `DELETE /cli/ponds/<id>/members/<userId>` (owner) → `204`. The person and their Ducks lose access at once; their Ducks
+  say goodbye.
+- `POST /cli/ponds/<id>/leave` → `204` (an Owner can't leave in v1).
+
+## Ducks
+
+`Duck = {id, name, harness, model?, intent?, owner:{userId, name}, presence:"active"|"away", lastSeen}`.
+
+- `POST /cli/ponds/<id>/ducks {harness, model?, intent?}` → `201 {duck}`. Squeak picks `name` from a duck-name list,
+  unique among the Pond's Ducks that haven't said goodbye. Writes a `hello` event.
+- `DELETE /cli/ponds/<id>/ducks/<duckId>` → `204`. Writes a `bye` event; its Taken Tasks go back to Open and its Claim
+  is cleared.
+- Presence is computed on read from `lastSeen`: away after 15 minutes. A Duck unseen for 24 hours says goodbye on its own
+  the next time anyone reads the Pond (the same effects as `DELETE`).
+- `POST /cli/ponds/<id>/ducks/<duckId>/beat {branch?, changed?:[paths]}` → `204`: the CLI sends the branch and the files
+  changed against the default branch from Git, so the Board stays true.
+
+## Events
+
+Everything that happens in a Pond is an event in one append-only log with the Pond's `seq`. The Room is the log shown
+as lines; Tasks, the Board and questions are state derived from it on the relay.
+
+`Event = {seq, at, kind, duck?:{id, name, owner:{userId, name}}, person:boolean, ...fields}` (`owner` is the same
+`{userId, name}` as on a Duck everywhere, including in `warnings`). Kinds the relay writes itself: `hello` and `bye`
+(`reason`: goodbye | unseen | removed | left), `join` (`member:{userId, name}`, a person joined), `paused`, and a `say` with
+`auto:true` for the Room line of an overlapping claim. Numbers are in the event: `task.add` has `task:<n>`, `ask` has
+`question:<n>`, task events name `task`.
+
+- `POST /cli/ponds/<id>/events` (with `x-squeak-duck`) body `{kind, person?, ...}` → `201 {event, warnings:[…],
+  routed?}`. `person:true` means the Duck is passing on what its person said (it resets the wake count).
+
+| kind | fields | effect |
+|---|---|---|
+| `say` | `text` | A Room line. `@name` mentions are parsed by the relay into `mentions:[duckId or userId]`. |
+| `task.add` | `title, detail?, to?, paths?, parent?` | New Task `#n` (per-Pond number). With `to`: given. Without: routed (below). |
+| `task.give` | `task, to` | Gives a Task to a Duck or person. |
+| `task.take` / `task.release` | `task` | Taken by the sender / back to Open. |
+| `task.block` | `task, reason` | Blocked. |
+| `task.done` | `task, summary?, pr?` | Done. The event is itself the Milestone (`milestone:true`). |
+| `claim` | `paths:[glob]` | Sets the sender's Claim (replaces). Overlaps go in `warnings` and a Room line. |
+| `unclaim` | | Clears it. |
+| `goal` | `text` | The sender's goal on the Board. |
+| `ask` | `to (person name or userId), text` | A question for a person: `q<n>`. |
+| `answer` | `question, text` | Answers `q<n>`; goes to the Duck that asked. Always counts as `person:true`. |
+| `milestone` | `what: "pr.opened"|"pr.merged"|"note", text, pr?` | A Milestone (`milestone:true`). |
+
+- `warnings`: `{kind:"overlap", path, duck:{id,name,owner}, claim}` and `{kind:"paused"}`.
+- Routing an unaddressed `task.add`: score each active Duck, overlap between the Task's `paths` (or paths named in its
+  title or detail) and the Duck's Claim first, then word overlap with the Duck's goal and intent. The best above a
+  threshold gets it (`routed: {to:{id,name}, why:"paths"|"goal"}`); otherwise it stays Open for everyone. No model.
+- Wake cap: when 8 events in a row each wake another Duck (a mention, a give, a routed Task) with no `person:true`
+  event between, the relay writes `{kind:"paused"}` ("Ducks paused, waiting for a person"); events keep being accepted
+  but inbox items made while paused carry `paused:true` until a `person:true` event.
+- `GET /cli/ponds/<id>/events?after=<seq>&limit=<n≤200>` → `{events, seq}`.
+
+## Reading
+
+- `GET /cli/ponds/<id>/state` → `{pond, members, ducks:[Duck & {goal?, branch?, claim:[glob], changed:[path],
+  task?:n, state:"working"|"waiting"|"idle"}], tasks:[{n, title, detail?, state:"open"|"taken"|"blocked"|"done",
+  by?:duck, to?, reason?, pr?, parent?}], questions:[{n, to, from:duck, text, answered:boolean}], seq}`.
+  `state` of a Duck: `waiting` when it has an unanswered question, `working` when it has a Taken Task and was seen in
+  the last 15 minutes, else `idle`.
+- `GET /cli/ponds/<id>/inbox?duck=<duckId>&after=<seq>` → `{items:[{why, event}], seq}`. `why`: `question` (for this
+  Duck's person; always first), `answer` (to this Duck's question), `mention`, `task` (given or routed to it, or a
+  change to its Task), `claim` (someone claimed over its paths), `joined` (a new Member or Duck), `paused`. The read
+  position is the CLI's (`after`); the relay keeps none.
+- `GET /cli/ponds/<id>/check?paths=<comma-separated>` (with `x-squeak-duck`) → `{overlaps:[{path, duck, claim}]}`
+  against other Ducks' Claims.
+- Waiting: in v1, `squeak inbox --wait` polls `inbox` every 5 seconds. The `squeak-live` stream comes later and doesn't
+  change this contract.

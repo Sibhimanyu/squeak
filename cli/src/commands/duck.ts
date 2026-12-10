@@ -1,0 +1,71 @@
+import { flag, type Args } from "../args.js";
+import type { Ctx } from "../context.js";
+import { detectHarness, normaliseHarness } from "../harness.js";
+import { duckLabel, ownerName } from "../render.js";
+import { openSession, type Session } from "../session.js";
+import type { Duck, Out, PondState } from "../types.js";
+
+/** Say hello: the Pond makes a Duck for this agent session and local state remembers it. */
+export async function sayHello(s: Session): Promise<Out> {
+  const given = flag(s.a, "harness");
+  const harness = given ? normaliseHarness(given) : detectHarness(s.c.env);
+  const model = flag(s.a, "model");
+  const intent = flag(s.a, "intent");
+  const body = { harness, ...(model ? { model } : {}), ...(intent ? { intent } : {}) };
+  const { duck } = await s.call<{ duck: Duck }>("POST", `/cli/ponds/${s.pond().id}/ducks`, body);
+  const owner = ownerName(duck) || s.login.name;
+  const kind = duck.harness ?? harness;
+  s.st.ducks.push({ id: duck.id, name: duck.name, harness: kind, owner });
+  await s.save();
+  const pond = s.pond();
+  return {
+    data: { duck: { id: duck.id, name: duck.name, harness: kind, owner }, pond },
+    lines: [
+      `You're ${duckLabel({ id: duck.id, name: duck.name, harness: kind, owner: { name: owner } })}, in Pond ${pond.name}.`,
+    ],
+    next: "squeak board",
+  };
+}
+
+export async function hello(a: Args, c: Ctx): Promise<Out> {
+  const s = await openSession(c, a);
+  s.pond();
+  const as = flag(a, "as");
+  const existing = as ? s.st.ducks.find((d) => d.name.toLowerCase() === as.replace(/^@/, "").toLowerCase()) : undefined;
+  if (!existing) return sayHello(s);
+  const intent = flag(a, "intent");
+  if (intent) await s.post("goal", { text: intent });
+  else await s.beat();
+  return {
+    data: { duck: existing, pond: s.pond() },
+    lines: [`You're ${existing.name} again in Pond ${s.pond().name}.`],
+    next: "squeak board",
+  };
+}
+
+export async function bye(a: Args, c: Ctx): Promise<Out> {
+  const s = await openSession(c, a);
+  const duck = s.duck();
+  await s.call("DELETE", `/cli/ponds/${s.pond().id}/ducks/${duck.id}`);
+  s.st.ducks = s.st.ducks.filter((d) => d.id !== duck.id);
+  delete s.st.seen[duck.id];
+  await s.save();
+  return {
+    data: { duck: duck.name, left: true },
+    lines: [`${duck.name} said goodbye. Its open Tasks went back to open.`],
+    next: s.st.ducks.length ? "squeak who" : "squeak hello",
+  };
+}
+
+export async function who(a: Args, c: Ctx): Promise<Out> {
+  const s = await openSession(c, a);
+  const state = await s.call<PondState>("GET", `/cli/ponds/${s.pond().id}/state`);
+  const mine = new Set(s.st.ducks.map((d) => d.id));
+  const lines = state.ducks.map((d) => {
+    const bits = [d.presence === "away" ? "away" : "active"];
+    if (d.goal) bits.push(d.goal);
+    return `${duckLabel(d)}${mine.has(d.id) ? " (you)" : ""} · ${bits.join(" · ")}`;
+  });
+  if (!lines.length) lines.push("Nobody has said hello in this Pond yet.");
+  return { data: { ducks: state.ducks, members: state.members }, lines, next: "squeak board" };
+}

@@ -1,0 +1,188 @@
+import { flag, type Args } from "../args.js";
+import { loadLogin } from "../config.js";
+import type { Ctx } from "../context.js";
+import { CliError } from "../errors.js";
+import { findRepo } from "../git.js";
+import { clock, eventLine, inboxLine, warningLine } from "../render.js";
+import { openSession, type Session } from "../session.js";
+import { readState } from "../state.js";
+import type { EventRec, InboxItem, Out, PondState, Warning } from "../types.js";
+
+const POLL_MS = 5000;
+const text = (a: Args, from = 0): string => a.pos.slice(from).join(" ").trim();
+
+function need(value: string, what: string, example: string): string {
+  if (!value) throw new CliError(`Say ${what}.`, `Run \`${example}\`.`, "bad_request");
+  return value;
+}
+
+export async function say(a: Args, c: Ctx): Promise<Out> {
+  const body = need(text(a), "what to post in the Room", 'squeak say "Taking src/api, Pip has web"');
+  const s = await openSession(c, a);
+  await s.beat();
+  const r = await s.post("say", { text: body });
+  return {
+    data: { event: r.event, warnings: r.warnings ?? [] },
+    lines: [eventLine(r.event), ...(r.warnings ?? []).map(warningLine)],
+    next: "squeak inbox --wait 60",
+  };
+}
+
+export async function room(a: Args, c: Ctx): Promise<Out> {
+  const s = await openSession(c, a);
+  s.duck();
+  const id = s.pond().id;
+  const since = flag(a, "since");
+  let after = Number(since ?? 0);
+  if (since === undefined) {
+    const state = await s.call<PondState>("GET", `/cli/ponds/${id}/state`);
+    after = Math.max(0, state.seq - 30);
+  }
+  const r = await s.call<{ events: EventRec[]; seq: number }>(
+    "GET",
+    `/cli/ponds/${id}/events?after=${after}&limit=200`,
+  );
+  const lines = r.events.map((e) => `${clock(e.at)} ${eventLine(e)}`.trim());
+  return {
+    data: { events: r.events, seq: r.seq },
+    lines: lines.length ? lines : ["The Room is quiet."],
+    next: 'squeak say "..."',
+  };
+}
+
+async function fetchInbox(s: Session, waitSeconds: number): Promise<{ items: InboxItem[]; seq: number }> {
+  const duck = s.duck();
+  const deadline = s.c.now() + waitSeconds * 1000;
+  for (;;) {
+    const after = s.st.seen[duck.id] ?? 0;
+    const r = await s.asDuck<{ items: InboxItem[]; seq: number }>(
+      "GET",
+      `/cli/ponds/${s.pond().id}/inbox?duck=${encodeURIComponent(duck.id)}&after=${after}`,
+    );
+    const items = [...r.items].sort((x, y) => Number(y.why === "question") - Number(x.why === "question"));
+    if (items.length || s.c.now() >= deadline) return { items, seq: r.seq };
+    await s.c.sleep(Math.min(POLL_MS, Math.max(0, deadline - s.c.now())));
+  }
+}
+
+function nextAfterInbox(items: InboxItem[]): string {
+  const q = items.find((i) => i.why === "question");
+  if (q) return `squeak answer q${String(q.event["question"] ?? q.event["n"] ?? "N")} "<their answer>"`;
+  const t = items.find((i) => i.why === "task");
+  if (t) return `squeak task take ${String(t.event["task"] ?? t.event["n"] ?? "N")}`;
+  return "squeak inbox --wait 60";
+}
+
+export async function inbox(a: Args, c: Ctx): Promise<Out> {
+  const s = await openSession(c, a);
+  const duck = s.duck();
+  const waitFlag = a.flags["wait"];
+  const wait = waitFlag === undefined ? 0 : Number(waitFlag === true ? 60 : waitFlag) || 0;
+  if (!wait) await s.beat();
+  const r = await fetchInbox(s, wait);
+  if (a.flags["peek"] !== true) {
+    s.st.seen[duck.id] = Math.max(s.st.seen[duck.id] ?? 0, r.seq);
+    await s.save();
+  }
+  return {
+    data: { duck: duck.name, items: r.items, seq: r.seq },
+    lines: r.items.length
+      ? r.items.map(inboxLine)
+      : [wait ? `Nothing new for ${duck.name} after ${wait}s.` : `Nothing new for ${duck.name}.`],
+    next: r.items.length ? nextAfterInbox(r.items) : "squeak inbox --wait 60",
+  };
+}
+
+/** The agent hook: new Inbox lines for the agent's context. Quiet and quick; never fails, never blocks past 2 s. */
+export async function inboxHook(a: Args, c: Ctx): Promise<string> {
+  const work = async (): Promise<string> => {
+    if (!(await loadLogin(c))) return "";
+    const repo = await findRepo(c);
+    if (!repo) return "";
+    const st = await readState(repo.gitDir);
+    if (!st.pond || st.ducks.length === 0) return "";
+    const s = await openSession(c, a);
+    const r = await fetchInbox(s, 0);
+    const duck = s.duck();
+    s.st.seen[duck.id] = Math.max(s.st.seen[duck.id] ?? 0, r.seq);
+    await s.save();
+    if (!r.items.length) return "";
+    return (
+      [
+        `Squeak: ${r.items.length} new for ${duck.name}.`,
+        ...r.items.map(inboxLine),
+        `Next: ${nextAfterInbox(r.items)}`,
+      ].join("\n") + "\n"
+    );
+  };
+  // A real timer, not the injected sleep: the 2 s cap is wall-clock time, whatever the clock says.
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<string>((resolve) => {
+    timer = setTimeout(() => resolve(""), 2000);
+  });
+  try {
+    return await Promise.race([work(), timeout]);
+  } catch {
+    return "";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function ask(a: Args, c: Ctx): Promise<Out> {
+  const to = need((a.pos[0] ?? "").replace(/^@/, ""), "who to ask", 'squeak ask @priya "Ship the migration today?"');
+  const question = need(text(a, 1), "the question", 'squeak ask @priya "Ship the migration today?"');
+  const s = await openSession(c, a);
+  await s.beat();
+  const r = await s.post("ask", { to, text: question });
+  return {
+    data: { event: r.event, warnings: r.warnings ?? [] },
+    lines: [eventLine(r.event)],
+    next: "squeak inbox --wait 120",
+  };
+}
+
+export async function answer(a: Args, c: Ctx): Promise<Out> {
+  const id = need((a.pos[0] ?? "").replace(/^q/i, ""), "which question", 'squeak answer q2 "Yes, ship it"');
+  const reply = need(text(a, 1), "the answer", 'squeak answer q2 "Yes, ship it"');
+  const question = Number(id);
+  if (!Number.isInteger(question))
+    throw new CliError(`"${a.pos[0]}" isn't a question number.`, "Use the id from your Inbox, like q2.", "bad_request");
+  const s = await openSession(c, a);
+  await s.beat();
+  const r = await s.post("answer", { question, text: reply, person: true });
+  return {
+    data: { event: r.event },
+    lines: [eventLine(r.event)],
+    next: "squeak inbox --wait 60",
+  };
+}
+
+const MILESTONES: Record<string, string> = {
+  "pr.opened": "pr.opened",
+  "pr-opened": "pr.opened",
+  opened: "pr.opened",
+  "pr.merged": "pr.merged",
+  "pr-merged": "pr.merged",
+  merged: "pr.merged",
+  note: "note",
+};
+
+export async function milestone(a: Args, c: Ctx): Promise<Out> {
+  const kind = MILESTONES[(a.pos[0] ?? "").toLowerCase()];
+  if (!kind) {
+    throw new CliError(
+      `"${a.pos[0] ?? ""}" isn't a Milestone kind.`,
+      'Use pr.opened, pr.merged or note: `squeak milestone pr.opened "Added the refund route" --pr <url>`.',
+      "bad_request",
+    );
+  }
+  const body = need(text(a, 1), "what happened", 'squeak milestone note "Migration is ready"');
+  const pr = flag(a, "pr");
+  const s = await openSession(c, a);
+  await s.beat();
+  const r = await s.post("milestone", { what: kind, text: body, ...(pr ? { pr } : {}) });
+  return { data: { event: r.event }, lines: [eventLine(r.event)], next: "squeak inbox --wait 60" };
+}
+
+export type { Warning };

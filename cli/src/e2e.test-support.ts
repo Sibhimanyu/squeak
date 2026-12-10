@@ -1,0 +1,93 @@
+import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { CliRelay } from "../../cloud/catalyst-relay/test/cli-relay-fixture.js";
+import type { Ctx } from "./context.js";
+import { run, type Result } from "./run.js";
+import { makeRepo, tmp } from "./world.test-support.js";
+
+export const REMOTE_URL = "https://github.com/Acme/Payments.git";
+
+/** One person on one machine: their own HOME, harness and checkout, talking to the shared in-memory relay. */
+export class Person {
+  readonly home = tmp("home");
+  readonly env: Record<string, string>;
+  /** Called the first time the CLI waits, e.g. to let a teammate act while this person's agent is waiting. */
+  onSleep: (() => Promise<void>) | undefined;
+  readonly progress: string[] = [];
+  private pendingUrl: string | undefined;
+
+  constructor(
+    readonly relay: CliRelay,
+    readonly name: string,
+    readonly email: string,
+    harnessEnv: Record<string, string>,
+  ) {
+    mkdirSync(join(this.home, ".config"), { recursive: true });
+    this.env = { HOME: this.home, PATH: process.env["PATH"] ?? "", SQUEAK_RELAY_URL: relay.url, ...harnessEnv };
+  }
+
+  /** A fresh checkout of the repository in its own folder. */
+  checkout(): string {
+    return makeRepo(REMOTE_URL);
+  }
+
+  tokenFile(): string {
+    return join(this.home, ".config", "squeak", "cli.json");
+  }
+
+  tokenMode(): number {
+    return statSync(this.tokenFile()).mode & 0o777;
+  }
+
+  private ctx(cwd: string): Partial<Ctx> {
+    return {
+      env: this.env,
+      cwd,
+      now: () => this.relay.now(),
+      sleep: async (ms) => {
+        if (this.pendingUrl) {
+          const url = new URL(this.pendingUrl);
+          this.pendingUrl = undefined;
+          this.relay.browserSession({ email: this.email, name: this.name });
+          const code = decodeURIComponent(url.hash.replace(/^#code=/, ""));
+          await fetch(`${this.relay.url}/cli/signin/${url.searchParams.get("request")}/approve`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ code }),
+          });
+          this.relay.browserSession(null);
+        }
+        const hook = this.onSleep;
+        this.onSleep = undefined;
+        if (hook) await hook();
+        this.relay.advance(ms);
+      },
+      openUrl: (u) => {
+        this.pendingUrl = u.replace(/^https?:\/\/[^/]+/, this.relay.url);
+      },
+      progress: (t) => void this.progress.push(t),
+      tty: false,
+      columns: 80,
+    };
+  }
+
+  run(cwd: string, ...argv: string[]): Promise<Result> {
+    return run(argv, this.ctx(cwd));
+  }
+
+  /** Run with --json and read the answer; throws with the output when the command failed. */
+  // Scenario tests read answers freely, so the default shape is loose on purpose.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  async json<T = Record<string, any>>(cwd: string, ...argv: string[]): Promise<T> {
+    const r = await run([...argv, "--json"], this.ctx(cwd));
+    if (r.exitCode !== 0) throw new Error(`squeak ${argv.join(" ")} failed: ${r.stdout}`);
+    return JSON.parse(r.stdout) as T;
+  }
+}
+
+export const sibhiHarness = { CLAUDECODE: "1" };
+export const priyaHarness = { CODEX_SANDBOX: "seatbelt" };
+
+export function writeFile(path: string, text: string): void {
+  writeFileSync(path, text);
+}

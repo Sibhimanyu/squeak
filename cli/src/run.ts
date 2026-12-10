@@ -1,0 +1,95 @@
+import { parseArgs, type Args } from "./args.js";
+import { defaultCtx, type Ctx } from "./context.js";
+import { CliError } from "./errors.js";
+import { GUIDE_LINES, GUIDE_NEXT } from "./guide.js";
+import type { Out } from "./types.js";
+import { login, logout, whoami } from "./commands/account.js";
+import { check, claim, board, goal, status, unclaim } from "./commands/board.js";
+import { bye, hello, who } from "./commands/duck.js";
+import { invite, invites, join, leave, remove, start, uninvite } from "./commands/pond.js";
+import { answer, ask, inbox, inboxHook, milestone, room, say } from "./commands/room.js";
+import { task } from "./commands/tasks.js";
+import { setup } from "./setup.js";
+import { VERSION } from "./version.js";
+import { watch } from "./watch.js";
+
+export interface Result {
+  stdout: string;
+  exitCode: number;
+}
+
+const COMMANDS: Record<string, (a: Args, c: Ctx) => Promise<Out>> = {
+  start,
+  login,
+  logout,
+  whoami,
+  join,
+  invite,
+  invites,
+  uninvite,
+  remove,
+  leave,
+  hello,
+  bye,
+  who,
+  say,
+  room,
+  inbox,
+  task,
+  board,
+  claim,
+  unclaim,
+  check,
+  goal,
+  ask,
+  answer,
+  milestone,
+  status,
+  watch,
+  setup,
+};
+
+function guideOut(): Out {
+  return { data: { guide: GUIDE_LINES.join("\n") }, lines: GUIDE_LINES, next: GUIDE_NEXT };
+}
+
+function render(out: Out, json: boolean): string {
+  if (json) return JSON.stringify({ ...out.data, ...(out.next ? { next: out.next } : {}) }) + "\n";
+  if (!out.lines.length && !out.next) return "";
+  return [...out.lines, ...(out.next ? [`Next: ${out.next}`] : [])].join("\n") + "\n";
+}
+
+/** Run one command. Tests drive this in process; `bin.ts` calls it with the real world. */
+export async function run(argv: string[], ctx: Partial<Ctx> = {}): Promise<Result> {
+  const c: Ctx = { ...defaultCtx(), ...ctx };
+  const a = parseArgs(argv);
+  const [name, ...rest] = a.pos;
+  try {
+    if (a.flags["version"] === true) return { stdout: VERSION + "\n", exitCode: 0 };
+    if (!name || name === "help" || (a.flags["help"] === true && !name))
+      return { stdout: render(guideOut(), a.json), exitCode: 0 };
+    if (name === "inbox" && a.flags["hook"] === true)
+      return { stdout: await inboxHook({ ...a, pos: rest }, c), exitCode: 0 };
+    const command = COMMANDS[name];
+    if (!command) {
+      throw new CliError(`There's no command called ${name}.`, "Run `squeak` for the Guide.", "unknown_command");
+    }
+    if (a.flags["help"] === true) return { stdout: render(guideOut(), a.json), exitCode: 0 };
+    return { stdout: render(await command({ ...a, pos: rest }, c), a.json), exitCode: 0 };
+  } catch (err) {
+    if (name === "inbox" && a.flags["hook"] === true) return { stdout: "", exitCode: 0 };
+    const e =
+      err instanceof CliError
+        ? err
+        : new CliError(err instanceof Error ? err.message : String(err), undefined, "error");
+    if (a.json) {
+      return {
+        stdout: JSON.stringify({ error: e.code, message: e.message, ...(e.fix ? { fix: e.fix } : {}) }) + "\n",
+        exitCode: 1,
+      };
+    }
+    const text = [e.message, ...(e.fix ? [`Fix: ${e.fix}`] : [])];
+    if (e.guide) text.push("", ...GUIDE_LINES, `Next: ${GUIDE_NEXT}`);
+    return { stdout: text.join("\n") + "\n", exitCode: 1 };
+  }
+}

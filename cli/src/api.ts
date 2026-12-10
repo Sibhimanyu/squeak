@@ -1,0 +1,103 @@
+import type { Ctx } from "./context.js";
+import { DEFAULT_RELAY } from "./context.js";
+import { CliError } from "./errors.js";
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly body: Record<string, unknown>,
+  ) {
+    super(message);
+  }
+}
+
+export interface CallOptions {
+  body?: unknown;
+  duck?: string;
+}
+
+export interface Api {
+  call: <T = Record<string, unknown>>(
+    method: string,
+    path: string,
+    opts?: CallOptions,
+  ) => Promise<{ status: number; body: T }>;
+}
+
+const MAX_BUSY_RETRIES = 3;
+
+/** The relay client. Retries `busy` (503) three times, waiting what Retry-After says. */
+export function createApi(c: Ctx, token?: string): Api {
+  const base = (c.env["SQUEAK_RELAY_URL"] ?? c.env["SQUEAK_RELAY"] ?? DEFAULT_RELAY).replace(/\/+$/, "");
+  return {
+    async call<T>(method: string, path: string, opts: CallOptions = {}) {
+      const headers: Record<string, string> = { accept: "application/json" };
+      if (token) headers["x-squeak-cli"] = token;
+      if (opts.duck) headers["x-squeak-duck"] = opts.duck;
+      const init: RequestInit = { method, headers };
+      if (opts.body !== undefined) {
+        headers["content-type"] = "application/json";
+        init.body = JSON.stringify(opts.body);
+      }
+      for (let attempt = 0; ; attempt++) {
+        let res: Response;
+        try {
+          res = await c.fetch(base + path, init);
+        } catch {
+          throw new CliError(
+            `Squeak couldn't be reached at ${base}.`,
+            "Check the connection and run the command again.",
+            "offline",
+          );
+        }
+        if (res.status === 503 && attempt < MAX_BUSY_RETRIES) {
+          const wait = Number(res.headers.get("retry-after"));
+          await c.sleep((Number.isFinite(wait) && wait > 0 ? wait : 1) * 1000);
+          continue;
+        }
+        const text = await res.text();
+        let body: Record<string, unknown>;
+        try {
+          body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+        } catch {
+          body = {};
+        }
+        if (res.status >= 400) {
+          const code = typeof body["error"] === "string" ? body["error"] : res.status === 503 ? "busy" : "error";
+          const message = typeof body["message"] === "string" ? body["message"] : `Squeak answered ${res.status}.`;
+          throw new ApiError(res.status, code, message, body);
+        }
+        return { status: res.status, body: body as T };
+      }
+    },
+  };
+}
+
+/** Turn a relay error into a plain sentence and the fix. */
+export function explain(err: unknown): unknown {
+  if (!(err instanceof ApiError)) return err;
+  switch (err.code) {
+    case "not_signed_in":
+      return new CliError("Your sign-in has expired.", "Run `squeak login`.", err.code, true);
+    case "not_member":
+      return new CliError(err.message, "Ask the Owner to invite you, then run `squeak join <owner/repo>`.", err.code);
+    case "not_owner":
+      return new CliError(err.message, "Only the Pond's Owner can do that.", err.code);
+    case "invite_required":
+      return new CliError(err.message, "Ask the Owner to run `squeak invite <your email>`, then join again.", err.code);
+    case "wrong_email": {
+      const invited = typeof err.body["invitedEmail"] === "string" ? ` (${err.body["invitedEmail"]})` : "";
+      return new CliError(
+        err.message,
+        `The invite is for another account${invited}. Run \`squeak logout\`, then \`squeak login\` with that email.`,
+        err.code,
+      );
+    }
+    case "busy":
+      return new CliError("Squeak is busy right now.", "Wait a minute and run the command again.", err.code);
+    default:
+      return new CliError(err.message, undefined, err.code);
+  }
+}

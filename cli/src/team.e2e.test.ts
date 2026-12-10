@@ -1,0 +1,300 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { startCliRelay, type CliRelay } from "../../cloud/catalyst-relay/test/cli-relay-fixture.js";
+import { Person, priyaHarness, sibhiHarness } from "./e2e.test-support.js";
+import { cleanupWorlds } from "./world.test-support.js";
+
+let relay: CliRelay;
+beforeEach(async () => {
+  relay = await startCliRelay();
+});
+afterEach(async () => {
+  await relay.close();
+  cleanupWorlds();
+});
+
+/** Sibhi made the Pond and invited Priya, who joined. Each has a checkout and one Duck. */
+async function team() {
+  const sibhi = new Person(relay, "Sibhi", "sibhi@acme.com", sibhiHarness);
+  const priya = new Person(relay, "Priya", "priya@acme.com", priyaHarness);
+  const s = sibhi.checkout();
+  const p = priya.checkout();
+  const ember = (await sibhi.json(s, "start")).duck.name as string;
+  await sibhi.run(s, "invite", "priya@acme.com");
+  const joined = await priya.json(p, "join", "acme/payments");
+  const pip = joined.duck.name as string;
+  return { sibhi, priya, s, p, ember, pip };
+}
+
+describe("invite and join", () => {
+  it("sends the email and the paste line, and tells Sibhi's Duck when Priya's Duck arrives", async () => {
+    const sibhi = new Person(relay, "Sibhi", "sibhi@acme.com", sibhiHarness);
+    const priya = new Person(relay, "Priya", "priya@acme.com", priyaHarness);
+    const s = sibhi.checkout();
+    await sibhi.run(s, "start");
+    const inv = await sibhi.run(s, "invite", "priya@acme.com");
+    expect(inv.stdout).toContain("npx -y squeak-cli join github.com/acme/payments");
+    expect(relay.mails.map((m) => m.to)).toContain("priya@acme.com");
+
+    await priya.run(priya.checkout(), "join", "github.com/acme/payments");
+    const inbox = await sibhi.run(s, "inbox");
+    expect(inbox.stdout).toMatch(/joined/);
+    expect(inbox.stdout).toContain("Priya's Codex");
+  });
+
+  it("refuses someone who wasn't invited, and a Member after they are removed", async () => {
+    const { sibhi, priya, s, p } = await team();
+    const zed = new Person(relay, "Zed", "zed@acme.com", priyaHarness);
+    const refused = await zed.run(zed.checkout(), "join", "acme/payments");
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stdout).toContain("no invite");
+
+    const removed = await sibhi.run(s, "remove", "Priya");
+    expect(removed.exitCode).toBe(0);
+    const after = await priya.run(p, "say", "still here?");
+    expect(after.exitCode).toBe(1);
+  });
+
+  it("lists and cancels invites", async () => {
+    const sibhi = new Person(relay, "Sibhi", "sibhi@acme.com", sibhiHarness);
+    const s = sibhi.checkout();
+    await sibhi.run(s, "start");
+    await sibhi.run(s, "invite", "priya@acme.com");
+    expect((await sibhi.json(s, "invites")).invites).toHaveLength(1);
+    await sibhi.run(s, "uninvite", "priya@acme.com");
+    expect((await sibhi.json(s, "invites")).invites).toHaveLength(0);
+    const priya = new Person(relay, "Priya", "priya@acme.com", priyaHarness);
+    expect((await priya.run(priya.checkout(), "join", "acme/payments")).exitCode).toBe(1);
+  });
+});
+
+describe("two Ducks in one folder", () => {
+  it("need --as once there are two, and each speaks as itself", async () => {
+    const { sibhi, s, ember } = await team();
+    const second = (await sibhi.json(s, "hello", "--harness", "codex")).duck.name as string;
+    const blocked = await sibhi.run(s, "say", "hi");
+    expect(blocked.exitCode).toBe(1);
+    expect(blocked.stdout).toContain("--as <name>");
+    expect((await sibhi.run(s, "say", "from the second", "--as", second)).stdout).toContain(
+      `${second} (Sibhi's Codex): from the second`,
+    );
+    expect((await sibhi.run(s, "say", "from the first", "--as", ember)).stdout).toContain(
+      `${ember} (Sibhi's Claude Code)`,
+    );
+  });
+});
+
+describe("Tasks", () => {
+  it("are given, taken, blocked and finished, and the other Duck hears about each", async () => {
+    const { sibhi, priya, s, p, ember, pip } = await team();
+    const added = await sibhi.json(s, "task", "add", "Build the web button", "--to", pip);
+    expect(added.event.kind).toBe("task.add");
+
+    const inbox = await priya.run(p, "inbox");
+    expect(inbox.stdout).toContain("Build the web button");
+    expect(inbox.stdout).toContain("Next: squeak task take 1");
+
+    await priya.run(p, "task", "take", "1");
+    await priya.run(p, "task", "block", "1", "Waiting on the design tokens");
+    let list = await sibhi.json(s, "task", "list");
+    expect(list.tasks[0]).toMatchObject({ n: 1, state: "blocked", reason: "Waiting on the design tokens" });
+
+    await priya.run(p, "task", "take", "1");
+    const done = await priya.run(
+      p,
+      "task",
+      "done",
+      "1",
+      "--pr",
+      "https://github.com/acme/payments/pull/7",
+      "--summary",
+      "Button shipped",
+    );
+    expect(done.stdout).toContain("Button shipped");
+    list = await sibhi.json(s, "task", "list", "--state", "done");
+    expect(list.tasks[0].pr).toBe("https://github.com/acme/payments/pull/7");
+
+    const heard = await sibhi.run(s, "inbox");
+    expect(heard.stdout).toContain(`${pip} (Priya's Codex) finished Task #1`);
+    expect(ember).toBeTruthy();
+  });
+
+  it("split into smaller Tasks under the parent", async () => {
+    const { sibhi, s } = await team();
+    await sibhi.run(s, "task", "add", "Refunds");
+    await sibhi.run(s, "task", "split", "1", "Route", "Tests");
+    const list = await sibhi.json(s, "task", "list");
+    expect(list.tasks.map((t: { parent?: number }) => t.parent ?? 0)).toEqual([0, 1, 1]);
+  });
+
+  it("go to the Duck whose claimed paths match when nobody is named", async () => {
+    const { sibhi, priya, s, p, pip } = await team();
+    await sibhi.run(s, "claim", "src/api/**");
+    await priya.run(p, "claim", "web/**");
+    const r = await sibhi.run(s, "task", "add", "Fix the button", "--paths", "web/button.tsx");
+    expect(r.stdout).toContain(`Routed to ${pip} by claimed paths`);
+    const heard = await priya.run(p, "inbox");
+    expect(heard.stdout).toContain("Fix the button");
+  });
+});
+
+describe("the Board and claims", () => {
+  it("warns both ways, by name, when a claim lands on another Duck's paths", async () => {
+    const { sibhi, priya, s, p, ember, pip } = await team();
+    await sibhi.run(s, "claim", "src/api/**", "--goal", "Add refunds");
+    const over = await priya.run(p, "claim", "src/api/refunds/**");
+    expect(over.stdout).toContain(`${ember} (Sibhi's Claude Code)`);
+    expect(over.stdout).toContain("Agree in the Room");
+
+    const check = await priya.run(p, "check", "src/api/x.ts");
+    expect(check.stdout).toContain(ember);
+    const clear = await priya.run(p, "check", "web/x.ts");
+    expect(clear.stdout).toContain("not claimed by anyone else");
+
+    const heard = await sibhi.run(s, "inbox");
+    expect(heard.stdout).toContain(`${pip} (Priya's Codex) claimed`);
+
+    const board = await sibhi.run(s, "board");
+    expect(board.stdout).toContain("goal: Add refunds");
+    expect(board.stdout).toContain("claims src/api/**");
+  });
+
+  it("shows the branch and changed files from Git on the Board", async () => {
+    const { sibhi, s } = await team();
+    const { writeFile } = await import("./e2e.test-support.js");
+    const { join } = await import("node:path");
+    const { sh } = await import("./world.test-support.js");
+    sh(s, "checkout", "-q", "-b", "refunds");
+    writeFile(join(s, "refunds.ts"), "export {}\n");
+    const board = await sibhi.run(s, "board");
+    expect(board.stdout).toContain("branch refunds");
+    expect(board.stdout).toContain("1 file changed");
+  });
+});
+
+describe("the Inbox", () => {
+  it("--wait returns as soon as a teammate mentions you", async () => {
+    const { sibhi, priya, s, p, ember, pip } = await team();
+    await priya.run(p, "inbox"); // catch up
+    await sibhi.run(s, "inbox");
+    sibhi.onSleep = async () => void (await priya.run(p, "say", `@${ember} the API is yours`));
+    const r = await sibhi.run(s, "inbox", "--wait", "120");
+    expect(r.stdout).toContain(`${pip} (Priya's Codex) mentioned you: @${ember} the API is yours`);
+  });
+
+  it("--wait gives up quietly when nothing arrives", async () => {
+    const { sibhi, s, ember } = await team();
+    await sibhi.run(s, "inbox");
+    const r = await sibhi.run(s, "inbox", "--wait", "12");
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toContain(`Nothing new for ${ember} after 12s`);
+  });
+
+  it("shows only what is new each time", async () => {
+    const { sibhi, priya, s, p, ember } = await team();
+    await priya.run(p, "say", `@${ember} one`);
+    expect((await sibhi.json(s, "inbox")).items.length).toBeGreaterThan(0);
+    expect((await sibhi.json(s, "inbox")).items).toHaveLength(0);
+  });
+
+  it("feeds the agent hook once, then stays silent", async () => {
+    const { sibhi, priya, s, p, ember } = await team();
+    await sibhi.run(s, "inbox");
+    await priya.run(p, "say", `@${ember} look at this`);
+    const first = await sibhi.run(s, "inbox", "--hook");
+    expect(first.exitCode).toBe(0);
+    expect(first.stdout).toContain("look at this");
+    expect((await sibhi.run(s, "inbox", "--hook")).stdout).toBe("");
+  });
+
+  it("pauses Ducks waking each other after 8 in a row, until a person speaks", async () => {
+    const { sibhi, priya, s, p, ember, pip } = await team();
+    let paused = false;
+    for (let i = 0; i < 6 && !paused; i++) {
+      const a = await sibhi.json(s, "say", `@${pip} ping ${i}`);
+      const b = await priya.json(p, "say", `@${ember} pong ${i}`);
+      paused = [...a.warnings, ...b.warnings].some((w: { kind: string }) => w.kind === "paused");
+    }
+    expect(paused).toBe(true);
+    await sibhi.json(s, "say", `@${pip} the person says go on`, "--person");
+    const after = await sibhi.json(s, "say", `@${pip} carrying on`);
+    expect(after.warnings.some((w: { kind: string }) => w.kind === "paused")).toBe(false);
+  });
+});
+
+describe("questions for a person", () => {
+  it("reach that person's Duck first, and the answer goes back to the Duck that asked", async () => {
+    const { sibhi, priya, s, p, ember, pip } = await team();
+    await sibhi.run(s, "say", `@${pip} when you can`);
+    await sibhi.run(s, "ask", "@priya", "Ship the migration today?");
+    const inbox = await priya.json(p, "inbox");
+    expect(inbox.items[0].why).toBe("question");
+
+    const waiting = await sibhi.run(s, "board");
+    expect(waiting.stdout).toContain("waiting for an answer");
+
+    await priya.run(p, "answer", "q1", "Yes, ship it");
+    const back = await sibhi.run(s, "inbox");
+    expect(back.stdout).toContain("answered your question q1: Yes, ship it");
+    expect(ember).toBeTruthy();
+  });
+});
+
+describe("away and goodbye", () => {
+  it("shows a quiet Duck as away, and gives an abandoned Duck's Tasks back after a day", async () => {
+    const { sibhi, priya, s, p, pip } = await team();
+    await priya.run(p, "task", "add", "Docs");
+    await priya.run(p, "task", "take", "1");
+    relay.advance(16 * 60_000);
+    await sibhi.run(s, "say", "still here");
+    expect((await sibhi.run(s, "who")).stdout).toMatch(new RegExp(`${pip} .*away`));
+
+    relay.advance(25 * 3_600_000);
+    const list = await sibhi.json(s, "task", "list");
+    expect(list.tasks[0].state).toBe("open");
+  });
+
+  it("goodbye returns the Duck's Tasks to open and clears its claim", async () => {
+    const { priya, sibhi, s, p } = await team();
+    await priya.run(p, "task", "add", "Docs");
+    await priya.run(p, "task", "take", "1");
+    await priya.run(p, "claim", "docs/**");
+    const bye = await priya.run(p, "bye");
+    expect(bye.exitCode).toBe(0);
+    expect((await sibhi.json(s, "task", "list")).tasks[0].state).toBe("open");
+    expect((await sibhi.run(s, "board")).stdout).not.toContain("docs/**");
+    const then = await priya.run(p, "say", "hello?");
+    expect(then.stdout).toContain("hello");
+  });
+});
+
+describe("watch", () => {
+  it("shows the Board, Tasks and Room in one frame that fits 80 columns", async () => {
+    const { sibhi, priya, s, p, pip } = await team();
+    await priya.run(
+      p,
+      "task",
+      "add",
+      "Build the button with a very long title that goes on and on and on and on forever",
+    );
+    await priya.run(p, "task", "take", "1");
+    await sibhi.run(s, "say", `@${pip} go`);
+    const r = await sibhi.run(s, "watch", "--once");
+    expect(r.exitCode).toBe(0);
+    for (const line of r.stdout.split("\n")) expect(line.length).toBeLessThanOrEqual(80);
+    expect(r.stdout).toContain("Board");
+    expect(r.stdout).toContain("Tasks");
+    expect(r.stdout).toContain("Room");
+    expect(r.stdout).toContain(pip);
+  });
+});
+
+describe("sign out", () => {
+  it("forgets the account on this machine", async () => {
+    const { sibhi, s } = await team();
+    expect((await sibhi.run(s, "whoami")).stdout).toContain("Signed in as Sibhi");
+    await sibhi.run(s, "logout");
+    const r = await sibhi.run(s, "board");
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout).toContain("not signed in");
+  });
+});
