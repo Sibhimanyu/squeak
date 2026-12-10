@@ -1,0 +1,373 @@
+// The Squeak CLI's relay routes (cli/docs/api.md), driven over HTTP against the real handler with in-memory stores: what a
+// person or their agent would notice, one behaviour at a time.
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { startCliRelay, type CliRelay } from "./cli-relay-fixture";
+
+const REMOTE = "github.com/acme/payments";
+const HOUR = 60 * 60 * 1000;
+
+let relay: CliRelay;
+beforeEach(async () => {
+  relay = await startCliRelay();
+});
+afterEach(() => relay.close());
+
+type Reply = { status: number; json: any; headers: Headers };
+async function call(token: string | null, method: string, path: string, body?: unknown, duck?: string): Promise<Reply> {
+  const r = await fetch(`${relay.url}${path}`, {
+    method,
+    headers: {
+      ...(token ? { "x-squeak-cli": token } : {}),
+      ...(duck ? { "x-squeak-duck": duck } : {}),
+      ...(body !== undefined ? { "content-type": "application/json" } : {}),
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  const text = await r.text();
+  return { status: r.status, json: text ? JSON.parse(text) : undefined, headers: r.headers };
+}
+
+/** Sibhi owns a Pond for REMOTE; Priya is invited and has joined. Each has one Duck. */
+async function team() {
+  const sibhi = await relay.signIn("sibhi@acme.com", "Sibhi Raj");
+  const priya = await relay.signIn("priya@acme.com", "Priya Nair");
+  const pond = (await call(sibhi, "POST", "/cli/ponds", { remote: REMOTE, name: "payments" })).json.pond;
+  await call(sibhi, "POST", `/cli/ponds/${pond.id}/invites`, { email: "priya@acme.com" });
+  await call(priya, "POST", `/cli/ponds/${pond.id}/join`);
+  const p = `/cli/ponds/${pond.id}`;
+  const ember = (await call(sibhi, "POST", `${p}/ducks`, { harness: "claude-code", intent: "api work" })).json.duck;
+  const pip = (await call(priya, "POST", `${p}/ducks`, { harness: "codex" })).json.duck;
+  const ev = (who: "s" | "p", body: object) =>
+    call(who === "s" ? sibhi : priya, "POST", `${p}/events`, body, (who === "s" ? ember : pip).id);
+  const inbox = async (who: "s" | "p", after = 0) =>
+    (await call(who === "s" ? sibhi : priya, "GET", `${p}/inbox?duck=${(who === "s" ? ember : pip).id}&after=${after}`))
+      .json;
+  const state = async () => (await call(sibhi, "GET", `${p}/state`, undefined, ember.id)).json;
+  return { sibhi, priya, pond, p, ember, pip, ev, inbox, state };
+}
+
+describe("signing in the CLI from a browser", () => {
+  it("is pending until approved, hands out the token once, and refuses a stale or wrong request", async () => {
+    const start = (await call(null, "POST", "/cli/signin")).json;
+    expect(start.code).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    expect(start.url).toContain(`/app/cli-approve.html?request=${start.request}`);
+    expect((await call(null, "GET", `/cli/signin/${start.request}`)).status).toBe(202);
+
+    // nobody signed in in the browser, then the wrong code, then the right one
+    expect((await call(null, "POST", `/cli/signin/${start.request}/approve`, { code: start.code })).status).toBe(401);
+    relay.browserSession({ email: "priya@acme.com", name: "Priya Nair" });
+    expect((await call(null, "POST", `/cli/signin/${start.request}/approve`, { code: "ZZZZ-ZZZZ" })).status).toBe(400);
+    expect((await call(null, "POST", `/cli/signin/${start.request}/approve`, { code: start.code })).status).toBe(204);
+
+    const done = await call(null, "GET", `/cli/signin/${start.request}`);
+    expect(done.status).toBe(200);
+    expect(done.json).toMatchObject({ state: "done", email: "priya@acme.com", name: "Priya Nair" });
+    expect((await call(done.json.token, "GET", "/cli/me")).json).toMatchObject({
+      email: "priya@acme.com",
+      name: "Priya Nair",
+    });
+    // handed out once, then gone
+    expect((await call(null, "GET", `/cli/signin/${start.request}`)).status).toBe(410);
+
+    // an unapproved request dies after ten minutes
+    const stale = (await call(null, "POST", "/cli/signin")).json;
+    relay.advance(11 * 60 * 1000);
+    const late = await call(null, "GET", `/cli/signin/${stale.request}`);
+    expect(late.status).toBe(410);
+    expect(late.json.error).toBe("expired");
+  });
+
+  it("does not take no token, a bad one or an expired one", async () => {
+    expect((await call(null, "GET", "/cli/me")).json.error).toBe("not_signed_in");
+    expect((await call("ct.nope", "GET", "/cli/me")).status).toBe(401);
+    const token = await relay.signIn("a@acme.com", "A");
+    expect((await call(token, "GET", "/cli/me")).status).toBe(200);
+    relay.advance(91 * 24 * HOUR);
+    expect((await call(token, "GET", "/cli/me")).status).toBe(401);
+  });
+});
+
+describe("making a Pond", () => {
+  it("makes one per remote and gives the same Pond back the second time", async () => {
+    const token = await relay.signIn("sibhi@acme.com", "Sibhi Raj");
+    const made = await call(token, "POST", "/cli/ponds", { remote: REMOTE, name: "payments" });
+    expect(made.status).toBe(201);
+    expect(made.json.pond).toMatchObject({ remote: REMOTE, name: "payments", role: "owner" });
+    const again = await call(token, "POST", "/cli/ponds", { remote: REMOTE, name: "payments" });
+    expect(again.status).toBe(200);
+    expect(again.json).toMatchObject({ existing: true, pond: { id: made.json.pond.id } });
+    const other = await call(token, "POST", "/cli/ponds", { remote: "github.com/acme/web", name: "web" });
+    expect(other.json.pond.id).not.toBe(made.json.pond.id);
+    const byRemote = await call(token, "GET", `/cli/ponds?remote=${REMOTE}`);
+    expect(byRemote.json.ponds.map((p: any) => p.id)).toEqual([made.json.pond.id]);
+    expect((await call(token, "POST", "/cli/ponds", { remote: "https://github.com/a/b.git", name: "x" })).status).toBe(
+      400,
+    );
+  });
+});
+
+describe("inviting and joining", () => {
+  it("emails the invite, lets the invited person join, and tells the Pond's Ducks", async () => {
+    const sibhi = await relay.signIn("sibhi@acme.com", "Sibhi Raj");
+    const priya = await relay.signIn("priya@acme.com", "Priya Nair");
+    const pond = (await call(sibhi, "POST", "/cli/ponds", { remote: REMOTE, name: "payments" })).json.pond;
+    const p = `/cli/ponds/${pond.id}`;
+    const ember = (await call(sibhi, "POST", `${p}/ducks`, { harness: "claude-code" })).json.duck;
+
+    expect((await call(priya, "POST", `${p}/invites`, { email: "x@acme.com" })).json.error).toBe("not_member");
+    const inv = await call(sibhi, "POST", `${p}/invites`, { email: "Priya@Acme.com" });
+    expect(inv.status).toBe(201);
+    expect(inv.json.pasteLine).toBe(
+      `Use Squeak to join Sibhi Raj on ${REMOTE}. Run \`npx -y squeak-cli join ${REMOTE}\``,
+    );
+    expect(relay.mails).toHaveLength(1);
+    expect(relay.mails[0]).toMatchObject({ to: "priya@acme.com" });
+    expect(relay.mails[0]!.text).toContain(inv.json.pasteLine);
+
+    const waiting = await call(priya, "GET", "/cli/invites");
+    expect(waiting.json.invites).toMatchObject([
+      { pond: { id: pond.id, remote: REMOTE }, from: { name: "Sibhi Raj" } },
+    ]);
+    expect((await call(priya, "POST", `${p}/join`)).json.pond).toMatchObject({ id: pond.id, role: "member" });
+    expect((await call(priya, "GET", "/cli/invites")).json.invites).toEqual([]);
+    expect((await call(priya, "GET", `/cli/ponds?remote=${REMOTE}`)).json.ponds).toHaveLength(1);
+    const detail = (await call(sibhi, "GET", p)).json;
+    expect(detail.members.map((m: any) => m.name).sort()).toEqual(["Priya Nair", "Sibhi Raj"]);
+
+    const news = (await call(sibhi, "GET", `${p}/inbox?duck=${ember.id}`)).json;
+    expect(news.items.map((i: any) => [i.why, i.event.kind])).toEqual([["joined", "join"]]);
+  });
+
+  it("expires an invite after seven days", async () => {
+    const sibhi = await relay.signIn("sibhi@acme.com", "Sibhi Raj");
+    const priya = await relay.signIn("priya@acme.com", "Priya Nair");
+    const pond = (await call(sibhi, "POST", "/cli/ponds", { remote: REMOTE, name: "payments" })).json.pond;
+    await call(sibhi, "POST", `/cli/ponds/${pond.id}/invites`, { email: "priya@acme.com" });
+    relay.advance(8 * 24 * HOUR);
+    expect((await call(priya, "GET", "/cli/invites")).json.invites).toEqual([]);
+    expect((await call(priya, "POST", `/cli/ponds/${pond.id}/join`)).json.error).toBe("invite_required");
+  });
+
+  it("refuses somebody who is not the invited address, saying which address it was for", async () => {
+    const sibhi = await relay.signIn("sibhi@acme.com", "Sibhi Raj");
+    const eve = await relay.signIn("eve@elsewhere.org", "Eve");
+    const pond = (await call(sibhi, "POST", "/cli/ponds", { remote: REMOTE, name: "payments" })).json.pond;
+    await call(sibhi, "POST", `/cli/ponds/${pond.id}/invites`, { email: "priya@acme.com" });
+    const refused = await call(eve, "POST", `/cli/ponds/${pond.id}/join`);
+    expect(refused.status).toBe(403);
+    expect(refused.json).toMatchObject({ error: "wrong_email", invitedEmail: "p***@a***.com" });
+    // joining by repository finds the same answer
+    expect((await call(eve, "GET", `/cli/invites?remote=${REMOTE}`)).json.error).toBe("wrong_email");
+    // and nothing leaked in: Eve is in no Pond
+    expect((await call(eve, "GET", "/cli/ponds")).json.ponds).toEqual([]);
+    expect((await call(eve, "GET", `/cli/ponds/${pond.id}/state`)).json.error).toBe("not_member");
+  });
+
+  it("has no way in without an invite", async () => {
+    const sibhi = await relay.signIn("sibhi@acme.com", "Sibhi Raj");
+    const eve = await relay.signIn("eve@elsewhere.org", "Eve");
+    const pond = (await call(sibhi, "POST", "/cli/ponds", { remote: REMOTE, name: "payments" })).json.pond;
+    expect((await call(eve, "POST", `/cli/ponds/${pond.id}/join`)).json.error).toBe("invite_required");
+  });
+});
+
+describe("removing a Member", () => {
+  it("shuts them and their Ducks out at once", async () => {
+    const t = await team();
+    expect((await call(t.priya, "DELETE", `/cli/ponds/${t.pond.id}/members/anyone`)).json.error).toBe("not_owner");
+    const priyaId = (await call(t.sibhi, "GET", t.p)).json.members.find((m: any) => m.name === "Priya Nair").userId;
+    expect((await call(t.sibhi, "DELETE", `${t.p}/members/${priyaId}`)).status).toBe(204);
+
+    expect((await call(t.priya, "GET", `${t.p}/state`)).json.error).toBe("not_member");
+    expect((await t.ev("p", { kind: "say", text: "still here" })).json.error).toBe("not_member");
+    expect((await call(t.priya, "GET", "/cli/ponds")).json.ponds).toEqual([]);
+    const s = await t.state();
+    expect(s.ducks.map((d: any) => d.name)).toEqual([t.ember.name]);
+    expect(s.members).toHaveLength(1);
+  });
+});
+
+describe("saying hello", () => {
+  it("gives every Duck of a Pond a different name", async () => {
+    const sibhi = await relay.signIn("sibhi@acme.com", "Sibhi Raj");
+    const pond = (await call(sibhi, "POST", "/cli/ponds", { remote: REMOTE, name: "payments" })).json.pond;
+    const names: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      const r = await call(sibhi, "POST", `/cli/ponds/${pond.id}/ducks`, { harness: "claude-code", model: "opus" });
+      expect(r.status).toBe(201);
+      expect(r.json.duck).toMatchObject({ harness: "claude-code", presence: "active", owner: { name: "Sibhi Raj" } });
+      names.push(r.json.duck.name);
+    }
+    expect(new Set(names).size).toBe(12);
+  });
+
+  it("makes goodbye free the Duck's Tasks and Claim", async () => {
+    const t = await team();
+    await t.ev("p", { kind: "claim", paths: ["web/**"] });
+    await t.ev("s", { kind: "task.add", title: "Build the cart", to: t.pip.name });
+    await t.ev("p", { kind: "task.take", task: 1 });
+    expect((await call(t.priya, "DELETE", `${t.p}/ducks/${t.pip.id}`)).status).toBe(204);
+    const s = await t.state();
+    expect(s.ducks.map((d: any) => d.name)).toEqual([t.ember.name]);
+    expect(s.tasks[0]).toMatchObject({ n: 1, state: "open" });
+    expect(s.tasks[0].by).toBeUndefined();
+    expect((await t.ev("p", { kind: "say", text: "hi" })).json.error).toBe("duck_gone");
+  });
+});
+
+describe("Tasks", () => {
+  it("are given, taken and done, each change reaching the other Duck", async () => {
+    const t = await team();
+    const added = await t.ev("s", { kind: "task.add", title: "Refund endpoint", detail: "POST /refunds", to: "Pip" });
+    expect(added.status).toBe(201);
+    expect(added.json.event).toMatchObject({ kind: "task.add", task: 1 });
+    const pipSees = (await t.inbox("p")).items.find((i: any) => i.why === "task");
+    expect(pipSees.event).toMatchObject({ kind: "task.add", title: "Refund endpoint", detail: "POST /refunds" });
+    expect((await t.state()).tasks[0]).toMatchObject({ n: 1, state: "open", to: { name: "Pip" } });
+
+    expect((await t.ev("p", { kind: "task.take", task: 1 })).status).toBe(201);
+    expect((await t.state()).tasks[0]).toMatchObject({ state: "taken", by: { name: "Pip" } });
+    // a second Duck can't take what Pip holds
+    expect((await t.ev("s", { kind: "task.take", task: 1 })).json.message).toContain("already taken by Pip");
+
+    await t.ev("p", { kind: "task.done", task: 1, summary: "Shipped", pr: "https://github.com/acme/payments/pull/9" });
+    const s = await t.state();
+    expect(s.tasks[0]).toMatchObject({ state: "done", pr: "https://github.com/acme/payments/pull/9" });
+    expect(s.ducks.find((d: any) => d.name === "Pip").state).toBe("idle");
+    const emberSees = (await t.inbox("s")).items.map((i: any) => [i.why, i.event.kind]);
+    expect(emberSees).toContainEqual(["task", "task.done"]);
+    const room = (await call(t.sibhi, "GET", `${t.p}/events?after=0`)).json.events;
+    expect(room.find((e: any) => e.kind === "task.done")).toMatchObject({ milestone: true, summary: "Shipped" });
+  });
+
+  it("go, when unaddressed, to the Duck whose claimed paths they touch, else stay open", async () => {
+    const t = await team();
+    await t.ev("p", { kind: "claim", paths: ["web/**"] });
+    const routed = await t.ev("s", { kind: "task.add", title: "Fix the login form", paths: ["web/login.tsx"] });
+    expect(routed.json.routed).toEqual({ to: { id: t.pip.id, name: "Pip" }, why: "paths" });
+    expect((await t.inbox("p")).items.some((i: any) => i.why === "task")).toBe(true);
+    expect((await t.state()).tasks[0].to).toMatchObject({ name: "Pip" });
+
+    // paths named only in the title count too
+    const byTitle = await t.ev("s", { kind: "task.add", title: "Tidy web/cart.tsx" });
+    expect(byTitle.json.routed.why).toBe("paths");
+
+    const open = await t.ev("s", { kind: "task.add", title: "Write the release notes" });
+    expect(open.json.routed).toBeUndefined();
+    expect((await t.state()).tasks[2]).toMatchObject({ n: 3, state: "open" });
+    expect((await t.state()).tasks[2].to).toBeUndefined();
+  });
+});
+
+describe("claims", () => {
+  it("warn both Ducks when two Claims overlap, and say so in the Room", async () => {
+    const t = await team();
+    await t.ev("p", { kind: "claim", paths: ["src/**"] });
+    const r = await t.ev("s", { kind: "claim", paths: ["src/api/**", "docs/**"] });
+    expect(r.json.warnings).toEqual([
+      {
+        kind: "overlap",
+        path: "src/api/**",
+        duck: { id: t.pip.id, name: "Pip", owner: expect.any(Object) },
+        claim: "src/**",
+      },
+    ]);
+    expect((await t.inbox("p")).items.map((i: any) => i.why)).toContain("claim");
+    const room = (await call(t.sibhi, "GET", `${t.p}/events?after=0`)).json.events;
+    expect(room.at(-1)).toMatchObject({ kind: "say", text: expect.stringContaining("overlaps Pip") });
+    const check = await call(t.sibhi, "GET", `${t.p}/check?paths=src/pay/a.ts,README.md`, undefined, t.ember.id);
+    expect(check.json.overlaps).toMatchObject([{ path: "src/pay/a.ts", claim: "src/**", duck: { name: "Pip" } }]);
+    // the Board shows who is where
+    await call(t.priya, "POST", `${t.p}/ducks/${t.pip.id}/beat`, { branch: "pip/web", changed: ["web/a.ts"] });
+    expect((await t.state()).ducks.find((d: any) => d.name === "Pip")).toMatchObject({
+      branch: "pip/web",
+      changed: ["web/a.ts"],
+      claim: ["src/**"],
+    });
+  });
+});
+
+describe("questions for a person", () => {
+  it("land first in that person's Duck's inbox, and the answer goes back to the asking Duck", async () => {
+    const t = await team();
+    await t.ev("s", { kind: "say", text: "morning @Pip, I'm on the API" });
+    const asked = await t.ev("s", { kind: "ask", to: "Priya", text: "Which currency do refunds use?" });
+    expect(asked.json.event).toMatchObject({ kind: "ask", question: 1 });
+    await t.ev("s", { kind: "say", text: "also @Pip see the schema" });
+
+    const items = (await t.inbox("p")).items.filter((i: any) => i.why !== "joined");
+    expect(items.map((i: any) => i.why)).toEqual(["question", "mention", "mention"]);
+    expect((await t.state()).ducks.find((d: any) => d.name === t.ember.name).state).toBe("waiting");
+    expect((await t.state()).questions).toMatchObject([{ n: 1, answered: false, to: { name: "Priya Nair" } }]);
+
+    // Sibhi's own Duck can't answer a question meant for Priya
+    expect((await t.ev("s", { kind: "answer", question: "q1", text: "EUR" })).status).toBe(400);
+    await t.ev("p", { kind: "answer", question: "q1", text: "Always EUR" });
+    const back = (await t.inbox("s")).items.find((i: any) => i.why === "answer");
+    expect(back.event).toMatchObject({ text: "Always EUR", person: true });
+    expect((await t.state()).questions[0].answered).toBe(true);
+    expect((await t.state()).ducks.find((d: any) => d.name === t.ember.name).state).not.toBe("waiting");
+  });
+});
+
+describe("Ducks waking each other", () => {
+  it("pause after eight in a row with nobody speaking, and a person's word starts them again", async () => {
+    const t = await team();
+    for (let i = 1; i <= 7; i++) {
+      const r = await t.ev(i % 2 ? "s" : "p", { kind: "say", text: `ping @${i % 2 ? "Pip" : t.ember.name} ${i}` });
+      expect(r.json.warnings).toEqual([]);
+    }
+    const eighth = await t.ev("s", { kind: "say", text: "ping @Pip 8" });
+    expect(eighth.json.warnings).toEqual([{ kind: "paused" }]);
+    const room = (await call(t.sibhi, "GET", `${t.p}/events?after=0`)).json.events;
+    expect(room.at(-1).kind).toBe("paused");
+
+    // still accepted, but what it wakes says to wait
+    const during = await t.ev("p", { kind: "say", text: `@${t.ember.name} are you there?` });
+    expect(during.status).toBe(201);
+    const emberItems = (await t.inbox("s")).items;
+    expect(emberItems.at(-2)).toMatchObject({ why: "paused" });
+    expect(emberItems.at(-1)).toMatchObject({ why: "mention", paused: true });
+
+    // a person speaks through a Duck: normal again
+    await t.ev("s", { kind: "say", text: "carry on", person: true });
+    const after = await t.ev("p", { kind: "say", text: `@${t.ember.name} ok` });
+    expect(after.json.warnings).toEqual([]);
+    expect(after.json.event.paused).toBeUndefined();
+  });
+});
+
+describe("Ducks that go quiet", () => {
+  it("say goodbye after 24 hours on their own, and their Tasks open again", async () => {
+    const t = await team();
+    await t.ev("s", { kind: "task.add", title: "Refund endpoint", to: "Pip" });
+    await t.ev("p", { kind: "task.take", task: 1 });
+    relay.advance(2 * HOUR);
+    // 15 minutes of silence shows as away, not gone
+    expect((await t.state()).ducks.find((d: any) => d.name === "Pip").presence).toBe("away");
+    relay.advance(23 * HOUR);
+
+    const s = await t.state(); // Sibhi's Duck is the one reading, so it stays
+    expect(s.ducks.map((d: any) => d.name)).toEqual([t.ember.name]);
+    expect(s.tasks[0]).toMatchObject({ n: 1, state: "open" });
+    expect(s.tasks[0].by).toBeUndefined();
+    const room = (await call(t.sibhi, "GET", `${t.p}/events?after=0`)).json.events;
+    expect(room.filter((e: any) => e.kind === "bye")).toHaveLength(1);
+    expect((await t.ev("p", { kind: "say", text: "back" })).json.error).toBe("duck_gone");
+  });
+});
+
+describe("when Catalyst is busy", () => {
+  it("answers 503 busy with a Retry-After, never a server error", async () => {
+    const token = await relay.signIn("sibhi@acme.com", "Sibhi Raj");
+    relay.breakStore(
+      Object.assign(new Error("Concurrency limit reached for the feature COMPONENT"), { statusCode: 429 }),
+    );
+    const r = await call(token, "GET", "/cli/ponds");
+    expect(r.status).toBe(503);
+    expect(r.json.error).toBe("busy");
+    expect(r.headers.get("retry-after")).toBe("2");
+    relay.breakStore(null);
+    expect((await call(token, "GET", "/cli/ponds")).status).toBe(200);
+  });
+});
