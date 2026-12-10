@@ -66,7 +66,16 @@ export class Person {
     };
   }
 
-  run(cwd: string, ...argv: string[]): Promise<Result> {
+  /** Runs a command the way an agent would: when sign-in is needed, `login --wait` while this person approves, then redo it. */
+  async run(cwd: string, ...argv: string[]): Promise<Result> {
+    const r = await run(argv, this.ctx(cwd));
+    if (
+      r.exitCode !== 0 ||
+      (!r.stdout.includes('"state":"waiting_for_signin"') && !r.stdout.includes("Sign-in needs your person"))
+    )
+      return r;
+    this.progress.push(r.stdout);
+    await run(["login", "--wait"], this.ctx(cwd));
     return run(argv, this.ctx(cwd));
   }
 
@@ -74,7 +83,7 @@ export class Person {
   // Scenario tests read answers freely, so the default shape is loose on purpose.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   async json<T = Record<string, any>>(cwd: string, ...argv: string[]): Promise<T> {
-    const r = await run([...argv, "--json"], this.ctx(cwd));
+    const r = await this.run(cwd, ...argv, "--json");
     if (r.exitCode !== 0) throw new Error(`squeak ${argv.join(" ")} failed: ${r.stdout}`);
     return JSON.parse(r.stdout) as T;
   }

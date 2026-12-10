@@ -35,23 +35,25 @@ function waitingOut(p: PendingSignin): Out {
   return {
     data: { state: "waiting_for_signin", url: p.url, code: p.code, expiresAt: p.expiresAt },
     lines: [
-      "Sign-in needs your person. Show them this link and code, then run `squeak login --wait`:",
+      "Sign-in needs your person. First show them this link and code in chat, then run `squeak login --wait`:",
       p.url,
       `Code: ${p.code}`,
     ],
     next: "squeak login --wait",
-    exitCode: 2,
   };
 }
 
 /**
- * Device sign-in in two phases, because an agent's tool call times out. Create (or resume) the request, open the
- * browser, poll for about 90 seconds; if the person hasn't approved yet, keep the request on disk and say so.
+ * Device sign-in in two phases. A host shows a command's output only when it finishes, so the first phase must not
+ * block: create (or resume) the request, open the browser and return the link and code at once. Only
+ * `squeak login --wait` polls, for about 90 seconds, and keeps the request on disk if the person hasn't approved.
  */
 export async function signIn(c: Ctx, a: Args): Promise<SignIn> {
   const api = createApi(c);
+  const wait = has(a, "wait");
   for (let round = 0; round < 2; round++) {
     let p = await loadPending(c);
+    const fresh = !p;
     if (!p) {
       try {
         p = (await api.call<PendingSignin>("POST", "/cli/signin")).body;
@@ -59,12 +61,13 @@ export async function signIn(c: Ctx, a: Args): Promise<SignIn> {
         throw explain(err);
       }
       await savePending(c, p);
-      c.progress(`${waitingOut(p).lines.join("\n")}\n`);
+      if (wait) c.progress(`${waitingOut(p).lines.join("\n")}\n`);
       if (!has(a, "no-open")) c.openUrl(p.url);
     }
     const interval = Math.max(1, p.interval || 2) * 1000;
     const deadline = Math.min(p.expiresAt, c.now() + SIGNIN_WAIT_MS);
     let expired = false;
+    if (!wait && fresh) return { waiting: waitingOut(p) };
     while (!expired) {
       try {
         const r = (await api.call<SigninDone>("GET", `/cli/signin/${encodeURIComponent(p.request)}`)).body;
@@ -83,7 +86,7 @@ export async function signIn(c: Ctx, a: Args): Promise<SignIn> {
         if (err instanceof ApiError && err.status === 410) expired = true;
         else throw explain(err);
       }
-      if (expired || c.now() >= deadline) break;
+      if (expired || !wait || c.now() >= deadline) break;
       await c.sleep(interval);
     }
     if (!expired && c.now() < p.expiresAt) return { waiting: waitingOut(p) };
