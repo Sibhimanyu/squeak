@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <title>Sign in the Squeak CLI</title>
+    <style>
+      body {
+        font:
+          16px/1.5 -apple-system,
+          system-ui,
+          sans-serif;
+        margin: 0;
+        background: #09090b;
+        color: #f4f4f5;
+        display: grid;
+        place-items: center;
+        min-height: 100vh;
+        text-align: center;
+      }
+      main {
+        padding: 24px;
+        max-width: 380px;
+      }
+      h1 {
+        font-size: 24px;
+        line-height: 1.2;
+        margin: 0 0 12px;
+      }
+      p {
+        color: #a1a1aa;
+        margin: 0 0 16px;
+      }
+      .code {
+        font:
+          600 32px/1.2 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        letter-spacing: 0.08em;
+        color: #f4f4f5;
+        margin: 8px 0 20px;
+      }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        font:
+          600 24px/1.2 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        letter-spacing: 0.08em;
+        text-align: center;
+        text-transform: uppercase;
+        padding: 12px;
+        border-radius: 8px;
+        border: 1px solid #3f3f46;
+        background: #18181b;
+        color: #f4f4f5;
+        margin-bottom: 16px;
+      }
+      button {
+        width: 100%;
+        padding: 14px;
+        border: 0;
+        border-radius: 8px;
+        background: #fcd02c;
+        color: #18181b;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button[disabled] {
+        opacity: 0.6;
+        cursor: default;
+      }
+      [hidden] {
+        display: none;
+      }
+      @media (prefers-color-scheme: light) {
+        body {
+          background: #faf9f7;
+          color: #292622;
+        }
+        p {
+          color: #67625e;
+        }
+        .code {
+          color: #292622;
+        }
+        input {
+          background: #ffffff;
+          border-color: #d4d0cb;
+          color: #292622;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1 id="title">Sign in the Squeak CLI</h1>
+      <p id="note">One moment.</p>
+      <div class="code" id="code" hidden></div>
+      <input id="typed" placeholder="ABCD-EFGH" autocomplete="off" spellcheck="false" maxlength="9" hidden />
+      <button id="go" hidden>Sign in the Squeak CLI</button>
+      <p id="msg" role="status"></p>
+    </main>
+    <script>
+      (function () {
+        var API = "/server/squeak_relay";
+        var request = new URLSearchParams(location.search).get("request") || "";
+        var fromFragment = new URLSearchParams((location.hash || "").replace(/^#/, "")).get("code") || "";
+        var $ = function (id) {
+          return document.getElementById(id);
+        };
+        var note = $("note");
+        var msg = $("msg");
+        var go = $("go");
+        var typed = $("typed");
+        var codeBox = $("code");
+
+        function say(text) {
+          msg.textContent = text;
+        }
+        function done() {
+          $("title").textContent = "You can go back to your agent.";
+          note.textContent = "The Squeak CLI is signed in.";
+          go.hidden = true;
+          typed.hidden = true;
+          codeBox.hidden = true;
+          say("");
+        }
+        function signedOut() {
+          $("title").textContent = "Sign in to Squeak first";
+          note.textContent = "Then you can sign in the Squeak CLI.";
+          go.textContent = "Sign in to Squeak";
+          go.hidden = false;
+          go.onclick = function () {
+            var back = location.pathname + location.search + location.hash;
+            location.href = "/__catalyst/auth/login?redirect_url=" + encodeURIComponent(back);
+          };
+        }
+        function ready() {
+          note.textContent = fromFragment
+            ? "Check that this code matches the one in your terminal."
+            : "Type the code shown in your terminal.";
+          if (fromFragment) {
+            codeBox.textContent = fromFragment;
+            codeBox.hidden = false;
+          } else typed.hidden = false;
+          go.hidden = false;
+          go.onclick = function () {
+            var code = fromFragment || typed.value;
+            if (!code.trim()) return say("Type the code first.");
+            go.disabled = true;
+            say("");
+            fetch(API + "/cli/signin/" + encodeURIComponent(request) + "/approve", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ code: code }),
+            })
+              .then(function (r) {
+                if (r.status === 204) return done();
+                go.disabled = false;
+                if (r.status === 410) return say("This sign-in expired. Start again from your agent.");
+                if (r.status === 401) return signedOut();
+                if (r.status === 400) return say("That code does not match. Check your terminal.");
+                say("Something went wrong. Try again.");
+              })
+              .catch(function () {
+                go.disabled = false;
+                say("Squeak could not be reached. Try again.");
+              });
+          };
+        }
+
+        if (!request) {
+          $("title").textContent = "This link is not complete";
+          note.textContent = "Run the sign-in again from your agent.";
+          return;
+        }
+        fetch(API + "/me", { credentials: "same-origin" })
+          .then(function (r) {
+            if (r.status === 200) return ready();
+            if (r.status === 401) return signedOut();
+            note.textContent = "Squeak is busy for a moment. Reload to try again.";
+          })
+          .catch(function () {
+            note.textContent = "Squeak could not be reached. Reload to try again.";
+          });
+      })();
+    </script>
+  </body>
+</html>
