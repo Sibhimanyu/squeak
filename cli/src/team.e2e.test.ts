@@ -26,13 +26,27 @@ async function team() {
 }
 
 describe("invite and join", () => {
+  it("says plainly whether the invite email went out, and always gives the paste line", async () => {
+    const sibhi = new Person(relay, "Sibhi", "sibhi@acme.com", sibhiHarness);
+    const s = sibhi.checkout();
+    await sibhi.json(s, "start");
+    const sent = await sibhi.run(s, "invite", "priya@acme.com");
+    expect(sent.stdout).toContain("Invite emailed to priya@acme.com. You can also send them this line:");
+    relay.failMail = true;
+    const failed = await sibhi.run(s, "invite", "pip@acme.com");
+    expect(failed.stdout).toContain(
+      "The invite is saved, but the email couldn't be sent. Send them this line yourself:",
+    );
+    expect(failed.stdout).toContain("npx -y squeak-cli@latest join github.com/acme/payments");
+  });
+
   it("sends the email and the paste line, and tells Sibhi's Duck when Priya's Duck arrives", async () => {
     const sibhi = new Person(relay, "Sibhi", "sibhi@acme.com", sibhiHarness);
     const priya = new Person(relay, "Priya", "priya@acme.com", priyaHarness);
     const s = sibhi.checkout();
     await sibhi.run(s, "start");
     const inv = await sibhi.run(s, "invite", "priya@acme.com");
-    expect(inv.stdout).toContain("npx -y squeak-cli join github.com/acme/payments");
+    expect(inv.stdout).toContain("npx -y squeak-cli@latest join github.com/acme/payments");
     expect(relay.mails.map((m) => m.to)).toContain("priya@acme.com");
 
     await priya.run(priya.checkout(), "join", "github.com/acme/payments");

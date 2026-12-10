@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { basename, join as joinPath } from "node:path";
 import { createApi } from "../api.js";
 import type { Args } from "../args.js";
-import { ensureLogin } from "./account.js";
+import { accountOf, ensureLogin, signedInLine } from "./account.js";
 import { requireLogin } from "../config.js";
 import type { Ctx } from "../context.js";
 import { CliError } from "../errors.js";
@@ -70,8 +70,9 @@ export async function start(a: Args, c: Ctx): Promise<Out> {
   st.pond = { id: pond.id, name: pond.name, remote: pond.remote };
   await writeState(repo.gitDir, st);
   const s = await openSession(c, a, login);
-  const lines: string[] = [];
-  const data: Record<string, unknown> = { pond: st.pond, made, joined };
+  const account = accountOf(login);
+  const lines: string[] = [signedInLine(account)];
+  const data: Record<string, unknown> = { account, pond: st.pond, made, joined };
   lines.push(
     made
       ? `${login.name} made Pond ${pond.name} for ${repo.remote}.`
@@ -111,7 +112,8 @@ export async function join(a: Args, c: Ctx): Promise<Out> {
   const looksLikeRemote = target.includes("/");
   const remote = looksLikeRemote ? normaliseRemote(target) : undefined;
   let pond: Pond | undefined;
-  const lines: string[] = [];
+  const account = accountOf(login);
+  const lines: string[] = [signedInLine(account)];
   if (remote) {
     const found = await callPlain<{ ponds: Pond[] }>(api, "GET", `/cli/ponds?remote=${encodeURIComponent(remote)}`);
     pond = found.ponds[0];
@@ -158,7 +160,7 @@ export async function join(a: Args, c: Ctx): Promise<Out> {
   const st = await readState(repo.gitDir);
   st.pond = { id: pond.id, name: pond.name, remote: pond.remote };
   await writeState(repo.gitDir, st);
-  const data: Record<string, unknown> = { pond: st.pond, folder: where };
+  const data: Record<string, unknown> = { account, pond: st.pond, folder: where };
   const inner: Ctx = { ...c, cwd: where };
   const s = await openSession(inner, a, login);
   if (s.st.ducks.length === 0) {
@@ -178,17 +180,19 @@ export async function invite(a: Args, c: Ctx): Promise<Out> {
     throw new CliError("Give the email address to invite.", "Run `squeak invite priya@acme.com`.", "bad_request");
   }
   const s = await openSession(c, a);
-  const r = await s.call<{ invite: { email: string; expiresAt: number | string }; pasteLine: string }>(
-    "POST",
-    `/cli/ponds/${s.pond().id}/invites`,
-    { email },
-  );
+  const r = await s.call<{
+    invite: { email: string; expiresAt: number | string };
+    pasteLine: string;
+    mailed?: boolean;
+  }>("POST", `/cli/ponds/${s.pond().id}/invites`, { email });
   return {
-    data: { invite: r.invite, pasteLine: r.pasteLine },
+    data: { invite: r.invite, pasteLine: r.pasteLine, mailed: r.mailed === true },
     lines: [
-      `${s.login.name} invited ${r.invite.email}. The invite lasts 7 days.`,
-      "Paste into their coding agent, or send it by Slack or Cliq:",
+      r.mailed
+        ? `Invite emailed to ${r.invite.email}. You can also send them this line:`
+        : "The invite is saved, but the email couldn't be sent. Send them this line yourself:",
       r.pasteLine,
+      "The invite lasts 7 days.",
     ],
     next: "squeak invites",
   };

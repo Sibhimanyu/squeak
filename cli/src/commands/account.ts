@@ -95,6 +95,23 @@ export async function signIn(c: Ctx, a: Args): Promise<SignIn> {
   throw serviceUnavailable();
 }
 
+/** The account behind a login. The `ct.` token carries the email, so it fills in when none was stored. */
+export function accountOf(login: Pick<Stored, "token" | "email" | "name">): { name: string; email: string } {
+  let email = login.email;
+  if (!email) {
+    const b64 = login.token.split(".")[3];
+    if (b64) email = Buffer.from(b64, "base64url").toString("utf8");
+  }
+  return { name: login.name, email };
+}
+
+/** "Signed in as Name (email)" on one line, the same everywhere it is printed. */
+export function signedInLine(account: { name: string; email: string }): string {
+  const { name, email } = account;
+  if (name && email) return `Signed in as ${name} (${email}).`;
+  return `Signed in as ${name || email}.`;
+}
+
 export async function ensureLogin(c: Ctx, a: Args): Promise<SignIn> {
   const stored = await loadLogin(c);
   return stored ? { login: stored } : signIn(c, a);
@@ -103,17 +120,19 @@ export async function ensureLogin(c: Ctx, a: Args): Promise<SignIn> {
 export async function login(a: Args, c: Ctx): Promise<Out> {
   const existing = await loadLogin(c);
   if (existing && !has(a, "force")) {
+    const account = accountOf(existing);
     return {
-      data: { signedIn: true, name: existing.name, email: existing.email },
-      lines: [`You're already signed in as ${existing.name || existing.email}.`],
+      data: { signedIn: true, name: account.name, email: account.email, account },
+      lines: [signedInLine(account)],
       next: "squeak start",
     };
   }
   const r = await signIn(c, a);
   if ("waiting" in r) return r.waiting;
+  const account = accountOf(r.login);
   return {
-    data: { signedIn: true, name: r.login.name, email: r.login.email },
-    lines: [`${r.login.name || r.login.email} signed in to Squeak.`],
+    data: { signedIn: true, name: account.name, email: account.email, account },
+    lines: [signedInLine(account)],
     next: "squeak start",
   };
 }
@@ -130,14 +149,15 @@ export async function logout(_a: Args, c: Ctx): Promise<Out> {
 export async function whoami(_a: Args, c: Ctx): Promise<Out> {
   const stored = await requireLogin(c);
   const api = createApi(c, stored.token);
-  let me: { userId: string; email: string; name: string };
+  let me: { userId?: string; email?: string; name?: string };
   try {
     me = (await api.call<typeof me>("GET", "/cli/me")).body;
   } catch (err) {
     throw explain(err);
   }
-  const lines = [`Signed in as ${me.name} (${me.email}).`];
-  const data: Record<string, unknown> = { userId: me.userId, email: me.email, name: me.name };
+  const account = accountOf({ token: stored.token, email: me.email || stored.email, name: me.name || stored.name });
+  const lines = [signedInLine(account)];
+  const data: Record<string, unknown> = { userId: me.userId, email: account.email, name: account.name, account };
   const repo = await findRepo(c);
   if (repo) {
     const st = await readState(repo.gitDir);

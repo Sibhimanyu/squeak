@@ -7,7 +7,7 @@ Room, and hand Tasks over, whichever agent each person uses (Claude Code, Codex,
 
 Paste this into your coding agent:
 
-    Use Squeak to work on this repository. Run `npx -y squeak-cli`.
+    Use Squeak to work on this repository. Run `npx -y squeak-cli@latest`.
 
 It prints a short Guide for the agent. To keep the command, run `npm i -g squeak-cli`, which installs `squeak`.
 
