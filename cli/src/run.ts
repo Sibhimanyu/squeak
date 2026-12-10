@@ -15,7 +15,8 @@ import { task } from "./commands/tasks.js";
 import { housekeeping, update } from "./update.js";
 import { setup } from "./setup.js";
 import { VERSION } from "./version.js";
-import { watch } from "./watch.js";
+import { view } from "./view.js";
+import { watch } from "./commands/watch.js";
 
 export interface Result {
   stdout: string;
@@ -52,6 +53,7 @@ const COMMANDS: Record<string, (a: Args, c: Ctx) => Promise<Out>> = {
   answer,
   milestone,
   status,
+  view,
   watch,
   setup,
   guide,

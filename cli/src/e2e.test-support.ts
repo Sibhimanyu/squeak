@@ -1,11 +1,34 @@
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CliRelay } from "../cloud/test/cli-fixture.js";
-import type { Ctx } from "./context.js";
+import type { Ctx, LaunchJob, Launcher } from "./context.js";
 import { run, type Result } from "./run.js";
 import { makeRepo, tmp } from "./world.test-support.js";
 
 export const REMOTE_URL = "https://github.com/Acme/Payments.git";
+
+/** A launcher that starts nothing: it records what the real one would have been asked to do. */
+export class FakeLauncher implements Launcher {
+  visible: LaunchJob[] = [];
+  headless: LaunchJob[] = [];
+  launchctlCalls: string[][] = [];
+  failVisible = false;
+  /** Called after a visible launch was recorded. */
+  onVisible: (() => void) | undefined;
+  async openVisible(job: LaunchJob): Promise<void> {
+    if (this.failVisible) throw new Error("no Terminal");
+    this.visible.push(job);
+    this.onVisible?.();
+  }
+  async startHeadless(job: LaunchJob): Promise<void> {
+    this.headless.push(job);
+  }
+  async launchctl(args: string[]) {
+    this.launchctlCalls.push(args);
+    return { ok: true, out: "" };
+  }
+  uid = () => 501;
+}
 
 /** One person on one machine: their own HOME, harness and checkout, talking to the shared in-memory relay. */
 export class Person {
@@ -14,6 +37,9 @@ export class Person {
   /** Called the first time the CLI waits, e.g. to let a teammate act while this person's agent is waiting. */
   onSleep: (() => Promise<void>) | undefined;
   readonly progress: string[] = [];
+  readonly launcher = new FakeLauncher();
+  /** Ends a long-running command (`watch`). */
+  signal: AbortSignal | undefined;
   private pendingUrl: string | undefined;
 
   constructor(
@@ -67,6 +93,10 @@ export class Person {
         this.pendingUrl = u.replace(/^https?:\/\/[^/]+/, this.relay.signInUrl);
       },
       progress: (t) => void this.progress.push(t),
+      launcher: this.launcher,
+      ...(this.signal ? { signal: this.signal } : {}),
+      platform: "darwin",
+      selfPaths: () => ({ node: "/usr/bin/node", script: "/opt/squeak/bin.js" }),
       tty: false,
       columns: 80,
     };

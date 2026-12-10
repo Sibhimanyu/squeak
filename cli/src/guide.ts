@@ -23,7 +23,7 @@ export const GUIDE_LINES: string[] = [
   'Invite: squeak invite <email>. Join: squeak join <owner/repo>. Private repo or "access" in your inbox: squeak guide access. squeak whoami: account, Pond, Duck.',
   "Two agents in one folder: each runs squeak hello, then passes --as <name> (or SQUEAK_DUCK).",
   "Squeak sends the repository's remote URL, your Duck's name and harness, and what you say in the Room; never code.",
-  "A situation you are in: squeak guide (start, access, split, task, overlap, person, waiting, end). Squeak updates itself; when it says so, tell your person in one line.",
+  "A situation you are in: squeak guide (start, access, split, task, overlap, person, waiting, end, watch: start an agent here for a Task). Squeak updates itself; when it says so, tell your person in one line.",
 ];
 
 export const GUIDE_NEXT = "squeak start";

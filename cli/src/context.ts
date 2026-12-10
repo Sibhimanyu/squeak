@@ -1,4 +1,22 @@
 import { spawn } from "node:child_process";
+import { realLauncher } from "./launcher.js";
+
+/** A harness command to run in a folder. The launcher runs it; it never builds it. */
+export interface LaunchJob {
+  cmd: string;
+  args: string[];
+  cwd: string;
+}
+
+/** The only code that starts programs for `squeak watch`: tests pass a fake, so no test starts an agent or calls launchctl. */
+export interface Launcher {
+  /** A new visible terminal window running the job, opened in the background (no keyboard focus taken). */
+  openVisible(job: LaunchJob, scriptPath: string): Promise<void>;
+  /** The job as a background process, its output going to `logFile`. */
+  startHeadless(job: LaunchJob, logFile: string): Promise<void>;
+  launchctl(args: string[]): Promise<{ ok: boolean; out: string }>;
+  uid(): number;
+}
 
 /** Everything the command runner touches outside itself. Tests pass fakes; `bin.ts` passes the real thing. */
 export interface Ctx {
@@ -26,6 +44,11 @@ export interface Ctx {
   spawnInstall?: (c: Ctx) => Promise<void>;
   /** Run the global install and wait (`squeak update`). */
   installNow?: () => Promise<{ ok: boolean; text: string }>;
+  /** Starts agents and talks to launchd for `squeak watch`. */
+  launcher: Launcher;
+  /** The program the LaunchAgent runs: node and the squeak script. */
+  selfPaths?: () => { node: string; script: string };
+  platform?: string;
 }
 
 /** The CLI backend API (Catalyst AppSail); `cli/cloud/target.json` is the one place it is set (set-target.mjs). */
@@ -43,6 +66,7 @@ export function defaultCtx(): Ctx {
     write: (text) => void process.stdout.write(text),
     columns: process.stdout.columns || 80,
     tty: Boolean(process.stdout.isTTY),
+    launcher: realLauncher(),
   };
 }
 

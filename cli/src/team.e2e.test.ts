@@ -322,7 +322,7 @@ describe("away and goodbye", () => {
   });
 });
 
-describe("watch", () => {
+describe("view", () => {
   it("shows the Board, Tasks and Room in one frame that fits 80 columns", async () => {
     const { sibhi, priya, s, p, pip } = await team();
     await priya.run(
@@ -333,7 +333,7 @@ describe("watch", () => {
     );
     await priya.run(p, "task", "take", "1");
     await sibhi.run(s, "say", `@${pip} go`);
-    const r = await sibhi.run(s, "watch", "--once");
+    const r = await sibhi.run(s, "view", "--once");
     expect(r.exitCode).toBe(0);
     for (const line of r.stdout.split("\n")) expect(line.length).toBeLessThanOrEqual(80);
     expect(r.stdout).toContain("Board");

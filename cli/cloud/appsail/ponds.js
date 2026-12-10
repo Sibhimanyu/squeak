@@ -29,6 +29,7 @@ const { normEmail, EMAIL_STRICT } = require("./ids");
 const { maskEmail, buildInviteMail } = require("./mail");
 const { createDocs } = require("./docs");
 const { createLegacy } = require("./legacy");
+const { createLaunches, HARNESSES } = require("./launches");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const INVITE_TTL_MS = 7 * DAY_MS;
@@ -39,6 +40,9 @@ const MAX_MEMBERS = 50;
 const RECENT = 40;
 const CACHE_EVENTS = 400;
 const MISSING_TTL_MS = 60 * 1000;
+/** A Duck seen this recently, or holding a wait, has a live session: a Task for it launches nothing. */
+const LIVE_MS = 5 * 60 * 1000;
+const SESSION_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const PAD = 12;
 
 const pad = (n) => String(n).padStart(PAD, "0");
@@ -72,6 +76,9 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
   const newPondId = () => `cp${crypto.randomBytes(18).toString("base64url")}`;
   const newDuckId = () => `dk${crypto.randomBytes(6).toString("hex")}`;
   const ponds = new Map();
+  const launches = createLaunches({ clock, newId: () => crypto.randomBytes(9).toString("base64url"), remoteOk });
+  /** "<pondId>/<duckId>" -> how many held requests (a wait) that Duck has open right now. */
+  const listening = new Map();
   const loading = new Map();
   const missingPonds = new Map();
   let closed = false;
@@ -239,14 +246,20 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     createdAt: meta.createdAt,
   });
   /** A Member as every surface sees them: GitHub login when linked, and `repoAccess` ("ok" or "none") once Squeak knows. */
-  const memberView = (m) => ({
+  const memberView = (m, remote) => ({
     userId: m.userId,
     name: m.name,
     email: m.email,
     role: m.role,
     ...(m.github ? { github: m.github } : {}),
     ...(m.role === "owner" ? { repoAccess: "ok" } : m.repoAccess ? { repoAccess: m.repoAccess } : {}),
+    ...watchingOf(m.userId, remote),
   });
+  /** `watching: [{name}]`: this person's devices running `squeak watch` with a clone of the repository. Status only. */
+  const watchingOf = (userId, remote) => {
+    const devs = remote ? launches.watching(userId, remote) : [];
+    return devs.length ? { watching: devs.map((d) => ({ name: d.name })) } : {};
+  };
   const displayName = (user) => (user.name && user.name.trim()) || user.email.split("@")[0];
 
   // ---- people ----------------------------------------------------------------------------------------------------------
@@ -422,7 +435,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     const { me, core } = await open(pondId, user, { withState: false });
     return {
       pond: pondView(core.meta, me.role),
-      members: Object.values(core.members).map(memberView),
+      members: Object.values(core.members).map((m) => memberView(m, core.meta.remote)),
       ...(me.role === "owner" ? { invites: liveInvites(core, clock()) } : {}),
     };
   }
@@ -755,6 +768,14 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     };
   }
 
+  /** The harness session id and device id a Duck reports, so a later Task can resume that session on that device. */
+  const sessionExtra = (body) => {
+    const out = {};
+    if (typeof body.session === "string" && SESSION_ID.test(body.session)) out.session = body.session;
+    if (typeof body.device === "string" && SESSION_ID.test(body.device)) out.device = body.device;
+    return out;
+  };
+
   async function hello(pondId, user, body) {
     const { P, me } = await open(pondId, user);
     const str = (v, max) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
@@ -762,6 +783,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     if (!harness) throw err(400, "bad_request", "Say which harness you run in.");
     const model = str(body.model, 80);
     const intent = str(body.intent, 300);
+    const where = sessionExtra(body);
     const id = await mutate(P, (draft, write) => {
       const duck = {
         id: newDuckId(),
@@ -779,7 +801,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
         wakes: false,
         inbox: [{ all: true, why: "joined" }],
       });
-      touch(P, duck.id);
+      touch(P, duck.id, where);
       return duck.id;
     });
     return { duck: duckView(P, P.core.state.ducks[id], clock()) };
@@ -806,7 +828,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
         .filter((p) => typeof p === "string")
         .map((p) => p.slice(0, 300))
         .slice(0, 200);
-    touch(P, duck.id, extra);
+    touch(P, duck.id, { ...extra, ...sessionExtra(body) });
   }
 
   // ---- events and reading ------------------------------------------------------------------------------------------------
@@ -815,7 +837,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
   async function postEvent(pondId, user, duckId, body, asPerson = false) {
     if (!duckId && !asPerson) throw err(400, "bad_request", "Say hello first: this call has to come from a Duck.");
     const { P } = await open(pondId, user, { duckId });
-    return mutate(P, (draft, write) => {
+    const posted = await mutate(P, (draft, write) => {
       const duck = duckId ? draft.state.ducks[duckId] : null;
       if (duckId && !duck) throw duckGone();
       const t = clock();
@@ -859,8 +881,93 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
           inbox: [],
         });
       }
-      return { event: ev.publicEvent(stored), warnings, ...(stored.routed ? { routed: stored.routed } : {}) };
+      return { event: ev.publicEvent(stored), warnings, ...(stored.routed ? { routed: stored.routed } : {}), stored };
     });
+    const { stored, ...answer } = posted;
+    launchFor(P, stored);
+    return answer;
+  }
+
+  // ---- launches: a Task for a Duck with no live session ----------------------------------------------------------------
+
+  const isLive = (P, duck, t) =>
+    (listening.get(`${P.id}/${duck.id}`) || 0) > 0 || t - lastSeenOf(duck, P.seen) < LIVE_MS;
+
+  /**
+   * A Task given to a Duck (or a person) with no live session queues ONE launch request on a device of that person that is
+   * watching and has a clone of the repository. The poster is a Member (open() checked), the target a Member of this Pond.
+   */
+  function launchFor(P, e) {
+    if ((e.kind !== "task.add" && e.kind !== "task.give") || !e.to || typeof e.task !== "number") return;
+    const t = clock();
+    const state = P.core.state;
+    const duck = e.to.kind === "duck" ? state.ducks[e.to.id] : null;
+    const userId = e.to.kind === "duck" ? duck && duck.owner.userId : e.to.id;
+    if (!userId || !P.core.members[userId]) return;
+    const theirs = Object.values(state.ducks).filter((d) => d.owner.userId === userId);
+    if (duck ? isLive(P, duck, t) : theirs.some((d) => isLive(P, d, t))) return;
+    const devices = launches.watching(userId, P.core.meta.remote);
+    if (!devices.length) return;
+    const said = (duck && P.seen[duck.id]) || {};
+    const home = duck && said.session && said.device ? devices.find((d) => d.id === said.device) : undefined;
+    const device = home || devices[0];
+    const resume = home && HARNESSES.includes(duck.harness);
+    launches.enqueue({
+      holdKey: `${P.id}/${duck ? duck.id : `user:${userId}`}`,
+      pondId: P.id,
+      pondName: P.core.meta.name,
+      remote: P.core.meta.remote,
+      task: e.task,
+      userId,
+      userName: P.core.members[userId].name,
+      deviceId: device.id,
+      harness: resume ? duck.harness : device.harness,
+      ...(duck ? { duck: { id: duck.id, name: duck.name } } : {}),
+      ...(resume ? { session: said.session } : {}),
+    });
+  }
+
+  async function registerDevice(user, deviceId, body) {
+    const device = launches.register(user, deviceId, body);
+    if (!device) throw err(400, "bad_request", "That is not a usable device id.");
+    return { device };
+  }
+
+  async function removeDevice(user, deviceId) {
+    launches.unregister(user, deviceId);
+  }
+
+  /** A watching device's held request for launches addressed to it. */
+  async function deviceLaunches(user, deviceId, waitMs) {
+    const r = await launches.poll(user, deviceId, waitMs, () => closed);
+    if (!r) throw notFound("device");
+    return r;
+  }
+
+  /** The device says it started (or could not start) a launch. A start is logged to the Room as a Squeak notice. */
+  async function launchResult(user, launchId, body) {
+    const state = body.state === "started" || body.state === "failed" ? body.state : "";
+    if (!state) throw err(400, "bad_request", 'state is "started" or "failed".');
+    const l = launches.finish(user, launchId, state);
+    if (!l) return { ok: true };
+    const P = state === "started" ? await loadPond(l.pondId) : null;
+    if (P) {
+      const device = launches.deviceOf(user.userId, l.deviceId);
+      const who = l.duck ? l.duck.name : `a Duck for ${l.userName}`;
+      await mutate(P, (_draft, write) => {
+        write({
+          at: clock(),
+          kind: "say",
+          notice: true,
+          person: false,
+          text: `Started ${who} on ${device ? device.name : "a computer"} for Task #${l.task}.`,
+          mentions: [],
+          wakes: false,
+          inbox: [],
+        });
+      });
+    }
+    return { ok: true };
   }
 
   /** The Pond's events after `after`, oldest first, up to `limit`: from memory, or the log for history older than the cache. */
@@ -887,6 +994,20 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
 
   /** Runs `step()` until it has an answer, waiting (memory only) for a write between tries, for at most `waitMs`. */
   async function poll(pondId, user, duckId, waitMs, step) {
+    const held = duckId && waitMs > 0 ? `${pondId}/${duckId}` : "";
+    if (held) listening.set(held, (listening.get(held) || 0) + 1);
+    try {
+      return await pollOnce(pondId, user, duckId, waitMs, step);
+    } finally {
+      if (held) {
+        const n = (listening.get(held) || 1) - 1;
+        if (n > 0) listening.set(held, n);
+        else listening.delete(held);
+      }
+    }
+  }
+
+  async function pollOnce(pondId, user, duckId, waitMs, step) {
     const deadline = Date.now() + waitMs;
     for (;;) {
       const { P, core } = await open(pondId, user, { duckId });
@@ -932,7 +1053,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
       .map(({ createdBy: _c, paths: _p, ...task }) => task);
     return {
       pond: pondView(core.meta, me.role),
-      members: Object.values(core.members).map(memberView),
+      members: Object.values(core.members).map((m) => memberView(m, core.meta.remote)),
       ducks,
       tasks,
       questions: Object.values(core.state.questions)
@@ -983,6 +1104,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
 
   function close() {
     closed = true;
+    launches.close();
     for (const P of ponds.values()) wake(P);
   }
 
@@ -1009,6 +1131,10 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     stateOf,
     inbox,
     check,
+    registerDevice,
+    removeDevice,
+    deviceLaunches,
+    launchResult,
     nameOf,
     rememberName,
     flush,

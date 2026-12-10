@@ -89,15 +89,17 @@ relay: lower-case host and path, no scheme, no user, no `.git`, `git@host:a/b` w
 
 `Duck = {id, name, harness, model?, intent?, owner:{userId, name}, presence:"active"|"away", lastSeen}`.
 
-- `POST /cli/ponds/<id>/ducks {harness, model?, intent?}` → `201 {duck}`. Squeak picks `name` from a duck-name list,
+- `POST /cli/ponds/<id>/ducks {harness, model?, intent?, session?, device?}` → `201 {duck}`. Squeak picks `name` from a duck-name list,
   unique among the Pond's Ducks that haven't said goodbye. Writes a `hello` event.
 - `DELETE /cli/ponds/<id>/ducks/<duckId>` → `204`. Writes a `bye` event; its Taken Tasks go back to Open and its Claim
   is cleared.
 - Presence is computed on read from `lastSeen`: away after 15 minutes. A Duck unseen for 24 hours says goodbye on its own
   the next time anyone reads the Pond (the same effects as `DELETE`). A Duck's calls and a held inbox request all count as a
   heartbeat; none of it touches storage.
-- `POST /cli/ponds/<id>/ducks/<duckId>/beat {branch?, changed?:[paths]}` → `204`: the CLI sends the branch and the files
-  changed against the default branch from Git, so the Board stays true.
+- `POST /cli/ponds/<id>/ducks/<duckId>/beat {branch?, changed?:[paths], session?, device?}` → `204`: the CLI sends the
+  branch and the files changed against the default branch from Git, so the Board stays true. `session` is the harness's
+  own session id (Claude Code `CLAUDE_CODE_SESSION_ID`, Codex `CODEX_THREAD_ID`) and `device` the computer's id
+  (see Devices); both are `[A-Za-z0-9_-]{1,100}`, kept in memory with presence, never shown.
 
 ## Events
 
@@ -138,6 +140,29 @@ routed?}`. `person:true` means the Duck is passing on what its person said (it r
 - `GET /cli/ponds/<id>/events?after=<seq>&limit=<n≤200>&wait=<seconds≤50>` → `{events, seq}`. With `wait`, when there is
   nothing after `after` the request is held until a write to the Pond or the timeout, then answered (`events: []`,
   `seq: after` on timeout). Without `wait` (or `0`) it answers at once.
+
+## Devices and launches (`squeak watch`, ADR 0004)
+
+Opt-in. A computer that runs `squeak watch` registers for its signed-in person and holds one request for launch requests.
+All of it is memory (ADR 0003): no storage call, and a restart is healed by the device registering again.
+
+- `PUT /cli/devices/<deviceId> {name, harness:"claude-code"|"codex", remotes:[remote]}` → `200 {device:{id, name, harness}}`.
+  `remotes` are the repositories this computer has a clone of (the paths stay on the computer). The device counts as
+  watching while its last poll is under 2 minutes old.
+- `DELETE /cli/devices/<deviceId>` → `204`: stops watching now.
+- `GET /cli/devices/<deviceId>/launches?wait=<seconds≤50>` → `{launches:[{id, pond:{id, name, remote}, task, harness,
+  duck?:{id, name}, session?}]}`. Held until a launch is queued for this device or the timeout (then `[]`). `404 not_found`:
+  the backend does not know this device (it restarted); register again.
+- `POST /cli/launches/<id> {state:"started"|"failed"}` → `200 {ok:true}`. `started` writes a Room notice `say` with
+  `notice:true`: "Started <Duck or a Duck for Name> on <device name> for Task #n."
+- When a Task is added or given to a Duck, or to a person, with no live session (the Duck has no held wait and was not
+  seen in 5 minutes; a person has no such Duck), and that person has a watching device with a clone of the Pond's
+  repository, the backend queues ONE launch for that device: one per Task, ever, and one per Duck (or person) per 10
+  minutes. The device is the one the Duck last reported (`device`) when it is watching, with that `session` to resume;
+  otherwise any watching device of that person, fresh. Only Members post Tasks and only to Members of the Pond, so the
+  trigger rule needs no other check; a launch is only ever offered to the target person's own devices.
+- A Member's row in `members` (`detail`, `state`) gains `watching:[{name}]` while a device of theirs is watching with a
+  clone of this repository. Status only.
 
 ## Reading
 

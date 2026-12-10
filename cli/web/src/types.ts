@@ -16,6 +16,8 @@ export interface Member {
   github?: string;
   /** "none" until the repository can be opened ("ok"); absent when Squeak doesn't know. */
   repoAccess?: "ok" | "none";
+  /** Their computers running `squeak watch` with a clone of this repository. */
+  watching?: { name: string }[];
 }
 export interface Invite {
   email: string;

@@ -1,6 +1,7 @@
 import { flag, type Args } from "../args.js";
 import type { Ctx } from "../context.js";
 import { accountOf, linkGithub, signedInLine } from "./account.js";
+import { loadDevice, sessionIdOf } from "../device.js";
 import { detectHarness, normaliseHarness } from "../harness.js";
 import { duckLabel, ownerName } from "../render.js";
 import { openSession, type Session } from "../session.js";
@@ -12,7 +13,16 @@ export async function sayHello(s: Session): Promise<Out> {
   const harness = given ? normaliseHarness(given) : detectHarness(s.c.env);
   const model = flag(s.a, "model");
   const intent = flag(s.a, "intent");
-  const body = { harness, ...(model ? { model } : {}), ...(intent ? { intent } : {}) };
+  // The harness session id and this computer's id let `squeak watch` resume this very session for a later Task.
+  const session = sessionIdOf(s.c.env);
+  const device = await loadDevice(s.c).catch(() => undefined);
+  const body = {
+    harness,
+    ...(model ? { model } : {}),
+    ...(intent ? { intent } : {}),
+    ...(session ? { session } : {}),
+    ...(device ? { device: device.id } : {}),
+  };
   const { duck } = await s.call<{ duck: Duck }>("POST", `/cli/ponds/${s.pond().id}/ducks`, body);
   const owner = ownerName(duck) || s.login.name;
   const kind = duck.harness ?? harness;

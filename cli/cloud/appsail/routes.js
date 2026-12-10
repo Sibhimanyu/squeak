@@ -206,6 +206,36 @@ const TABLE = [
       return { status: 200, body: await x.ponds.check(m[1], user, c.duck, paths) };
     },
   ],
+  [
+    "PUT",
+    new RegExp(`^/cli/devices/(${ID})$`),
+    true,
+    async (x, c, user, m) => ({ status: 200, body: await x.ponds.registerDevice(user, m[1], await c.body()) }),
+  ],
+  [
+    "DELETE",
+    new RegExp(`^/cli/devices/(${ID})$`),
+    true,
+    async (x, _c, user, m) => {
+      await x.ponds.removeDevice(user, m[1]);
+      return { status: 204 };
+    },
+  ],
+  [
+    "GET",
+    new RegExp(`^/cli/devices/(${ID})/launches$`),
+    true,
+    async (x, c, user, m) => ({
+      status: 200,
+      body: await x.ponds.deviceLaunches(user, m[1], waitMs(c.url.searchParams)),
+    }),
+  ],
+  [
+    "POST",
+    new RegExp(`^/cli/launches/(${ID})$`),
+    true,
+    async (x, c, user, m) => ({ status: 200, body: await x.ponds.launchResult(user, m[1], await c.body()) }),
+  ],
 ];
 
 /** True when a browser person (web token) may call this method and path: the only routes that ever get a CORS header (besides /me). */

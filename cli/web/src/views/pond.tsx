@@ -152,11 +152,19 @@ function Crew({
       role: m.role as string,
       github: m.github,
       noAccess: m.repoAccess === "none",
+      watching: m.watching?.map((w) => w.name).join(", ") ?? "",
     })),
   ];
   for (const d of ducks)
     if (!people.some((p) => p.userId === d.owner.userId))
-      people.push({ userId: d.owner.userId, name: d.owner.name, role: "", github: undefined, noAccess: false });
+      people.push({
+        userId: d.owner.userId,
+        name: d.owner.name,
+        role: "",
+        github: undefined,
+        noAccess: false,
+        watching: "",
+      });
   const taskOf = (d: BoardDuck) => (d.task === undefined ? undefined : data.state.tasks.find((t) => t.n === d.task));
   return (
     <main class="pond">
@@ -193,6 +201,7 @@ function Crew({
                           .filter(Boolean)
                           .join(", ")}
                       </span>
+                      {p.watching && <span class="muted small">Watching on {p.watching}</span>}
                       {(p.github || p.noAccess) && (
                         <span class="muted small">
                           {[p.github ? `@${p.github}` : "", p.noAccess ? "No repo access yet" : ""]

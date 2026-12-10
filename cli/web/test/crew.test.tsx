@@ -103,6 +103,17 @@ describe("a Pond's Board", () => {
   });
 });
 
+describe("People", () => {
+  it("says where a person is watching, and says nothing for someone who is not", async () => {
+    const state = stateOf([["a/**"], ["b/**"]]);
+    state.members[1] = { ...state.members[1]!, watching: [{ name: "Priya's Mac" }] };
+    const el = await mount(<PondPage api={fakeApi(state)} me={me} id="pd1" tab="board" onEnded={() => {}} />);
+    const rows = [...el.querySelectorAll(".person")];
+    expect(rows.find((r) => r.textContent?.includes("Priya"))?.textContent).toContain("Watching on Priya's Mac");
+    expect(rows.find((r) => r.textContent?.includes("Sibhi"))?.textContent).not.toContain("Watching");
+  });
+});
+
 describe("a Duck's card", () => {
   it("carries the Duck's coloured duck, whoever owns it", async () => {
     const el = await mount(

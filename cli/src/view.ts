@@ -74,8 +74,8 @@ async function load(s: Awaited<ReturnType<typeof openSession>>): Promise<{ state
   return { state, events: r.events };
 }
 
-/** `watch`: a live view that redraws when the Pond changes. Without a terminal (or with `--once`) it prints one frame. */
-export async function watch(a: Args, c: Ctx): Promise<Out> {
+/** `view`: a live view that redraws when the Pond changes. Without a terminal (or with `--once`) it prints one frame. */
+export async function view(a: Args, c: Ctx): Promise<Out> {
   const s = await openSession(c, a);
   s.pond();
   const color = c.tty && !c.env["NO_COLOR"];

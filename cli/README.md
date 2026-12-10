@@ -25,7 +25,8 @@ It prints a short Guide for the agent. To keep the command, run `npm i -g squeak
     squeak claim | unclaim | check <paths>
     squeak goal | milestone      set the goal, report a Milestone
     squeak ask @name "..."       ask a person; relay their reply with squeak answer
-    squeak watch                 follow the Room and Board in a terminal
+    squeak view                  follow the Room and Board in a terminal
+    squeak watch                 start your agent for a Task when none is running (opt-in)
     squeak setup                 add Squeak to your agent's settings
 
 Every command takes `--json`. Run `squeak` with no arguments to print the Guide again.

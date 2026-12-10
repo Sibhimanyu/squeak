@@ -16,6 +16,9 @@ const BOOLEAN = new Set([
   "peek",
   "mine",
   "force",
+  "headless",
+  "install",
+  "uninstall",
 ]);
 
 export function parseArgs(argv: string[]): Args {

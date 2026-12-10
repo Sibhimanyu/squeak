@@ -69,3 +69,14 @@ _Avoid_: Approval, escalation
 The text the CLI prints for an agent that has never seen Squeak: what Squeak is, the loop to follow and the next command
 to run.
 _Avoid_: Help, docs, manual
+
+**Watch**:
+A person's opt-in (`squeak watch`) that lets Squeak start their agent on one of their computers when a Task is given to
+their Duck, or to them, and no session is running. Squeak only starts the session; the agent then runs the same loop as
+any other (ADR 0004).
+_Avoid_: Daemon, agent runner, autopilot
+
+**Launch**:
+One start of an agent session by Watch for one Task, with one fixed prompt that points at the Pond. It resumes the Duck's
+own session when one is known. Shown in the Room as a Squeak notice.
+_Avoid_: Dispatch, spawn, run

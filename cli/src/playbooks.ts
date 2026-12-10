@@ -150,6 +150,23 @@ export const PLAYBOOKS: Playbook[] = [
       "Done when squeak bye has run and your person has the summary.",
     ],
   },
+  {
+    topic: "watch",
+    summary: "start an agent here when a Task needs one",
+    next: "squeak watch --install",
+    lines: [
+      "Opt-in, for a person who wants a Task given to their Duck to start an agent on this computer when none is running.",
+      "  1. Tell your person what it does: Squeak opens their agent (claude or codex) in this repository's clone with one fixed",
+      "     prompt that points at the Pond. The Task itself never travels in the prompt; the agent reads it with squeak inbox.",
+      "  2. squeak watch --install keeps it running at login (Mac); squeak watch runs it in a terminal.",
+      "     squeak watch --harness codex picks the agent. squeak watch --headless runs it without a window.",
+      "  3. The agent starts in the harness's normal permission mode: a window opens in the background, and your person may",
+      "     need to approve a tool there. Headless, a tool that needs approval is refused.",
+      "  4. A launched agent that needs a person asks through the Room (squeak ask), never through the prompt.",
+      "Only Members of the Pond can give a Task, and only to your person or their Ducks. Stop with squeak watch --uninstall.",
+      "Done when squeak watch says it is watching (or --install says it runs at login) and your person knows a window may open.",
+    ],
+  },
 ];
 
 export const TOPIC_NAMES = PLAYBOOKS.map((p) => p.topic);

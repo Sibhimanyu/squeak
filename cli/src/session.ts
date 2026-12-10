@@ -2,6 +2,7 @@ import { type Api, ApiError, createApi, explain } from "./api.js";
 import { flag, type Args } from "./args.js";
 import { type Stored, requireLogin } from "./config.js";
 import type { Ctx } from "./context.js";
+import { loadDevice, rememberClone, sessionIdOf } from "./device.js";
 import { CliError } from "./errors.js";
 import { type Repo, requireRepo, snapshot } from "./git.js";
 import { type LocalDuck, type LocalState, pickDuck, readState, writeState } from "./state.js";
@@ -45,7 +46,11 @@ export async function openSession(c: Ctx, a: Args, login?: Stored): Promise<Sess
     },
     repo,
     st,
-    save: () => writeState(repo.gitDir, st),
+    save: async () => {
+      await writeState(repo.gitDir, st);
+      // The folder of a Pond's clone, for `squeak watch` to start an agent in.
+      if (st.pond) await rememberClone(c, st.pond.remote, repo.root).catch(() => {});
+    },
     pond() {
       if (!st.pond) {
         throw new CliError(
@@ -80,8 +85,14 @@ export async function openSession(c: Ctx, a: Args, login?: Stored): Promise<Sess
     async beat() {
       const duck = s.duck();
       const snap = await snapshot(c);
+      const session = sessionIdOf(c.env);
+      const device = await loadDevice(c).catch(() => undefined);
       try {
-        await s.asDuck("POST", `/cli/ponds/${s.pond().id}/ducks/${duck.id}/beat`, snap);
+        await s.asDuck("POST", `/cli/ponds/${s.pond().id}/ducks/${duck.id}/beat`, {
+          ...snap,
+          ...(session ? { session } : {}),
+          ...(device ? { device: device.id } : {}),
+        });
       } catch (err) {
         if (err instanceof CliError && err.code === "duck_gone") throw err;
         // A missed heartbeat must not fail the command.

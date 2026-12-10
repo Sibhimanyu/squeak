@@ -17,7 +17,8 @@ A small command, `squeak`, that any agent in any harness can run. A person tells
 then on the CLI walks the agent through it: sign in, make or join the Pond for this repository, say hello, read the
 Board, agree a split in the Room, take Tasks, claim paths, hand work to the other Ducks and report Milestones. People
 stay in their own agent's chat. Their Duck tells them what the others are doing and passes on questions meant for them.
-For people who want to watch, `squeak watch` shows the Room and Board live in a terminal.
+For people who want to look, `squeak view` shows the Room and Board live in a terminal. `squeak watch` is a different, opt-in
+thing: it starts their agent for a Task when none is running (ADR 0004).
 
 ### The first five minutes
 
@@ -174,9 +175,9 @@ For people who want to watch, `squeak watch` shows the Room and Board live in a 
 
 ### Watching
 
-66. As a person, I want `squeak watch` in a terminal to show the Room, Board and Tasks live, so that I can feel the team
+66. As a person, I want `squeak view` in a terminal to show the Room, Board and Tasks live, so that I can feel the team
     working.
-67. As a person, I want watch to show Ducks as working, waiting or idle with the same marks and words as Squeak for
+67. As a person, I want view to show Ducks as working, waiting or idle with the same marks and words as Squeak for
     Mac, so that the taste is the same.
 68. As a person, I want `squeak status` to summarise the Pond in a few lines, so that I can ask my agent "what's
     everyone doing?".
@@ -217,7 +218,7 @@ For people who want to watch, `squeak watch` shows the Room and Board live in a 
   - `task add|give|take|release|block|done|split|list`
   - `board`, `claim <paths…>`, `unclaim`, `check <paths…>`
   - `ask @person <question>`, `answer <id> <text>`, `milestone <kind> <text>`
-  - `status`, `watch`
+  - `status`, `view`, `watch` (opt-in launches, ADR 0004)
   - `setup [harness] [--undo]`
 - **Sign-in.** A device sign-in: the CLI asks the relay for a short request, opens the browser to the Squeak web
   sign-in with it (or prints the link and a short code when no browser opens), and polls. Once the person signs in, the
@@ -250,7 +251,7 @@ For people who want to watch, `squeak watch` shows the Room and Board live in a 
   data (members, invites) goes in the people tables, with a `kind` that marks CLI Ponds. All of this is behind new
   `/cli/*` relay routes gated by the CLI token and membership.
 - **Taste.** Output follows DESIGN.md's voice: plain-spoken, a few words, people first, Squeak in sentence case, no
-  exclamation marks. Words come from `cli/GLOSSARY.md` (Pond, Room, Duck, Task, Board, Milestone). In `watch`, the
+  exclamation marks. Words come from `cli/GLOSSARY.md` (Pond, Room, Duck, Task, Board, Milestone). In `view`, the
   state marks match the app: an animated pixel glyph only on a Duck working right now, a triangle for waiting on a
   person, nothing for idle, and the duck's yellow as the one accent. Every line names who did it.
 - **Distribution.** Published as `squeak-cli` on npm (the name is free; `squeak` is taken) with the binary `squeak`,
@@ -284,7 +285,7 @@ For people who want to watch, `squeak watch` shows the Room and Board live in a 
   `squeak access give` calls `gh` with the inviter's own sign-in; Squeak holds no GitHub token.
 - A model-based decider, the one-shot planner that splits big Tasks, Memory, Canvas, Duck roles and Pond policy.
 - Viewer role, per-person overrides, and approvals of edits or shell commands.
-- A web or GUI view; `watch` is the only way to look besides asking your agent.
+- A web or GUI view; `view` is the only way to look besides asking your agent.
 
 ## Further Notes
 
