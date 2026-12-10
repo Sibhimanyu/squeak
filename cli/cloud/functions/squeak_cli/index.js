@@ -247,7 +247,7 @@ async function handleRequest(req, res, publicPath) {
     store: storeFor(admin),
     mail: mailerFor(admin),
     currentUser: currentUserOf(req, app),
-    log: (s) => console.error(s),
+    log: (...a) => console.error(...a),
   });
   return handle(req, res);
 }
