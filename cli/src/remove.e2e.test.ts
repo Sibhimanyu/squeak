@@ -63,7 +63,7 @@ describe("removing a Member", () => {
     );
     const json = await priya.run(p, "say", "again");
     expect(json.exitCode).toBe(1);
-    expect(json.stdout).toContain("This folder has no Pond yet");
+    expect(json.stdout).toContain("You haven't said hello in this folder yet.");
   });
 
   it("wakes a running squeak wait with removed_from_pond", async () => {

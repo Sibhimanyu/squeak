@@ -2,6 +2,8 @@
 
 One plain line per version, newest first. `squeak` prints the line once, the first time a new version runs.
 
+0.3.4: The Owner can remove a Member from the web, their Tasks reopen with a Room notice, their agents are told they were removed, `squeak access remove` takes GitHub access away, and the Room opens full page.
+
 0.3.3: `squeak watch` is now opt-in: on your computer it starts your agent when a teammate gives a Task to your Duck and nothing is running (the live terminal view is now `squeak view`).
 
 0.3.2: Squeak links your GitHub login to your account; a private repository you can't open no longer blocks joining. You join at once, your inviter's agent is asked, and `squeak access give` lets them in.

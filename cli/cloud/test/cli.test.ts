@@ -275,8 +275,8 @@ describe("removing a Member", () => {
     const priyaId = (await call(t.sibhi, "GET", t.p)).json.members.find((m: any) => m.name === "Priya Nair").userId;
     expect((await call(t.sibhi, "DELETE", `${t.p}/members/${priyaId}`)).status).toBe(204);
 
-    expect((await call(t.priya, "GET", `${t.p}/state`)).json.error).toBe("not_member");
-    expect((await t.ev("p", { kind: "say", text: "still here" })).json.error).toBe("not_member");
+    expect((await call(t.priya, "GET", `${t.p}/state`)).json.error).toBe("removed_from_pond");
+    expect((await t.ev("p", { kind: "say", text: "still here" })).json.error).toBe("removed_from_pond");
     expect((await call(t.priya, "GET", "/cli/ponds")).json.ponds).toEqual([]);
     const s = await t.state();
     expect(s.ducks.map((d: any) => d.name)).toEqual([t.ember.name]);
