@@ -602,6 +602,29 @@ select:focus {
 .none {
   margin-top: 12px;
 }
+.starter {
+  margin-top: 14px;
+  display: grid;
+  gap: 8px;
+}
+.starter p {
+  margin: 0;
+}
+.starter .copyline {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.starter .copyline code {
+  min-width: 200px;
+}
+.starter.more summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+}
+.starter.more[open] summary {
+  margin-bottom: 8px;
+}
 .duckcard {
   background: var(--white);
   border-radius: 16px;

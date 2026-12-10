@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { askedOf, ago, boardOrder, harnessLabel, markOf } from "../model.js";
+import { askedOf, ago, boardOrder, harnessLabel, markOf, starterPrompt } from "../model.js";
 import type { Api } from "../api.js";
 import { mergeEvents } from "../model.js";
 import { startPolling } from "../poller.js";
@@ -23,6 +23,7 @@ import { Board } from "./board.js";
 import { Tasks } from "./tasks.js";
 import { InviteButton } from "./people.js";
 import { PinnedQuestion } from "./answer.js";
+import { CopyLine } from "./copy.js";
 import { Avatar, DuckGlyph, StateMark, crewStyle } from "../marks.js";
 
 /** The relay holds the events request open this long (seconds) until something new arrives: one request per wait, not one per 4 s. */
@@ -201,7 +202,22 @@ function Crew({
                       )}
                     </div>
                   </div>
-                  {mine.length === 0 && <p class="muted none">No Ducks right now.</p>}
+                  {p.userId === me.userId &&
+                    (mine.length === 0 ? (
+                      <div class="starter">
+                        <b>Start an agent</b>
+                        <p class="muted small">
+                          Paste this into any coding agent (Claude Code, Codex, Cursor, Gemini).
+                        </p>
+                        <CopyLine text={starterPrompt(data.pond.remote)} />
+                      </div>
+                    ) : (
+                      <details class="starter more">
+                        <summary>Start another agent</summary>
+                        <CopyLine text={starterPrompt(data.pond.remote)} />
+                      </details>
+                    ))}
+                  {mine.length === 0 && p.userId !== me.userId && <p class="muted none">No Ducks right now.</p>}
                   {mine.map((d) => {
                     const t = taskOf(d);
                     return (

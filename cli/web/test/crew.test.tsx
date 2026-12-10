@@ -117,6 +117,29 @@ describe("a Duck's card", () => {
   });
 });
 
+describe("Start an agent", () => {
+  it("is on your own card only, and Copy puts the exact prompt on the clipboard", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const el = await mount(
+      <PondPage api={fakeApi(stateOf([["a/**"], ["b/**"]]))} me={me} id="pd1" tab="board" onEnded={() => {}} />,
+    );
+    const cards = [...el.querySelectorAll(".person")];
+    const starters = el.querySelectorAll(".starter");
+    expect(starters.length).toBe(1);
+    expect(cards.find((c) => c.textContent?.includes("Priya"))?.querySelector(".starter")).not.toBeNull();
+    const want =
+      "Use Squeak to work on acme/payments with my team. Run `npx -y squeak-cli@latest join github.com/acme/payments` and follow what it prints.";
+    expect(starters[0]!.textContent).toContain(want);
+    await act(() => {
+      starters[0]!.querySelector("button")!.click();
+    });
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+    expect(writeText).toHaveBeenCalledWith(want);
+    expect(starters[0]!.querySelector("button")!.textContent).toBe("Copied");
+  });
+});
+
 describe("a Member's repository access", () => {
   it("shows their GitHub login, and 'No repo access yet' until access is known", async () => {
     const state = stateOf([["a/**"], ["b/**"]]);

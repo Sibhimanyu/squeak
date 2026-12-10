@@ -313,3 +313,9 @@ export const ago = (at: number, now: number): string => {
 
 /** What a person with no Ponds pastes to their agent; `<teammate>` is theirs to fill in. */
 export const PASTE_LINE = "Use Squeak to work on this with <teammate>. Run `npx -y squeak-cli@latest`";
+
+/** What a person pastes to any coding agent to start a Duck in this Pond; `remote` is like `github.com/acme/payments`. */
+export const starterPrompt = (remote: string): string => {
+  const slug = remote.replace(/^[^/]+\//, "");
+  return `Use Squeak to work on ${slug} with my team. Run \`npx -y squeak-cli@latest join ${remote}\` and follow what it prints.`;
+};
