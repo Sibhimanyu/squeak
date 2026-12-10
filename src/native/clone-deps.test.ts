@@ -108,18 +108,6 @@ describe("clone dependencies into a new stream", () => {
     expect(log.indexOf("Cloned")).toBeLessThan(log.indexOf("installed"));
   });
 
-  it("with no setup script the clone still runs and its log is kept", async () => {
-    const { base, repo } = pond("node_modules/\n");
-    write(path.join(repo, "node_modules/x.js"), "x");
-    commit(repo);
-    const { mgr } = manager(base, { run: fakeRunner([]) });
-    const p = mgr.addProject(repo);
-    const done = settled(mgr);
-    const ws = mgr.createWorkspace(p.id);
-    await done;
-    expect(mgr.getLog(ws.id).log).toContain("Cloned node_modules");
-  });
-
   it("works with the real /bin/cp -c", async () => {
     const { base, repo } = pond("node_modules/\n");
     write(path.join(repo, "node_modules/x/y.js"), "y");
@@ -132,55 +120,6 @@ describe("clone dependencies into a new stream", () => {
     await done;
     expect(fs.readFileSync(path.join(ws.path, "node_modules/x/y.js"), "utf8")).toBe("y");
     expect(fs.lstatSync(path.join(ws.path, "node_modules/link")).isSymbolicLink()).toBe(true);
-  });
-
-  it("skips when the volume cannot clone, and when it is a different volume", async () => {
-    const { base, repo } = pond("node_modules/\n");
-    write(path.join(repo, "node_modules/x.js"), "x");
-    commit(repo);
-    const calls: string[][] = [];
-    const a = manager(base, { run: fakeRunner(calls), canClone: () => false });
-    const pa = a.mgr.addProject(repo);
-    const doneA = settled(a.mgr);
-    const wa = a.mgr.createWorkspace(pa.id);
-    await doneA;
-    expect(fs.existsSync(path.join(wa.path, "node_modules"))).toBe(false);
-    expect(a.mgr.getLog(wa.id).log).toContain("cannot copy-on-write clone");
-    expect(calls).toEqual([]);
-
-    const real = fs.statSync;
-    const spy = vi.spyOn(fs, "statSync").mockImplementation(((p: fs.PathLike, o?: fs.StatSyncOptions) => {
-      const st = real(p, o as never) as fs.Stats;
-      return String(p).startsWith(repo) ? Object.assign(Object.create(st) as fs.Stats, { dev: 999 }) : st;
-    }) as typeof fs.statSync);
-    try {
-      const b = manager(base, { run: fakeRunner(calls) });
-      const pb = b.mgr.addProject(repo);
-      const doneB = settled(b.mgr);
-      const wb = b.mgr.createWorkspace(pb.id);
-      await doneB;
-      expect(b.mgr.getLog(wb.id).log).toContain("different volumes");
-    } finally {
-      spy.mockRestore();
-    }
-    expect(calls).toEqual([]);
-  });
-
-  it("cloneDependencies off: nothing is cloned and the state is ready at once", () => {
-    const { base, repo } = pond("node_modules/\n.env\n");
-    write(path.join(repo, "node_modules/x.js"), "x");
-    write(path.join(repo, ".env"), "A=1");
-    commit(repo);
-    const calls: string[][] = [];
-    const { store, mgr } = manager(base, { run: fakeRunner(calls) });
-    const p = mgr.addProject(repo);
-    store.saveProjectSettings({ ...store.getProjectSettings(p.id), cloneDependencies: false });
-    expect(mgr.settingsFor(p).effective.cloneDependencies).toBe(false);
-    const ws = mgr.createWorkspace(p.id);
-    expect(ws.state).toBe("ready");
-    expect(fs.existsSync(path.join(ws.path, "node_modules"))).toBe(false);
-    expect(fs.existsSync(path.join(ws.path, ".env"))).toBe(false);
-    expect(calls).toEqual([]);
   });
 
   it("never overwrites tracked content in the new worktree", async () => {

@@ -270,13 +270,16 @@ describe("the channel hands records to the journal", () => {
     expect(journal.deadLetters().label).toBe("1 Cliq message not shown · Only members of this Pond can post here.");
   });
 
-  it("tells the host a Deluge piece changed version, so it reads the history again", async () => {
-    const onVersionChange = vi.fn();
+  it("lets the handler contract hear every record before anything else handles it", async () => {
+    const observe = vi.fn();
     const records: CliqInboxRecord[] = [
-      { ...room("x", { kind: "result", src: "incoming", v: 4 }), room: undefined } as unknown as CliqInboxRecord,
-      { ...room("y", { kind: "result", src: "incoming", v: 5 }), room: undefined } as unknown as CliqInboxRecord,
+      {
+        ...room("x", { kind: "result", src: "incoming", v: "abababababab" }),
+        room: undefined,
+      } as unknown as CliqInboxRecord,
     ];
     const channel = new CliqChannel({
+      contract: { observe },
       webhook: { post: vi.fn(async () => null) },
       monitor: { onPush: () => () => undefined, onQuotaAlert: () => () => undefined, refresh: vi.fn() } as never,
       store: { setMute: vi.fn(), clearMute: vi.fn() },
@@ -292,13 +295,13 @@ describe("the channel hands records to the journal", () => {
         ownerId: OWNER,
         ownerEmail: "o@example.com",
         onResult: () => undefined,
-        onVersionChange,
         hookStatus: () => "",
         sessions: () => [],
       },
     });
     await channel.pollOnce();
-    expect(onVersionChange).toHaveBeenCalledOnce();
+    expect(observe).toHaveBeenCalledOnce();
+    expect(observe.mock.calls[0]![0]).toMatchObject({ kind: "result", src: "incoming", v: "abababababab" });
   });
 });
 

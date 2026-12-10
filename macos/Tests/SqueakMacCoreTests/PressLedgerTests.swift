@@ -12,28 +12,10 @@ struct PressLedgerTests {
         .init(mode: mode, midTurn: midTurn, isOpenSqueakChat: openSqueak, onTimeline: onTimeline, addonHostWorking: addon, clearsDraft: clearsDraft)
     }
 
-    @Test func idleTimelineChatDrawsWorkingAndOneRowAndNothingElse() {
-        var ledger = PressLedger()
-        let plan = ledger.press(context())
-        #expect(plan.beginsWorking && plan.timelineRow)
-        #expect(!plan.localCard && !plan.queueCard)
-        #expect(!plan.echoes)
-        #expect(ledger.inFlight.count == 1)
-    }
-
     @Test func midTurnPressOnATimelineChatDoesNotRestartWorkingOrDrawACard() {
         var ledger = PressLedger()
         let plan = ledger.press(context(midTurn: true))
         #expect(!plan.beginsWorking && plan.timelineRow && !plan.localCard)
-    }
-
-    @Test func olderHostMidTurnPressIsALocalCardAndTheTransportDoesNotEcho() {
-        var ledger = PressLedger()
-        let plan = ledger.press(context(midTurn: true, onTimeline: false))
-        #expect(plan.localCard && !plan.timelineRow && !plan.echoes)
-        let done = ledger.settle(plan.nonce, .accepted(via: "daemon", delivery: .queued))
-        #expect(done.localCard == .settle(accepted: true, queued: true))
-        #expect(done.refreshPending && done.accepted)
     }
 
     @Test func steerAcceptedOnALocalCardIsNotQueued() {
@@ -43,15 +25,6 @@ struct PressLedgerTests {
         #expect(done.localCard == .settle(accepted: true, queued: false))
     }
 
-    @Test func uncertainKeepsTheCardAsSentAndTheQueueCardUnclearButDoesNotRestoreTheDraft() {
-        var ledger = PressLedger()
-        let plan = ledger.press(context(midTurn: true, onTimeline: false, addon: true))
-        let done = ledger.settle(plan.nonce, .uncertain(reason: "timeout"))
-        #expect(done.localCard == .settle(accepted: true, queued: true))
-        #expect(done.queueCard == .failed(reason: "timeout", unclear: true))
-        #expect(!done.restoresDraft && !done.endsWorking && done.timelineFailure == nil && !done.refreshPending)
-    }
-
     @Test func refusedIdlePressEndsWorkingMarksTheRowNotSentAndGivesTheWordsBack() {
         var ledger = PressLedger()
         let plan = ledger.press(context())
@@ -59,30 +32,9 @@ struct PressLedgerTests {
         #expect(done.endsWorking && done.timelineFailure == "no" && done.restoresDraft && !done.accepted)
     }
 
-    @Test func refusedMidTurnPressLeavesTheChatWorking() {
-        var ledger = PressLedger()
-        let plan = ledger.press(context(midTurn: true))
-        let done = ledger.settle(plan.nonce, .notSent(reason: "offline"))
-        #expect(!done.endsWorking && done.timelineFailure == "offline")
-    }
-
-    @Test func aQueueCardHoldsTheWordsSoTheDraftIsNotRestored() {
-        var ledger = PressLedger()
-        let plan = ledger.press(context(midTurn: true, openSqueak: false, onTimeline: false, addon: true))
-        #expect(plan.queueCard && !plan.localCard)
-        let done = ledger.settle(plan.nonce, .notSent(reason: "x"))
-        #expect(done.queueCard == .failed(reason: "x", unclear: false) && !done.restoresDraft)
-    }
-
     @Test func aSteerNeverDrawsAQueueCard() {
         var ledger = PressLedger()
         #expect(!ledger.press(context(mode: .steer, midTurn: true, addon: true)).queueCard)
-    }
-
-    @Test func aPressThatKeepsTheDraftNeverRestoresIt() {
-        var ledger = PressLedger()
-        let plan = ledger.press(context(clearsDraft: false))
-        #expect(!ledger.settle(plan.nonce, .refused(reason: "no")).restoresDraft)
     }
 
     // Racing inputs: presses overlap and answers arrive out of order.

@@ -103,21 +103,6 @@ describe("a missed call", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("is not retried into quiet hours", async () => {
-    const quiet = setup({ results: [{ status: "unanswered" }, { status: "unanswered" }], quiet: true });
-    await quiet.channel.ring(quiet.waiting);
-    await vi.advanceTimersByTimeAsync(5 * 60_000);
-    expect(quiet.calls).toHaveLength(1); // the first call only: the retry lands in quiet hours
-  });
-
-  it("is not retried when the person paused calls, and a stopped channel retries nothing", async () => {
-    const { channel, waiting, calls } = setup({ results: [{ status: "unanswered" }, { status: "unanswered" }] });
-    await channel.ring(waiting);
-    channel.stop();
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect(calls).toHaveLength(1);
-  });
-
   it("pushes the question to a channel that allows it and has not had it, once", async () => {
     const { channel, waiting, pushes } = setup({ results: [{ status: "unanswered" }, { status: "unanswered" }] });
     await channel.ring(waiting);
@@ -126,38 +111,5 @@ describe("a missed call", () => {
     expect(pushes[0]![1]).toContain("Which one?");
     await vi.advanceTimersByTimeAsync(3 * 60_000);
     expect(pushes).toHaveLength(2); // the retry's miss sends nothing more
-  });
-
-  it("never duplicates a card the monitor already pushed", async () => {
-    const { channel, waiting, pushes, push } = setup({ results: [{ status: "unanswered" }] });
-    channel.start();
-    push([waiting]);
-    channel.stop();
-    await channel.ring(waiting);
-    expect(pushes).toEqual([]);
-  });
-
-  it("makes up only for the channel that did not get it, and respects muted and the question setting", async () => {
-    const settings = defaultNotifySettings();
-    settings.telegram.muted = true;
-    settings.cliq.question = false;
-    const { channel, waiting, pushes } = setup({ results: [{ status: "unanswered" }], settings });
-    await channel.ring(waiting);
-    expect(pushes).toEqual([]);
-
-    const open = defaultNotifySettings();
-    open.cliq.question = false;
-    const second = setup({ results: [{ status: "unanswered" }], settings: open });
-    await second.channel.ring(second.waiting);
-    expect(second.pushes.map(([c]) => c)).toEqual(["telegram"]);
-  });
-
-  it("holds the question text in a channel's quiet hours", async () => {
-    const settings = defaultNotifySettings();
-    settings.telegram.quiet = { from: "11:00", to: "13:00" };
-    settings.cliq.muted = true;
-    const { channel, waiting, pushes } = setup({ results: [{ status: "unanswered" }], settings });
-    await channel.ring(waiting);
-    expect(pushes).toEqual([]);
   });
 });

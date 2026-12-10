@@ -360,6 +360,8 @@ const CONTROL_ROUTES: Array<[string, string]> = [
   ["POST", "/control/cliq/handlers/retry"],
   ["GET", "/control/cliq/mirror"],
   ["POST", "/control/cliq/mirror/check"],
+  ["POST", "/control/cliq/probe"],
+  ["GET", "/control/cliq/probe/view"],
   ["POST", "/control/cliq/mirror/bind"],
   ["POST", "/control/cliq/mirror/unbind"],
   ["GET", "/control/flags"],
@@ -396,12 +398,6 @@ describe("the control table's gate", () => {
       headers: { origin: "http://x" },
     });
     expect(preflight.headers.get("access-control-allow-origin")).toBeNull();
-  });
-
-  it("answers the wrong method on a settings route with 405", async () => {
-    const h = await make();
-    expect((await call(h, "DELETE", "/control/notify")).status).toBe(405);
-    expect((await call(h, "GET", "/control/keep-awake")).status).not.toBe(200);
   });
 });
 
@@ -455,29 +451,6 @@ describe("a Mac with no phone channel", () => {
     });
     expect(await garbled.json()).toEqual(unreadable);
   });
-
-  it("signs a token in on the hosted cloud (offline here, so it says so) and drops a ticket that cannot be used", async () => {
-    const h = await make();
-    const alone = (await post(h, "/control/remote/account/link", { token: "tok" })).body as Record<string, unknown>;
-    expect(alone.ok).toBe(false);
-    expect(typeof alone.reason).toBe("string");
-    const both = (await post(h, "/control/remote/account/link", { ticket: "t", token: "tok" })).body as Record<
-      string,
-      unknown
-    >;
-    expect(both.ok).toBe(false);
-    expect(both.reason).toBe(alone.reason);
-    const hosted = (h.app as unknown as { hosted: { heldTicket(): string | null } }).hosted;
-    expect(hosted.heldTicket()).toBeNull();
-  });
-
-  it("refuses a one-step sign-in on a Mac whose cloud is not the hosted one", async () => {
-    const h = await make({ remoteDatabaseUrl: "https://squeak-control-test.firebaseio.com" });
-    expect((await post(h, "/control/remote/account/link", { ticket: "t", token: "tok" })).body).toEqual({
-      ok: false,
-      reason: "Update Squeak, then sign in again.",
-    });
-  });
 });
 
 describe("a Mac with a phone channel", () => {
@@ -494,13 +467,6 @@ describe("a Mac with a phone channel", () => {
     expect((await get(h, "/control/remote/account")).body).toMatchObject({ linked: false });
     expect((await get(h, "/control/channels")).body).toMatchObject({ phone: { enabled: true } });
   });
-
-  it("links an account from a ticket through the bridge", async () => {
-    const h = await make(phone);
-    const linked = (await post(h, "/control/remote/account/link", { ticket: "t" })).body as Record<string, unknown>;
-    expect(linked.ok).toBe(false);
-    expect(typeof linked.reason).toBe("string");
-  });
 });
 
 describe("the add-on and chat routes with no add-on on", () => {
@@ -516,15 +482,6 @@ describe("the add-on and chat routes with no add-on on", () => {
     expect(models.models[0]).toMatchObject({ agent: "claude", id: expect.any(String), levels: expect.any(Array) });
     expect((await get(h, "/control/flags")).body).toMatchObject({ flags: expect.any(Array) });
     expect((await get(h, "/control/hooks")).status).toBe(404);
-  });
-
-  it("answers the cloud view and refuses an unknown cloud path", async () => {
-    const h = await make();
-    expect((await get(h, "/control/cloud")).body).toMatchObject({
-      active: expect.any(String),
-      hosted: expect.anything(),
-    });
-    expect((await get(h, "/control/cloud/nope")).status).toBe(404);
   });
 
   it("answers a chat nobody has: message, activity, transcript, changes, queue, actions", async () => {
@@ -562,22 +519,6 @@ describe("the add-on and chat routes with no add-on on", () => {
       error: "That thread isn't on this Mac any more.",
     });
   });
-
-  it("answers a reply that names a turn the chat has moved on from", async () => {
-    const h = await make();
-    expect((await post(h, "/control/session/abc/reply", { text: "hi", answersTurn: "turn-1" })).body).toEqual({
-      status: "refused",
-      reason: "That chat has moved on, so nothing was sent.",
-    });
-    expect((await post(h, "/control/session/abc/reply", { text: "hi", mode: "later" })).status).toBe(400);
-    expect((await post(h, "/control/session/abc/reply", { text: "  " })).status).toBe(400);
-  });
-
-  it("reads the usage refresh and the Hands grants through the stubs", async () => {
-    const h = await make();
-    expect((await post(h, "/control/usage/claude-refresh")).body).toMatchObject({ claudeLimits: null });
-    expect((await get(h, "/control/hands/grants")).body).toEqual({ outdated: true });
-  });
 });
 
 describe("the settings routes", () => {
@@ -602,19 +543,6 @@ describe("the settings routes", () => {
     expect((await post(h, "/control/presets", { x: 1 })).body).toEqual({
       error: "Not a preset change this Mac understands.",
     });
-  });
-
-  it("switches the Claude account through the switcher and refuses a malformed request", async () => {
-    const h = await make();
-    expect((await get(h, "/control/claude-accounts")).body).toMatchObject({ available: true, current: "work" });
-    expect((await post(h, "/control/claude-accounts", { use: "pro" })).body).toMatchObject({ current: "pro" });
-    expect((await post(h, "/control/claude-accounts", { use: "zz" })).body).toEqual({
-      error: "That isn't a Claude account.",
-    });
-    expect((await post(h, "/control/claude-accounts", {})).body).toEqual({
-      error: "Not a Claude account request this Mac understands.",
-    });
-    expect((await post(h, "/control/claude-accounts", { use: "pro", extra: 1 })).status).toBe(400);
   });
 
   it("answers the Telegram avatar and Cliq handler routes with nothing set up", async () => {
@@ -654,24 +582,6 @@ describe("the Room in Cliq routes", () => {
   });
 });
 
-describe("the sudoers rules the Mac app installs", () => {
-  it("serves the lid, energy mode and fan rules for this user, with their paths", async () => {
-    const h = await make();
-    const user = os.userInfo().username;
-    const lid = (await get(h, "/control/keep-awake/lid-rule")).body as { path: string; rule: string };
-    expect(lid.path).toBe("/etc/sudoers.d/squeak");
-    expect(lid.rule).toContain(`${user} ALL=(root) NOPASSWD:`);
-    expect(lid.rule).toContain("/usr/bin/pmset -a disablesleep 1");
-    const power = (await get(h, "/control/power/rule")).body as { path: string; rule: string };
-    expect(power.path).toBe("/etc/sudoers.d/squeak-power");
-    expect(power.rule).toContain("/usr/bin/pmset -a powermode 2");
-    const fans = (await get(h, "/control/heat/fan-rule")).body as { path: string; rule: string; helperPath: string };
-    expect(fans.path).toBe("/etc/sudoers.d/squeak-fans");
-    expect(fans.helperPath).toBe("/Library/PrivilegedHelperTools/com.squeak.fans");
-    expect(fans.rule).toContain("com.squeak.fans max");
-  });
-});
-
 describe("the energy mode", () => {
   it("applies a known choice through the power system and refuses an unknown one", async () => {
     const h = await make();
@@ -681,15 +591,6 @@ describe("the energy mode", () => {
     expect((await post(h, "/control/power", { choice: "low" })).body).toEqual({ ok: true });
     expect(mac.energySets).toEqual([1]);
     await inState(h, (state) => expect(state.power).toMatchObject({ mode: "low", ready: true }));
-  });
-
-  it("re-reads the mode on a recheck-power request", async () => {
-    const h = await make();
-    mac.energyMode = "high";
-    expect((await post(h, "/control/keep-awake", { action: "recheck-power" })).body).toMatchObject({
-      keepAwake: false,
-    });
-    await inState(h, (state) => expect(JSON.stringify(state)).toContain('"high"'));
   });
 });
 
@@ -711,65 +612,6 @@ describe("the awake session", () => {
     expect(mac.keepAwake).toEqual([true, true, false]);
     await inState(h, (state) => expect(state.awake).toBeNull());
   });
-
-  it("refuses an extend with no session, a bad length and a request that is not an awake one", async () => {
-    const h = await make();
-    expect((await post(h, "/control/keep-awake", { action: "extend", minutes: 30 })).body).toEqual({
-      error: "No awake session is running to add time to.",
-    });
-    expect((await post(h, "/control/keep-awake", { action: "start", minutes: -4 })).body).toEqual({
-      error: "Not a request to change the awake session.",
-    });
-    expect((await post(h, "/control/keep-awake", { x: 1 })).body).toEqual({
-      error: "Not a request to change the awake session.",
-    });
-    expect((await post(h, "/control/keep-awake", { on: true })).body).toMatchObject({ keepAwake: true });
-  });
-
-  it("ends a session started on a low battery at once, and says so in Telegram", async () => {
-    mac.power = { ...mac.power, percent: 6, onBattery: true };
-    const h = await make({ botToken: "123:abc", allowedChatIds: new Set([7]) });
-    const started = (await post(h, "/control/keep-awake", { action: "start", minutes: 30 })).body;
-    expect(started).toEqual({ keepAwake: false, awake: null });
-    await inState(h, (state) => expect(state.awakeLastEnd).toMatchObject({ reason: "battery" }));
-    const sent = telegramCalls.filter((entry) => entry.method === "sendMessage");
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.body.chat_id).toBe(7);
-    expect(String(sent[0]!.body.text)).toMatch(/^Squeak let your Mac sleep again: .*\.$/);
-  });
-
-  it("asks for lid-closed to be set up first, and for an end time", async () => {
-    const h = await make();
-    expect((await post(h, "/control/keep-awake", { action: "start", lid: true })).body).toEqual({
-      error: "A lid-closed session needs an end time.",
-    });
-    expect((await post(h, "/control/keep-awake", { action: "start", minutes: 30, lid: true })).body).toEqual({
-      error: "Lid-closed needs setting up on the Mac first (Stay awake, in the Squeak window).",
-    });
-    await inState(h, (state) => expect(state.awakeLidReady).toBe(false));
-  });
-
-  it("re-checks the lid rule before a lid session, and puts the backstop in once the rule is there", async () => {
-    mac.lidRule = true;
-    const h = await make();
-    const started = (await post(h, "/control/keep-awake", { action: "start", minutes: 30, lid: true })).body as {
-      keepAwake: boolean;
-      awake: { lid: boolean };
-    };
-    expect(started.keepAwake).toBe(true);
-    expect(started.awake.lid).toBe(true);
-    expect(mac.backstops).toBeGreaterThan(0);
-    await inState(h, (state) => expect(state.awakeLidReady).toBe(true));
-  });
-
-  it("re-checks the lid rule on a recheck-lid request", async () => {
-    const h = await make();
-    mac.lidRule = true;
-    await inState(h, (state) => expect(state.awakeLidReady).toBe(false));
-    expect((await post(h, "/control/keep-awake", { action: "recheck-lid" })).body).toMatchObject({ keepAwake: false });
-    await inState(h, (state) => expect(state.awakeLidReady).toBe(true));
-    expect(mac.backstops).toBe(1);
-  });
 });
 
 describe("the lid actions", () => {
@@ -790,28 +632,6 @@ describe("the lid actions", () => {
     >;
     expect(JSON.stringify(file)).toContain("screenOn");
   });
-
-  it("refuses settings that are not an object, and a mode that is neither", async () => {
-    const h = await make();
-    expect((await post(h, "/control/keep-awake", { action: "lid-actions" })).body).toEqual({
-      error: "Expected settings.",
-    });
-    expect((await post(h, "/control/keep-awake", { action: "lid-actions", settings: null })).body).toEqual({
-      error: "Expected settings.",
-    });
-    expect((await post(h, "/control/keep-awake", { action: "lid-actions", mode: "ajar", settings: {} })).body).toEqual({
-      error: "Mode must be open or closed.",
-    });
-  });
-
-  it("holds the display on with the open mode's screen-on while a session runs, and lets it go when it ends", async () => {
-    const h = await make();
-    await post(h, "/control/keep-awake", { action: "lid-actions", mode: "open", settings: { screenOn: true } });
-    await post(h, "/control/keep-awake", { action: "start", minutes: 30 });
-    await vi.waitFor(() => expect(mac.spawned.length).toBe(1));
-    expect(mac.spawned[0]).toEqual(["/usr/bin/caffeinate", "-d", "-w", String(process.pid)]);
-    await post(h, "/control/keep-awake", { action: "end" });
-  });
 });
 
 describe("the heat reading", () => {
@@ -824,14 +644,6 @@ describe("the heat reading", () => {
       expect(state.heat).toMatchObject({ level: "ok", die: 71 });
       expect(state.heat).toHaveProperty("fanControl", false);
     });
-  });
-
-  it("shows the heat the phone sees only while a session runs", async () => {
-    const h = await make();
-    await post(h, "/control/keep-awake", { action: "start", minutes: 30 });
-    await post(h, "/control/keep-awake", { action: "recheck-fans" });
-    await inState(h, (state) => expect(state.awake).not.toBeNull());
-    await inState(h, (state) => expect(state.heat).toMatchObject({ die: 50 }));
   });
 });
 

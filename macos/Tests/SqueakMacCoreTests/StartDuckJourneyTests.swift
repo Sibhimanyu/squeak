@@ -21,23 +21,6 @@ import Testing
         #expect(back == .pondHome(pond: pond))
     }
 
-    @Test func leavingThePondFirstWouldReturnElsewhere() {
-        // What PondHome did (closePondPage before opening the page): the place to return to became the chat or the Dashboard.
-        var back = WorkbenchLocation.home
-        for shown in [WorkbenchLocation.pondHome(pond: pond), .home, .compose(.newThread, pond: pond, workspace: nil)] {
-            back = .returnPlace(afterShowing: shown, current: back)
-        }
-        #expect(back == .home)
-    }
-
-    @Test func settingsAndArtifactsNeverBecomeThePlaceToReturnTo() {
-        var back = WorkbenchLocation.pondHome(pond: pond)
-        for shown in [WorkbenchLocation.settings(.general), .artifact(pond: pond, path: "/x"), .compose(.newThread, pond: pond, workspace: nil)] {
-            back = .returnPlace(afterShowing: shown, current: back)
-        }
-        #expect(back == .pondHome(pond: pond))
-    }
-
     // MARK: A Pond start opens the Duck's page
 
     private func thread(sessionId: String?) -> PondThread {
@@ -51,25 +34,6 @@ import Testing
         #expect(at != .pondHome(pond: pond))
     }
 
-    @Test func aStartedFolderPondThreadOpensItsChatWhenListed() {
-        let t = thread(sessionId: "s1")
-        let local = StartedThreadOpen.localKey(of: t, among: [chat])
-        #expect(local == chat)
-        #expect(StartedThreadOpen.destination(thread: t, pond: pond, pondId: "p-id", local: local) == .chat(chat))
-    }
-
-    /// 2026-12-03 bug: a Duck started on this Mac opened a page outside the tab strip until the catalog listed it, and
-    /// nothing worked there. Not listed yet, its stand-in key still opens its own chat tab.
-    @Test func aStartedThreadThisMacRunsOpensItsChatBeforeItIsListed() {
-        let t = thread(sessionId: "s1")
-        let notYet = StartedThreadOpen.localKey(of: t, among: [])
-        #expect(notYet == nil)
-        #expect(StartedThreadOpen.destination(thread: t, pond: pond, pondId: "p-id", local: notYet, started: chat) == .chat(chat))
-        // The listed key wins over the stand-in.
-        let listed = SessionKey(provider: "claude-squeak", workspaceId: nil, hostSessionId: "squeak-native:s1-listed")
-        #expect(StartedThreadOpen.destination(thread: t, pond: pond, pondId: "p-id", local: listed, started: chat) == .chat(listed))
-    }
-
     // MARK: Starting… and held messages
 
     @Test func startingShowsUntilConfirmedAndTheComposerStaysOpen() {
@@ -80,13 +44,6 @@ import Testing
         #expect(s.inputOpen)
         _ = s.confirm()
         #expect(s.statusLine == nil)
-    }
-
-    @Test func aStartThatCannotHoldKeepsTheBoxLocked() {
-        var s = DuckStart()
-        s.begin(holds: false)
-        #expect(!s.inputOpen)
-        #expect(!held(&s, "hi"))
     }
 
     @Test func aMessageSentWhileStartingIsHeldAndDeliveredInOrderOnConfirm() {

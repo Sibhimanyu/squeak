@@ -22,16 +22,6 @@ private func client(_ t: DevicesStub) -> PondsClient {
 struct YourDevicesTests {
     private var utc: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }
 
-    @Test func theListIsTheAccountsDevicesWithThisOneMarked() async throws {
-        let t = DevicesStub(body: #"{"devices":[{"deviceId":"d1","name":"Sibhi's MacBook","kind":"mac","createdAt":1790000000000,"lastSeenAt":1790000000000,"thisDevice":true},{"deviceId":"d2","name":"Sibhi's iPhone","kind":"iphone","lastSeenAt":1789000000000},{"name":"no id"}]}"#)
-        let list = try #require(try await client(t).accountDevices())
-        #expect(list.map(\.deviceId) == ["d1", "d2"])
-        #expect(list[0].thisDevice && list[0].kind == .mac && !list[1].thisDevice && list[1].kind == .iphone)
-        #expect(t.requests[0].url.path == "/native/ponds/account-devices" && t.requests[0].method == "GET")
-        #expect(t.requests[0].headers["x-squeak-token"] == "tok")
-        #expect(try await client(DevicesStub(status: 404, body: "{}")).accountDevices() == nil)
-    }
-
     @Test func removeDeletesTheDeviceOnTheHostWhichRemovesItEverywhere() async throws {
         let t = DevicesStub()
         try await client(t).removeAccountDevice(id: "d2")
@@ -54,20 +44,4 @@ struct YourDevicesTests {
         #expect(rows[3].name == "Browser" && rows[3].line == "Browser")
     }
 
-    @Test func theConfirmSaysEveryPondAndNothingAboutPairing() {
-        let text = YourDevices.removeMessage(name: "Sibhi's iPhone")
-        #expect(text.contains("every Pond") && text.contains("Sibhi's iPhone"))
-        for t in [text, YourDevices.footnote, YourDevices.subtitle] { #expect(!t.lowercased().contains("code") && !t.lowercased().contains("pair")) }
-    }
-
-    @Test func aNewDevicesPondReadsConnectingWithNothingToPress() throws {
-        let pond = try PondRowJSON.summary(#"{"id":"p1","name":"Greenroom","status":"pending","connecting":true,"ownerName":"Sibhi","statusLine":"Connecting: waiting for Sibhi’s Mac"}"#)
-        #expect(pond.state == .pending && pond.connecting)
-        let card = try #require(PondStates.card(for: pond))
-        #expect(card.title == "Connecting" && card.line == "Connecting: waiting for Sibhi\u{2019}s Mac" && card.button == nil && card.tone == .waiting)
-        #expect(PondStates.rowTitle(pond) == "Greenroom \u{00B7} Connecting")
-        // an ordinary request to join still waits for approval, with its button
-        let ordinary = try PondRowJSON.summary(#"{"id":"p2","name":"H","status":"pending"}"#)
-        #expect(!ordinary.connecting && PondStates.card(for: ordinary)?.title == "Waiting for approval" && PondStates.card(for: ordinary)?.button == nil)
-    }
 }

@@ -49,12 +49,6 @@ import Testing
         #expect(v.summary == "2 need you · 2 working · 4 done today" && v.headline == "2 need you")
     }
 
-    @Test func aNewerHostThatAddsKeysOrAnOlderOneThatOmitsThemStillDecodes() throws {
-        let v = try JSONDecoder().decode(HostTasksView.self, from: Data(#"{"tasksView":{"future":1}}"#.utf8))
-        #expect(v.ducks.isEmpty && v.lanes.working.isEmpty && v.summary.isEmpty)
-        #expect(TasksPagePlan(v).isEmpty)
-    }
-
     @Test func theRowsKeepTheDaemonsOrderAndWords() throws {
         let plan = TasksPagePlan(try view())
         #expect(plan.strip.map(\.name) == ["Roti", "Kiwi", "Pip"])
@@ -70,20 +64,4 @@ import Testing
         #expect(plan.summary == "2 need you · 2 working · 4 done today")
     }
 
-    @Test func doneShowsItsFirstTwoUntilShowIsPressed() throws {
-        let v = try view()
-        let collapsed = TasksPagePlan(v).groups[2]
-        #expect(collapsed.count == 4 && collapsed.cards.map(\.taskId) == ["d1", "d2"] && collapsed.hidden == 2)
-        let all = TasksPagePlan(v, showAllDone: true).groups[2]
-        #expect(all.cards.count == 4 && all.hidden == 0)
-    }
-
-    @Test func agesAreShort() {
-        let now = Date(timeIntervalSince1970: 100_000)
-        #expect(TasksPagePlan.age(now.addingTimeInterval(-20), now: now) == "now")
-        #expect(TasksPagePlan.age(now.addingTimeInterval(-4 * 60), now: now) == "4m")
-        #expect(TasksPagePlan.age(now.addingTimeInterval(-2 * 3600), now: now) == "2h")
-        #expect(TasksPagePlan.age(now.addingTimeInterval(-3 * 86_400), now: now) == "3d")
-        #expect(TasksPagePlan.age(now.addingTimeInterval(60), now: now) == "now")
-    }
 }

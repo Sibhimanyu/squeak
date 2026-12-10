@@ -120,8 +120,7 @@ export interface WorkspacePickerRow {
 }
 
 export class ConductorRegistryAdapter {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private readonly db: any;
+  private readonly db: InstanceType<typeof Database>;
   private readonly workspacesRoot: string;
   private readonly defaultFallbackModel: string;
   private readonly defaultPermissionMode: string;

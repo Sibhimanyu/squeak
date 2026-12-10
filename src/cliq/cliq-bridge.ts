@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 
 import { parseCliqWebhookUrl } from "./client.js";
-import { signCliqBox } from "./inbox.js";
+import { signCliqBox, versionOf } from "./inbox.js";
+import { logger } from "../utils/logger.js";
 
 /**
  * The Mac's way to make Cliq do things it cannot do itself (no OAuth here): a signed JSON command POSTed to the bot's
@@ -12,24 +13,15 @@ export type BridgeOp =
   | "hello"
   | "ping"
   | "send"
-  | "line"
-  | "card"
-  | "recent"
   | "history"
   | "edit"
   | "delete"
   | "create-channel"
-  | "repair";
-
-/** One message of a channel's recent list, as the handler read it back (text clipped). */
-export interface RecentMessage {
-  id: string;
-  sender: string;
-  text: string;
-}
+  | "repair"
+  | "batch";
 
 /**
- * One message of a channel's history (`history` op, handler version 5): `GET /chats/<chat>/messages?fromtime=&limit=`.
+ * One message of a channel's history (`history` op): `GET /chats/<chat>/messages?fromtime=&limit=`.
  * Empty strings mean Cliq did not say. `parentMessageId` and `chatType` are set on a thread's messages.
  */
 export interface HistoryMessage {
@@ -45,6 +37,8 @@ export interface HistoryMessage {
   parentMessageId: string;
   replyToId?: string;
   truncated?: boolean;
+  /** Cliq reported buttons on the message (the probe reads this: a card whose buttons never arrived shows `false`). */
+  hasButtons?: boolean;
 }
 
 /**
@@ -74,6 +68,7 @@ export function parseHistory(raw: unknown): HistoryMessage[] {
       parentMessageId: asString(r.parent_message_id),
       ...(asString(r.reply_to_id) ? { replyToId: asString(r.reply_to_id) } : {}),
       ...(r.truncated === true ? { truncated: true } : {}),
+      ...(r.has_buttons === true ? { hasButtons: true } : {}),
     }))
     .filter((m) => m.id !== "");
 }
@@ -83,25 +78,49 @@ export interface HistoryThread {
   parentMessageId: string;
 }
 
+/** One op of a batch, as the handler answered it. */
+export interface BatchItem {
+  ok: boolean;
+  error?: string;
+  /** `send`: the id Cliq gave the message, as it wrote it. */
+  messageId?: string;
+  /** `send`: an as-you thread post was refused, so the bot posted it in the same thread instead. */
+  fallback?: boolean;
+}
+
+/** One command of a batch: the op and its fields (all strings, the same as a single command's). */
+export interface BatchOp {
+  op: "send" | "edit" | "delete";
+  fields: Record<string, string>;
+}
+
+/**
+ * How much one handler run is given. Deluge caps a run's time and its outgoing calls, and the relay caps the result
+ * record, so a batch stays small: eight ops (each one Cliq REST call) and a bounded command. Not measured against Cliq's
+ * limits yet: `squeak cliq probe` is what measures, and these numbers are written in docs/cliq.md once it has.
+ */
+export const MAX_BATCH_OPS = 8;
+export const MAX_BATCH_BOX_CHARS = 24_000;
+
 export interface BridgeResult {
   ok: boolean;
   error?: string;
-  recent?: RecentMessage[];
   /** `history`: the messages since `fromtime`. */
   history?: HistoryMessage[];
   historyThreads?: HistoryThread[];
   historyNextToken?: string;
   /** `send`: an as-you thread post was refused, so the bot posted it in the same thread instead. */
   fallback?: boolean;
-  /** The handler version the body carries (`v`, from v5); absent from an older paste. */
-  v?: number;
-  /** The command id the handler echoed into the body (`cmdid`, from v5); a body for another command is not an answer. */
+  /** The handler version the body carries (`v`, a derived hash: handler-contract.ts); absent from a paste that predates versions. */
+  v?: string;
+  /** `batch`: one answer per op run, in order. It is shorter than the batch when an op was refused: that one is last. */
+  results?: BatchItem[];
+  /** The command id the handler echoed into the body (`cmdid`); a body for another command is not an answer. */
   cmdId?: string;
   /** `repair`/`create-channel`: the channel's thread mode READ BACK from Cliq (v5), not assumed from the PUT. */
   threadsOn?: boolean;
   chatId?: string;
   uniqueName?: string;
-  /** `send`: the new handler answered (an older pasted one ignores the op and answers a bare ok). */
   rest?: boolean;
   /** `send`: the id Cliq gave the message (`sync_message`), as it wrote it. */
   messageId?: string;
@@ -127,7 +146,13 @@ export interface SignedCommand {
  * so `RelayResultTransport` waits for the handler's signed result record on the relay.
  */
 export interface BridgeTransport {
-  execute(command: SignedCommand): Promise<BridgeResult>;
+  /** `timing`, when given, is filled in: when the webhook accepted the command, and when the answer arrived (ms since the call began). */
+  execute(command: SignedCommand, timing?: BridgeTiming): Promise<BridgeResult>;
+}
+
+export interface BridgeTiming {
+  acceptedMs?: number;
+  resultMs?: number;
 }
 
 export class BridgeError extends Error {
@@ -164,6 +189,21 @@ function asString(v: unknown): string {
   return typeof v === "string" ? v : typeof v === "number" ? String(v) : "";
 }
 
+function parseBatchItems(raw: unknown[]): BatchItem[] {
+  return raw
+    .filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null)
+    .map((r) => {
+      const error = asString(r.error);
+      const messageId = asString(r.message_id);
+      return {
+        ok: r.ok === true || r.ok === "true",
+        ...(error ? { error } : {}),
+        ...(messageId ? { messageId } : {}),
+        ...(r.fallback === true || r.fallback === "true" ? { fallback: true } : {}),
+      };
+    });
+}
+
 /** Reads a handler result: `{ok, ...}` at the top, or one level down under `output`, `data` or `response`. */
 export function parseBridgeResult(raw: unknown): BridgeResult {
   let value = raw;
@@ -187,12 +227,7 @@ export function parseBridgeResult(raw: unknown): BridgeResult {
   }
   if (!("ok" in obj)) throw new BridgeError("Cliq's handler gave no result");
   const ok = obj.ok === true || obj.ok === "true";
-  const recent = Array.isArray(obj.recent)
-    ? obj.recent
-        .filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null)
-        .map((r) => ({ id: asString(r.id), sender: asString(r.sender), text: asString(r.text) }))
-        .filter((r) => r.id !== "")
-    : undefined;
+  const results = Array.isArray(obj.results) ? parseBatchItems(obj.results) : undefined;
   const history = Array.isArray(obj.history) ? parseHistory(obj.history) : undefined;
   const historyThreads = Array.isArray(obj.history_threads)
     ? obj.history_threads
@@ -202,7 +237,7 @@ export function parseBridgeResult(raw: unknown): BridgeResult {
     : undefined;
   const historyNextToken = asString(obj.history_next_token);
   const fallback = obj.fallback === true || obj.fallback === "true";
-  const v = Number(obj.v);
+  const { v } = versionOf(obj.v);
   const cmdId = asString(obj.cmdid);
   const threadsOn = "threads_on" in obj ? obj.threads_on === true || obj.threads_on === "true" : undefined;
   const chatId = asString(obj.chat_id);
@@ -223,12 +258,12 @@ export function parseBridgeResult(raw: unknown): BridgeResult {
     ...(rest ? { rest } : {}),
     ...(messageId ? { messageId } : {}),
     ...(error ? { error } : {}),
-    ...(recent ? { recent } : {}),
+    ...(results ? { results } : {}),
     ...(history ? { history } : {}),
     ...(historyThreads ? { historyThreads } : {}),
     ...(historyNextToken ? { historyNextToken } : {}),
     ...(fallback ? { fallback } : {}),
-    ...(Number.isFinite(v) && v > 0 ? { v } : {}),
+    ...(v ? { v } : {}),
     ...(cmdId ? { cmdId } : {}),
     ...(threadsOn === undefined ? {} : { threadsOn }),
     ...(chatId ? { chatId } : {}),
@@ -289,15 +324,22 @@ export class RelayResultTransport implements BridgeTransport {
     private readonly onWaiting: () => void = () => undefined,
   ) {}
 
-  async execute(command: SignedCommand): Promise<BridgeResult> {
+  async execute(command: SignedCommand, timing?: BridgeTiming): Promise<BridgeResult> {
+    const began = Date.now();
     const response = await postCommand(this.fetchImpl, this.url, command);
     const text = await response.text().catch(() => "");
+    if (timing) timing.acceptedMs = Date.now() - began;
     try {
-      return parseBridgeResult(text);
+      const direct = parseBridgeResult(text);
+      if (timing) timing.resultMs = Date.now() - began;
+      return direct;
     } catch {
       // Not a handler result (Cliq's own `{"user_ids":..}`): the relay record is the answer.
     }
-    const answer = this.waiter.wait(command.id, this.timeoutMs);
+    const answer = this.waiter.wait(command.id, this.timeoutMs).then((result) => {
+      if (timing) timing.resultMs = Date.now() - began;
+      return result;
+    });
     try {
       this.onWaiting();
     } catch {
@@ -349,13 +391,29 @@ export class CliqBridge {
   }
 
   /** Runs a command and hands back the handler's answer as it came, refusals included (`run` throws on those). */
-  execute(op: BridgeOp, fields: Record<string, string> = {}): Promise<BridgeResult> {
-    return this.o.transport.execute(this.sign(op, fields));
+  execute(op: BridgeOp, fields: Record<string, string> = {}, timing?: BridgeTiming): Promise<BridgeResult> {
+    return this.o.transport.execute(this.sign(op, fields), timing);
   }
 
-  async run(op: BridgeOp, fields: Record<string, string> = {}): Promise<BridgeResult> {
-    const result = await this.execute(op, fields);
+  async run(op: BridgeOp, fields: Record<string, string> = {}, timing?: BridgeTiming): Promise<BridgeResult> {
+    const result = await this.execute(op, fields, timing);
     if (!result.ok) throw new BridgeError(result.error ?? "Cliq refused the command");
     return result;
+  }
+
+  /**
+   * Several posts, edits and deletes in one handler run: one webhook call and one wait for the answer, whatever the
+   * count. Answers one item per op run, in order; it is shorter than `ops` when the handler stopped at a refused op (that
+   * one is last, `ok: false`). One log line per batch: the op count and the round trip, no text, no ids.
+   */
+  async batch(ops: BatchOp[], timing: BridgeTiming = {}): Promise<{ items: BatchItem[]; v?: string }> {
+    if (ops.length === 0 || ops.length > MAX_BATCH_OPS) throw new BridgeError("A batch holds one to eight ops");
+    const began = Date.now();
+    const encoded = JSON.stringify(ops.map((o) => ({ op: o.op, ...o.fields })));
+    const result = await this.run("batch", { ops: encoded }, timing);
+    const items = result.results;
+    if (!items) throw new BridgeError("Cliq's handler answered the batch without results");
+    logger.info("cliq batch", { ops: ops.length, ran: items.length, ms: Date.now() - began });
+    return { items, ...(result.v ? { v: result.v } : {}) };
   }
 }

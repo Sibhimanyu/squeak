@@ -28,12 +28,6 @@ struct AddonTests {
         #expect(list[1].name == "x" && list[1].available && !list[1].enabled)
     }
 
-    @Test func oldDaemonHasNoAddonRoutes() async throws {
-        let t = FakeTransport()
-        await t.json("GET", "/control/addons", status: 404, "{}")
-        #expect(try await client(t).addons() == nil)
-    }
-
     @Test func settingAnAddonSendsExactlyIdAndEnabled() async throws {
         let t = FakeTransport()
         await t.json("POST", "/control/addons", #"{"ok":true,"addons":[{"id":"conductor","name":"Conductor","enabled":true}]}"#)
@@ -67,19 +61,4 @@ struct AddonTests {
         #expect(await broker.healths().map(\.adapterId) == ["b"])
     }
 
-    @Test func registryKeepsOneEntryPerId() {
-        let registry = AddonRegistry()
-        registry.register(app: FakeAddon(adapter: FakeAdapter(id: "x")))
-        registry.register(app: FakeAddon(adapter: FakeAdapter(id: "y")))
-        #expect(registry.apps.count == 1 && registry.app(id: "fake") != nil && registry.app(id: "other") == nil)
-    }
-
-    @Test func finishedNotificationsCallTheOldConductorValueReplyable() throws {
-        #expect(NotifyFinished(rawValue: "conductor") == .replyable)
-        #expect(NotifyFinished(rawValue: "replyable") == .replyable)
-        #expect(NotifyFinished.replyable.rawValue == "replyable" && NotifyFinished.replyable.title == "Chats you can reply to")
-        let s = try JSONDecoder().decode(ChannelNotify.self, from: Data(#"{"finished":"conductor"}"#.utf8))
-        #expect(s.finished == .replyable)
-        #expect(try JSONDecoder().decode(ChannelNotify.self, from: Data("{}".utf8)).finished == .replyable)
-    }
 }

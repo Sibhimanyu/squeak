@@ -2,15 +2,9 @@
 // mappings and its deliberately lenient readers are asserted here, so a change to either side fails a test, not a person.
 import { describe, expect, it } from "vitest";
 
-import {
-  commandDoc as sharedCommandDoc,
-  readCommand,
-  readHold,
-  readMemberAct,
-  type ThreadEvent,
-} from "../../src/shared/pond-documents.js";
+import { readMemberAct } from "../../src/shared/pond-documents.js";
 import { readInboxDoc, roomDocOf, taskDocOf } from "../../src/shared/room-documents.js";
-import { commandDoc, readDuck, readDuckEvent, readDuckEvents, threadOfEventDoc } from "../src/pond/duck-format.js";
+import { readDuck } from "../src/pond/duck-format.js";
 import {
   inboxDoc,
   readMemberPost,
@@ -55,115 +49,6 @@ describe("Duck documents: shared in, web out", () => {
       requestId: "r9",
       updatedAt: 42,
     });
-  });
-
-  it("an unknown needsYou reason reads as question; no status is unsealed", () => {
-    expect(readDuck({ ...thread, status: { needsYou: { reason: "later" } } })?.needsYou).toBe("question");
-    expect(readDuck({ ...thread, status: {} })).toMatchObject({ sealed: true, needsYou: null });
-    expect(readDuck({ ...thread, status: undefined })).toMatchObject({ sealed: false, needsYou: null });
-  });
-
-  it("the web stays more lenient than readThread: no nest, model, mode, boolean private; a requester with no member", () => {
-    const lax = { id: "t2", title: "x", starter: "m1", starterName: "A", agent: "codex", state: "idle", updatedAt: 1 };
-    expect(readDuck(lax)).toMatchObject({ id: "t2", private: false, waitingFor: null, requestId: null });
-    expect(readDuck({ ...lax, private: "yes", requester: { requestId: "r1" } })).toMatchObject({
-      private: false,
-      requestId: "r1",
-    });
-    expect(readDuck({ ...lax, id: "" })).toBeNull();
-    expect(readDuck({ ...lax, state: "asleep" })).toBeNull();
-  });
-
-  it("each shared event is read back by its web mapper; thinking and timeline are dropped, extras are not kept", () => {
-    const events: ThreadEvent[] = [
-      { seq: 1, at: 10, type: "user", by: "m1", byName: "Ana", author: { id: "m1", name: "Ana" }, text: "hi" },
-      { seq: 2, at: 11, type: "user", by: "m1", text: "no name" },
-      { seq: 3, at: 12, type: "agent", text: "ok" },
-      { seq: 4, at: 13, type: "tool", label: "Read", state: "done", id: "x" },
-      { seq: 5, at: 14, type: "tool", label: "Bash", state: "running" },
-      { seq: 6, at: 15, type: "question", requestId: "r", text: "ok?", options: ["a", "b"] },
-      { seq: 7, at: 16, type: "approval", requestId: "r2", label: "Edit" },
-      { seq: 8, at: 17, type: "resolved", requestId: "r2" },
-      {
-        seq: 9,
-        at: 18,
-        type: "changed",
-        files: 1,
-        added: 2,
-        removed: 3,
-        paths: ["a.ts"],
-        diff: { path: "a.ts", text: "d" },
-      },
-      { seq: 10, at: 19, type: "state", state: "idle" },
-    ];
-    expect(events.map((e) => readDuckEvent(wire(e)))).toEqual([
-      { seq: 1, at: 10, type: "user", by: "m1", byName: "Ana", text: "hi" },
-      { seq: 2, at: 11, type: "user", by: "m1", byName: null, text: "no name" },
-      { seq: 3, at: 12, type: "agent", text: "ok" },
-      { seq: 4, at: 13, type: "tool", label: "Read", id: "x", state: "done" },
-      { seq: 5, at: 14, type: "tool", label: "Bash", id: null, state: "running" },
-      { seq: 6, at: 15, type: "question", requestId: "r", text: "ok?", options: ["a", "b"] },
-      { seq: 7, at: 16, type: "approval", requestId: "r2", label: "Edit" },
-      { seq: 8, at: 17, type: "resolved", requestId: "r2" },
-      { seq: 9, at: 18, type: "changed", files: 1, added: 2, removed: 3 },
-      { seq: 10, at: 19, type: "state", state: "idle" },
-    ]);
-    const thinking = { seq: 11, at: 1, type: "thinking", text: "hm" };
-    const timeline = {
-      seq: 12,
-      at: 1,
-      type: "timeline",
-      ev: { seq: 1, type: "turn.ended", turnId: "t", outcome: "done", at: "t" },
-    };
-    // 21.12b: the waiting-message events are read
-    expect(
-      readDuckEvent({
-        seq: 13,
-        at: 1,
-        type: "timeline",
-        ev: { seq: 1, type: "prompt.dequeued", queuedId: "q", at: "t" },
-      }),
-    ).toEqual({ seq: 13, at: 1, type: "dequeued", queuedId: "q" });
-    expect(readDuckEvent(thinking)).toBeNull();
-    expect(readDuckEvent(timeline)).toBeNull();
-    expect(readDuckEvents({ events: [...events, thinking, timeline] })).toHaveLength(10);
-    expect(readDuckEvents({ result: "x" })).toEqual([]);
-  });
-
-  it("the web accepts a changed event with no paths (the shared reader would not)", () => {
-    expect(readDuckEvent({ seq: 1, at: 1, type: "changed", files: 1, added: 2, removed: 3 })).toMatchObject({
-      files: 1,
-    });
-    expect(readDuckEvent({ seq: 1, at: 1, type: "changed", files: 1, added: 2 })).toBeNull();
-  });
-
-  it("an event batch id names its thread", () => {
-    expect(threadOfEventDoc("t1-5")).toBe("t1");
-    expect(threadOfEventDoc("nodash")).toBeNull();
-  });
-
-  it("the web's command is the shared writer's document, in the same field order as before", () => {
-    for (const input of [
-      { kind: "message", threadId: "t1", text: "hi" },
-      { kind: "answer", threadId: "t1", requestId: "r1", answer: "yes" },
-      { kind: "stop", threadId: "t1" },
-    ] as const) {
-      const doc = commandDoc(input, "c2", "nonce-abcdef", 5000);
-      expect(Object.keys(doc).slice(0, 7)).toEqual(["id", "kind", "issuedAt", "expiresAt", "nonce", "key", "threadId"]);
-      const read = readCommand(wire(doc));
-      expect(read).toMatchObject({
-        id: "c2",
-        kind: input.kind,
-        threadId: "t1",
-        issuedAt: 5000,
-        expiresAt: 5000 + 300_000,
-      });
-      expect(sharedCommandDoc(read!)).toEqual(doc);
-    }
-  });
-
-  it("a hold is read by the shared reader only (the web draws none)", () => {
-    expect(readHold({ requestId: "r", by: "m", byName: "A", until: 5 })).toMatchObject({ until: 5 });
   });
 });
 

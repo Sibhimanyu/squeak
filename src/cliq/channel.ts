@@ -21,7 +21,7 @@ import { isCardKey } from "../mirror/room-card-taps.js";
 import { logCliqFailure, type CliqButton, type CliqWebhook } from "./client.js";
 import type { CliqInboxRecord, CliqRelayInbox } from "./inbox.js";
 import { CliqInboundJournal, type Disposition } from "./cliq-inbound.js";
-import { pieceVersionOf } from "./inbox.js";
+import type { HandlerContract } from "./handler-contract.js";
 import Database from "better-sqlite3";
 
 /** The Cliq function every card button runs (docs/cliq.md). */
@@ -89,16 +89,18 @@ export interface CliqInbound {
    * a Yes/No on the confirm card). Anyone may ask, not only the owner. True when it was one, so nothing else acts on it.
    */
   onLink?: ((record: CliqInboxRecord) => Promise<boolean>) | null;
-  /**
-   * A Deluge piece (the Incoming Webhook, the Button or the Reply function) was heard at a different version than before:
-   * the new handler can read what the old one could not, so the Room mirror reads Cliq's history again (ADR 0017).
-   */
-  onVersionChange?: (() => void) | null;
   /** The bot was added to a channel (kind `joined`): the Room in Cliq setup ticks its participation step. */
   onJoined?: ((record: CliqInboxRecord) => void) | null;
 }
 
 export interface CliqChannelDependencies {
+  /**
+   * What each pasted handler last reported (handler-contract.ts): every signed record is heard by it first, so the wizard
+   * and the Room mirror agree on which piece is current. Absent: nothing is tracked (a test).
+   */
+  contract?: Pick<HandlerContract, "observe"> | null;
+  /** The live probe's ear (`squeak cliq probe`): its own tap is consumed here, never acted on. */
+  probe?: { observe(record: CliqInboxRecord): boolean } | null;
   /** The user's notification settings for Cliq. Absent: every push goes, as before. */
   notify?: NotifyFilter | null;
   webhook: Pick<CliqWebhook, "post">;
@@ -149,8 +151,6 @@ export class CliqChannel {
   private dirty = false;
   private unwatch: (() => void) | null = null;
   private readonly journal: CliqInboundJournal;
-  /** The version each Deluge piece was last heard at in this run, to notice a change. */
-  private readonly heardV = new Map<string, number>();
 
   constructor(deps: CliqChannelDependencies) {
     this.deps = deps;
@@ -228,21 +228,10 @@ export class CliqChannel {
     // Journal, then claim, then handle: a record is deleted from the relay only after it is safely kept here, and leaves the
     // journal only when it was handled (or ignored with a reason). A failure keeps it for the next pass.
     await this.journal.drain(inbox, async (record) => {
-      this.noticeVersion(record);
-      if (this.deps.setup?.onSeen(record) || !inbound) return;
+      this.deps.contract?.observe(record);
+      if (this.deps.probe?.observe(record) || this.deps.setup?.onSeen(record) || !inbound) return;
       return this.handle(record, inbound);
     });
-  }
-
-  /** A Deluge piece that now reports another version than it did: tell the Room mirror to read the history again. */
-  private noticeVersion(record: CliqInboxRecord): void {
-    if (record.kind === "room" || record.kind === "joined" || record.kind === "unknown" || record.kind === "op-seen")
-      return;
-    const piece = record.src ?? record.kind;
-    const v = pieceVersionOf(record);
-    const before = this.heardV.get(piece);
-    this.heardV.set(piece, v);
-    if (before !== undefined && before !== v) this.deps.inbound?.onVersionChange?.();
   }
 
   private schedule(delayMs: number): void {

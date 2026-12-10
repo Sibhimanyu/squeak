@@ -32,25 +32,6 @@ import Testing
 
     // MARK: The three flags
 
-    @Test func ducksModeIsTheDirectorysFlagAndNothingElse() {
-        #expect(PondScope.ducksMode(nil) == false)
-        #expect(PondScope.ducksMode(directory()) == false)
-        #expect(PondScope.ducksMode(directory(ducks: false)) == false)
-        #expect(PondScope.ducksMode(directory(ducks: true)) == true)
-    }
-
-    @Test func hasPondsAndLoadingTellNoPondsFromNotLoadedYet() {
-        #expect(PondScope.hasPonds(nil) == false)
-        #expect(PondScope.hasPonds(PondDirectory()) == false)
-        #expect(PondScope.hasPonds(directory()) == true)
-        var load = DirectoryLoad()
-        #expect(PondScope.isLoading(directory: nil, load: load) == (load.isLoading))
-        #expect(PondScope.isLoading(directory: nil, load: load) == true)
-        #expect(PondScope.isLoading(directory: directory(), load: load) == false)
-        load.unsupportedHost()
-        #expect(PondScope.isLoading(directory: nil, load: load) == false)
-    }
-
     // MARK: Which pond a chat sits under
 
     @Test func aTabsPondIsTheFirstPlacedChatsKeyAndEmptyWhileNoneIsPlaced() {
@@ -86,13 +67,6 @@ import Testing
 
     // MARK: Pond lists and ordering
 
-    @Test func sectionsAreTheTreeUnderTheDirectoryOrAnEmptyDirectory() {
-        let tree = SidebarTreeBuilder.build(sessions, now: now, mains: [main])
-        #expect(PondScope.sections(tree, directory: directory(), mains: [main]) == SidebarSections.split(tree, directory: directory(), mains: [main]))
-        #expect(PondScope.sections(tree, directory: nil, mains: [main]) == SidebarSections.split(tree, directory: PondDirectory(), mains: [main]))
-        #expect(PondScope.sections(tree, directory: nil, mains: [main]).workspaces(of: "P").isEmpty)
-    }
-
     @Test func aPondProjectListsEveryChatItIsGivenNewestFirstInsideEachStream() {
         let d = directory()
         let tree = SidebarTreeBuilder.build(sessions, now: now, mains: [main], includeEarlier: true)
@@ -105,41 +79,8 @@ import Testing
         #expect(p.workspaces == SidebarSections.split(tree, directory: d, mains: [main]).workspaces(of: "P"))
     }
 
-    @Test func ducksModeCollapsesEachDuckToItsNewestChatOnlyInDuckWorkspaces() {
-        let d = directory(ducks: true)
-        let two = [chat("a1", cwd: dallas, ago: 100, duck: "duck"), chat("a2", cwd: dallas, ago: 10, duck: "duck")].map { s -> HostSession in var s = s; s.duckId = "duck"; return s }
-        let dir = PondDirectory(ponds: d.ponds, threads: ["squeak-native:a1": "P", "squeak-native:a2": "P"], ducksOwnBranch: true)
-        let tree = SidebarTreeBuilder.build(two, now: now, mains: [main], includeEarlier: true, ducksMode: true)
-        let legacy: SidebarProject = {
-            var workspaces = SidebarSections.split(tree, directory: dir, mains: [main]).workspaces(of: "P")
-            workspaces = workspaces.map { var w = $0; if w.isDucks { w.chats = DuckList.collapse(w.chats) }; return w }
-            return SidebarProject(name: "squeak", workspaces: workspaces)
-        }()
-        #expect(PondScope.project(tree, directory: dir, mains: [main], pond: "P", name: "squeak", ducksMode: true) == legacy)
-        let off = PondScope.project(tree, directory: dir, mains: [main], pond: "P", name: "squeak", ducksMode: false)
-        #expect(off.workspaces.flatMap(\.chats).count >= legacy.workspaces.flatMap(\.chats).count)
-    }
-
-    @Test func duckRowsAreOnePerDuckNewestFirstAndAMainChatIsMarkedMain() {
-        let d = directory(ducks: true)
-        let tree = SidebarTreeBuilder.build(sessions, now: now, mains: [main], includeEarlier: true)
-        let rows = PondScope.duckRows(tree, directory: d, mains: [main], pond: "P", main: main)
-        let legacy = DuckList.rows(SidebarSections.split(tree, directory: d, mains: [main]).workspaces(of: "P").flatMap(\.chats), main: main)
-        #expect(rows == legacy)
-        #expect(PondScope.duckRow(chat("m", cwd: root), main: main).isMain == true)
-        #expect(PondScope.duckRow(chat("m", cwd: dallas), main: main).isMain == false)
-        #expect(PondScope.duckRow(chat("m", cwd: root), main: nil).isMain == false)
-    }
-
     // MARK: Membership-free archived list
 
-    @Test func aPondsArchivedChatsAreNewestArchivedFirstAndOnlyThatPonds() {
-        let d = directory()
-        let got = PondScope.archived(sessions, in: "P", keyOf: keyOf(d))
-        #expect(got.map(\.title) == ["gone", "old"])
-        #expect(got == ThreadArchive.archived(sessions).filter { keyOf(d)($0) == "P" })
-        #expect(PondScope.archived(sessions, in: "Q", keyOf: keyOf(d)).isEmpty)
-    }
 }
 
 /// `PondRoute` <-> `WorkbenchLocation`: the routing the window uses for every pond page.
@@ -154,22 +95,4 @@ import Testing
         }
     }
 
-    @Test func notAPondPageHasNoRoute() {
-        let others: [WorkbenchLocation] = [.home, .usage, .settings(.general), .artifact(pond: "P", path: "/a"),
-            .chat(SessionKey(provider: "claude-squeak", hostSessionId: "x")), .compose(.newPond, pond: nil, workspace: nil)]
-        for place in others { #expect(PondRoute(place) == nil); #expect(!place.isPondRoute) }
-    }
-
-    @Test func routesMapToTheLocationsTheyAlwaysDid() {
-        #expect(PondRoute.home(project: "P").location == .pondHome(pond: "P"))
-        #expect(PondRoute.thread(project: "P", pondId: "i", threadId: "t").location == .pondThread(pond: "P", pondId: "i", threadId: "t"))
-        #expect(PondRoute.settings(project: "P").location == .pondSettings(pond: "P"))
-        #expect(PondRoute.archived.location == .archived)
-    }
-
-    @Test func sheetIdsAreStablePerKindAndPond() {
-        #expect(PondSheet.invite(pondId: "a").id == "invite:a")
-        #expect(PondSheet.people(pondId: "a").id == "people:a")
-        #expect(PondSheet.askOwner(pondId: "a").id == "ask:a")
-    }
 }

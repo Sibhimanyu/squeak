@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { FleetStore } from "../fleet/fleet-store.js";
-import { BridgeError, type BridgeOp, type BridgeResult } from "./cliq-bridge.js";
+import { BridgeError, type BatchOp, type BridgeOp, type BridgeResult } from "./cliq-bridge.js";
 import { CliqStore } from "./cliq-store.js";
 import { canonicalMessageId } from "./inbox.js";
 import {
@@ -14,7 +14,6 @@ import {
   applyMentions,
   cliqTarget,
   parseCliqTarget,
-  pickMessageId,
   splitForCliq,
 } from "./cliq-mirror-adapter.js";
 import { PermanentRefusal, PostAnswerLost, type MirrorMessage } from "../mirror/mirror-types.js";
@@ -32,6 +31,23 @@ function fakeBridge(answer: (op: BridgeOp, f: Record<string, string>) => BridgeR
       // The real bridge throws when the handler answers not-ok.
       if (!r.ok) throw new BridgeError(r.error ?? "Cliq refused the command");
       return r;
+    },
+    /** One entry per batch call: the ops it carried. Each op is answered as a single `send` would be. */
+    batches: [] as BatchOp[][],
+    batch: async function (this: { batches: BatchOp[][] }, ops: BatchOp[]) {
+      this.batches.push(ops);
+      const items: Array<{ ok: boolean; error?: string; messageId?: string }> = [];
+      for (const o of ops) {
+        const r = answer(o.op, o.fields);
+        if (r instanceof Error) throw r;
+        items.push(
+          r.ok
+            ? { ok: true, ...(r.messageId ? { messageId: r.messageId } : {}) }
+            : { ok: false, error: r.error ?? "refused" },
+        );
+        if (!r.ok) break;
+      }
+      return { items };
     },
   };
 }
@@ -111,70 +127,10 @@ describe("CliqMirrorAdapter.post", () => {
     expect(bridge.calls[0]!.fields).toMatchObject({ thread: "1 2", threadChat: "CT_1-T-9" });
   });
 
-  it("sends the old way when the pasted handler predates the REST post (it answers a bare ok)", async () => {
-    const bridge = fakeBridge(() => ({ ok: true }));
+  it("gives no id when Cliq answered without one: the delivery check finds the message later", async () => {
+    const bridge = fakeBridge(() => ({ ok: true, rest: true }));
     expect(await new CliqMirrorAdapter({ bridge }).post(TARGET, duck)).toBeNull();
-    expect(bridge.calls.map((c) => c.op)).toEqual(["send", "line"]);
-    const card = fakeBridge(() => ({ ok: true }));
-    await new CliqMirrorAdapter({ bridge: card }).post(TARGET, { ...duck, sender: { kind: "room", name: "Squeak" } });
-    expect(card.calls.map((c) => c.op)).toEqual(["send", "card"]);
-  });
-
-  it("gives no id when the REST post answered without one (the handler fell back to a plain post and read back)", async () => {
-    const bridge = fakeBridge(() => ({
-      ok: true,
-      rest: true,
-      recent: [{ id: "5_1", sender: "Squeak", text: "Pip is done" }],
-    }));
-    const a = new CliqMirrorAdapter({ bridge, sleep: async () => {} });
-    expect(await a.post(TARGET, { ...duck, text: "Pip is done" })).toBeNull();
-    expect(await a.resolveId(TARGET, { ...duck, text: "Pip is done" })).toBe("5_1");
     expect(bridge.calls.map((c) => c.op)).toEqual(["send"]);
-  });
-});
-
-describe("pickMessageId", () => {
-  const recent = [
-    { id: "1000_1", sender: "Ann", text: "done" },
-    { id: "1002_9", sender: "Squeak", text: "Pip is done" },
-    { id: "1001_5", sender: "Squeak", text: "Pip is done" },
-    { id: "1003_2", sender: "Squeak", text: "something else" },
-  ];
-
-  it("takes the newest message with the sent text, ignoring markup", () => {
-    expect(pickMessageId(recent, "**Pip** is done", new Set())).toBe("1002_9");
-  });
-
-  it("skips ids an earlier post already took, so two equal lines are two messages", () => {
-    expect(pickMessageId(recent, "Pip is done", new Set(["1002_9"]))).toBe("1001_5");
-    expect(pickMessageId(recent, "Pip is done", new Set(["1002_9", "1001_5"]))).toBeNull();
-  });
-
-  it("finds nothing for text that is not there", () => {
-    expect(pickMessageId(recent, "never sent", new Set())).toBeNull();
-  });
-});
-
-describe("CliqMirrorAdapter.resolveId", () => {
-  it("uses the read-back that came with the post, without asking again", async () => {
-    const bridge = fakeBridge(() => ({ ok: true, recent: [{ id: "5_1", sender: "Squeak", text: "Pip is done" }] }));
-    const a = new CliqMirrorAdapter({ bridge, sleep: async () => {} });
-    await a.post(TARGET, { ...duck, text: "Pip is done" });
-    expect(await a.resolveId(TARGET, { ...duck, text: "Pip is done" })).toBe("5_1");
-    expect(bridge.calls.map((c) => c.op)).toEqual(["send", "line"]);
-  });
-
-  it("asks again when the post's read-back was too early, then gives up with null", async () => {
-    let n = 0;
-    const bridge = fakeBridge((op) =>
-      op === "recent" && ++n === 2
-        ? { ok: true, recent: [{ id: "7_1", sender: "Squeak", text: "later" }] }
-        : { ok: true, recent: [] },
-    );
-    const a = new CliqMirrorAdapter({ bridge, sleep: async () => {} });
-    await a.post(TARGET, { ...duck, text: "later" });
-    expect(await a.resolveId(TARGET, { ...duck, text: "later" })).toBe("7_1");
-    expect(await a.resolveId(TARGET, { ...duck, text: "never" })).toBeNull();
   });
 });
 
@@ -210,35 +166,6 @@ describe("CliqMirrorAdapter.edit", () => {
     expect(await refused.edit(TARGET, "5_1", duck)).toBe(false);
     const down = new CliqMirrorAdapter({ bridge: fakeBridge(() => new BridgeError("Cliq returned 500")) });
     await expect(down.edit(TARGET, "5_1", duck)).rejects.toThrow("500");
-  });
-});
-
-describe("CliqMirrorAdapter.findPosted", () => {
-  const sent: MirrorMessage = { ...duck, text: "On it: write a file" };
-
-  it("finds the message a timed-out post left in the channel, from the same sender, and claims it once", async () => {
-    const bridge = fakeBridge(() => ({
-      ok: true,
-      recent: [
-        { id: "9_1", sender: "Ann", text: "On it: write a file" },
-        { id: "8_1", sender: "Pip", text: "On it: write a file" },
-      ],
-    }));
-    const a = new CliqMirrorAdapter({ bridge });
-    expect(await a.findPosted(TARGET, sent)).toBe("8_1");
-    // The same message is never adopted for a second post.
-    expect(await a.findPosted(TARGET, sent)).toBeNull();
-    expect(bridge.calls[0]).toEqual({ op: "recent", fields: { chat: "CT_1" } });
-  });
-
-  it("is null when the text is not there or the read fails", async () => {
-    const none = new CliqMirrorAdapter({
-      bridge: fakeBridge(() => ({ ok: true, recent: [{ id: "1_1", sender: "Pip", text: "other" }] })),
-    });
-    expect(await none.findPosted(TARGET, sent)).toBeNull();
-    // A read that fails knows nothing: it throws instead of saying "not there".
-    const down = new CliqMirrorAdapter({ bridge: fakeBridge(() => new Error("offline")) });
-    await expect(down.findPosted(TARGET, sent)).rejects.toThrow("offline");
   });
 });
 
@@ -338,28 +265,27 @@ describe("CliqMirrorAdapter direct bot post", () => {
     expect(bridge.calls[0]!.fields).toMatchObject({ thread: "1796693689711 61526902127", threadChat: "CT_1-T-9" });
   });
 
-  it("falls back to the relay on a network error, a 5xx and an auth refusal (nothing on the channel to adopt)", async () => {
+  it("falls back to the relay on an auth refusal", async () => {
+    const { a, bridge } = make(
+      reply(403, "no") as unknown as typeof fetch,
+      fakeBridge(() => restOk("7_7")),
+    );
+    expect(await a.post(TARGET, duck)).toBe("7_7");
+    expect(bridge.calls.some((c) => c.op === "send")).toBe(true);
+  });
+
+  it("a direct post whose answer is lost (a network failure, a 5xx, no id) is never sent again nor guessed at", async () => {
     for (const f of [
       (async () => {
         throw new Error("down");
       }) as unknown as typeof fetch,
-      reply(502, "bad gateway") as unknown as typeof fetch,
-      reply(403, "no") as unknown as typeof fetch,
+      reply(504, "") as unknown as typeof fetch,
+      reply(200, "{}") as unknown as typeof fetch,
     ]) {
-      const { a, bridge } = make(
-        f,
-        fakeBridge((op) => (op === "recent" ? { ok: true, recent: [] } : restOk("7_7"))),
-      );
-      expect(await a.post(TARGET, duck)).toBe("7_7");
-      expect(bridge.calls.some((c) => c.op === "send")).toBe(true);
+      const { a, bridge } = make(f);
+      await expect(a.post(TARGET, duck)).rejects.toBeInstanceOf(PostAnswerLost);
+      expect(bridge.calls).toHaveLength(0);
     }
-  });
-
-  it("adopts a message that landed before a 5xx instead of posting it again", async () => {
-    const bridge = fakeBridge(() => ({ ok: true, recent: [{ id: "4_4", sender: "Pip", text: "*Pip* is done" }] }));
-    const { a } = make(reply(504, "") as unknown as typeof fetch, bridge);
-    expect(await a.post(TARGET, duck)).toBe("4_4");
-    expect(bridge.calls.map((c) => c.op)).toEqual(["recent"]);
   });
 
   it("a Cliq refusal (bot not a member) is an error with the code only, never the URL", async () => {
@@ -383,14 +309,8 @@ describe("CliqMirrorAdapter direct bot post", () => {
     }
   });
 
-  it("keeps a 429, a 408, a 5xx and a network failure retryable (never a PermanentRefusal)", async () => {
-    for (const f of [
-      reply(429, "slow down"),
-      reply(408, ""),
-      (async () => {
-        throw new Error("down");
-      }) as unknown as typeof fetch,
-    ] as unknown as Array<typeof fetch>) {
+  it("keeps a 429 and a 408 retryable (never a PermanentRefusal)", async () => {
+    for (const f of [reply(429, "slow down"), reply(408, "")] as unknown as Array<typeof fetch>) {
       const { a } = make(
         f,
         fakeBridge(() => new BridgeError("Cliq returned 500")),
@@ -467,12 +387,12 @@ describe("CliqMirrorAdapter.delete", () => {
   });
 });
 
-it("carries working buttons through a bridge card fallback and clears them on edit", async () => {
+it("carries working buttons through a bridge post and clears them on edit", async () => {
   const channel = new Map<string, { text: string; buttons: Array<{ label: string; arguments: { key: string } }> }>();
   const bridge = fakeBridge((op, fields) => {
-    if (op === "card" || op === "edit") {
+    if (op === "send" || op === "edit") {
       channel.set("9_1", { text: fields.text!, buttons: JSON.parse(fields.buttons ?? "[]") });
-      return { ok: true, recent: [{ id: "9_1", text: fields.text!, sender: "Squeak" }] };
+      return { ok: true, rest: true, messageId: "9 1" };
     }
     return { ok: true };
   });
@@ -483,8 +403,7 @@ it("carries working buttons through a bridge card fallback and clears them on ed
     sender: { kind: "room", name: "Squeak" },
     buttons: [{ label: "Reply", key: "rc:q:r:task%3A42:rq1" }],
   };
-  await a.post(TARGET, card);
-  const id = await a.resolveId(TARGET, card);
+  const id = await a.post(TARGET, card);
   expect(id).toBe("9_1");
   expect(channel.get(id!)?.buttons).toEqual([
     expect.objectContaining({ label: "Reply", arguments: { key: "rc:q:r:task%3A42:rq1" } }),
@@ -566,5 +485,69 @@ describe("a Member's post in Cliq", () => {
       sender: { kind: "person", name: "Ann Lee · via Squeak", avatarUrl: "https://img/ann.png" },
     });
     expect(bodies[0]!.bot).toEqual({ name: "Ann Lee · via Squeak", image: "https://img/ann.png" });
+  });
+});
+
+describe("CliqMirrorAdapter batch", () => {
+  const post = (n: number): MirrorMessage => ({ ...duck, postId: `r${n}`, text: `line ${n}` });
+
+  it("sends several posts as one bridge call, in order, one id back for each", async () => {
+    let n = 0;
+    const bridge = fakeBridge(() => restOk(`${100 + ++n}_1`));
+    const a = new CliqMirrorAdapter({ bridge });
+    const out = await a.batch.send(TARGET, [post(1), post(2), post(3)]);
+    expect(bridge.batches).toHaveLength(1);
+    expect(bridge.batches[0]!.map((o) => o.fields.text)).toEqual(["line 1", "line 2", "line 3"]);
+    expect(bridge.calls).toHaveLength(0);
+    expect(out).toEqual([{ id: "101_1" }, { id: "102_1" }, { id: "103_1" }]);
+  });
+
+  it("stops at the first refusal: the ones before it have ids, it says why, the rest are not tried", async () => {
+    let n = 0;
+    const bridge = fakeBridge((_op, f) =>
+      f.text === "line 3" ? { ok: false, error: "Cliq refused the post" } : restOk(`${200 + ++n}_1`),
+    );
+    const out = await new CliqMirrorAdapter({ bridge }).batch.send(TARGET, [post(1), post(2), post(3), post(4)]);
+    expect(out).toEqual([{ id: "201_1" }, { id: "202_1" }, { refused: "Cliq refused the post" }]);
+  });
+
+  it("a batch whose answer is lost is PostAnswerLost for the whole batch", async () => {
+    const bridge = fakeBridge(() => new BridgeError("Cliq did not answer in time", { answerLost: true }));
+    await expect(new CliqMirrorAdapter({ bridge }).batch.send(TARGET, [post(1), post(2)])).rejects.toBeInstanceOf(
+      PostAnswerLost,
+    );
+  });
+
+  it("keeps a batch under the size bound: the posts that do not fit are left for the next one", async () => {
+    const bridge = fakeBridge(() => restOk("1_1"));
+    const big = (n: number): MirrorMessage => ({ ...duck, postId: `b${n}`, text: "x".repeat(3900) });
+    const out = await new CliqMirrorAdapter({ bridge }).batch.send(TARGET, [
+      big(1),
+      big(2),
+      big(3),
+      big(4),
+      big(5),
+      big(6),
+      big(7),
+    ]);
+    expect(out.length).toBeLessThan(7);
+    expect(out.length).toBeGreaterThan(0);
+  });
+
+  it("does not batch a post as the Owner: it has its own fallback", () => {
+    const a = new CliqMirrorAdapter({ bridge: fakeBridge(() => restOk()) });
+    expect(a.batch.accepts({ ...duck, sender: { kind: "person", name: "Sibhi", self: true } })).toBe(false);
+    expect(a.batch.accepts(duck)).toBe(true);
+  });
+
+  it("waits while the Incoming Webhook handler is not the current one", () => {
+    let current = false;
+    const a = new CliqMirrorAdapter({
+      bridge: fakeBridge(() => restOk()),
+      contract: { isCurrent: () => current, refresh: () => undefined },
+    });
+    expect(a.ready()).toBe(false);
+    current = true;
+    expect(a.ready()).toBe(true);
   });
 });

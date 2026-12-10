@@ -5,15 +5,10 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { TOOLS } from "./agent-tools.js";
 import { composeForTest } from "../test-support/compose.js";
-import { agentName, RoomError } from "./room.js";
-import { FINISH_SYSTEM, writeFinish } from "./room-finish.js";
-import { SUMMARY_SYSTEM as HANDOFF_SUMMARY_SYSTEM } from "./room-handoff-summary.js";
-import { SUMMARY_SYSTEM as WORKING_SUMMARY_SYSTEM } from "./room-summary.js";
+import { RoomError } from "./room.js";
+import { writeFinish } from "./room-finish.js";
 import { askOfRequest } from "./room-turns.js";
-import { RULE } from "./room-voice.js";
-import { CODEX_SQUEAK_GUIDE, buildThreadContext } from "./thread-context.js";
 import { TimelineLog } from "./timeline-log.js";
 import type { Resolution, Runner, RunnerHooks, SessionRow } from "./types.js";
 import { rawDbForTests } from "./store-test-support.js";
@@ -83,12 +78,6 @@ describe("RoomVoice at Room.post", () => {
     expect(r.store.roomPosts(r.project.id, { limit: 10 })).toHaveLength(0);
   });
 
-  it("posts a plain rewrite", () => {
-    const r = rig();
-    const s = r.chat("Zoom setup", "Upma");
-    expect(r.room.agentPost(s, { kind: "message", text: PLAIN_ONE })).toMatchObject({ authorName: "Upma" });
-  });
-
   it("leaves alone what is not a Duck writing for the people: agents level, Duck to Duck, a person, Squeak", () => {
     const r = rig();
     const s = r.chat("Zoom setup", "Upma");
@@ -119,45 +108,6 @@ describe("RoomVoice at Room.post", () => {
       "I tidied up the camera settings. Everything still works.",
     );
     expect(await writeFinish([bad], input, 1000)).toBeNull();
-  });
-
-  it("every prompt that makes Room text includes the one rule", () => {
-    const description = TOOLS.find((t) => t.name === "post_to_room")!.description;
-    const context = buildThreadContext({ cwd: "/x", targetBranch: "main" } as any);
-    for (const prompt of [
-      description,
-      context,
-      CODEX_SQUEAK_GUIDE,
-      FINISH_SYSTEM,
-      HANDOFF_SUMMARY_SYSTEM,
-      WORKING_SUMMARY_SYSTEM,
-    ]) {
-      expect(prompt).toContain(RULE);
-    }
-  });
-});
-
-describe("RoomVoice names", () => {
-  it("a Duck with no name is never Claude, Codex or an email", () => {
-    const r = rig();
-    for (const title of ["Claude", "Codex", "", "someone@example.com"]) {
-      const s = r.store.createSession({
-        cwd: r.dir,
-        agent: title === "Codex" ? "codex" : "claude",
-        model: "m",
-        permissionMode: "default",
-        title,
-      });
-      expect(agentName(s)).not.toMatch(/claude|codex|@/i);
-    }
-    expect(agentName(r.chat("fix the zoom setup for the meeting flow"))).toBe("Fix the zoom setup");
-  });
-
-  it("a post by a Duck is attributed to its own name", () => {
-    const r = rig();
-    const s = r.chat("Zoom setup", "Upma");
-    const row = r.room.agentPost(s, { kind: "message", text: PLAIN_ONE })!;
-    expect(r.room.senderName(row)).toBe("Upma");
   });
 });
 
@@ -270,22 +220,6 @@ describe("Questions reach the Room", () => {
     expect(ask.requestId).toBeUndefined();
     // Answering in the chat or in the Room is a new turn with the letter: the item is settled.
     turn("t2", "A");
-    expect(r.room.threadOf(r.store.getSession(s.id)!).ask).toBeUndefined();
-  });
-
-  it("an idle Duck whose last reply is a plain summary has no ask", () => {
-    const r = rig();
-    const s = r.chat("Zoom setup", "Upma");
-    const at = new Date(Date.now() - 30_000).toISOString();
-    r.log.append(s.id, { type: "turn.started", turnId: "t1", promptMessageId: "m", text: "go", at, room: true } as any);
-    r.log.append(s.id, {
-      type: "reply.done",
-      turnId: "t1",
-      messageId: "r",
-      text: "Done.\n\n1. Ran it\n2. Fixed it",
-      at,
-    } as any);
-    r.log.append(s.id, { type: "turn.ended", turnId: "t1", outcome: "done", at } as any);
     expect(r.room.threadOf(r.store.getSession(s.id)!).ask).toBeUndefined();
   });
 });

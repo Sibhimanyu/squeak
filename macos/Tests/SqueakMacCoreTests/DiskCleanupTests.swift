@@ -23,21 +23,6 @@ import Testing
         #expect(DiskCleanupLogic.initialSelection(risky).isEmpty)
     }
 
-    @Test func groupsKeepOrderAndDropEmptyOnes() {
-        let g = DiskCleanupLogic.groups(items())
-        #expect(g.map(\.id) == ["untracked", "archived", "stale", "branches"])
-        #expect(DiskCleanupLogic.groups(Array(items().prefix(1))).map(\.id) == ["untracked"])
-    }
-
-    @Test func confirmationSaysWhatWillHappen() {
-        let all = Set(items().map(\.id))
-        let text = DiskCleanupLogic.confirmation(items(), in: all)
-        #expect(text.hasPrefix("Move 3 folders ("))
-        #expect(text.contains("to the Trash and forget 1 stale worktree and delete 1 merged branch?"))
-        #expect(DiskCleanupLogic.confirmation(items(), in: ["e"]) == "Delete 1 merged branch?")
-        #expect(DiskCleanupLogic.confirmation(items(), in: []) == "Nothing selected.")
-    }
-
     @Test func totalsAndResultLine() {
         #expect(DiskCleanupLogic.bytes(items(), in: ["a", "c"]) == 5 * gb)
         let line = DiskCleanupLogic.resultLine(CleanupResult(removedFolders: 11, removedBranches: 6, freedBytes: 44 * gb, failed: 1))

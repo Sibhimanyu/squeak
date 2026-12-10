@@ -7,13 +7,15 @@ import { registerSecret } from "../utils/log-redact.js";
 import { botNameFrom } from "./cliq-bridge.js";
 import { CliqWebhook, parseCliqWebhookUrl } from "./client.js";
 import type { CliqHandlers } from "./handlers.js";
-import { pieceVersionOf, type CliqInboxRecord } from "./inbox.js";
+import type { CliqInboxRecord } from "./inbox.js";
+import { HANDLER_PIECES, pieceOf, type HandlerContract, type HandlerPiece } from "./handler-contract.js";
+
+export { pieceOf };
 import type { CliqMirrorSetup } from "./mirror-setup.js";
 import {
   CLIQ_MIRROR_CONNECTION,
   CLIQ_MIRROR_SCOPES,
   cliqHandlerBlocks,
-  CLIQ_INCOMING_VERSION,
   cliqMirrorHandlerBlocks,
   setEnvValues,
 } from "./setup.js";
@@ -37,8 +39,8 @@ export const WIZARD_STEPS = [
 ] as const;
 export type WizardStepId = (typeof WIZARD_STEPS)[number];
 /** In the order the screen shows them. The Participation handler is third but never gates: it ticks when the bot joins a channel. */
-export const PIECE_IDS = ["message", "incoming", "participation", "button", "reply"] as const;
-export type PieceId = (typeof PIECE_IDS)[number];
+export const PIECE_IDS = HANDLER_PIECES;
+export type PieceId = HandlerPiece;
 
 /** The data centres as the screen names them; Canada's Cliq lives on `cliq.zohocloud.ca`. */
 export const WIZARD_HOSTS = [
@@ -144,7 +146,6 @@ interface WizardState {
   botSettingsDone?: boolean;
   host?: string;
   uniqueName?: string;
-  heard?: Partial<Record<PieceId, string>>;
   heardOwner?: HeardOwner;
   ownerName?: string;
   /** The setup test card's message id (canonical), so its Reply is told from any other. */
@@ -156,10 +157,6 @@ interface WizardState {
   pingAt?: number;
   /** The owner went on before the connection could be checked: the code step verifies it. */
   connectionLater?: boolean;
-  /** The version of the Incoming Webhook handler last heard (`CLIQ_INCOMING_VERSION`); none means the old code. */
-  incomingV?: number;
-  /** The version last heard from the Button and Reply functions (`pieceVersionOf`); none means the old code. */
-  pieceV?: Partial<Record<"button" | "reply", number>>;
   /** An install made before the wizard: its code step counts as done. */
   legacy?: boolean;
 }
@@ -257,36 +254,6 @@ const PIECES: Record<PieceId, PieceCopy> = {
   },
 };
 
-/** Which piece wrote a record: its own `src` when it has one, else by the record's kind (handlers pasted before `src`). */
-export function pieceOf(record: Pick<CliqInboxRecord, "kind" | "src">): PieceId | null {
-  switch (record.src) {
-    case "message":
-      return "message";
-    case "participation":
-      return "participation";
-    case "incoming":
-      return "incoming";
-    case "squeakbutton":
-      return "button";
-    case "squeakreply":
-      return "reply";
-    default:
-  }
-  switch (record.kind) {
-    case "message":
-      return "message";
-    case "button":
-      return "button";
-    case "reply":
-      return "reply";
-    case "room":
-    case "joined":
-      return "participation";
-    default:
-      return null;
-  }
-}
-
 /** The part of a Zoho Cliq host's data centre a Mac's cloud address names (`.in`, `.eu`, ...): the likeliest Cliq host. */
 export function hostFromCloudUrl(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -313,7 +280,9 @@ export interface CliqWizardOptions {
   envPath: string;
   supportDir: string;
   handlers: Pick<CliqHandlers, "relaySettings" | "ensure" | "regenerate" | "view">;
-  mirrorSetup: Pick<CliqMirrorSetup, "view" | "bind" | "unbind" | "ping" | "hello" | "legacyEvidence">;
+  mirrorSetup: Pick<CliqMirrorSetup, "view" | "bind" | "unbind" | "ping" | "hello">;
+  /** What each pasted piece last reported against what it must report: the only version state there is. */
+  contract: Pick<HandlerContract, "status" | "isCurrent" | "refresh">;
   /** The Mac's cloud address, to guess the data centre from. */
   cloudUrl: () => string | null;
   /** The daemon restarts a moment after this (it reads `.env` only at start). */
@@ -349,20 +318,12 @@ export class CliqWizard {
     }
     // An install made before the wizard: everything it did counts, nothing is asked again.
     if (env[WEBHOOK_KEY]?.trim() && env[OWNER_ID_KEY]?.trim()) {
-      const evidence = this.o.mirrorSetup.legacyEvidence();
-      const tap = this.o.handlers.view().lastTapAt;
-      const heard: Partial<Record<PieceId, string>> = {
-        ...(tap ? { message: tap } : {}),
-        ...(evidence.participationAt ? { participation: evidence.participationAt } : {}),
-        ...(evidence.checkOk ? { incoming: new Date(this.now()).toISOString() } : {}),
-      };
       const state: WizardState = {
         welcomed: true,
         hostPicked: true,
         botMade: true,
         botSettingsDone: true,
         legacy: true,
-        heard,
       };
       this.writeState(state);
       return state;
@@ -385,30 +346,15 @@ export class CliqWizard {
   // ---- what Cliq tells us -------------------------------------------------------------------------------------------
 
   /**
-   * Every signed record, first. Marks the piece that wrote it as heard, learns who said hi, and consumes what only setup
-   * should see: setup's own test taps, and (until an owner is confirmed) every message.
+   * Every signed record, first. Learns who said hi, and consumes what only setup should see: setup's own test taps,
+   * and (until an owner is confirmed) every message. Which piece wrote it is the contract's business, not setup's.
    */
   observe(record: CliqInboxRecord): boolean {
-    const piece = record.kind === "result" && record.src !== "incoming" ? null : pieceOf(record);
     const env = readEnvValues(this.o.envPath);
     const ownerSet = Boolean(env[OWNER_ID_KEY]?.trim() && env[OWNER_EMAIL_KEY]?.trim());
     const at = new Date(this.now()).toISOString();
     const state = this.readState();
-    const next: WizardState = { ...state, heard: { ...state.heard } };
-    if (piece === "incoming") {
-      // A result from the old Incoming Webhook code (no `v`) proves nothing about the new one: paste it again.
-      if ((record.v ?? 0) >= CLIQ_INCOMING_VERSION) {
-        next.heard!.incoming = at;
-        next.incomingV = record.v ?? CLIQ_INCOMING_VERSION;
-      }
-    } else if (piece === "button" || piece === "reply") {
-      // A tap or reply from the old function code proves nothing about the new one: paste it again.
-      const v = pieceVersionOf(record);
-      if (v >= CLIQ_INCOMING_VERSION) {
-        next.heard![piece] = at;
-        next.pieceV = { ...state.pieceV, [piece]: v };
-      }
-    } else if (piece) next.heard![piece] = at;
+    const next: WizardState = { ...state };
     let consumed = false;
     if (record.kind === "message" && !ownerSet && record.userId) {
       const name = [record.name, record.lastName].filter(Boolean).join(" ").trim() || "Someone";
@@ -425,7 +371,7 @@ export class CliqWizard {
     }
     if (record.kind === "button" && record.arg === TEST_TAP) consumed = true;
     if (record.kind === "reply" && state.testCard && record.msgid === state.testCard) consumed = true;
-    if (piece || next.heardOwner !== state.heardOwner) this.writeState(next);
+    if (next.heardOwner !== state.heardOwner) this.writeState(next);
     return consumed || !ownerSet;
   }
 
@@ -488,9 +434,9 @@ export class CliqWizard {
       }
     }
     const pieces: WizardPiece[] = PIECE_IDS.map((id) => {
-      // The Incoming Webhook code changed (results now travel on the relay): a handler heard before that must be pasted again.
-      const stale = !this.pieceCurrent(state, id);
-      const at = stale ? null : (state.heard?.[id] ?? null);
+      // A piece reports the version of the code it runs: one that is not the current one must be pasted again.
+      const status = this.o.contract.status(id);
+      const at = status.current ? status.heardAt : null;
       const copy = PIECES[id];
       return {
         id,
@@ -515,7 +461,7 @@ export class CliqWizard {
     const firstToDo = pieces.findIndex((p) => !p.optional && !p.heard);
     const pieceIndex = firstToDo === -1 ? pieces.length - 1 : firstToDo;
 
-    const incomingOk = this.incomingHeard(state);
+    const incomingOk = this.incomingHeard();
     const conn = state.connection ?? { verified: false, checkedAt: null, error: null };
     const done: Record<WizardStepId, boolean> = {
       welcome: Boolean(state.welcomed || state.started) || tokenSaved,
@@ -613,15 +559,13 @@ export class CliqWizard {
   /** While the connection or code step is open: ask the Incoming Webhook handler to say hello, and send the button and reply test card. */
   private listen(state: WizardState): void {
     const now = this.now();
-    if (!this.incomingHeard(state) && now - (state.helloAt ?? 0) > HELLO_EVERY_MS) {
+    this.o.contract.refresh();
+    if (!this.incomingHeard() && now - (state.helloAt ?? 0) > HELLO_EVERY_MS) {
       this.update((s) => ({ ...s, helloAt: now }));
-      void this.o.mirrorSetup.hello().then((ok) => {
-        if (ok) this.markHeard("incoming");
-      });
+      // The handler answers on the relay with its version; the inbox hears it and the contract learns it.
+      void this.o.mirrorSetup.hello();
     }
-    if (state.heard?.message && (!this.pieceCurrent(state, "button") || !this.pieceCurrent(state, "reply"))) {
-      void this.testCard(state);
-    }
+    if (this.wantsTestCard()) void this.testCard(state);
   }
 
   /**
@@ -665,23 +609,14 @@ export class CliqWizard {
     });
   }
 
-  /** False when the piece's last heard record came from Deluge older than `CLIQ_INCOMING_VERSION` (paste it again). */
-  private pieceCurrent(state: WizardState, id: PieceId): boolean {
-    if (id === "incoming") return (state.incomingV ?? 0) >= CLIQ_INCOMING_VERSION;
-    if (id === "button" || id === "reply") return (state.pieceV?.[id] ?? 0) >= CLIQ_INCOMING_VERSION;
-    return true;
+  private incomingHeard(): boolean {
+    return this.o.contract.isCurrent("incoming");
   }
 
-  private incomingHeard(state: WizardState): boolean {
-    return Boolean(state.heard?.incoming) && (state.incomingV ?? 0) >= CLIQ_INCOMING_VERSION;
-  }
-
-  private markHeard(piece: PieceId): void {
-    this.update((s) => ({
-      ...s,
-      heard: { ...s.heard, [piece]: new Date(this.now()).toISOString() },
-      ...(piece === "incoming" ? { incomingV: CLIQ_INCOMING_VERSION } : {}),
-    }));
+  /** The Message handler was heard (the owner said hi) but the Button or Reply function is not the current one: a test card is due. */
+  private wantsTestCard(): boolean {
+    const c = this.o.contract;
+    return c.status("message").heard !== null && (!c.isCurrent("button") || !c.isCurrent("reply"));
   }
 
   /** A card with two buttons, so the Button and Reply functions are used once. Needs the email of whoever said hi. */
@@ -928,12 +863,9 @@ export class CliqWizard {
 
   check(): Promise<WizardView> {
     return this.act(async () => {
-      if (await this.o.mirrorSetup.hello()) this.markHeard("incoming");
-      const state = this.readState();
-      if (state.heard?.message && (!this.pieceCurrent(state, "button") || !this.pieceCurrent(state, "reply"))) {
-        await this.testCard({ ...state, testCardAt: 0 });
-      }
-      if (this.incomingHeard(this.readState())) await this.pingNow();
+      await this.o.mirrorSetup.hello();
+      if (this.wantsTestCard()) await this.testCard({ ...this.readState(), testCardAt: 0 });
+      if (this.incomingHeard()) await this.pingNow();
     });
   }
 

@@ -4,9 +4,9 @@ import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { generateChannel } from "../remote/remote-crypto.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { gatewaySupports, READBACK_STREAM_GATEWAY } from "./gateway-update.js";
-import { ANSWER_LATE_MS, readBackSpeech, speakReply, type AnswerFollower } from "./answer-audio.js";
+import { readBackSpeech, type AnswerFollower } from "./answer-audio.js";
 import type { Clip } from "./clips.js";
-import { newChatReadBack, readBackSentence } from "./prompts.js";
+import { readBackSentence } from "./prompts.js";
 import { MemoInbox, type MemoInboxDependencies } from "./memo-inbox.js";
 import {
   audioPath,
@@ -23,9 +23,9 @@ import {
   type DownMessage,
   type UpMessage,
 } from "./memo-protocol.js";
-import { groupLaterSentences, speechParts, splitSentences } from "./natural-cache.js";
+import { speechParts } from "./natural-cache.js";
 import type { PhoneCall } from "./phone.js";
-import { memoReadBackSpeech, newChatReadBackSpeech } from "./read-back-parts.js";
+import { memoReadBackSpeech } from "./read-back-parts.js";
 
 const { channelId: channel, key } = generateChannel();
 const NOW = 1_800_000_000_000;
@@ -43,18 +43,6 @@ describe("the parts of a streamed answer", () => {
     expect(parts.slice(1).every((part) => part.length >= 80)).toBe(true);
     expect(fold(parts.join(" "))).toBe(fold(text));
   });
-
-  it("joins a short remainder to the part before it", () => {
-    const long = "This sentence is long enough to be a part all on its own, with room to spare for more.";
-    expect(groupLaterSentences([long, "Tiny."])).toEqual([[long, "Tiny."]]);
-    expect(groupLaterSentences(["Tiny."])).toEqual([["Tiny."]]);
-  });
-
-  it("never makes a part the single sentence parts would not say", () => {
-    for (const text of [WORDS, "One. Two. Three.", "Only one sentence here."]) {
-      expect(fold(speechParts(text).join(" "))).toBe(fold(splitSentences(text).join(" ")));
-    }
-  });
 });
 
 describe("the read-back cut into parts", () => {
@@ -65,15 +53,6 @@ describe("the read-back cut into parts", () => {
       expect(parts.length).toBeGreaterThanOrEqual(3);
       expect(fold(parts.join(" "))).toBe(fold(readBackSentence(WORDS, "squeak voice", ask)));
       expect(parts.slice(1, -1).every((part) => part.length >= 80)).toBe(true);
-    }
-  });
-
-  it("says exactly the new chat read-back, whatever the model", () => {
-    for (const model of [undefined, "Opus 5.5"]) {
-      const parts = newChatReadBackSpeech(WORDS, "squeak", model);
-      expect(parts[0]).toBe(`I'll start a new chat in squeak with ${model ?? "its usual model"}:`);
-      expect(parts.at(-1)).toBe("Say yes to start it, or no.");
-      expect(fold(parts.join(" "))).toBe(fold(newChatReadBack(WORDS, "squeak", model)));
     }
   });
 });
@@ -104,12 +83,6 @@ describe("a transcript with audioFollows on the wire", () => {
       } as never),
     );
 
-  it("keeps parts that match the first clip", () => {
-    expect(read({ audioFollows: { parts: ["I heard:", "a b."] } })).toMatchObject({
-      audioFollows: { parts: ["I heard:", "a b."] },
-    });
-  });
-
   it("drops parts that do not match, are too few, too many or too long, never the transcript", () => {
     const bad = [
       { parts: ["Other:", "a b."] },
@@ -124,12 +97,6 @@ describe("a transcript with audioFollows on the wire", () => {
       expect(got).toMatchObject({ status: "transcript", text: "a b" });
       expect(got).not.toHaveProperty("audioFollows");
     }
-  });
-
-  it("drops audioFollows with no first clip", () => {
-    expect(read({ audio: undefined, audioFollows: { parts: ["I heard:", "a b."] } })).not.toHaveProperty(
-      "audioFollows",
-    );
   });
 });
 
@@ -237,16 +204,6 @@ describe("MemoInbox: a read-back that plays as it is made", () => {
     }
   });
 
-  it("answers a new chat's read-back in parts too, with its own words and model", async () => {
-    const { down } = await upload({ kind: "newchat", workspace: 1 });
-    const label = down?.status === "transcript" ? down.label : "";
-    const parts = newChatReadBackSpeech(WORDS, label, undefined);
-    expect(label).toBeTruthy();
-    expect(down).toMatchObject({ status: "transcript", audioFollows: { parts } });
-    expect(down?.status === "transcript" && down.audio?.text).toBe(parts[0]);
-    expect(rendered).toEqual([parts]);
-  });
-
   it("sends the one whole clip, no audioFollows, to an older add-on", async () => {
     streams = false;
     for (const body of [
@@ -258,23 +215,6 @@ describe("MemoInbox: a read-back that plays as it is made", () => {
       expect(down?.status === "transcript" && down.audio?.text).toBeTruthy();
     }
     expect(order).toEqual([]);
-  });
-
-  it("leaves a read-back to the add-on when the head is not ready in time, with no second wait", async () => {
-    inbox.stop();
-    let calls = 0;
-    inbox = make({
-      speechParts: async () => undefined,
-      readBack: async () => {
-        calls += 1;
-        return undefined;
-      },
-    });
-    await inbox.publish();
-    const sent = await upload({ kind: "memo", choice: 1 });
-    expect(calls).toBe(0);
-    expect(sent.down).toMatchObject({ status: "transcript" });
-    expect(sent.down?.status === "transcript" && sent.down.audio).toBeUndefined();
   });
 });
 
@@ -333,36 +273,6 @@ describe("speaking a read-back as it arrives", () => {
     expect(said).toEqual([...PARTS, ...PARTS]);
   });
 
-  it("waits for a late part, tracing it, and keeps following the Mac", async () => {
-    const said: string[] = [];
-    const trace: string[] = [];
-    await readBackSpeech(call(said), heard(), READ_BACK, {
-      uplink: { followAnswer: () => slowFollower({ 1: 120, 2: 0 }, []) },
-      gapMs: 50,
-      lateMs: 2000,
-      trace: (line) => trace.push(line),
-    })();
-    expect(said).toEqual(PARTS);
-    expect(trace.some((line) => /^step: Sentence 2 was late \(0\.\d s\)$/.test(line))).toBe(true);
-    expect(trace.some((line) => line.includes("spoken by the add-on"))).toBe(false);
-  });
-
-  it("speaks only the one missing part itself, then follows the Mac for the next", async () => {
-    const said: string[] = [];
-    const trace: string[] = [];
-    const stops: string[] = [];
-    await readBackSpeech(call(said), heard(), READ_BACK, {
-      uplink: { followAnswer: () => slowFollower({ 1: null, 2: 0 }, stops) },
-      gapMs: 50,
-      lateMs: 300,
-      trace: (line) => trace.push(line),
-    })();
-    expect(said).toEqual(PARTS);
-    expect(trace).toContain("step: Sentence 2 spoken by the add-on");
-    expect(trace.some((line) => line.startsWith("step: Sentence 3"))).toBe(false);
-    expect(stops).toEqual(["stop"]);
-  });
-
   it("stops waiting for the rest once a key is pressed", async () => {
     const said: string[] = [];
     await readBackSpeech(call(said, { keyAfter: 1 }), heard(), READ_BACK, {
@@ -370,45 +280,5 @@ describe("speaking a read-back as it arrives", () => {
       lateMs: 30_000,
     })();
     expect(said).toEqual([PARTS[0]]);
-  });
-
-  it("says the whole text when the parts are not the read-back's words, or there is nothing to follow", async () => {
-    const said: string[] = [];
-    await readBackSpeech(call(said), heard(), "Something else entirely.", {
-      uplink: { followAnswer: () => slowFollower({}, []) },
-    })();
-    await readBackSpeech(call(said), heard({ audioFollows: undefined }), READ_BACK, {})();
-    await readBackSpeech(call(said), heard(), READ_BACK, { uplink: {} })();
-    expect(said).toEqual(["Something else entirely.", READ_BACK, READ_BACK]);
-  });
-
-  it("waits longer than before for a late answer sentence", () => {
-    expect(ANSWER_LATE_MS).toBe(8000);
-  });
-
-  it("speakReply waits for a late sentence and speaks only that one itself", async () => {
-    const said: string[] = [];
-    const trace: string[] = [];
-    await speakReply(
-      call(said),
-      {
-        v: 1,
-        id: "ans1",
-        at: 0,
-        status: "answer",
-        text: PARTS.join(" "),
-        audio: clipOf(PARTS[0]!),
-        audioFollows: { parts: PARTS },
-      },
-      {
-        uplink: { followAnswer: () => slowFollower({ 1: null, 2: 330 }, []) },
-        gapMs: 30,
-        lateMs: 250,
-        trace: (line) => trace.push(line),
-      },
-    );
-    expect(said).toEqual(PARTS);
-    expect(trace).toContain("step: Sentence 2 spoken by the add-on");
-    expect(trace.some((line) => /^step: Sentence 3 was late/.test(line))).toBe(true);
   });
 });

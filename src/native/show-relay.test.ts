@@ -10,13 +10,6 @@ describe("ShowRelay", () => {
     expect(await r.request(req)).toMatchObject({ ok: false, reason: "no-window" });
   });
 
-  it("resolves with the window's ack", async () => {
-    const r = new ShowRelay(500);
-    r.setListening(true);
-    r.on("open", (e: { id: string }) => r.ack(e.id, true));
-    expect(await r.request(req)).toEqual({ ok: true });
-  });
-
   it("carries a refusal's message", async () => {
     const r = new ShowRelay(500);
     r.setListening(true);
@@ -31,12 +24,5 @@ describe("ShowRelay", () => {
     r.on("open", (e: { id: string }) => (id = e.id));
     expect(await r.request(req)).toMatchObject({ ok: false, reason: "timeout" });
     expect(r.ack(id, true)).toBe(false);
-  });
-
-  it("counts windows going away", async () => {
-    const r = new ShowRelay(20);
-    r.setListening(true);
-    r.setListening(false);
-    expect(await r.request(req)).toMatchObject({ reason: "no-window" });
   });
 });

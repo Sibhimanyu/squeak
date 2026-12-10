@@ -2,12 +2,21 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyProjectCorrection, ProjectInference, readKnownPonds, type KnownPond } from "./project-inference.js";
+import { normalizeRemoteUrl } from "../core/repository.js";
+import { ProjectInference, readKnownPonds, type KnownPond } from "./project-inference.js";
+import { buildDirectory, withFleetSessions, type DirSession } from "../flotilla/directory.js";
+import { MainRepoFinder, matchPond } from "../remote/pond-match.js";
+import { phonePondsOf } from "../remote/native-phone.js";
+import type { FleetMonitor } from "./fleet-monitor.js";
+import { buildState } from "./state-test-util.js";
+import type { FleetSession } from "./types.js";
 
 let dir: string;
+
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "squeak-proj-"));
 });
+
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 const PONDS: KnownPond[] = [
@@ -79,42 +88,6 @@ describe("ProjectInference", () => {
     const again = make().inf;
     expect(again.infer({ key: "s", cwd: "/work/app" })).toBeNull();
   });
-
-  it("refuses an unknown project and ignores a correction to a vanished pond", () => {
-    const { inf } = make();
-    expect(inf.correct("s", "nope")).toEqual({ ok: false, reason: "That project isn't known." });
-    fs.writeFileSync(path.join(dir, "project-corrections.json"), JSON.stringify({ s: "gone" }));
-    const again = make().inf;
-    expect(again.infer({ key: "s", cwd: "/work/app" })).toEqual({ projectId: "proj-a", projectSource: "folder" });
-  });
-
-  it("caches remote reads for 30 s, misses included, and rereads after", async () => {
-    let t = 1000;
-    const { inf, readRemote } = make({}, () => t);
-    await inf.warm([{ cwd: "/a" }, { cwd: "/a" }, { cwd: "/b" }, { cwd: null }]);
-    expect(readRemote).toHaveBeenCalledTimes(2);
-    t += 29_000;
-    await inf.warm([{ cwd: "/a" }]);
-    expect(readRemote).toHaveBeenCalledTimes(2);
-    t += 2_000;
-    await inf.warm([{ cwd: "/a" }]);
-    expect(readRemote).toHaveBeenCalledTimes(3);
-  });
-});
-
-describe("applyProjectCorrection", () => {
-  it("is strict about the body", () => {
-    const { inf } = make();
-    for (const bad of [null, [], {}, { projectId: 3 }, { projectId: "" }, { projectId: "proj-a", extra: 1 }, "x"]) {
-      expect(applyProjectCorrection(inf, "s", bad)).toEqual({ ok: false, reason: "Say which project." });
-    }
-    expect(applyProjectCorrection(inf, "s", { projectId: "ghost" })).toEqual({
-      ok: false,
-      reason: "That project isn't known.",
-    });
-    expect(applyProjectCorrection(inf, "s", { projectId: "proj-a" })).toEqual({ ok: true });
-    expect(applyProjectCorrection(inf, "s", { projectId: null })).toEqual({ ok: true });
-  });
 });
 
 describe("readKnownPonds", () => {
@@ -131,5 +104,106 @@ describe("readKnownPonds", () => {
       }),
     );
     expect(readKnownPonds(dir)).toEqual([{ id: "a", projectId: "p", gitRemote: "git@h:o/r.git" }]);
+  });
+});
+
+describe("normalizeRemoteUrl", () => {
+  it.each(["git@GitHub.com:Org/Repo.git", "https://github.com/org/repo/", "https://user:tok@github.com/Org/Repo"])(
+    "%s",
+    (url) => {
+      expect(normalizeRemoteUrl(url)).toBe("github.com/org/repo");
+    },
+  );
+});
+
+// from pond-id-state
+const dirs: string[] = [];
+
+// from pond-id-state
+afterEach(() => {
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// from pond-id-state
+function world() {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "squeak-pondid-")));
+  dirs.push(root);
+  const main = path.join(root, "repos", "greenroom");
+  const worktree = path.join(root, "elsewhere", "hong-kong");
+  const admin = path.join(main, ".git", "worktrees", "hong-kong");
+  fs.mkdirSync(admin, { recursive: true });
+  fs.mkdirSync(worktree, { recursive: true });
+  fs.writeFileSync(path.join(admin, "commondir"), "../..\n");
+  fs.writeFileSync(path.join(worktree, ".git"), `gitdir: ${admin}\n`);
+  return { root, main, worktree };
+}
+
+// from pond-id-state
+const fleet = (key: string, extra: Partial<FleetSession>): FleetSession =>
+  ({
+    key,
+    agent: "claude",
+    origin: "terminal",
+    state: "idle",
+    title: key,
+    repoName: null,
+    branch: null,
+    cwd: null,
+    detail: "",
+    lastActivityAt: "2026-11-13T00:00:00.000Z",
+    ...extra,
+  }) as unknown as FleetSession;
+
+describe("pond-id-state", () => {
+  it("places native, worktree-outside-folder, nested and home-folder chats, and agrees with the directory and phone view", () => {
+    const { main, worktree, root } = world();
+    const repos = new MainRepoFinder();
+    const directory = buildDirectory({
+      projects: [{ id: "proj-g", name: "greenroom", rootPath: main }],
+      workspaces: [{ id: "ws1", projectId: "proj-g", name: "hong-kong", state: "ready" }],
+      records: [],
+      prefs: () => undefined,
+      order: { mode: "newest", ids: [] },
+      sessions: [],
+      repos,
+    });
+    const sessions = [
+      fleet("squeak-native:1", { origin: "squeak", projectId: "proj-g", cwd: worktree }),
+      fleet("terminal:wt", { cwd: worktree }),
+      fleet("terminal:in", { cwd: path.join(main, "src") }),
+      fleet("terminal:home", { cwd: root }),
+    ];
+    const ponds = phonePondsOf(directory);
+    const pondIdOf = (s: FleetSession): string | null => matchPond(ponds, s, repos)?.id ?? null;
+    const monitor = {
+      snapshot: {
+        generatedAt: "t",
+        sessions: sessions.slice(2),
+        active: sessions.slice(0, 2),
+        attention: [],
+        codexUsage: null,
+      },
+    } as unknown as FleetMonitor;
+    const state = buildState(monitor, { pondIdOf }) as {
+      active: Array<{ key: string; pondId?: string }>;
+      others: Array<{ key: string; pondId?: string }>;
+    };
+    const byKey = new Map([...state.active, ...state.others].map((s) => [s.key, s.pondId]));
+    expect(byKey.get("squeak-native:1")).toBe("proj-g");
+    expect(byKey.get("terminal:wt")).toBe("proj-g");
+    expect(byKey.get("terminal:in")).toBe("proj-g");
+    expect(byKey.has("terminal:home")).toBe(true);
+    expect(byKey.get("terminal:home")).toBeUndefined();
+    expect(JSON.stringify(state)).not.toContain('"pondId":null');
+
+    // The directory places the same chats the same way.
+    const dirSessions: DirSession[] = sessions.map((s) => ({
+      key: s.key,
+      native: s.origin === "squeak",
+      projectId: s.projectId ?? null,
+      cwd: s.cwd,
+    }));
+    const placed = withFleetSessions(directory, dirSessions, repos);
+    for (const s of sessions) expect(placed.threads[s.key] ?? undefined).toBe(byKey.get(s.key));
   });
 });

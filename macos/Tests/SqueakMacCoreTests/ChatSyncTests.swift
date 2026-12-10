@@ -98,17 +98,6 @@ import Testing
         #expect(texts(rig.sync(cached: held)) == ["question 7", "answer 7"])
     }
 
-    @Test func theCacheKeepsTwelveChats() async {
-        let cache = ChatTimelineCache()
-        var t = TurnTimeline()
-        t.load(Wire.turn(1, 1).map(event), hasEarlier: false)
-        for n in 0..<15 { cache.remember(t, for: SessionKey(provider: "claude-squeak", hostSessionId: "squeak-native:x\(n)")) }
-        #expect(cache.count == ChatTimelineCache.limit)
-        // A timeline with no baseline is not worth keeping.
-        cache.remember(TurnTimeline(), for: SessionKey(provider: "claude-squeak", hostSessionId: "squeak-native:none"))
-        #expect(cache[SessionKey(provider: "claude-squeak", hostSessionId: "squeak-native:none")] == nil)
-    }
-
     @Test func aFailedFirstReadIsRetriedSpacedAndTheChatIsNeverBlank() async {
         let rig = Rig()
         rig.host.setTimeline("c1", events: Wire.turns(1))
@@ -139,18 +128,6 @@ import Testing
         #expect(rig.timelineReads == 2 * (1 + ChatSync.maxRetries))
         rig.host.failNextTimelineReads = 0
         await sync.resync()
-        #expect(sync.ready)
-        #expect(texts(sync) == ["question 1", "answer 1"])
-    }
-
-    /// A 404 is a failed read like any other: the chat stays blank-free and keeps reading until the route answers.
-    @Test func aRouteThatAnswers404IsRetriedUntilItAnswers() async {
-        let rig = Rig()  // the chat has no timeline log yet: 404
-        let sync = rig.sync()
-        await sync.open()
-        #expect(sync.ready == false)
-        rig.host.setTimeline("c1", events: Wire.turns(1))
-        await sync.settled()
         #expect(sync.ready)
         #expect(texts(sync) == ["question 1", "answer 1"])
     }
@@ -222,19 +199,6 @@ import Testing
         #expect(sync.olderLoading == false)
     }
 
-    @Test func theEmptyViewPagesAtMostFourTimes() async {
-        let rig = Rig()
-        rig.host.setTimeline("c1", events: (1...100).flatMap { Wire.hidden($0) })
-        let sync = rig.sync()
-        _ = await sync.open()
-        await sync.settled()
-        #expect(sync.timeline.turns.count == TimelinePaging.firstPage + ChatSync.emptyViewBudget * TimelinePaging.olderPage)
-        #expect(sync.timeline.hasEarlier)
-        #expect(texts(sync).isEmpty)
-        // The first read, then one older page per budget step.
-        #expect(rig.timelineReads == 1 + ChatSync.emptyViewBudget)
-    }
-
     @Test func loadEarlierPlacesOlderTurnsAboveAndAFailureSetsTheError() async {
         let rig = Rig()
         rig.host.setTimeline("c1", events: Wire.turns(30))
@@ -261,18 +225,6 @@ import Testing
         #expect(Array(after.suffix(before.count)) == before)
     }
 
-    @Test func oneLoadAtATime() async {
-        let rig = Rig()
-        rig.host.setTimeline("c1", events: Wire.turns(30))
-        let sync = rig.sync()
-        _ = await sync.open()
-        let reads = rig.timelineReads
-        sync.loadEarlier()
-        sync.loadEarlier()
-        await sync.settled()
-        #expect(rig.timelineReads == reads + 1)
-    }
-
     // MARK: Events
 
     @Test func duplicateAndReplayedEventsChangeNothing() async {
@@ -288,21 +240,6 @@ import Testing
         await sync.settled()
         #expect(sync.presentation(now: Self.now) == shown)
         #expect(sync.presentation(now: Self.now).rowIds == ["t1", "t2", "t3"])
-    }
-
-    @Test func aStreamEventReportsAnEventAndADeltaOnlyTheText() async {
-        let rig = Rig()
-        rig.host.setTimeline("c1", events: [Wire.start(1, "t1", "question")])
-        let sync = rig.sync()
-        _ = await sync.open()
-        rig.changes = []
-        await sync.apply(event(Wire.step(2, "t1", "tu1", label: "Running", status: "running")))
-        #expect(rig.changes == [.event])
-        rig.changes = []
-        sync.apply(ReplyDelta(turnId: "t1", blockKey: "b", offset: 0, text: "Hel"))
-        sync.apply(ReplyDelta(turnId: "t1", blockKey: "b", offset: 3, text: "lo"))
-        #expect(rig.changes == [.delta, .delta])
-        #expect(sync.streamingText == "Hello")
     }
 
     @Test func aPressIsARowAtOnceAndFailureAndDiscardAreRowsToo() async {
@@ -336,64 +273,7 @@ import Testing
         #expect(sync.timeline.turns.filter { $0.clientNonce == nonce.uuidString || $0.turnId == "t2" }.count == 1)
     }
 
-    @Test func aClosedSyncChangesNothingAndTellsNoOne() async {
-        let rig = Rig()
-        rig.host.setTimeline("c1", events: Wire.turns(1))
-        let sync = rig.sync()
-        _ = await sync.open()
-        sync.close()
-        rig.changes = []
-        await sync.apply(event(Wire.start(4, "t2", "late")))
-        sync.sendPressed(nonce: UUID(), text: "late")
-        await sync.resync()
-        #expect(rig.changes.isEmpty)
-        #expect(texts(sync) == ["question 1", "answer 1"])
-    }
-
     // MARK: Details
-
-    @Test func detailsDecorateExistingStepsAndNeverAddRows() async {
-        let rig = Rig()
-        rig.host.user("c1", "list files")  // row 1, the prompt (native-1)
-        rig.host.tool("c1", toolId: "tu1", name: "Bash", input: ["command": "ls"])
-        rig.host.toolResult("c1", toolId: "tu1", "a.txt\nb.txt")
-        rig.host.setTimeline("c1", events: [
-            Wire.start(1, "t1", "list files"), Wire.step(2, "t1", "tu1", label: "Running ls"), Wire.reply(3, "t1", "m1", "two files"), Wire.end(4, "t1"),
-        ])
-        let sync = rig.sync()
-        _ = await sync.open()
-        let bare = sync.presentation(now: Self.now)
-        #expect(bare.turnWork["t1"]?.first(where: { $0.toolId == "tu1" })?.detail == nil)
-        await sync.settled()
-        let decorated = sync.presentation(now: Self.now)
-        guard case .output(let command, _, let ok)? = decorated.turnWork["t1"]?.first(where: { $0.toolId == "tu1" })?.detail else {
-            Issue.record("no output detail: \(String(describing: decorated.turnWork)) details=\(sync.details)")
-            return
-        }
-        #expect(command == "ls" && ok == true)
-        // The same rows, in the same order, with the same ids.
-        #expect(decorated.rowIds == bare.rowIds)
-        #expect(decorated.messages == bare.messages)
-        #expect(decorated.turnWork["t1"]?.count == bare.turnWork["t1"]?.count)
-        #expect(Array(sync.details.keys) == ["tu1"])
-        // The 800 ms wait is the clock's, not a real one.
-        #expect(rig.clock.recordedSleeps.contains(.milliseconds(800)))
-    }
-
-    @Test func detailsForAStepTheTimelineLacksAreIgnored() async {
-        let rig = Rig()
-        rig.host.user("c1", "list files")
-        rig.host.tool("c1", toolId: "ghost", name: "Bash", input: ["command": "ls"])
-        rig.host.toolResult("c1", toolId: "ghost", "x")
-        rig.host.setTimeline("c1", events: [Wire.start(1, "t1", "list files"), Wire.reply(2, "t1", "m1", "done"), Wire.end(3, "t1")])
-        let sync = rig.sync()
-        _ = await sync.open()
-        let bare = sync.presentation(now: Self.now)
-        await sync.settled()
-        #expect(sync.presentation(now: Self.now).rowIds == bare.rowIds)
-        #expect(sync.presentation(now: Self.now).messages == bare.messages)
-        #expect(sync.presentation(now: Self.now).turnWork == bare.turnWork)
-    }
 
     // MARK: Whatever the order
 

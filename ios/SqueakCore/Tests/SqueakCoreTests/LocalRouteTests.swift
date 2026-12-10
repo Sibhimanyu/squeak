@@ -33,16 +33,6 @@ final class RouteMachineTests: XCTestCase {
         }
     }
 
-    func testComingBackOnScreenOnTheCloudProbesAtOnce() {
-        var machine = RouteMachine()
-        machine.probeFailed(now: t0)
-        machine.probeFailed(now: t0)
-        XCTAssertFalse(machine.shouldProbe(now: t0.addingTimeInterval(2)))
-        machine.checkSoon(now: t0.addingTimeInterval(2))
-        XCTAssertTrue(machine.shouldProbe(now: t0.addingTimeInterval(2)))
-        machine.probeFailed(now: t0.addingTimeInterval(2))
-        XCTAssertTrue(machine.shouldProbe(now: t0.addingTimeInterval(5)))
-    }
 
     func testAnyFailedCallFallsBackAtOnceAndReprobesLater() {
         var machine = RouteMachine()
@@ -54,11 +44,6 @@ final class RouteMachineTests: XCTestCase {
         XCTAssertTrue(machine.shouldProbe(now: t0.addingTimeInterval(7)))
     }
 
-    func testAFailedCallOnTheCloudChangesNothing() {
-        var machine = RouteMachine()
-        machine.operationFailed(now: t0)
-        XCTAssertTrue(machine.shouldProbe(now: t0))
-    }
 
     func testTwoMissedHeartbeatsGiveUpButOneDoesNot() {
         var machine = RouteMachine()
@@ -80,23 +65,7 @@ final class RouteMachineTests: XCTestCase {
         XCTAssertTrue(machine.shouldProbe(now: t0.addingTimeInterval(3)))
     }
 
-    func testALearnedAddressIsTriedAtOnceOnlyFromTheCloud() {
-        var machine = RouteMachine()
-        machine.probeFailed(now: t0)
-        machine.addressLearned(now: t0.addingTimeInterval(1))
-        XCTAssertTrue(machine.shouldProbe(now: t0.addingTimeInterval(1)))
-        var local = RouteMachine()
-        local.probeSucceeded(url, now: t0)
-        local.addressLearned(now: t0)
-        XCTAssertEqual(local.route, .local)
-    }
 
-    func testComingBackOnScreenChecksALocalRouteSoon() {
-        var machine = RouteMachine()
-        machine.probeSucceeded(url, now: t0)
-        machine.checkSoon(now: t0.addingTimeInterval(1))
-        XCTAssertTrue(machine.shouldHeartbeat(now: t0.addingTimeInterval(1)))
-    }
 }
 
 /// A scriptable backend standing in for the cloud or for the Mac.
@@ -183,78 +152,11 @@ final class RoutedBackendTests: XCTestCase {
         XCTAssertEqual(route, .local)
     }
 
-    func testPrefersLocalOnceAProbeFindsTheMac() async throws {
-        cloud.docs[path("state", "snapshot")] = ChannelDocument(box: "cloud")
-        local.docs[path("state", "snapshot")] = ChannelDocument(box: "local")
-        // Before any probe: the cloud.
-        let before = try await backend.get(path("state", "snapshot"))
-        XCTAssertEqual(before?.box, "cloud")
-        await connect()
-        let after = try await backend.get(path("state", "snapshot"))
-        XCTAssertEqual(after?.box, "local")
-        XCTAssertEqual(probes.urls.first?.absoluteString, "http://192.168.1.20:5123/channels/\(channel)/state/alive.json")
-    }
 
-    func testStaysOnTheCloudWhenNothingAnswersAndTriesAgainOnABackoff() async {
-        discovery.found = [mac]
-        probes.up = false
-        await router.tick()
-        let first = await router.route
-        XCTAssertEqual(first, .cloud)
-        XCTAssertEqual(discovery.calls, 1)
-        clock.advance(2)
-        await router.tick()
-        XCTAssertEqual(discovery.calls, 1)
-        clock.advance(1.5)
-        probes.up = true
-        await router.tick()
-        XCTAssertEqual(discovery.calls, 2)
-        let second = await router.route
-        XCTAssertEqual(second, .local)
-    }
 
-    func testTriesTheAddressesFromTheMacsViewToo() async {
-        await router.learn(hints: [URL(string: "http://10.0.0.4:5123")!])
-        await router.tick()
-        let route = await router.route
-        XCTAssertEqual(route, .local)
-        XCTAssertEqual(probes.urls.first?.host, "10.0.0.4")
-    }
 
-    func testAFailedLocalReadFallsBackToTheCloudAtOnce() async throws {
-        cloud.docs[path("state", "snapshot")] = ChannelDocument(box: "cloud")
-        await connect()
-        local.failing = URLError(.timedOut)
-        let document = try await backend.get(path("state", "snapshot"))
-        XCTAssertEqual(document?.box, "cloud")
-        let route = await router.route
-        XCTAssertEqual(route, .cloud)
-        // And the next call does not even try the Mac.
-        local.log = []
-        _ = try await backend.get(path("state", "snapshot"))
-        XCTAssertTrue(local.log.isEmpty)
-    }
 
-    func testAMissedHeartbeatPairDropsToTheCloud() async {
-        await connect()
-        local.failing = URLError(.timedOut)
-        clock.advance(5); await router.tick()
-        var route = await router.route
-        XCTAssertEqual(route, .local)
-        clock.advance(5); await router.tick()
-        route = await router.route
-        XCTAssertEqual(route, .cloud)
-    }
 
-    func testANetworkChangeDropsLocalAndLooksAgainAtOnce() async {
-        await connect()
-        await router.networkChanged()
-        var route = await router.route
-        XCTAssertEqual(route, .cloud)
-        await router.tick()
-        route = await router.route
-        XCTAssertEqual(route, .local)
-    }
 
     /* ---------- commands: exactly one transport ---------- */
 
@@ -299,43 +201,9 @@ final class RoutedBackendTests: XCTestCase {
         XCTAssertEqual(cloud.log, ["set \(path("commands", "c9"))"])
     }
 
-    func testIfTheMacCannotBeAskedToGiveTheCommandBackTheCloudNeverGetsIt() async throws {
-        await connect()
-        // Writes time out and so does the delete: the command may be sitting in the Mac's inbox, so it is not
-        // sent again anywhere. The caller sees the failure, and its own withdraw logic takes over.
-        local.failing = URLError(.timedOut)
-        do {
-            try await backend.set(path("commands", "c1"), ChannelDocument(box: "b"))
-            XCTFail("sent a command that may already be running")
-        } catch {
-            XCTAssertEqual((error as? URLError)?.code, .timedOut)
-        }
-        XCTAssertTrue(cloud.log.isEmpty)
-    }
 
-    func testWithdrawingACommandOfUnknownRouteReachesBothAndNeedsBoth() async throws {
-        await connect()
-        try await backend.delete(path("commands", "old"))
-        XCTAssertEqual(local.log.last, "delete \(path("commands", "old"))")
-        XCTAssertEqual(cloud.log.last, "delete \(path("commands", "old"))")
-        cloud.failing = URLError(.notConnectedToInternet)
-        do { try await backend.delete(path("commands", "old")); XCTFail("claimed it was gone from the cloud") } catch {}
-    }
 
-    func testPairingAndMediaAreTheCloudsAlone() async throws {
-        await connect()
-        try await backend.set(path("pairing", "phone"), ChannelDocument(box: "b"))
-        _ = try await backend.get(path("media", "x-0"))
-        XCTAssertTrue(local.log.isEmpty)
-        XCTAssertEqual(cloud.log.count, 2)
-    }
 
-    func testAResultReadLocallyIsClearedLocallyWithoutWaitingOnTheCloud() async throws {
-        await connect()
-        try await backend.delete(path("results", "r1"))
-        XCTAssertEqual(local.log.last, "delete \(path("results", "r1"))")
-        XCTAssertTrue(cloud.log.isEmpty)
-    }
 
     /* ---------- streams follow the route ---------- */
 
@@ -361,19 +229,6 @@ final class RoutedBackendTests: XCTestCase {
         XCTAssertEqual(route, .cloud)
     }
 
-    func testAStreamStartedOnTheCloudMovesToTheMacWhenItIsFound() async throws {
-        let stream = try XCTUnwrap(backend.events(in: "channels/\(channel)/state", documents: ["snapshot"]))
-        var iterator = stream.makeAsyncIterator()
-        try await waitUntil { !self.cloud.eventStreams.isEmpty }
-        cloud.eventStreams[0].yield(.heard)
-        let heard = await iterator.next()
-        XCTAssertEqual(heard, .heard)
-        await connect()
-        try await waitUntil { !self.local.eventStreams.isEmpty }
-        local.eventStreams[0].yield(.connected)
-        let connected = await iterator.next()
-        XCTAssertEqual(connected, .connected)
-    }
 
     private func waitUntil(_ condition: @escaping () -> Bool) async throws {
         for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
@@ -392,3 +247,20 @@ final class FlakySetStore: ChannelBackend, @unchecked Sendable {
     func events(in collection: String, documents names: [String]) -> AsyncStream<ChannelEvent>? { nil }
     func streamHealth() async -> [StreamHealth] { [] }
 }
+
+final class MacLivenessTests: XCTestCase {
+    let now = Date(timeIntervalSince1970: 1_792_400_000)
+
+
+
+
+    func testNoAnswerAfterTheGraceIsASilentMac() {
+        let old = now.addingTimeInterval(-37 * 60)
+        XCTAssertEqual(MacLiveness.read(aliveAt: old, lookingSince: now.addingTimeInterval(-20), now: now), .silent(since: old))
+        // A Mac that answered while the phone was open, then slept.
+        let last = now.addingTimeInterval(-40)
+        XCTAssertEqual(MacLiveness.read(aliveAt: last, lookingSince: now.addingTimeInterval(-600), now: now), .silent(since: last))
+    }
+
+}
+

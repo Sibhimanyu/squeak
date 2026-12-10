@@ -77,15 +77,6 @@ struct DuckThreadTests {
         #expect(thread.items[1].ask?.kind == .question && thread.items[1].ask?.open == true)
     }
 
-    @Test func aHostWithoutTheRouteAnswersNilAndAMemberViewNeverAsks() async throws {
-        let missing = Replay(status: 404, body: #"{"error":"not found"}"#)
-        #expect(try await client(missing).duckThread(projectId: "p", sessionId: "s") == nil)
-        let t = Replay(body: "{}")
-        let member = RoomClient(host: NativeHostClient(baseURL: URL(string: "http://127.0.0.1:8479")!, transport: t, tokenProvider: { "tok" }, sendRetryDelays: []), member: true)
-        #expect(try await member.duckThread(projectId: "p", sessionId: "s") == nil)
-        #expect(t.requests.isEmpty)
-    }
-
     @Test func sendingPostsTheTextAndOnlyTheQuotedPostsIdNeverMarkdown() async throws {
         let t = Replay(body: #"{"queued":false}"#)
         let answer = try await client(t).sendToDuckThread(projectId: "p", sessionId: "s-1", text: "why?", quotePostId: "post-9")
@@ -106,5 +97,19 @@ struct DuckThreadTests {
             #expect(status == 403)
             #expect(message?.hasPrefix("Ducks answer in the Room here") == true)
         }
+    }
+
+    @Test func roomThreadDecodesCaptionAndToleratesAbsence() throws {
+        let with = #"{"sessionId":"s1","title":"T","state":"idle","caption":"Failed: Publishing"}"#
+        let without = #"{"sessionId":"s1","title":"T","state":"idle"}"#
+        #expect(try JSONDecoder().decode(RoomThread.self, from: Data(with.utf8)).caption == "Failed: Publishing")
+        #expect(try JSONDecoder().decode(RoomThread.self, from: Data(without.utf8)).caption == nil)
+    }
+
+    @Test func nativeRowDecodesCaption() throws {
+        let with = #"{"id":"a","caption":"now: Running swift test…"}"#
+        let without = #"{"id":"a"}"#
+        #expect(try JSONDecoder().decode(NativeSession.self, from: Data(with.utf8)).caption == "now: Running swift test…")
+        #expect(try JSONDecoder().decode(NativeSession.self, from: Data(without.utf8)).caption == nil)
     }
 }

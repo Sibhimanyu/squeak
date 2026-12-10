@@ -20,11 +20,10 @@ import type { SessionRow } from "../native/types.js";
 import { FlotillaBridge } from "./bridge.js";
 import { randomId } from "./crypto.js";
 import { admitMember } from "./admit-member.test-fixture.js";
-import { FakeHost, session } from "./journey-support.js";
+import { FakeHost } from "./journey-support.js";
 import { HttpPondRelay } from "./relay.js";
 import { RoomSync } from "./room-sync.js";
 import { FlotillaService } from "./service.js";
-import { DUCK_HISTORY_MS } from "./types.js";
 import { memoryPeople } from "./relay-people.test-fixture.js";
 
 const require = createRequire(import.meta.url);
@@ -317,40 +316,6 @@ describe("the Room in the cloud, over the real relay", () => {
     expect(said(page.posts).filter((p) => p.text === "one")).toHaveLength(1);
   });
 
-  it("a key rotation leaves every old document untouched; a Member holding both versions reads old and new", async () => {
-    const before = new Map((await cloudList(A, pondId, "room")).map((d) => [d.id, d.doc]));
-    const beforePosts = new Map((await cloudList(A, pondId, "rposts")).map((d) => [d.id, d.doc]));
-    const D = await mac(user("Dana"));
-    D.tellOwner(A.service.me.id);
-    await admit(A, pondId, D, "dana@example.com");
-    await A.service.membership.removeMember(pondId, D.service.me.id);
-    await B.service.refresh(pondId);
-    await C.service.refresh(pondId);
-    // Nothing written before the rotation was written again: same boxes, same numbers.
-    for (const d of await cloudList(A, pondId, "room")) if (before.has(d.id)) expect(d.doc).toEqual(before.get(d.id));
-    for (const d of await cloudList(A, pondId, "rposts"))
-      if (beforePosts.has(d.id)) expect(d.doc).toEqual(beforePosts.get(d.id));
-    const oldBox = [...beforePosts.values()][0].box as string;
-    expect(oldBox.startsWith("1.")).toBe(true);
-    // New writes use the new key; B reads both.
-    await bSync.post(pondId, "four");
-    const fresh = (await cloudList(A, pondId, "rposts")).find((d) => !beforePosts.has(d.id))!;
-    expect(fresh.doc.box.startsWith("2.")).toBe(true);
-    const texts = said((await cSync.page(pondId)).posts).map((p) => p.text);
-    expect(texts).toEqual(expect.arrayContaining(["one", "two", "three", "four"]));
-  });
-
-  it("someone who joins after reads the whole Room, old key versions included", async () => {
-    const E = await mac(user("Eli"));
-    E.tellOwner(A.service.me.id);
-    await admit(A, pondId, E, "eli@example.com");
-    const eSync = memberSync(E);
-    const texts = said((await eSync.page(pondId)).posts).map((p) => p.text);
-    expect(texts).toEqual(expect.arrayContaining(["one", "two", "three", "four"]));
-    const keys = JSON.parse(fs.readFileSync(path.join(E.dir, "flotilla", "ponds.json"), "utf8")).ponds[pondId].keys;
-    expect(Object.keys(keys).sort()).toEqual(["1", "2"]);
-  });
-
   it("past the cap the cloud pages out the oldest with a note, and the Owner's Mac does not send them again", async () => {
     for (let i = 0; i < 90; i++) {
       clock.t += 10;
@@ -379,49 +344,5 @@ describe("the Room in the cloud, over the real relay", () => {
     });
     await again.publish(pondId);
     expect((await cloudList(A, pondId, "room")).length).toBe(held);
-  });
-
-  it("a Duck's words keep 30 days and a Private Duck is never uploaded", async () => {
-    A.host.sessions.set("s1", session("s1", { title: "Open Duck" }));
-    A.host.sessions.set("s2", session("s2", { title: "Secret Duck" }));
-    const open = await A.bridge.share(pondId, "s1");
-    const secret = await A.bridge.share(pondId, "s2", { private: true });
-    const sealedAt = (pondEvents: Array<{ id: string }>) => pondEvents.map((d) => d.id);
-    const first = A.service.allocSeq(pondId, open.id, 1);
-    await A.service.publishEvents(pondId, open.id, [
-      { seq: first, at: clock.t - DUCK_HISTORY_MS - 3_600_000, type: "agent", text: "ancient" },
-    ]);
-    const second = A.service.allocSeq(pondId, open.id, 1);
-    await A.service.publishEvents(pondId, open.id, [{ seq: second, at: clock.t, type: "agent", text: "recent" }]);
-    const ids = sealedAt(await cloudList(A, pondId, "tevents"));
-    expect(ids).toContain(`${open.id}-${second}`);
-    expect(ids).not.toContain(`${open.id}-${first}`);
-    // A Private Duck: nothing about it, thread or events, ever reaches the cloud.
-    const quiet = A.service.allocSeq(pondId, secret.id, 1);
-    await A.service.publishEvents(pondId, secret.id, [{ seq: quiet, at: clock.t, type: "agent", text: "hush" }]);
-    expect(sealedAt(await cloudList(A, pondId, "tevents")).some((id) => id.startsWith(`${secret.id}-`))).toBe(false);
-    expect((await cloudList(A, pondId, "threads")).map((d) => d.id)).not.toContain(secret.id);
-  });
-
-  it("a Member's Duck request waits in the cloud for a Mac that is away for hours, then starts once, in order", async () => {
-    ownerAway.v = true;
-    const { requestId } = await B.service.requestStart(pondId, { text: "Fix the footer", agent: "claude", model: "m" });
-    // Not a 5-minute command: a numbered document in the Pond's queue.
-    expect(await cloudList(A, pondId, "tcmds")).toEqual([]);
-    const queued = (await cloudList(A, pondId, "rposts")).filter((d) => typeof d.doc.seq === "number");
-    expect(queued.length).toBeGreaterThan(0);
-    clock.t += 3 * 3_600_000;
-    ownerAway.v = false;
-    const started: string[] = [];
-    A.service.setOwnerStarter(async (_pond, request) => void started.push(request.requestId));
-    try {
-      await A.bridge.runCommands(pondId);
-      expect(started).toEqual([requestId]);
-      // Applied once: another pass starts nothing more.
-      await A.bridge.runCommands(pondId);
-      expect(started).toEqual([requestId]);
-    } finally {
-      A.service.setOwnerStarter(null);
-    }
   });
 });

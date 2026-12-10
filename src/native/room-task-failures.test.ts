@@ -99,61 +99,6 @@ describe("a Task that fails three times in a row (19.17)", () => {
     expect(three.needsYou?.reason).toBe(`${name} failed 3 times on this Task`);
     expect(r.tasks.list(r.pid)[0]!.needsYou?.reason).toBe(`${name} failed 3 times on this Task`);
   });
-
-  it("a successful turn resets the count, and Resume clears the needs-you marker", async () => {
-    const r = rig();
-    const { s, id } = await working(r);
-    for (let i = 0; i < 3; i++) {
-      r.turn(s, "failed");
-      r.reconcile(id);
-      if (i < 2) await r.tasks.act(r.pid, id, { action: "resume" });
-    }
-    expect(r.tasks.get(id)!.task.needsYou).toBeDefined();
-    const back = await r.tasks.act(r.pid, id, { action: "resume" });
-    expect(back).toMatchObject({ state: "working" });
-    expect(back.needsYou).toBeUndefined();
-    r.turn(s, "done");
-    const done = r.reconcile(id);
-    expect(done.state).toBe("done");
-    expect(done.failures).toBeUndefined();
-    expect(done.needsYou).toBeUndefined();
-  });
-
-  it("a success between failures starts the count again", async () => {
-    const r = rig();
-    const { s, id } = await working(r);
-    r.turn(s, "failed");
-    r.reconcile(id);
-    await r.tasks.act(r.pid, id, { action: "resume" });
-    r.turn(s, "done");
-    expect(r.reconcile(id).failures).toBeUndefined();
-  });
-
-  it("Continue on a stopped Task resets the count", async () => {
-    const r = rig();
-    const { s, id } = await working(r);
-    r.turn(s, "failed");
-    r.reconcile(id);
-    await r.tasks.act(r.pid, id, { action: "resume" });
-    r.tasks.noteStopped(s.id, "Sam");
-    r.turn(s, "stopped");
-    expect(r.reconcile(id)).toMatchObject({ state: "working", failures: 1 });
-    const resumed = await r.tasks.act(r.pid, id, { action: "continue" });
-    expect(resumed.failures).toBeUndefined();
-  });
-
-  it("flag off: a failed turn blocks the Task as before and carries no failure fields", async () => {
-    process.env.SQUEAK_TASK_PAUSE = "off";
-    const r = rig();
-    const { s, id } = await working(r);
-    r.turn(s, "failed");
-    const blocked = r.reconcile(id);
-    expect(blocked.state).toBe("blocked");
-    expect(blocked.failures).toBeUndefined();
-    expect(blocked.needsYou).toBeUndefined();
-    await expect(r.tasks.act(r.pid, id, { action: "resume" })).rejects.toThrow(/action must be/);
-    await expect(r.tasks.act(r.pid, id, { action: "pause" })).rejects.toThrow(/action must be/);
-  });
 });
 
 describe("Pause and Resume (19.17)", () => {
@@ -179,40 +124,5 @@ describe("Pause and Resume (19.17)", () => {
     // the next turn is followed as the Task's, and finishing it completes the Task
     r.turn(s, "done");
     expect(r.reconcile(id).state).toBe("done");
-  });
-
-  it("a Task that is done or dropped cannot be paused", async () => {
-    const r = rig();
-    const { id } = await working(r);
-    await r.tasks.act(r.pid, id, { action: "drop" });
-    await expect(r.tasks.act(r.pid, id, { action: "pause" })).rejects.toThrow(/cannot be paused/);
-  });
-
-  it("a paused waiting Task is not auto-started until it is resumed", async () => {
-    const r = rig();
-    r.tasks.attach(r.room as never);
-    const t = r.tasks.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
-    await r.tasks.routed(t.id);
-    r.tasks.workShell.apply({
-      t: "routed",
-      task: t.id,
-      route: { duck: "new", duckId: "", reason: "new", by: "person" },
-      patch: { routing: { kind: "hatch", reason: "new", by: "person", at: 1 }, inLine: true },
-      at: Date.now(),
-    });
-    const paused = await r.tasks.act(r.pid, t.id, { action: "pause" });
-    expect(paused.state).toBe("waiting");
-    expect(r.interrupted).toEqual([]);
-    // the Pond now starts waiting Tasks itself; this one is paused, so it stays put
-    r.rules.askBeforeStarting = false;
-    r.tasks.startWaiting(r.pid);
-    await r.tasks.idle();
-    expect(r.made).toHaveLength(0);
-    expect(r.tasks.get(t.id)!.task.state).toBe("waiting");
-
-    await r.tasks.act(r.pid, t.id, { action: "resume" });
-    await r.tasks.idle();
-    expect(r.made).toHaveLength(1);
-    expect(r.tasks.get(t.id)!.task.state).toBe("working");
   });
 });

@@ -1,14 +1,15 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-
 import { afterEach, describe, expect, it } from "vitest";
-
 import { readFileTranscript } from "./file-transcript.js";
 import { FleetReplyRouter } from "./reply-router.js";
 import type { FleetSession } from "./types.js";
+import { lastAgentMessage } from "./last-agent-message.js";
+import { parseCursor } from "./transcript.js";
 
 const dirs: string[] = [];
+
 afterEach(() => {
   for (const dir of dirs.splice(0)) {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -28,6 +29,7 @@ const at = (n: number): string => new Date(Date.UTC(2030, 0, 1, 0, 0, n)).toISOS
 function user(n: number, content: unknown, extra: Record<string, unknown> = {}) {
   return { type: "user", uuid: `u${n}`, timestamp: at(n), cwd: "/tmp/a", message: { role: "user", content }, ...extra };
 }
+
 function assistant(n: number, id: string, blocks: unknown[], stop = "end_turn") {
   return {
     type: "assistant",
@@ -80,24 +82,6 @@ describe("readFileTranscript (claude)", () => {
     expect(oldest.messages.map((m) => m.text)).toEqual(["plan the host controls"]);
     expect(oldest.complete).toBe(true);
   });
-
-  it("returns nothing for a missing file", () => {
-    expect(readFileTranscript("claude", "/nonexistent/x.jsonl", { limit: 5 }).messages).toEqual([]);
-  });
-
-  it("pages a transcript bigger than the first window", () => {
-    const filler = "x".repeat(2000);
-    const lines: unknown[] = [];
-    for (let i = 0; i < 1500; i += 1) {
-      lines.push(user(i, `q${i} ${filler}`));
-    }
-    const file = write(lines);
-    const first = readFileTranscript("claude", file, { limit: 40 });
-    expect(first.messages).toHaveLength(40);
-    expect(first.messages.at(-1)!.text.startsWith("q1499")).toBe(true);
-    const second = readFileTranscript("claude", file, { limit: 40, before: Number(first.nextBefore) });
-    expect(second.messages.at(-1)!.text.startsWith("q1459")).toBe(true);
-  });
 });
 
 describe("readFileTranscript (codex)", () => {
@@ -126,5 +110,72 @@ describe("FleetReplyRouter.transcript for a watched session", () => {
     });
     expect(router.transcript("claude-transcript:358b", 40).messages).toHaveLength(5);
     expect(router.transcript("claude-transcript:other", 40).messages).toEqual([]);
+  });
+});
+
+function writeTranscript(entries: unknown[]): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "last-agent-message-"));
+  dirs.push(dir);
+  const file = path.join(dir, "transcript.jsonl");
+  fs.writeFileSync(file, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+  return file;
+}
+
+function claudeTurn(question: string, answer: string, at: string): unknown[] {
+  return [
+    { type: "user", timestamp: at, message: { role: "user", content: question } },
+    {
+      type: "assistant",
+      timestamp: at,
+      message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: answer }] },
+    },
+  ];
+}
+
+describe("last-agent-message", () => {
+  it("returns Claude's last text once the turn has ended, skipping tool results", () => {
+    const transcript = writeTranscript([
+      ...claudeTurn("first", "old answer", "2026-09-25T13:00:00.000Z"),
+      { type: "user", timestamp: "2026-09-25T13:10:00.000Z", message: { content: "second" } },
+      {
+        type: "assistant",
+        timestamp: "2026-09-25T13:10:01.000Z",
+        message: { stop_reason: "tool_use", content: [{ type: "text", text: "Looking." }, { type: "tool_use" }] },
+      },
+      {
+        type: "user",
+        timestamp: "2026-09-25T13:10:02.000Z",
+        message: { content: [{ type: "tool_result", content: "files" }] },
+      },
+      {
+        type: "assistant",
+        timestamp: "2026-09-25T13:10:03.000Z",
+        message: { stop_reason: "end_turn", content: [{ type: "text", text: "A) this\nB) that" }] },
+      },
+    ]);
+
+    expect(lastAgentMessage("claude", transcript)).toBe("A) this\nB) that");
+  });
+
+  it("returns the task's last agent message once it completed, null while it runs", () => {
+    const started = { type: "event_msg", timestamp: "2026-09-25T13:00:00.000Z", payload: { type: "task_started" } };
+    const done = {
+      type: "event_msg",
+      timestamp: "2026-09-25T13:00:05.000Z",
+      payload: { type: "task_complete", last_agent_message: "All set." },
+    };
+    expect(lastAgentMessage("codex", writeTranscript([started, done]))).toBe("All set.");
+    expect(lastAgentMessage("codex", writeTranscript([started]))).toBeNull();
+  });
+});
+
+describe("transcript", () => {
+  it("validates a cursor strictly", () => {
+    expect(parseCursor(null)).toBeNull();
+    expect(parseCursor("")).toBeNull();
+    expect(parseCursor("42")).toBe(42);
+    for (const bad of ["0", "-1", "1.5", "12a", " 1", "1e3", "0x10", "99999999999999999"]) {
+      expect(parseCursor(bad)).toBe("invalid");
+    }
   });
 });

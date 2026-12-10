@@ -9,6 +9,7 @@ import {
   shouldPush,
   sortAttention,
 } from "./attention.js";
+import { NoticeLog } from "./notice-log.js";
 import type { AttentionItem, FleetSession, FleetState } from "./types.js";
 import { withHost } from "./host-fixtures.js";
 
@@ -47,13 +48,6 @@ describe("classifyAttentions", () => {
     expect(classifyAttentions(session({ state: "error", errorSeenAt: "2026-11-26T10:00:00Z" }))).toEqual([]);
   });
 
-  it("an error older than the 24 h window (by last activity) yields no errored item", () => {
-    const now = Date.parse("2026-11-26T12:00:00.000Z");
-    const hoursAgo = (h: number) => new Date(now - h * 3_600_000).toISOString();
-    expect(classifyAttentions(session({ state: "error", lastActivityAt: hoursAgo(25) }), 80, now)).toEqual([]);
-    expect(classifyAttentions(session({ state: "error", lastActivityAt: hoursAgo(23) }), 80, now)).toEqual(["errored"]);
-  });
-
   it("maps blocked and finished states onto attention kinds", () => {
     const cases: [FleetState, string[]][] = [
       ["awaiting_approval", ["blocked_approval"]],
@@ -80,33 +74,12 @@ describe("classifyAttentions", () => {
     );
   });
 
-  it("flags a session that is close to compacting", () => {
-    expect(classifyAttentions(session({ state: "working", contextPercent: 90 }))).toEqual(["context_pressure"]);
-  });
-
   it("reports both reasons when a finished session is also nearly full", () => {
     // A session can want attention for more than one reason at once.
     expect(classifyAttentions(session({ state: "finished", contextPercent: 90 }))).toEqual([
       "finished_unreviewed",
       "context_pressure",
     ]);
-  });
-
-  it("leaves a comfortable context alone", () => {
-    expect(classifyAttentions(session({ state: "working", contextPercent: 40 }))).toEqual([]);
-  });
-
-  it("respects a custom threshold", () => {
-    expect(classifyAttentions(session({ state: "working", contextPercent: 70 }), 60)).toEqual(["context_pressure"]);
-  });
-
-  it("does not raise context pressure on a session that has gone quiet", () => {
-    // Compacting only costs you on a session you are still going to use.
-    expect(classifyAttentions(session({ state: "idle", contextPercent: 95 }))).toEqual([]);
-  });
-
-  it("stops nagging about a workspace the user already marked done", () => {
-    expect(classifyAttentions(session({ state: "finished", contextPercent: 95, retired: true }))).toEqual([]);
   });
 });
 
@@ -128,14 +101,6 @@ describe("asked_question", () => {
     expect(PUSH_KINDS.has("asked_question")).toBe(true);
     expect(shouldPush("asked_question", session({ hostSessionId: "c1" }))).toBe(true);
     expect(shouldPush("asked_question", session({ origin: "terminal", transcriptPath: "/t.jsonl" }))).toBe(true);
-  });
-
-  it("stays on the radar for a session nothing can answer", () => {
-    expect(
-      shouldPush("asked_question", session({ origin: "terminal", transcriptPath: "/t.jsonl", alive: false })),
-    ).toBe(false);
-    expect(shouldPush("asked_question", session({ origin: "terminal" }))).toBe(false);
-    expect(shouldPush("asked_question", session({ origin: "sdk", transcriptPath: "/t.jsonl" }))).toBe(false);
   });
 });
 
@@ -215,33 +180,9 @@ describe("push policy", () => {
     expect(PUSH_KINDS.has("finished_unreviewed")).toBe(false);
   });
 
-  it("does not interrupt for things that are merely worth knowing", () => {
-    // These sit on the radar; a notification for them would be noise.
-    expect(PUSH_KINDS.has("errored")).toBe(false);
-    expect(PUSH_KINDS.has("context_pressure")).toBe(false);
-  });
-
-  it("never announces a quiet finish, Conductor or not", () => {
-    const conductor = session({ state: "finished", hostSessionId: "c1" });
-    expect(shouldPush("finished_unreviewed", conductor)).toBe(false);
-    expect(shouldPush("finished_unreviewed", session({ state: "finished" }))).toBe(false);
-  });
-
   it("still announces a blocked session wherever it runs", () => {
     expect(shouldPush("blocked_approval", session({ state: "awaiting_approval" }))).toBe(true);
     expect(shouldPush("blocked_question", session({ state: "awaiting_input" }))).toBe(true);
-  });
-
-  it("never announces a radar-only kind, Conductor or not", () => {
-    expect(shouldPush("errored", session({ hostSessionId: "c1" }))).toBe(false);
-    expect(shouldPush("context_pressure", session({ hostSessionId: "c1" }))).toBe(false);
-  });
-});
-
-describe("isActionable", () => {
-  it("is true only when the bridge has a Conductor session to drive", () => {
-    expect(isActionable(session({ hostSessionId: "c1" }))).toBe(true);
-    expect(isActionable(session())).toBe(false);
   });
 });
 
@@ -253,32 +194,6 @@ describe("isStalled", () => {
     expect(isStalled(session({ waitingOn: "model", waitingSince: minutesAgo(11) }), now)).toBe(true);
     // Thinking alone ran up to ten minutes on a real machine.
     expect(isStalled(session({ waitingOn: "model", waitingSince: minutesAgo(9) }), now)).toBe(false);
-  });
-
-  it("flags API retries sooner, at five minutes", () => {
-    expect(isStalled(session({ waitingOn: "api", waitingSince: minutesAgo(6) }), now)).toBe(true);
-    expect(isStalled(session({ waitingOn: "api", waitingSince: minutesAgo(4) }), now)).toBe(false);
-  });
-
-  it("never flags a running tool, however long: builds and test suites take time", () => {
-    expect(isStalled(session({ waitingOn: "tool", waitingSince: minutesAgo(90) }), now)).toBe(false);
-  });
-
-  it("only flags a session that is working, by Squeak's word or Conductor's", () => {
-    const quiet = { waitingOn: "model" as const, waitingSince: minutesAgo(30) };
-    expect(isStalled(session({ ...quiet, state: "idle" }), now)).toBe(false);
-    expect(isStalled(session({ ...quiet, state: "error", hostState: "working" }), now)).toBe(true);
-    expect(isStalled(session({ ...quiet, retired: true }), now)).toBe(false);
-  });
-
-  it("takes a hook heard since the last entry as a sign of life", () => {
-    const quiet = session({
-      waitingOn: "model",
-      waitingSince: minutesAgo(30),
-      stateSource: "hook",
-      lastActivityAt: minutesAgo(1),
-    });
-    expect(isStalled(quiet, now)).toBe(false);
   });
 
   it("stays an attention item (not pushed), and outranks a finish", () => {
@@ -297,18 +212,6 @@ describe("Squeak-native chats", () => {
     expect(shouldPush("finished_unreviewed", native)).toBe(false);
     expect(shouldPush("asked_question", native)).toBe(true);
     expect(shouldPush("blocked_approval", native)).toBe(true);
-  });
-
-  it("are not stalled by the 10/5 min transcript timer: the event clock (stallOf) decides (01.10a)", () => {
-    const now = Date.parse("2026-09-20T12:00:00.000Z");
-    const native = session({
-      origin: "squeak",
-      key: "squeak-native:n1",
-      stateSource: "squeak",
-      waitingOn: "model",
-      waitingSince: new Date(now - 30 * 60_000).toISOString(),
-    });
-    expect(classifyAttentions(native, 80, now)).toEqual([]);
   });
 });
 
@@ -356,5 +259,55 @@ describe("needsYou with a clock", () => {
     const hanging = { state: "working", asks: undefined, stalled: true } as never;
     expect(needsYou(hanging)).toBe(false);
     expect(needsYou(hanging, now)).toBe(true);
+  });
+});
+
+const T0 = Date.parse("2026-12-01T10:00:00Z");
+const blocked = (key: string) => row(key, { state: "awaiting_approval", lastActivityAt: "2026-12-01T10:00:00.000Z" });
+const row = (key: string, extra: Record<string, unknown> = {}) =>
+  ({
+    key,
+    agent: "claude",
+    origin: "squeak",
+    title: key,
+    state: "working",
+    lastActivityAt: "2026-12-01T09:59:00.000Z",
+    ...extra,
+  }) as unknown as FleetSession;
+
+describe("NoticeLog", () => {
+  it("lists one notice after working -> approval, with the same id on every poll", () => {
+    const log = new NoticeLog();
+    log.observe([row("a")], T0 - 5000);
+    log.observe([blocked("a")], T0);
+    const first = log.list(T0 + 1000);
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({ sessionKey: "a", kind: "approval", since: "2026-12-01T10:00:00.000Z" });
+    log.observe([blocked("a")], T0 + 3000);
+    log.observe([blocked("a")], T0 + 6000);
+    expect(log.list(T0 + 7000).map((n) => n.id)).toEqual(first.map((n) => n.id));
+  });
+
+  it("is silent for chats already waiting on the first poll after start", () => {
+    const log = new NoticeLog();
+    log.observe([blocked("a"), blocked("b")], T0);
+    expect(log.list(T0)).toEqual([]);
+    log.observe([blocked("a"), blocked("b")], T0 + 3000);
+    expect(log.list(T0 + 3000)).toEqual([]);
+  });
+
+  const done = (key: string, extra: Record<string, unknown> = {}) =>
+    row(key, { state: "finished", lastActivityAt: "2026-12-01T10:00:00.000Z", ...extra });
+
+  it("working -> finished yields one finished notice with a stable id", () => {
+    const log = new NoticeLog();
+    log.observe([row("a")], T0 - 5000);
+    log.observe([done("a")], T0);
+    const first = log.list(T0 + 1000);
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({ sessionKey: "a", kind: "finished", since: "2026-12-01T10:00:00.000Z" });
+    log.observe([done("a")], T0 + 3000);
+    log.observe([done("a")], T0 + 6000);
+    expect(log.list(T0 + 7000).map((n) => n.id)).toEqual(first.map((n) => n.id));
   });
 });

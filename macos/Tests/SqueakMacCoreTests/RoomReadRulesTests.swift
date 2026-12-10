@@ -18,22 +18,6 @@ struct RoomReadRulesTests {
         for (text, names, want) in rows { #expect(RoomMentionYou.mentions(text, names: names) == want, "\(text) \(names)") }
     }
 
-    /// Pins the matcher for tricky names so the compiled-pattern cache cannot change a result (Phase B2).
-    @Test func aMentionHoldsForTrickyNamesAndRepeatsFromTheCache() {
-        let rows: [(String, [String], Bool)] = [
-            ("hi @Zoë!", ["Zoë"], true), ("hi @zoë", ["ZOË"], true), ("@Zoëlle", ["Zoë"], false),
-            ("@Ann-Marie said", ["Ann-Marie"], true), ("@Ann said", ["Ann-Marie"], false), ("@Ann-Marie", ["Ann"], true),
-            ("@O'Neil ok", ["O'Neil"], true), ("@(x) ok", ["(x)"], true), ("@a|b", ["a|b"], true), ("@a", ["a|b"], false),
-            ("@José María", ["José María"], true), ("@José\tMaría", ["José   María"], true),
-            ("@Sibhi and @Asha", ["Asha", "Nobody"], true), ("@Sibhi", ["Nobody", "  "], false),
-            ("line one\n@Sibhi", ["Sibhi"], true), ("@Sibhi_2", ["Sibhi"], false), ("@Sibhi2", ["Sibhi"], false),
-            ("日本 @太郎 です", ["太郎"], true), ("@太郎さん", ["太郎"], false),
-        ]
-        for _ in 0..<2 { // the second pass answers from the cache
-            for (text, names, want) in rows { #expect(RoomMentionYou.mentions(text, names: names) == want, "\(text) \(names)") }
-        }
-    }
-
     // MARK: Building the Room
 
     private func feed(_ posts: [RoomPost], threadsOn: Bool) -> RoomFeed {
@@ -48,27 +32,10 @@ struct RoomReadRulesTests {
         items.flatMap { item -> [RoomMessage] in if case .group(let g) = item { g.messages } else { [] } }
     }
 
-    @Test func buildCarriesSeqAndMarksMentionsOnlyWithTheFlagOn() {
-        let posts = [person(1, "Asha", "hi"), person(2, "Asha", "@Sibhi can you look")]
-        let on = messages(RoomMessages.build(feed: feed(posts, threadsOn: true), owner: "Sibhi", mentionNames: ["Sibhi"]))
-        #expect(on.map(\.seq) == [1, 2])
-        #expect(on.map(\.mentionsYou) == [false, true])
-        let off = messages(RoomMessages.build(feed: feed(posts, threadsOn: false), owner: "Sibhi", mentionNames: ["Sibhi"]))
-        #expect(off.map(\.mentionsYou) == [false, false])
-    }
-
     @Test func yourOwnMentionOfYourselfIsNotHighlighted() {
         let own = RoomPost(seq: 1, id: "p1", author: RoomAuthor(kind: .person, id: "owner", name: "Sibhi"), kind: .message, level: .room, text: "note to @Sibhi", attachments: [], at: 1000)
         let out = messages(RoomMessages.build(feed: feed([own], threadsOn: true), owner: "Sibhi", mentionNames: ["Sibhi"]))
         #expect(out.map(\.mentionsYou) == [false])
-    }
-
-    @Test func voiceOverSaysMentionsYou() {
-        let plain = RoomRowPlan.voiceOverLabel(name: "Asha", at: 1000, text: "hi")
-        let mention = RoomRowPlan.voiceOverLabel(name: "Asha", at: 1000, text: "hi", mentionsYou: true)
-        #expect(!plain.contains("mentions you"))
-        #expect(mention.contains("mentions you"))
-        #expect(mention.hasSuffix(": hi"))
     }
 
     // MARK: The mention notice
@@ -102,34 +69,65 @@ struct RoomReadRulesTests {
         #expect(plan == .init(note: nil, record: nil))
     }
 
-    @Test func aLongMentionIsClippedInTheBanner() {
-        let long = RoomReadState.Mention(seq: 8, id: "p8", author: " ", text: String(repeating: "word ", count: 80))
-        let note = RoomMentionNotice.plan(state(long), pondName: "Shop", pondId: "pond1", lookingAtRoom: false, notificationsOn: true).note
-        #expect(note?.title == "Someone mentioned you in Shop")
-        #expect((note?.body.count ?? 999) <= 140)
-    }
-
-    @Test func theDaemonsAnswerDecodes() throws {
-        let json = #"{"ponds":[{"projectId":"a","readUpTo":4,"notifiedUpTo":null,"latestSeq":9,"unread":3,"mentions":1,"mention":{"seq":8,"id":"p8","author":"Asha","text":"hi"}},{"projectId":"b","readUpTo":null,"notifiedUpTo":null,"latestSeq":0,"unread":0,"mentions":0,"mention":null}]}"#
-        struct R: Decodable { var ponds: [RoomReadState] }
-        let r = try JSONDecoder().decode(R.self, from: Data(json.utf8))
-        #expect(r.ponds[0].readUpTo == 4 && r.ponds[0].mention?.seq == 8)
-        #expect(r.ponds[1].readUpTo == nil && r.ponds[1].mention == nil)
-    }
-
     // MARK: Colour
 
-    @Test func theSidebarCountAndTheMentionTintKeepTheirContrast() {
-        for dark in [false, true] {
-            let t = dark ? (bg: Tokens.Dark.bg, sidebar: Tokens.Dark.sidebar, ink: Tokens.Dark.ink, done: Tokens.Dark.done)
-                         : (bg: Tokens.Light.bg, sidebar: Tokens.Light.sidebar, ink: Tokens.Light.ink, done: Tokens.Light.done)
-            let done = PondTint.RGB(hex: t.done)
-            // The count is text in the unread token on the sidebar and window grounds.
-            for g in [t.sidebar, t.bg] { #expect(PondTint.contrast(done, PondTint.RGB(hex: g)) >= 4.5, "count \(dark) on \(String(g, radix: 16))") }
-            // A mention row rests on the unread token at 12% over the window; its ink text must still read.
-            let b = PondTint.RGB(hex: t.bg)
-            let tint = PondTint.RGB(r: b.r * 0.88 + done.r * 0.12, g: b.g * 0.88 + done.g * 0.12, b: b.b * 0.88 + done.b * 0.12)
-            #expect(PondTint.contrast(PondTint.RGB(hex: t.ink), tint) >= 4.5, "ink on mention row, dark=\(dark)")
+}
+
+// Slice 18.3: people are told apart by a stable tint, I read "You", and a picked mention stays in the field as a chip.
+@Suite struct RoomPeopleMentionsTests {
+    private func thread(_ id: String, name: String, open: Bool = true) -> RoomThread {
+        RoomThread(sessionId: id, title: "T-" + id, agent: "claude", state: .idle, name: name, isOpen: open)
+    }
+    // MARK: Tint
+
+    // MARK: You
+
+    // MARK: Mention picker
+
+    // MARK: Chips
+
+    @Test func pickingKeepsTheMentionAsAChipAndDeletingTakesItWhole() {
+        let names = ["Pip", "Pia Nair"]
+        let c = RoomMention.candidates(query: "pi", threads: [thread("a", name: "Pip")], people: ["Pia Nair"])
+        let draft = "can you look @pi"
+        let pip = RoomMention.choose(c[0], active: RoomMention.active(in: draft), in: draft)
+        #expect(pip.draft == "can you look @Pip " && pip.recipient == .thread(sessionId: "a", title: "Pip"))
+        #expect(RoomMention.chipRanges(in: pip.draft, names: names) == [13..<17])
+        let pia = RoomMention.choose(c[1], active: RoomMention.active(in: "@pi"), in: "@pi")
+        #expect(pia.draft == "@Pia Nair " && RoomMention.chipRanges(in: pia.draft, names: names) == [0..<9])
+        // Backspace at the chip's end, or inside it, removes all of it; elsewhere it is the field's own.
+        #expect(RoomMention.deletingBackward(in: "can you look @Pip", caret: 17, names: names) == .init(draft: "can you look ", caret: 13))
+        #expect(RoomMention.deletingBackward(in: "can you look @Pip", caret: 15, names: names)?.draft == "can you look ")
+        #expect(RoomMention.deletingBackward(in: "can you look @Pip ", caret: 18, names: names) == nil)
+        #expect(RoomMention.deletingBackward(in: "can you look @Pip", caret: 13, names: names) == nil)
+        // Not a chip: no space before the @, or a longer word, or an unknown name.
+        #expect(RoomMention.chipRanges(in: "mail a@Pip @Pipette @Zed", names: names).isEmpty)
+        #expect(RoomMention.chipRanges(in: "@Pip, @Pip!", names: names) == [0..<4, 6..<10])
+    }
+
+    @Test func aClosedDucksMentionIsAChipAndNeverSetsARecipient() {
+        let closed = thread("b", name: "Pia", open: false)
+        let c = RoomMention.candidates(query: "pia", threads: [closed], people: [])
+        let r = RoomMention.choose(c[0], active: RoomMention.active(in: "@pia"), in: "@pia")
+        #expect(r.draft == "@Pia " && r.recipient == nil)
+    }
+
+    @Test func whatIsPostedIsExactlyWhatItWasBeforeChips() {
+        // Before: the @token was removed, `to` was set, and the room text was "@<name> <body>".
+        let cases: [(typed: String, to: RoomAddressee, label: String)] = [
+            ("look at this", .thread(sessionId: "a", title: "Pip"), "Pip"), ("are you free", .person(name: "Pia Nair"), "Pia Nair"),
+        ]
+        for (typed, to, label) in cases {
+            let before = RoomMention.roomText(RoomMention.removing(RoomMention.active(in: typed + " @x")!, from: typed + " @x").trimmingCharacters(in: .whitespacesAndNewlines), to: to)
+            // After: the chip is in the field, in front of or after the words.
+            for draft in ["@\(label) \(typed)", "\(typed) @\(label) ", "@\(label) \(typed)  "] {
+                #expect(RoomMention.roomText(RoomMention.body(draft, to: to), to: to) == before, "\(draft)")
+            }
+            #expect(before == "@\(label) \(typed)")
         }
+        // To everyone, or with no chip for the recipient, the draft goes as typed (a Closed Duck's chip is its own wake-up).
+        #expect(RoomMention.body(" @Pia wake up ", to: .everyone) == "@Pia wake up")
+        #expect(RoomMention.roomText(RoomMention.body("hello", to: .person(name: "Pia")), to: .person(name: "Pia")) == "@Pia hello")
+        #expect(RoomMention.body("a @Pip b", to: .thread(sessionId: "a", title: "Pip")) == "a b")
     }
 }

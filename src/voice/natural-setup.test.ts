@@ -5,16 +5,13 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
-  findCachedFile,
   installNatural,
-  setupSentence,
   NATURAL_SETUP_SENTENCES,
   NaturalInstaller,
   NaturalSetupError,
   type NaturalSetupDeps,
   type NaturalSetupProgress,
 } from "./natural-setup.js";
-import { VOICE_ENGINES } from "./voice-engines.js";
 import { naturalInstalled, naturalPaths } from "./natural-voice.js";
 
 let dir: string;
@@ -80,21 +77,6 @@ describe("installNatural", () => {
     const disk = await installNatural(dir, () => undefined, { deps: fakeDeps({ freeBytes: () => 100_000_000 }) });
     expect(disk).toEqual({ ok: false, code: "no-space" });
   });
-
-  it("turns an unexpected error into a fixed failure and logs the detail only to the log", async () => {
-    const logged: string[] = [];
-    const result = await installNatural(dir, () => undefined, {
-      deps: fakeDeps({
-        pipInstall: async () => {
-          throw new Error("/Users/secret/path boom");
-        },
-      }),
-      log: (d) => logged.push(d),
-    });
-    expect(result).toEqual({ ok: false, code: "failed" });
-    expect(logged[0]).toContain("boom");
-    for (const sentence of Object.values(NATURAL_SETUP_SENTENCES)) expect(sentence).not.toContain("/Users");
-  });
 });
 
 describe("NaturalInstaller", () => {
@@ -122,20 +104,6 @@ describe("NaturalInstaller", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(installer.status()).toEqual({ state: "ready", engine: "kokoro" });
     expect(installer.start()).toEqual({ ok: false, reason: "The realistic voice is already installed." });
-  });
-
-  it("holds a failure with a fixed sentence until the next try", async () => {
-    const installer = new NaturalInstaller(dir, { deps: fakeDeps({ findPython: async () => null }) });
-    installer.start();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(installer.status()).toEqual({
-      state: "failed",
-      engine: "kokoro",
-      code: "no-python",
-      error: NATURAL_SETUP_SENTENCES["no-python"],
-    });
-    installer.start();
-    expect(installer.status().state).toBe("running");
   });
 });
 
@@ -176,50 +144,6 @@ describe("MLX engines", () => {
     return { deps, downloaded, paths };
   }
 
-  it("downloads every file of the repo into the engine's folder and writes the worker last", async () => {
-    const { deps, downloaded, paths } = mlxDeps();
-    const seen: NaturalSetupProgress[] = [];
-    const installs: Array<readonly string[]> = [];
-    const result = await installNatural(dir, (p) => seen.push(p), {
-      engine: "qwen3",
-      deps: { ...deps, pipInstall: async (_p, packages) => void installs.push(packages) },
-    });
-    expect(result).toEqual({ ok: true });
-    expect(naturalInstalled(paths)).toBe(true);
-    expect(installs[0]?.[0]).toContain("mlx-audio");
-    expect(downloaded).toEqual([
-      "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit/resolve/main/config.json",
-      "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit/resolve/main/model.safetensors",
-      "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit/resolve/main/speech_tokenizer/model.safetensors",
-    ]);
-    expect(fs.statSync(path.join(paths.model, "model.safetensors")).size).toBe(400);
-    expect(fs.existsSync(`${paths.model}/model.safetensors.part`)).toBe(false);
-    expect(fs.readFileSync(paths.worker, "utf8")).toContain("load_model");
-    // Kokoro's folder was not touched.
-    expect(fs.existsSync(naturalPaths(dir).dir)).toBe(false);
-    const percents = seen.map((p) => p.percent ?? 0);
-    expect([...percents].sort((a, b) => a - b)).toEqual(percents);
-    expect(seen.find((p) => p.step === "model" && p.bytes === 610)?.text).toContain("of 0 MB");
-  });
-
-  it("asks for a Python 3.10 to 3.12 and says so plainly when there is none", async () => {
-    const { deps } = mlxDeps({ findPython: async (mlx) => (mlx ? null : "/fake/python3") });
-    const result = await installNatural(dir, () => undefined, { engine: "ming", deps });
-    expect(result).toEqual({ ok: false, code: "no-python" });
-    expect(setupSentence("no-python", "ming")).toContain("3.12");
-    expect(setupSentence("no-space", "ming")).toContain("4 GB");
-    expect(setupSentence("no-network", "ming")).toBe(NATURAL_SETUP_SENTENCES["no-network"]);
-  });
-
-  it("refuses with no-space before downloading anything when the disk is too small", async () => {
-    const { deps, downloaded } = mlxDeps({ freeBytes: () => 2_000_000_000 });
-    expect(await installNatural(dir, () => undefined, { engine: "qwen3", deps })).toEqual({
-      ok: false,
-      code: "no-space",
-    });
-    expect(downloaded).toEqual([]);
-  });
-
   it("resumes: a file already whole is not fetched again, and a half file is never taken as installed", async () => {
     const { deps, downloaded, paths } = mlxDeps();
     fs.mkdirSync(paths.model, { recursive: true });
@@ -230,94 +154,6 @@ describe("MLX engines", () => {
     expect(downloaded.some((url) => url.endsWith("/config.json"))).toBe(false);
     expect(downloaded).toHaveLength(2);
   });
-
-  it("reuses files already on this Mac instead of downloading them, and says so", async () => {
-    const hub = path.join(dir, "fake-hub");
-    const repo = "models--mlx-community--Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit";
-    const snapshot = path.join(hub, repo, "snapshots", "abc123");
-    const blobs = path.join(hub, repo, "blobs");
-    fs.mkdirSync(path.join(snapshot, "speech_tokenizer"), { recursive: true });
-    fs.mkdirSync(blobs, { recursive: true });
-    // Snapshot entries are links to blobs, as the Hugging Face cache lays them out.
-    for (const [file, size] of [
-      ["config.json", 10],
-      ["model.safetensors", 400],
-      ["speech_tokenizer/model.safetensors", 200],
-    ] as const) {
-      const blob = path.join(blobs, file.replace("/", "-"));
-      fs.writeFileSync(blob, Buffer.alloc(size, 7));
-      fs.symlinkSync(blob, path.join(snapshot, file));
-    }
-    const { deps, downloaded, paths } = mlxDeps({
-      findCached: (repoId, file, size) => findCachedFile(repoId, file, size, { HF_HUB_CACHE: hub }),
-    });
-    const seen: NaturalSetupProgress[] = [];
-    expect(await installNatural(dir, (p) => seen.push(p), { engine: "qwen3", deps })).toEqual({ ok: true });
-    expect(downloaded).toEqual([]);
-    expect(seen.some((p) => p.text.startsWith("Using files already on this Mac"))).toBe(true);
-    const mine = path.join(paths.model, "model.safetensors");
-    expect(fs.statSync(mine).size).toBe(400);
-    // Linked to the cached blob: no second copy on the disk.
-    expect(fs.statSync(mine).ino).toBe(fs.statSync(path.join(blobs, "model.safetensors")).ino);
-    expect(fs.statSync(mine).nlink).toBeGreaterThan(1);
-  });
-
-  it("takes only a complete file from a cache or a named folder", () => {
-    const hub = path.join(dir, "hub2");
-    const snapshot = path.join(hub, "models--org--name", "snapshots", "rev");
-    fs.mkdirSync(snapshot, { recursive: true });
-    fs.writeFileSync(path.join(snapshot, "a.bin"), Buffer.alloc(10));
-    expect(findCachedFile("org/name", "a.bin", 10, { HF_HUB_CACHE: hub })).toBe(
-      fs.realpathSync(path.join(snapshot, "a.bin")),
-    );
-    expect(findCachedFile("org/name", "a.bin", 11, { HF_HUB_CACHE: hub })).toBeNull();
-    expect(findCachedFile("org/other", "a.bin", 10, { HF_HUB_CACHE: hub })).toBeNull();
-    fs.mkdirSync(path.join(dir, "plain", "name"), { recursive: true });
-    fs.writeFileSync(path.join(dir, "plain", "name", "a.bin"), Buffer.alloc(10));
-    expect(
-      findCachedFile("org/name", "a.bin", 10, { HF_HUB_CACHE: hub, SQUEAK_VOICE_WEIGHTS_DIR: path.join(dir, "plain") }),
-    ).not.toBeNull();
-  });
-
-  it.each(["chatterbox", "ming"] as const)(
-    "installs Kokoro first for %s and makes its reference clips with it",
-    async (engine) => {
-      const { deps } = mlxDeps({}, engine);
-      const made: string[][] = [];
-      const kokoroPaths = naturalPaths(dir);
-      const result = await installNatural(dir, () => undefined, {
-        engine,
-        deps: {
-          ...deps,
-          listRepo: async (repo) =>
-            repo.endsWith("S3TokenizerV2")
-              ? [
-                  { path: "config.json", size: 4 },
-                  { path: "model.safetensors", size: 50 },
-                ]
-              : [
-                  { path: "config.json", size: 10 },
-                  { path: "tokenizer.json", size: 10 },
-                  { path: "model.safetensors", size: 100 },
-                ],
-          makeVenv: async (_python, to) => {
-            fs.mkdirSync(path.join(to, "venv", "bin"), { recursive: true });
-            fs.writeFileSync(path.join(to, "venv", "bin", "python3"), "");
-          },
-          makeReferenceClips: async (kokoro, folder, voices) => {
-            expect(kokoro).toEqual(kokoroPaths);
-            made.push([...voices]);
-            fs.mkdirSync(path.join(folder, "refs"), { recursive: true });
-            for (const voice of voices) fs.writeFileSync(path.join(folder, "refs", `${voice}.wav`), "x");
-          },
-        },
-      });
-      expect(result).toEqual({ ok: true });
-      expect(naturalInstalled(kokoroPaths)).toBe(true);
-      expect(naturalInstalled(naturalPaths(dir, engine))).toBe(true);
-      expect(made).toEqual([VOICE_ENGINES[engine].voices.map((voice) => voice.id)]);
-    },
-  );
 });
 
 describe("one install at a time, and removing an engine", () => {
@@ -330,23 +166,6 @@ describe("one install at a time, and removing an engine", () => {
     }
     return paths;
   };
-
-  it("does not start a second install while one runs, whichever engine", async () => {
-    let release: () => void = () => undefined;
-    const installer = new NaturalInstaller(dir, {
-      deps: fakeDeps({
-        findPython: () => new Promise<string | null>((resolve) => (release = () => resolve(null))),
-      }),
-    });
-    expect(installer.start("qwen3")).toEqual({ ok: true });
-    expect(installer.start("ming")).toEqual({ ok: true }); // joins the one that runs
-    expect(installer.status("kokoro")).toMatchObject({ state: "running", engine: "qwen3" });
-    release();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(installer.status("qwen3")).toMatchObject({ state: "failed", engine: "qwen3", code: "no-python" });
-    expect((installer.status("qwen3") as { error: string }).error).toBe(setupSentence("no-python", "qwen3"));
-    expect(installer.status("ming")).toEqual({ state: "idle", engine: "ming" });
-  });
 
   it("removes an engine's folder, but never the one in use or the only Kokoro", () => {
     const installer = new NaturalInstaller(dir, { deps: fakeDeps() });

@@ -12,22 +12,6 @@ import Testing
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data("{}", drop: ["persona"])) }
     }
 
-    @Test func readsTheStyleAndItsDescription() throws {
-        let terse = try decode(#"{"mode":"gateway","persona":{"style":"terse"}}"#).persona
-        #expect(terse == VoicePersona(style: .terse))
-        let custom = try decode(#"{"mode":"gateway","persona":{"style":"custom","custom":"dry and blunt"}}"#).persona
-        #expect(custom == VoicePersona(style: .custom, custom: "dry and blunt"))
-        // An unknown style from a newer daemon falls back to terse rather than hiding the setting.
-        #expect(try decode(#"{"persona":{"style":"pirate"}}"#).persona?.style == .terse)
-    }
-
-    @Test func aCustomCharacterNeedsItsDescription() {
-        #expect(VoicePersona(style: .terse).isSavable)
-        #expect(VoicePersona(style: .friendly, custom: "").isSavable)
-        #expect(!VoicePersona(style: .custom, custom: "   \n ").isSavable)
-        #expect(VoicePersona(style: .custom, custom: "dry").isSavable)
-    }
-
     @Test func theDescriptionTravelsOnlyWithTheCustomStyleCleanedAndClipped() throws {
         func body(_ persona: VoicePersona) throws -> [String: Any] {
             try #require(JSONSerialization.jsonObject(with: persona.requestBody()) as? [String: Any])

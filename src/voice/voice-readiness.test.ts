@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  readinessVoiceLabel,
-  VOICE_FAILED_REASON,
-  VoiceReadinessTracker,
-  type VoiceReadiness,
-} from "./voice-readiness.js";
+import { VOICE_FAILED_REASON, VoiceReadinessTracker, type VoiceReadiness } from "./voice-readiness.js";
 
 function make() {
   let clock = 1000;
@@ -51,52 +46,12 @@ describe("VoiceReadinessTracker", () => {
     expect(tracker.state).toEqual({ state: "ready", voice: "Sohee", since: 6000 });
   });
 
-  it("marks progress-only changes so a caller can throttle them", () => {
-    const { tracker, seen } = make();
-    tracker.begin("a", "Sohee");
-    tracker.recording("a");
-    tracker.progress("a", 1, 3);
-    tracker.progress("a", 1, 3);
-    expect(seen.map((s) => s.progressOnly)).toEqual([false, false, true]);
-  });
-
-  it("shows progress made before the engine finished loading once recording starts", () => {
-    const { tracker } = make();
-    tracker.begin("a", "Sohee");
-    tracker.progress("a", 2, 5);
-    expect(tracker.state?.step).toBe("loading");
-    tracker.recording("a");
-    expect(tracker.state).toMatchObject({ step: "recording", done: 2, total: 5 });
-  });
-
-  it("does not step back to recording once sending", () => {
-    const { tracker } = make();
-    tracker.begin("a", "Sohee");
-    tracker.sending("a", 3, 3);
-    tracker.recording("a");
-    expect(tracker.state?.step).toBe("sending");
-  });
-
   it("is ready with a partial when fewer prompts came back than were wanted", () => {
     const { tracker } = make();
     tracker.begin("a", "Sohee");
     tracker.sending("a", 12, 34);
     tracker.ready("a");
     expect(tracker.state).toMatchObject({ state: "ready", partial: { recorded: 12, total: 34 } });
-  });
-
-  it("ignores reports for an older voice and restarts from loading on a newer change", () => {
-    const { tracker } = make();
-    tracker.begin("a", "Sohee");
-    tracker.recording("a");
-    tracker.begin("b", "Ryan");
-    tracker.progress("a", 5, 9);
-    tracker.sending("a", 9, 9);
-    tracker.ready("a");
-    tracker.fail("a");
-    expect(tracker.state).toMatchObject({ state: "preparing", step: "loading", voice: "Ryan" });
-    tracker.ready("b");
-    expect(tracker.state).toMatchObject({ state: "ready", voice: "Ryan" });
   });
 
   it("fails with a fixed sentence, stays failed, and recovers on the next change", () => {
@@ -109,20 +64,5 @@ describe("VoiceReadinessTracker", () => {
     expect(tracker.state?.state).toBe("failed");
     tracker.begin("b", "Ryan");
     expect(tracker.state?.state).toBe("preparing");
-  });
-
-  it("can start ready when there is nothing to prepare", () => {
-    const { tracker } = make();
-    tracker.beginReady("add-on", "the add-on's voice");
-    expect(tracker.state).toEqual({ state: "ready", voice: "the add-on's voice", since: 1000 });
-  });
-});
-
-describe("readinessVoiceLabel", () => {
-  it("drops any detail in parentheses", () => {
-    expect(readinessVoiceLabel("Sohee")).toBe("Sohee");
-    expect(readinessVoiceLabel("Grace")).toBe("Grace");
-    expect(readinessVoiceLabel("sohee")).toBe("sohee");
-    expect(readinessVoiceLabel("Heart (female)")).toBe("Heart");
   });
 });

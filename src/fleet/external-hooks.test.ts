@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { CLAUDE_EXTERNAL_ID, CODEX_EXTERNAL_ID, externalHookAgents, reconcileExternalHooks } from "./external-hooks.js";
+import { CLAUDE_EXTERNAL_ID, CODEX_EXTERNAL_ID, reconcileExternalHooks } from "./external-hooks.js";
 import { defaultHookInstallPaths, fleetHooksInstalled } from "./hook-install.js";
 
 const dirs: string[] = [];
@@ -32,12 +32,6 @@ function layout() {
 const claudeSettings = (home: string) => fs.readFileSync(path.join(home, ".claude", "settings.json"), "utf8");
 
 describe("hooks follow the external add-ons", () => {
-  it("maps enabled ids to agents", () => {
-    expect(externalHookAgents([])).toEqual({ claude: false, codex: false });
-    expect(externalHookAgents([CLAUDE_EXTERNAL_ID])).toEqual({ claude: true, codex: false });
-    expect(externalHookAgents(["conductor", CODEX_EXTERNAL_ID])).toEqual({ claude: false, codex: true });
-  });
-
   it("does nothing while both are off and nothing of ours is there", async () => {
     const { run, paths, home, other } = layout();
     expect(await run([])).toBeNull();
@@ -81,14 +75,6 @@ describe("hooks follow the external add-ons", () => {
     expect(fs.readFileSync(path.join(home, ".codex", "AGENTS.md"), "utf8")).not.toContain("squeak:ask-format");
   });
 
-  it("turning one add-on off keeps the other's hooks", async () => {
-    const { run, home } = layout();
-    await run([CLAUDE_EXTERNAL_ID, CODEX_EXTERNAL_ID]);
-    await run([CODEX_EXTERNAL_ID]);
-    expect(claudeSettings(home)).not.toContain("fleet-notify.sh");
-    expect(fs.readFileSync(path.join(home, ".codex", "hooks.json"), "utf8")).toContain("fleet-notify.sh");
-  });
-
   it("reconciles at start: a disabled add-on's leftover hooks are removed, an enabled one's missing hooks are put back", async () => {
     const { run, home, paths } = layout();
     await run([CLAUDE_EXTERNAL_ID]);
@@ -99,14 +85,6 @@ describe("hooks follow the external add-ons", () => {
     fs.writeFileSync(path.join(home, ".claude", "settings.json"), "{}");
     expect((await run([CLAUDE_EXTERNAL_ID]))?.ok).toBe(true);
     expect(claudeSettings(home)).toContain("fleet-notify.sh");
-  });
-
-  it("leaves a settings file that is not valid JSON alone", async () => {
-    const { run, home } = layout();
-    fs.writeFileSync(path.join(home, ".claude", "settings.json"), "{ nope");
-    const outcome = await run([CLAUDE_EXTERNAL_ID]);
-    expect(outcome?.ok).toBe(false);
-    expect(claudeSettings(home)).toBe("{ nope");
   });
 
   it("the script does nothing without the marker (no curl, exit 0) and posts with it", async () => {

@@ -1,20 +1,26 @@
+import { logger } from "../utils/logger.js";
 import {
   PermanentRefusal,
   PostAnswerLost,
+  type BatchOutcome,
   type MirrorAdapter,
   type MirrorMessage,
   type MirrorThreadRef,
 } from "../mirror/mirror-types.js";
-import { BridgeError, HISTORY_OP, type CliqBridge, type RecentMessage } from "./cliq-bridge.js";
+import {
+  BridgeError,
+  HISTORY_OP,
+  MAX_BATCH_BOX_CHARS,
+  MAX_BATCH_OPS,
+  type BatchItem,
+  type CliqBridge,
+} from "./cliq-bridge.js";
+import type { HandlerContract } from "./handler-contract.js";
 import { cliqButtonsPayload, markdownToCliq, parseCliqWebhookUrl } from "./client.js";
 import { canonicalMessageId, cliqWireId } from "./inbox.js";
 
 /** Cliq's own cap is higher; staying under it leaves room for the markup conversion. */
 const MAX_TEXT = 4000;
-/** The handler clips each read-back message to this many characters. */
-const READBACK_CLIP = 200;
-const RESOLVE_TRIES = 3;
-const CLAIMED_KEEP = 100;
 /** The history handler returns a text prefix and no button metadata. */
 const HISTORY_TEXT_LIMIT = 500;
 const HISTORY_LIMIT = 100;
@@ -35,35 +41,6 @@ export function parseCliqTarget(target: string): { unique: string; chatId: strin
   const at = target.indexOf("|");
   if (at <= 0 || at === target.length - 1) throw new Error("bad Cliq mirror target");
   return { unique: target.slice(0, at), chatId: target.slice(at + 1) };
-}
-
-/** A Cliq message id's two numbers, newest by the first (milliseconds). */
-function idOrder(id: string): [number, number] {
-  const [a, b] = id.split("_");
-  return [Number(a) || 0, Number(b) || 0];
-}
-
-const squash = (s: string): string =>
-  s
-    .replace(/[*_`~]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-
-/**
- * The id of the message Squeak just posted among the channel's recent ones: the newest whose clipped text equals what
- * was sent, and that no earlier post already took (two identical lines in a row are two messages).
- */
-export function pickMessageId(recent: RecentMessage[], sentText: string, claimed: ReadonlySet<string>): string | null {
-  const want = squash(markdownToCliq(sentText)).slice(0, READBACK_CLIP);
-  let best: { id: string; order: [number, number] } | null = null;
-  for (const m of recent) {
-    if (claimed.has(m.id) || squash(m.text).slice(0, READBACK_CLIP) !== want) continue;
-    const order = idOrder(m.id);
-    if (!best || order[0] > best.order[0] || (order[0] === best.order[0] && order[1] > best.order[1])) {
-      best = { id: m.id, order };
-    }
-  }
-  return best?.id ?? null;
 }
 
 /**
@@ -185,11 +162,16 @@ export interface CliqMirrorAdapterOptions {
   echoes?: EchoGuard;
   /** Who can be @mentioned for real. */
   people?: PeopleBook;
-  bridge: Pick<CliqBridge, "run">;
+  bridge: Pick<CliqBridge, "run" | "batch">;
+  /**
+   * What the pasted handlers must be and last were (handler-contract.ts). While the Incoming Webhook handler is not
+   * current the mirror's lanes wait (`ready`): its queue is durable, so nothing is lost. Absent: always ready.
+   */
+  contract?: Pick<HandlerContract, "isCurrent" | "refresh">;
   /**
    * Posts straight to Cliq's REST API as the bot (the bot's webhook token authorizes it), which answers with the message
-   * id at once: no relay record to wait for, so no lost answer and no duplicate. The relay bridge stays the fallback.
-   * Absent: every post goes through the bridge.
+   * id at once: no relay record to wait for. The relay bridge is the way for everything else (a post as the Owner, a
+   * batch, an edit) and the fallback when the token is refused. Absent: every post goes through the bridge.
    */
   direct?: {
     webhookUrl: string;
@@ -202,25 +184,31 @@ export interface CliqMirrorAdapterOptions {
   buttonFunction?: { name: string; owner: string };
   /** The picture a Duck or person line carries when it has none: one public https image. Absent: the bot's own. */
   defaultImage?: string;
-  /** Waits between read-back tries; tests pass an instant one. */
-  sleep?(ms: number): Promise<void>;
 }
-
-const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /**
  * The Room mirror's Cliq side. Chat lines go out as the Duck's (or person's) own name and picture, once, never edited.
- * A milestone card goes out as the bot itself and is edited in place (an edit cannot keep a custom sender). The post goes through Cliq's REST API,
- * which returns the id; only a handler that predates that (or a refusal of the scope) falls back to reading the id back.
+ * A milestone card goes out as the bot itself and is edited in place (an edit cannot keep a custom sender). Every post
+ * is answered with its id by Cliq's REST API (`sync_message`); a post whose answer is lost is recorded without an id and
+ * found again by the delivery check (ADR 0017), never guessed from the channel's last messages.
  */
 export class CliqMirrorAdapter implements MirrorAdapter {
   readonly platform = "cliq";
   readonly capabilities = { edit: true, customSender: true, threads: true } as const;
-  /** The newest read-back of the last post per target, so `resolveId` needs no second call when it already has it. */
-  private readonly lastRecent = new Map<string, RecentMessage[]>();
-  private readonly claimed = new Set<string>();
-
   constructor(private readonly o: CliqMirrorAdapterOptions) {}
+
+  /** False while the Incoming Webhook handler is not the current one: the lanes wait, their queue is kept. */
+  ready(): boolean {
+    this.o.contract?.refresh();
+    return this.o.contract?.isCurrent("incoming") ?? true;
+  }
+
+  /** Several posts in one handler run (`postBatch`). A post as the Owner goes alone: it has its own fallback and echo guard. */
+  readonly batch = {
+    limit: MAX_BATCH_OPS,
+    accepts: (msg: MirrorMessage): boolean => !(msg.sender.kind !== "room" && msg.sender.self === true),
+    send: (target: string, msgs: MirrorMessage[]): Promise<BatchOutcome[]> => this.postBatch(target, msgs),
+  };
 
   private wireText(msg: MirrorMessage): string {
     const prepared = (msg as CliqPart).wireText;
@@ -253,7 +241,8 @@ export class CliqMirrorAdapter implements MirrorAdapter {
     return cliqButtonsPayload(msg.buttons.map((b) => ({ ...b, function: fn! })));
   }
 
-  private async postPart(target: string, msg: MirrorMessage, text: string): Promise<string | null> {
+  /** What one post sends to the handler: the channel, the text, and who it speaks as, all strings. */
+  private prepare(target: string, msg: MirrorMessage, text: string) {
     const { unique, chatId } = parseCliqTarget(target);
     // The core sends a `room` sender for a card (and for Squeak's own lines): the bot's own identity, no override.
     const card = msg.sender.kind === "room";
@@ -263,12 +252,11 @@ export class CliqMirrorAdapter implements MirrorAdapter {
     const self = !card && msg.sender.self === true;
     // As the Owner the Deluge sends no bot sender; the name and image only reach its thread fallback (a bot post
     // under the Owner's name).
-    const who = card ? {} : self ? { asUser: "1", ...named } : named;
+    const who: Record<string, string> = card ? {} : self ? { asUser: "1", ...named } : named;
     const thread = msg.thread;
     const replyTo = msg.replyToExternalId ? cliqWireId(msg.replyToExternalId) : undefined;
-    // Through Cliq's REST post, which gives the message's id back and can start or join a thread.
     const buttons = this.buttons(msg);
-    const fields = {
+    const fields: Record<string, string> = {
       channel: unique,
       chat: chatId,
       text,
@@ -277,17 +265,22 @@ export class CliqMirrorAdapter implements MirrorAdapter {
       ...(buttons ? { buttons: JSON.stringify(buttons) } : {}),
       ...(replyTo ? { replyTo } : {}),
     };
+    return { fields, who, named, self, card, replyTo };
+  }
+
+  private async postPart(target: string, msg: MirrorMessage, text: string): Promise<string | null> {
+    const { fields, who, named, self, replyTo } = this.prepare(target, msg, text);
     if (!self && this.o.direct) {
-      const id = await this.postDirect(target, msg, text, card ? undefined : named);
+      const id = await this.postDirect(target, msg, text, msg.sender.kind === "room" ? undefined : named);
       if (id !== undefined) return id;
     }
     if (self) this.o.echoes?.begin();
     try {
-      return await this.postViaBridge({ unique, chatId, text, fields, who, named, self, card });
+      return await this.postViaBridge(fields, who, named, self);
     } catch (error) {
       // Cliq's webhook took the command but the handler's answer never came: it ran, so it must not be sent again.
       if (error instanceof BridgeError && error.answerLost) throw new PostAnswerLost();
-      // `reply_to` is not verified against live Cliq: a refused quote is sent again without it, never lost.
+      // A refused quote is sent again without it, never lost.
       if (replyTo && error instanceof BridgeError && /^Cliq refused the quoted post/.test(error.message)) {
         const fallback = { ...msg };
         delete fallback.replyToExternalId;
@@ -302,17 +295,12 @@ export class CliqMirrorAdapter implements MirrorAdapter {
     }
   }
 
-  private async postViaBridge(p: {
-    unique: string;
-    chatId: string;
-    text: string;
-    fields: Record<string, string>;
-    who: Record<string, string>;
-    named: Record<string, string>;
-    self: boolean;
-    card: boolean;
-  }): Promise<string | null> {
-    const { unique, chatId, text, fields, who, named, self, card } = p;
+  private async postViaBridge(
+    fields: Record<string, string>,
+    who: Record<string, string>,
+    named: Record<string, string>,
+    self: boolean,
+  ): Promise<string | null> {
     let sent;
     try {
       sent = await this.o.bridge.run("send", { ...fields, ...who });
@@ -321,33 +309,67 @@ export class CliqMirrorAdapter implements MirrorAdapter {
       // The connection could not post as the person (a scope it lacks): the bot posts it under their name instead.
       sent = await this.o.bridge.run("send", { ...fields, ...named });
     }
-    if (sent.rest) {
-      if (sent.recent) this.lastRecent.set(chatId, sent.recent);
-      const id = canonicalMessageId(sent.messageId);
-      if (id) {
-        this.claimed.add(id);
-        this.o.echoes?.own(id);
-      }
-      return id;
-    }
-    // A handler pasted before `send` existed answered a bare ok and posted nothing: send it the old way (no thread, no id).
-    const result = await this.o.bridge.run(card ? "card" : "line", {
-      channel: unique,
-      chat: chatId,
-      text,
-      ...(fields.buttons !== undefined ? { buttons: fields.buttons } : {}),
-      ...(fields.replyTo ? { replyTo: fields.replyTo } : {}),
-      ...(card ? {} : named),
-    });
-    if (result.recent) this.lastRecent.set(chatId, result.recent);
-    return null;
+    const id = canonicalMessageId(sent.messageId);
+    if (id) this.o.echoes?.own(id);
+    return id;
   }
 
   /**
-   * One direct REST post. A message id: Cliq took it. `undefined`: it did not (or cannot be told) and the relay bridge
-   * should send it; a post that may have landed is looked for first, so the fallback never doubles it. Throws for a
-   * refusal the bridge would repeat (bot not in the channel, no such channel). Never logs or throws the URL: the
-   * webhook token is a credential.
+   * Several posts as one handler run (the lane's due posts, in order). One outcome per post that ran, in order: its id,
+   * or the reason Cliq refused it for good. Fewer outcomes than posts means the run stopped at a refusal; the rest were
+   * not tried and the core sends them next. A lost answer throws `PostAnswerLost` for the whole batch.
+   */
+  private async postBatch(target: string, msgs: MirrorMessage[]): Promise<BatchOutcome[]> {
+    // The command is kept under the handler's size bound: the posts that do not fit are not sent and go in the next batch.
+    const ops: Array<{ op: "send"; fields: Record<string, string> }> = [];
+    let size = 0;
+    for (const msg of msgs) {
+      const { fields, who } = this.prepare(target, msg, this.wireText(msg));
+      const op = { op: "send" as const, fields: { ...fields, ...who } };
+      const length = JSON.stringify(op).length;
+      if (ops.length > 0 && size + length > MAX_BATCH_BOX_CHARS) break;
+      size += length;
+      ops.push(op);
+    }
+    msgs = msgs.slice(0, ops.length);
+    let items: BatchItem[];
+    try {
+      ({ items } = await this.o.bridge.batch(ops));
+    } catch (error) {
+      if (error instanceof BridgeError && error.answerLost) throw new PostAnswerLost();
+      throw error;
+    }
+    const outcomes: BatchOutcome[] = [];
+    for (const [index, item] of items.slice(0, msgs.length).entries()) {
+      if (item.ok) {
+        outcomes.push({ id: canonicalMessageId(item.messageId) });
+        continue;
+      }
+      const error = item.error ?? "Cliq refused the post";
+      const msg = msgs[index]!;
+      if (/^Cliq refused the quoted post/.test(error) && msg.replyToExternalId) {
+        // The quote is dropped, the post is not: it goes again on its own.
+        const plain = { ...msg };
+        delete plain.replyToExternalId;
+        try {
+          outcomes.push({ id: await this.postPart(target, plain, this.wireText(plain)) });
+        } catch (retry) {
+          if (retry instanceof PermanentRefusal) outcomes.push({ refused: retry.reason });
+          else logger.warn("cliq batch: a post without its quote failed; it is tried again", {});
+        }
+        break;
+      }
+      outcomes.push({ refused: error });
+      break;
+    }
+    return outcomes;
+  }
+
+  /**
+   * One direct REST post. A message id: Cliq took it. `undefined`: it did not and the relay bridge should send it. A
+   * post that may have landed (no answer, a 5xx, no id in the answer) is `PostAnswerLost`: recorded without an id and
+   * found again by the delivery check, never posted a second time. Throws for a refusal the bridge would repeat (bot not
+   * in the channel, no such channel). Never logs or throws the URL: the webhook token is a credential.
    */
   private async postDirect(
     target: string,
@@ -388,20 +410,17 @@ export class CliqMirrorAdapter implements MirrorAdapter {
       answer = await response.text().catch(() => "");
     } catch {
       // Network failure or timeout: Cliq may or may not have it.
-      return this.foundOrFallback(target, msg);
+      throw new PostAnswerLost();
     }
     if (status >= 200 && status < 300) {
       const id = canonicalMessageId(messageIdOf(answer));
-      if (id) {
-        this.claimed.add(id);
-        return id;
-      }
-      // Posted but no id in the answer: read it back rather than post again.
-      return this.foundOrFallback(target, msg);
+      if (id) return id;
+      // Posted, but no id in the answer.
+      throw new PostAnswerLost();
     }
-    if (status >= 500) return this.foundOrFallback(target, msg);
+    if (status >= 500) throw new PostAnswerLost();
     const code = codeOf(answer);
-    // `reply_to` is not verified against live Cliq: any refusal of a quoted post is retried once without it.
+    // A refused quoted post is retried once without the quote.
     if (msg.replyToExternalId && status >= 400 && status < 500 && ![401, 403, 404, 408, 429].includes(status)) {
       const fallback = { ...msg };
       delete fallback.replyToExternalId;
@@ -417,53 +436,6 @@ export class CliqMirrorAdapter implements MirrorAdapter {
     // Any other 4xx (an empty-body refusal included): the same post is refused every time.
     if (status >= 400 && status < 500) throw new PermanentRefusal(said, said);
     throw new BridgeError(said);
-  }
-
-  private async foundOrFallback(target: string, msg: MirrorMessage): Promise<string | null | undefined> {
-    const found = await this.findPosted(target, msg).catch(() => null);
-    return found ?? undefined;
-  }
-
-  async resolveId(target: string, sent: MirrorMessage): Promise<string | null> {
-    const chatId = sent.thread?.chatId ?? parseCliqTarget(target).chatId;
-    const sleep = this.o.sleep ?? wait;
-    for (let attempt = 1; attempt <= RESOLVE_TRIES; attempt++) {
-      let recent = this.lastRecent.get(chatId);
-      this.lastRecent.delete(chatId);
-      if (!recent) {
-        try {
-          recent = (await this.o.bridge.run("recent", { chat: chatId })).recent ?? [];
-        } catch (error) {
-          if (!(error instanceof BridgeError)) throw error;
-          recent = [];
-        }
-      }
-      const id = pickMessageId(recent, this.wireText(sent), this.claimed);
-      if (id) {
-        this.claimed.add(id);
-        if (this.claimed.size > CLAIMED_KEEP) this.claimed.delete(this.claimed.values().next().value as string);
-        return id;
-      }
-      if (attempt < RESOLVE_TRIES) await sleep(700);
-    }
-    return null;
-  }
-
-  /**
-   * A post's call failed (a timeout: Cliq's answer comes back through a relay record that may never arrive) but Cliq may
-   * have posted: the channel's last messages are read, and a message with this text from this sender is the post. Its id
-   * is claimed so it is not taken twice. Null when it is not there (the failure was real); throws when the read itself fails (nothing is known then).
-   */
-  async findPosted(target: string, sent: MirrorMessage): Promise<string | null> {
-    const { chatId } = parseCliqTarget(target);
-    const recent: RecentMessage[] =
-      (await this.o.bridge.run("recent", { chat: sent.thread?.chatId ?? chatId })).recent ?? [];
-    const name = sent.sender.name.toLowerCase();
-    const fromSender = recent.filter((m) => m.sender.toLowerCase() === name);
-    const id = pickMessageId(fromSender.length ? fromSender : recent, this.wireText(sent), this.claimed);
-    if (!id) return null;
-    this.claimed.add(id);
-    return id;
   }
 
   async readDelivery(target: string, thread: MirrorThreadRef | undefined, since: number) {

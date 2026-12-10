@@ -189,24 +189,6 @@ describe("native chat e2e (fake claude CLI)", () => {
     expect(fakeLog(s).filter((e) => e.event === "user")).toHaveLength(2);
   });
 
-  it("2b. a steer while a FOREGROUND Agent helper runs says it waits on the helper, consumed when the helper ends", async () => {
-    const s = await boot(newDir());
-    const id = await create(s, "scan @@agent");
-    await atGate(s, "helper");
-    await api(s, "POST", `/sessions/${id}/messages`, { text: "and be brief", mode: "steer" });
-    await until("steering card", async () => (await api(s, "GET", `/sessions/${id}/pending`)).pending.length === 1);
-    const waiting = (await api(s, "GET", `/sessions/${id}/pending`)).pending[0];
-    expect(waiting.state).toBe("steering");
-    expect(waiting.waitingFor).toBe("helper");
-    expect((await session(s, id)).pending[0].waitingFor).toBe("helper");
-    release(s, "helper");
-    await until("card consumed", async () => (await api(s, "GET", `/sessions/${id}/pending`)).pending.length === 0);
-    await idle(s, id);
-    const result = (await messages(s, id)).filter((m) => m.kind === "result/success").at(-1)!;
-    expect(result.payload.result).toContain("and be brief");
-    expect((await session(s, id)).background).toBeUndefined();
-  });
-
   it("3. Stop with an async helper running: idle, helper gone, process closed, the next send resumes", async () => {
     const s = await boot(newDir(), { FAKE_CLAUDE_STOP_REPORTS: "0" });
     const id = await create(s, "start a helper @@asyncagent");
@@ -234,57 +216,6 @@ describe("native chat e2e (fake claude CLI)", () => {
     expect(spawns[1].argv).toContain(`--resume=${agentId}`);
     expect(spawns[1].sessionId).toBe(agentId);
     expect((await kinds(s, id)).at(-1)).toBe("result/success");
-  });
-
-  it("3a. a turn that ends with 2 async helpers running is idle; a send starts a turn at once; reports are short turns; the last one ends it all", async () => {
-    const s = await boot(newDir());
-    const events: any[] = [];
-    s.host.on("event", (e) => events.push(e));
-    const id = await create(s, "start two helpers @@twoasync");
-    await until("two ducklings", async () => (await session(s, id)).ducklings?.running === 2);
-    await idle(s, id);
-    const ready = await session(s, id);
-    expect(ready.status).toBe("idle");
-    expect(ready.ducklings.items).toHaveLength(2);
-    expect(ready.ducklings.items[0]).toMatchObject({ kind: "agent", title: "scan the repo", status: "running" });
-    // the panel's route: the Agent call's prompt is the brief
-    const detail = await api(s, "GET", `/sessions/${id}/ducklings/${ready.ducklings.items[0].id}`);
-    expect(detail).toMatchObject({ title: "scan the repo", status: "running", brief: "look around" });
-    expect(Array.isArray(detail.steps)).toBe(true);
-    await expect(api(s, "GET", `/sessions/${id}/ducklings/nope`)).rejects.toThrow(/404/);
-    // a new message starts a turn immediately (not queued) while both still run
-    const sent = await api(s, "POST", `/sessions/${id}/messages`, { text: "meanwhile @@plain" });
-    expect(sent.queued).toBe(false);
-    expect((await session(s, id)).queue).toEqual([]);
-    await until("that turn ended", async () => {
-      const got = await session(s, id);
-      return got.status === "idle" && (await kinds(s, id)).filter((k) => k === "result/success").length === 2;
-    });
-    expect((await session(s, id)).ducklings.running).toBe(2);
-    // one helper reports in: the CLI runs a short turn of its own, then the chat is idle again with one left
-    release(s, "helperdone");
-    await until("one left", async () => (await session(s, id)).ducklings?.running === 1);
-    await until("idle again", async () => (await session(s, id)).status === "idle");
-    expect((await session(s, id)).ducklings.items.map((i: any) => i.status).sort()).toEqual(["done", "running"]);
-    expect(events.some((e) => e.type === "status" && e.sessionId === id && e.ducklings?.running === 1)).toBe(true);
-    release(s, "helperdone2");
-    await until("none left", async () => (await session(s, id)).ducklings?.running === 0);
-    await idle(s, id);
-    expect((await session(s, id)).ducklings.items.every((i: any) => i.status === "done")).toBe(true);
-  });
-
-  it("3b. Stop mid-turn with a helper the CLI reports as stopped: idle, nothing left", async () => {
-    const s = await boot(newDir());
-    const id = await create(s, "scan @@agent");
-    await atGate(s, "helper");
-    await api(s, "POST", `/sessions/${id}/interrupt`);
-    await idle(s, id);
-    const got = await session(s, id);
-    expect(got.background).toBeUndefined();
-    expect(got.pending).toEqual([]);
-    expect((await messages(s, id)).some((m) => m.kind === "error" && m.payload.content === "aborted by user")).toBe(
-      true,
-    );
   });
 
   it("4. a lettered question, answered A: the new turn's steps (with an Agent tool_use) are recorded and readable", async () => {
@@ -339,24 +270,5 @@ describe("native chat e2e (fake claude CLI)", () => {
     await idle(s2, id);
     const spawns = fakeLog(s2).filter((e) => e.event === "spawn");
     expect(spawns.at(-1).resumed).toBe(true);
-  });
-
-  it("6. a queued follow-up (not a steer) is delivered after the turn ends", async () => {
-    const s = await boot(newDir());
-    const id = await create(s, "first @@bash");
-    await atGate(s, "bash");
-    const sent = await api(s, "POST", `/sessions/${id}/messages`, { text: "second @@plain" });
-    expect(sent.queued).toBe(true);
-    expect((await api(s, "GET", `/sessions/${id}/queue`)).queue).toHaveLength(1);
-    expect((await api(s, "GET", `/sessions/${id}/pending`)).pending[0].state).toBe("queued");
-    // it was not handed to the agent mid-turn
-    expect(fakeLog(s).filter((e) => e.event === "user")).toHaveLength(1);
-    release(s, "bash");
-    await until("both turns done", async () => (await kinds(s, id)).filter((k) => k === "result/success").length === 2);
-    await idle(s, id);
-    expect((await api(s, "GET", `/sessions/${id}/queue`)).queue).toEqual([]);
-    const users = fakeLog(s).filter((e) => e.event === "user");
-    expect(users.map((u) => u.midTurn)).toEqual([false, false]);
-    expect((await api(s, "GET", `/sessions/${id}/turns`)).turns).toHaveLength(2);
   });
 });

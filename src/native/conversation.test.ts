@@ -10,9 +10,11 @@ import {
   type RouteCtx,
   type RoutePost,
 } from "./conversation.js";
+import { SessionHost } from "./host.js";
 import { Room } from "./room.js";
 import { RoomTasks } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
+import type { Runner, RunnerHooks, SessionRow } from "./types.js";
 
 const post = (over: Partial<RoutePost>): RoutePost => ({
   authorKind: "person",
@@ -49,14 +51,6 @@ describe("routeRoomPost", () => {
     expect(r).toEqual({ to: "pixel", why: "thread" });
   });
 
-  it("a Duck's reply in a thread wakes nobody", async () => {
-    const r = await routeRoomPost(
-      post({ authorKind: "agent", replyTo: "card1", text: "ok" }),
-      ctx({ threadHolder: "pixel" }),
-    );
-    expect(r).toEqual(nobody);
-  });
-
   it("a reply to a card with no holder falls through to the other rules", async () => {
     const r = await routeRoomPost(post({ replyTo: "card1", text: "@Pixel look" }), ctx());
     expect(r).toEqual({ to: "pixel", why: "mention" });
@@ -65,10 +59,6 @@ describe("routeRoomPost", () => {
   it("thread beats mention", async () => {
     const r = await routeRoomPost(post({ replyTo: "c", text: "@Pip look" }), ctx({ threadHolder: "pixel" }));
     expect(r).toEqual({ to: "pixel", why: "thread" });
-  });
-
-  it("@Pixel look goes to Pixel", async () => {
-    expect(await routeRoomPost(post({ text: "@Pixel look" }), ctx())).toEqual({ to: "pixel", why: "mention" });
   });
 
   it("the longest name wins", async () => {
@@ -80,11 +70,6 @@ describe("routeRoomPost", () => {
 
   it("a Duck never mentions its own chat", async () => {
     const r = await routeRoomPost(post({ authorKind: "agent", sessionId: "s-pixel", text: "@Pixel hi" }), ctx());
-    expect(r).toEqual(nobody);
-  });
-
-  it("a mention already routed as that Duck's Task is not a second nudge", async () => {
-    const r = await routeRoomPost(post({ text: "@Pixel fix the login" }), ctx({ routedTo: (id) => id === "pixel" }));
     expect(r).toEqual(nobody);
   });
 
@@ -103,10 +88,6 @@ describe("routeRoomPost", () => {
     expect(await routeRoomPost(post({ authorKind: "squeak", text: "@Pixel back?" }), closed)).toEqual(nobody);
   });
 
-  it("an unknown @name is not a mention", async () => {
-    expect(await routeRoomPost(post({ text: "@Nobody hi" }), ctx())).toEqual(nobody);
-  });
-
   it("work-like text goes to the decider through the injected check", async () => {
     const asked: string[] = [];
     const c = ctx({
@@ -119,23 +100,6 @@ describe("routeRoomPost", () => {
     expect(asked).toEqual(["fix the timer drift"]);
   });
 
-  it("a task phrase goes to the decider without asking the model", async () => {
-    const c = ctx({
-      isWorkLike: () => {
-        throw new Error("model must not run");
-      },
-    });
-    expect(await routeRoomPost(post({ text: "make this a task" }), c)).toEqual({ to: "decider", why: "work" });
-  });
-
-  it("thanks goes nowhere, even when the model would say yes", async () => {
-    expect(await routeRoomPost(post({ text: "thanks" }), ctx({ isWorkLike: () => true }))).toEqual(nobody);
-  });
-
-  it("a model that says no goes nowhere", async () => {
-    expect(await routeRoomPost(post({ text: "what a lovely day today" }), ctx())).toEqual(nobody);
-  });
-
   it("only a person's Room message can be work", async () => {
     const yes = ctx({ isWorkLike: () => true });
     const text = "fix the timer drift";
@@ -143,23 +107,9 @@ describe("routeRoomPost", () => {
     expect(await routeRoomPost(post({ level: "agents", text }), yes)).toEqual(nobody);
     expect(await routeRoomPost(post({ kind: "plan", text }), yes)).toEqual(nobody);
   });
-
-  it("Squeak's own line wakes nobody, open Duck or closed", async () => {
-    expect(await routeRoomPost(post({ authorKind: "squeak", text: "@Pixel back?" }), ctx())).toEqual(nobody);
-  });
 });
 
 describe("routeWakes: everything a post delivers", () => {
-  it("wakes every mentioned Duck that has a chat, not only the longest name", () => {
-    const c = ctx({
-      ducks: [duck("pixel", "Pixel"), duck("pip", "Pip"), duck("idle", "Idle", { currentSessionId: null })],
-    });
-    expect(routeWakes(post({ text: "@Pixel and @Pip and @Idle look" }), c)).toEqual([
-      { to: "pixel", why: "mention" },
-      { to: "pip", why: "mention" },
-    ]);
-  });
-
   it("a thread comment and a mention of another Duck both deliver; the holder is not nudged twice", () => {
     const c = ctx({ threadHolder: "s-pixel" });
     expect(routeWakes(post({ replyTo: "c", text: "@Pixel and @Pip see this" }), c)).toEqual([
@@ -261,29 +211,133 @@ describe("Room posts through the Conversation (21.1b)", () => {
     expect(r.started).toHaveLength(1);
     expect(r.started[0]!.fromRoom).toEqual({ postId: row.id });
   });
-
-  it("a Task that no mention made carries no link", async () => {
-    const r = rig(async () => '{"task":false,"title":"","text":"","carries":[]}');
-    r.room.personPost(r.pid, "@Pixel thanks");
-    r.room.personPost(r.pid, "make this a task: check the clock");
-    await r.tasks.idle();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(r.sent.every((x) => !x.fromRoom)).toBe(true);
-  });
 });
 
-describe("thread state (21.2)", () => {
-  it("a thread reply to a Task with no holder routes to nobody; the holder's line names the sender", async () => {
-    const r = await routeRoomPost(post({ replyTo: "task1", text: "can someone look" }), ctx({ threadHolder: null }));
-    expect(r).toEqual(nobody);
-    expect(inThreadLine("Asha", " use the shared clock ")).toBe("Asha (in the thread): use the shared clock");
+describe("thread replies (21.2)", () => {
+  class FakeRunner implements Runner {
+    sent: string[] = [];
+    readonly canSteer = false;
+    constructor(readonly hooks: RunnerHooks) {}
+    async send(text: string) {
+      this.sent.push(text);
+      this.hooks.onStatus("working");
+    }
+    async steer() {
+      return false;
+    }
+    async interrupt() {}
+    async setPermissionMode() {}
+    async setModel() {}
+    async close() {}
+  }
+
+  const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+
+  async function threadRig() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "conv-threads-"));
+    const store = new NativeStore(":memory:");
+    const runners = new Map<string, FakeRunner>();
+    const host = new SessionHost({
+      store,
+      runnerFactory: (s: SessionRow, hooks) => {
+        const r = new FakeRunner(hooks);
+        runners.set(s.id, r);
+        return r;
+      },
+    });
+    const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
+    const room = new Room({
+      store,
+      ownerName: () => "Sam",
+      members: () => 1,
+      deliver: async (id, text, o) =>
+        void (await host.send(id, text, {
+          origin: { kind: "outside" },
+          room: true,
+          ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}),
+        })),
+    });
+    const tasks = new RoomTasks({
+      store,
+      room,
+      send: async (id, text, o) =>
+        void (await host.send(id, text, {
+          origin: { kind: "outside" },
+          room: true,
+          ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}),
+        })),
+      newThread: async () => {
+        throw new Error("unused");
+      },
+      settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
+      call: async () => '{"task":false,"title":"","text":"","carries":[]}',
+    });
+    tasks.attach(host);
+    const mk = async (name: string) => {
+      const s = await host.create({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", text: "start" });
+      const duck = store.duckForSession(s.id, project.id)!;
+      store.updateDuck(duck.id, { name });
+      runners.get(s.id)!.hooks.onTurnEnd("idle");
+      return { s, duck };
+    };
+    const pixel = await mk("Pixel");
+    const pip = await mk("Pip");
+    await tick(10);
+    const sentTo = (d: { s: SessionRow }) => runners.get(d.s.id)!.sent;
+    const task = async (holder: { duck: { id: string } }) => {
+      const card = room.personPost(project.id, "fix the clock drift in the timer");
+      const t = tasks.fromMessage(project.id, card.id);
+      await tasks.act(project.id, t.id, { action: "go", duckId: holder.duck.id });
+      return { card, t };
+    };
+    return { store, host, room, tasks, project, pixel, pip, sentTo, task, runners };
+  }
+
+  const reply = (r: Awaited<ReturnType<typeof threadRig>>, cardId: string, text: string) =>
+    r.room.personPost(r.project.id, text, "room", undefined, cardId);
+
+  it("reaches the Duck holding the Task, prefixed with who wrote it", async () => {
+    const r = await threadRig();
+    const { card } = await r.task(r.pixel);
+    await tick(10);
+    r.runners.get(r.pixel.s.id)!.hooks.onTurnEnd("idle");
+    await tick(10);
+    reply(r, card.id, "please use the shared clock");
+    await tick(20);
+    expect(r.sentTo(r.pixel).at(-1)).toBe(inThreadLine("Sam", "please use the shared clock"));
+    expect(r.sentTo(r.pip).filter((t) => t.includes("shared clock"))).toHaveLength(0);
   });
 
-  it("remembers which thread a chat's turn is in until the turn ends", () => {
-    const c = new Conversation(() => undefined);
-    c.enterThread("s1", "card1");
-    expect(c.threadOfSession("s1")).toBe("card1");
-    c.leaveThread("s1");
-    expect(c.threadOfSession("s1")).toBeUndefined();
+  it("goes to the new holder after a hand-off", async () => {
+    const r = await threadRig();
+    const { card, t } = await r.task(r.pixel);
+    await tick(10);
+    const row = r.store.roomTaskRowByMessage(card.id)!;
+    const task = JSON.parse(row.data) as { handedTo: unknown };
+    task.handedTo = { sessionId: r.pip.s.id, duckId: r.pip.duck.id, title: "Pip", newThread: false };
+    r.store.saveRoomTask({
+      id: t.id,
+      projectId: r.project.id,
+      messageId: card.id,
+      data: JSON.stringify(task),
+      updatedAt: Date.now(),
+    });
+    r.runners.get(r.pip.s.id)!.hooks.onTurnEnd("idle");
+    await tick(10);
+    reply(r, card.id, "over to you, Pip");
+    await tick(20);
+    expect(r.sentTo(r.pip).at(-1)).toBe("Sam (in the thread): over to you, Pip");
+    expect(r.sentTo(r.pixel).some((x) => x.includes("over to you, Pip"))).toBe(false);
+  });
+
+  it("a reply to a Task with no holder wakes no Duck and makes no new Task", async () => {
+    const r = await threadRig();
+    const card = r.room.personPost(r.project.id, "fix the clock drift in the timer");
+    r.tasks.fromMessage(r.project.id, card.id);
+    reply(r, card.id, "can someone look at this please soon");
+    await tick(20);
+    expect(r.sentTo(r.pixel).some((x) => x.includes("someone look"))).toBe(false);
+    expect(r.sentTo(r.pip).some((x) => x.includes("someone look"))).toBe(false);
+    expect(r.store.roomTaskRows(r.project.id)).toHaveLength(1);
   });
 });

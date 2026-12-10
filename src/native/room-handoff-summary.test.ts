@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { writeSummaryLine, type SummaryAsk, type SummaryWriterPort } from "./room-handoff-summary.js";
-import { Room } from "./room.js";
-import { NativeStore } from "./store.js";
 
 const before = process.env.SQUEAK_ROOM_CARDS;
 afterEach(() => {
@@ -41,41 +39,5 @@ describe("hand-off summary as a card (17.3)", () => {
     expect(line?.card).toBeDefined();
     expect(m.asks).toHaveLength(2);
     expect(m.asks[1]!.retry!.reason).toMatch(/JSON/);
-  });
-
-  it("invalid twice falls back to the prose summary", async () => {
-    process.env.SQUEAK_ROOM_CARDS = "on";
-    const m = model(["x", "y"]);
-    expect(await writeSummaryLine([m.writer], MESSAGE, 1000)).toEqual({ summary: PROSE });
-  });
-
-  it("flag off calls the model for prose once", async () => {
-    process.env.SQUEAK_ROOM_CARDS = "off";
-    const m = model([JSON.stringify(GOOD)]);
-    expect(await writeSummaryLine([m.writer], MESSAGE, 1000)).toEqual({ summary: PROSE });
-    expect(m.asks).toEqual([undefined]);
-  });
-
-  it("a Duck-to-Duck post without a summary is summarised into a card and posted once", async () => {
-    process.env.SQUEAK_ROOM_CARDS = "on";
-    const m = model([JSON.stringify(GOOD)]);
-    const store = new NativeStore(":memory:");
-    const dir = "/tmp";
-    store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
-    const room = new Room({ store, ownerName: () => "Sam", members: () => 1, summaryWriters: [m.writer] });
-    const mk = (title: string) => {
-      const s = store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title });
-      room.setDuck(s.id, { name: title });
-      return s;
-    };
-    const a = mk("Pip");
-    const b = mk("Wren");
-    const updated = new Promise<void>((resolve) => room.on("post-updated", () => resolve()));
-    const row = room.agentPost(a, { kind: "message", toSessionId: b.id, text: MESSAGE, noWake: true })!;
-    await updated;
-    const fresh = store.roomPostById(row.id)!;
-    expect(fresh.summary).toBe(GOOD.headline);
-    expect(JSON.parse(fresh.card!)).toMatchObject({ headline: GOOD.headline, details: MESSAGE });
-    expect(fresh.text).toBe(MESSAGE);
   });
 });

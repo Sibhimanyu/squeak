@@ -108,15 +108,26 @@ export interface MirrorAdapter {
    * cannot, and a deleted post stays there.
    */
   delete?: ((target: string, externalId: string, thread?: MirrorThreadRef) => Promise<boolean>) | undefined;
+
   /**
-   * For a platform whose post returns no id: finds the id of the message just sent (Cliq reads the channel's recent
-   * messages). Null when it cannot be found; the card then posts a new line on its next update instead of editing.
+   * False while the platform cannot be written to (its handler is out of date and must be pasted again): the core
+   * leaves the lane's queue as it is, nothing is sent or dropped, and sends again once `RoomMirror.resume` is called.
    */
+  ready?(): boolean;
   /**
-   * After a post failed in a way where the platform may still have posted it (a timeout, no answer): the id of that
-   * message when it is among the channel's last few, from the expected sender with the same text. Null: it looked and it is
-   * not there. Throws when it could not look (the read failed too): the caller then knows nothing.
+   * Sends several posts in one transport call (a platform whose every call is a slow round trip). The core takes the lane's
+   * due posts in order, up to `limit`, only those `accepts` says may go in a batch, and ends the batch before a post whose
+   * thread root or quote is still in it. Absent: one post per call.
    */
-  findPosted?: ((target: string, msg: MirrorMessage) => Promise<string | null>) | undefined;
-  resolveId?: ((target: string, sent: MirrorMessage) => Promise<string | null>) | undefined;
+  batch?:
+    | {
+        limit: number;
+        accepts(msg: MirrorMessage): boolean;
+        /** One outcome per post that ran, in order; fewer than sent means the run stopped at a refusal (the rest were not tried). May throw as `post` does. */
+        send(target: string, msgs: MirrorMessage[]): Promise<BatchOutcome[]>;
+      }
+    | undefined;
 }
+
+/** What one post of a batch came to: the platform's id for it (null: it gave none), or why it was refused for good. */
+export type BatchOutcome = { id: string | null } | { refused: string };

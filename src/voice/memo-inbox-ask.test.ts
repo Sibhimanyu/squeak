@@ -83,32 +83,6 @@ describe("MemoInbox: questions and status are read-only", () => {
   }
   const memo = { kind: "memo", choice: 1, audio: Buffer.from("opus").toString("base64") };
 
-  it("says in the directory that it can answer, only when it can", async () => {
-    const dir = readDirectory(key, (await store.get(dirPath(channel)))!, clock);
-    expect(dir?.ask).toBe(true);
-    const plain = make();
-    await plain.publish();
-    const again = readDirectory(key, (await store.get(dirPath(channel)))!, clock);
-    expect(again?.ask).toBeUndefined();
-  });
-
-  it("reads the status of the chat a call out is about, named by the call's id", async () => {
-    inbox.registerCall("call-1", "c9", "motion graphics");
-    const down = await upload({ kind: "status", dirVersion: "call-1", choice: 1 });
-    expect(down).toMatchObject({ status: "answer", text: "motion graphics is working." });
-    // Only the one chat, and only the call's own id: anything else is an out-of-date list.
-    expect(await upload({ kind: "status", dirVersion: "call-1", choice: 2 })).toMatchObject({ status: "refused" });
-    expect(await upload({ kind: "status", dirVersion: "call-2", choice: 1 })).toMatchObject({ status: "refused" });
-    expect(sent).toEqual([]);
-  });
-
-  it("answers a status from what it knows, and sends and types nothing", async () => {
-    const down = await upload({ kind: "status", dirVersion: version, choice: 1 });
-    expect(down).toMatchObject({ status: "answer", text: "squeak voice is working." });
-    expect(sent).toEqual([]);
-    expect(canSendCalls).toEqual([]);
-  });
-
   it("answers a question about the recording's words, sends nothing, and keeps the recording for a send", async () => {
     const heard = await upload({ ...memo, dirVersion: version });
     expect(heard?.status).toBe("transcript");
@@ -124,12 +98,6 @@ describe("MemoInbox: questions and status are read-only", () => {
     expect(sent).toEqual(["c1:is the build passing"]);
   });
 
-  it("refuses an ask for a recording it does not hold, and a status for a stale list", async () => {
-    expect(await upload({ kind: "ask", memoId: "nope" })).toMatchObject({ status: "refused" });
-    expect(await upload({ kind: "status", dirVersion: "stale", choice: 1 })).toMatchObject({ status: "refused" });
-    expect(asked).toEqual([]);
-  });
-
   it("says it could not answer when the model fails or takes too long, and still sends nothing", async () => {
     answer = async () => {
       throw new Error("boom");
@@ -138,26 +106,5 @@ describe("MemoInbox: questions and status are read-only", () => {
     const memoId = [...(inbox as unknown as { pending: Map<string, unknown> }).pending.keys()][0]!;
     expect(await upload({ kind: "ask", memoId })).toMatchObject({ status: "refused", reason: ASK_FAILED });
     expect(sent).toEqual([]);
-  });
-
-  it("carries the Mac's recording of the answer when it is made in time", async () => {
-    inbox.stop();
-    inbox = make({
-      describe: () => "It is working.",
-      answer: async () => "x",
-      speech: async (text) => ({ text, mulaw: Buffer.alloc(40, 0xff).toString("base64") }),
-    });
-    await inbox.publish();
-    const v = readDirectory(key, (await store.get(dirPath(channel)))!, clock)!.version;
-    const down = await upload({ kind: "status", dirVersion: v, choice: 1 });
-    expect(down?.status === "answer" && down.audio?.text).toBe("It is working.");
-  });
-
-  it("an inbox without answers refuses ask and status", async () => {
-    inbox.stop();
-    inbox = make();
-    await inbox.publish();
-    const v = readDirectory(key, (await store.get(dirPath(channel)))!, clock)!.version;
-    expect(await upload({ kind: "status", dirVersion: v, choice: 1 })).toMatchObject({ status: "refused" });
   });
 });

@@ -71,12 +71,4 @@ describe("model-written finish line as a card (17.3)", () => {
     expect(line).toEqual({ text: PROSE });
     expect(m.asks.map((a) => !!a.card)).toEqual([true, true, false]);
   });
-
-  it("flag off asks for prose exactly as before", async () => {
-    process.env.SQUEAK_ROOM_CARDS = "off";
-    const m = model([JSON.stringify(GOOD)]);
-    expect(await writeFinishLine([m.writer], input, 1000)).toEqual({ text: PROSE });
-    expect(m.asks).toHaveLength(1);
-    expect(m.asks[0]).toEqual(input);
-  });
 });

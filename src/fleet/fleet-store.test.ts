@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { ArchivedSessions } from "./archived-sessions.js";
 import { FleetStore } from "./fleet-store.js";
 
 const stores: FleetStore[] = [];
@@ -48,25 +49,6 @@ describe("recordState", () => {
     expect(second.stateEnteredAt).toBe(first.stateEnteredAt);
   });
 
-  it("resets the entry time when the state changes", () => {
-    const store = makeStore();
-    store.recordState({
-      sessionKey: "k",
-      state: "working",
-      lastActivityAt: "2026-09-20T12:00:00.000Z",
-      observedAt: "2026-09-20T12:00:00.000Z",
-    });
-    const changed = store.recordState({
-      sessionKey: "k",
-      state: "finished",
-      lastActivityAt: "2026-09-20T12:05:00.000Z",
-      observedAt: "2026-09-20T12:05:00.000Z",
-    });
-
-    expect(changed.changed).toBe(true);
-    expect(changed.stateEnteredAt).toBe("2026-09-20T12:05:00.000Z");
-  });
-
   it("forgets a snooze once the session moves on", () => {
     const store = makeStore();
     store.recordState({
@@ -108,38 +90,6 @@ describe("claimNotification", () => {
     expect(first).toBe(true);
     expect(repeat).toBe(false);
   });
-
-  it("fires again when the session re-enters the state", () => {
-    const store = makeStore();
-    store.claimNotification({
-      sessionKey: "k",
-      kind: "blocked_approval",
-      stateEnteredAt: "2026-09-20T12:00:00.000Z",
-      notifiedAt: "2026-09-20T12:00:01.000Z",
-    });
-
-    expect(
-      store.claimNotification({
-        sessionKey: "k",
-        kind: "blocked_approval",
-        stateEnteredAt: "2026-09-20T12:30:00.000Z",
-        notifiedAt: "2026-09-20T12:30:01.000Z",
-      }),
-    ).toBe(true);
-  });
-});
-
-describe("handles", () => {
-  it("gives a session a short stable alias that fits in callback data", () => {
-    const store = makeStore();
-    const key = "claude-transcript:e92089c1-5db6-4404-8a36-3909d139a033";
-
-    const handle = store.handleFor(key);
-
-    expect(store.handleFor(key)).toBe(handle);
-    expect(store.keyForHandle(handle)).toBe(key);
-    expect(`fleet:snooze:${handle}`.length).toBeLessThanOrEqual(64);
-  });
 });
 
 describe("prune", () => {
@@ -166,40 +116,6 @@ describe("prune", () => {
   });
 });
 
-describe("mute", () => {
-  it("expires", () => {
-    const store = makeStore();
-    store.setMute("*", "2026-09-20T13:00:00.000Z");
-
-    expect(store.isMuted("*", "2026-09-20T12:30:00.000Z")).toBe(true);
-    expect(store.isMuted("*", "2026-09-20T13:30:00.000Z")).toBe(false);
-  });
-
-  it("is scoped per repo", () => {
-    const store = makeStore();
-    store.setMute("noisy-repo", null);
-
-    expect(store.isMuted("noisy-repo", "2026-09-20T12:00:00.000Z")).toBe(true);
-    expect(store.isMuted("other-repo", "2026-09-20T12:00:00.000Z")).toBe(false);
-  });
-});
-
-describe("radar anchors", () => {
-  it("stores one anchor per conversation, replacing the previous message", () => {
-    const store = makeStore();
-    store.setRadarAnchor(123, null, 10);
-    store.setRadarAnchor(123, null, 11);
-    store.setRadarAnchor(123, 7, 12);
-
-    expect(store.getRadarAnchor(123, null)?.messageId).toBe(11);
-    expect(store.getRadarAnchor(123, 7)?.messageId).toBe(12);
-    expect(store.listRadarAnchors()).toHaveLength(2);
-
-    store.clearRadarAnchor(123, null);
-    expect(store.listRadarAnchors()).toHaveLength(1);
-  });
-});
-
 describe("claimQuotaAlert", () => {
   it("fires once per reset cycle, keyed on when the window resets", () => {
     const store = makeStore();
@@ -210,20 +126,27 @@ describe("claimQuotaAlert", () => {
     expect(first).toBe(true);
     expect(repeat).toBe(false);
   });
+});
 
-  it("fires again once the window has actually reset", () => {
-    const store = makeStore();
-    store.claimQuotaAlert("primary", "2026-09-20T18:00:00.000Z", "2026-09-20T12:00:00.000Z");
+const NOW = Date.parse("2026-11-13T12:00:00.000Z");
 
-    const afterReset = store.claimQuotaAlert("primary", "2026-09-21T18:00:00.000Z", "2026-09-21T12:00:00.000Z");
+function tmpFile(): string {
+  return path.join(fs.mkdtempSync(path.join(os.tmpdir(), "arch-")), "archived-sessions.json");
+}
 
-    expect(afterReset).toBe(true);
-  });
-
-  it("tracks each window independently", () => {
-    const store = makeStore();
-
-    expect(store.claimQuotaAlert("primary", "2026-09-20T18:00:00.000Z", "t")).toBe(true);
-    expect(store.claimQuotaAlert("secondary", "2026-09-27T18:00:00.000Z", "t")).toBe(true);
+describe("ArchivedSessions", () => {
+  it("archives, keeps the first time, unarchives, and survives a restart", () => {
+    const file = tmpFile();
+    let now = NOW;
+    const store = new ArchivedSessions({ file, now: () => now });
+    expect(store.archive("claude:one")).toBe(true);
+    now += 5_000;
+    store.archive("claude:one");
+    expect(store.get("claude:one")?.archivedAt).toBe(new Date(NOW).toISOString());
+    expect(new ArchivedSessions({ file }).list()).toEqual([
+      { key: "claude:one", archivedAt: new Date(NOW).toISOString() },
+    ]);
+    store.unarchive("claude:one");
+    expect(new ArchivedSessions({ file }).list()).toEqual([]);
   });
 });

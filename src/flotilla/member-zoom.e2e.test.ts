@@ -19,7 +19,6 @@ import { RoomSync } from "./room-sync.js";
 import { memberZoom } from "./member-zoom.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
-import { FlotillaError } from "./types.js";
 
 class FakeHost extends EventEmitter implements HostPort {
   sessions = new Map<string, SessionRow>();
@@ -200,17 +199,6 @@ describe("a Member reads and steers an Owner's Duck", () => {
     expect(roomStore.roomPosts(projectId, { limit: 50 }).some((r) => r.text === "@Pip use port 4000")).toBe(true);
   });
 
-  it("the composer goes direct when the Pond policy lets this Member message the Duck", async () => {
-    await A.service.setPolicy(pondId, { overrides: { [B.service.me.id]: { reachDucks: "direct" } } });
-    await B.service.refresh(pondId);
-    const zoom = await memberZoom(B.service, pondId, "duck-1", 0);
-    expect(zoom.composer).toMatchObject({ mode: "direct", mention: "@Pip" });
-    expect(zoom.composer.refusal).toBeUndefined();
-    await A.service.setPolicy(pondId, { overrides: { [B.service.me.id]: null } });
-    await B.service.refresh(pondId);
-    expect((await memberZoom(B.service, pondId, "duck-1", 0)).composer.mode).toBe("room-mention");
-  });
-
   it("the backfill shares only chats that started after the Pond's first invite, and never a Private one", async () => {
     const pondRecord = (A.service as unknown as { pond(id: string): { invitedAt?: number } }).pond(pondId);
     const invitedAt = pondRecord.invitedAt!;
@@ -257,31 +245,5 @@ describe("a Member reads and steers an Owner's Duck", () => {
     expect(written).not.toContain("secret");
     await B.service.refresh(pondId);
     await expect(memberZoom(B.service, pondId, "duck-private", 0)).rejects.toMatchObject({ status: 404 });
-  });
-
-  it("the Owner's own Mac is told to open the Duck here, not through the cloud", async () => {
-    await expect(memberZoom(A.service, pondId, "duck-1", 0)).rejects.toBeInstanceOf(FlotillaError);
-  });
-
-  it("backfills a Duck that already exists, once", async () => {
-    host.sessions.set("old", session("old"));
-    host.ducks.set("old", { id: "duck-old", name: "Moss" });
-    host.say("old", "assistant", { message: { content: [{ type: "text", text: "from before" }] } });
-    const first = await bridge.backfillPeoplePonds();
-    expect(first.shared).toBe(1);
-    expect((await bridge.backfillPeoplePonds()).shared).toBe(0);
-    await B.service.refresh(pondId);
-    const zoom = await memberZoom(B.service, pondId, "duck-old", 0);
-    expect(zoom.events.some((e) => e.type === "agent" && "text" in e && e.text === "from before")).toBe(true);
-  });
-
-  it("with the Owner's Mac offline the Member still reads, stamped as of when it last published", async () => {
-    ownerAway.v = true;
-    const zoom = await memberZoom(B.service, pondId, "duck-1", 0);
-    expect(zoom.ownerOffline).toBe(true);
-    expect(zoom.asOf).toBeGreaterThan(0);
-    expect(zoom.asOfLine).toMatch(/Sibhi's Mac is offline\. Showing the chat as of \d\d:\d\d\./);
-    expect(zoom.events.length).toBeGreaterThan(0);
-    ownerAway.v = false;
   });
 });

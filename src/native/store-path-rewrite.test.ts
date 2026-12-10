@@ -58,13 +58,10 @@ describe("stored paths", () => {
         .map((s) => s.cwd)
         .sort(),
     ).toEqual(["/h/squeak/a/main/src", "/h/squeak/repos/a-two"]);
-  });
-
-  it("counts characters, not UTF-16 units, so a path with an emoji still moves", () => {
-    const store = new NativeStore(":memory:");
-    const p = store.createProject({ name: "e", rootPath: "/h/squeak/repos/\u{1F986}", defaultBranch: "main" });
+    // counts characters, not UTF-16 units: a path with an emoji still moves
+    const e = store.createProject({ name: "e", rootPath: "/h/squeak/repos/\u{1F986}", defaultBranch: "main" });
     store.rewritePaths([{ from: "/h/squeak/repos/\u{1F986}", to: "/h/squeak/duck/main" }]);
-    expect(store.getProject(p.id)!.rootPath).toBe("/h/squeak/duck/main");
+    expect(store.getProject(e.id)!.rootPath).toBe("/h/squeak/duck/main");
   });
 
   it("rewrites a whole Pond in one transaction: a clash rolls every row back", () => {

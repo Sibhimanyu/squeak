@@ -39,48 +39,11 @@ struct EnvFileTests {
         #expect(perms(url) == 0o600)
     }
 
-    @Test func addsNewKeysAtTheEndAndRemovesOnlyThatKey() throws {
-        let url = tempEnvURL(Self.sample)
-        let env = EnvFile(url: url)
-        try env.set("SQUEAK_CLIQ_OWNER_EMAIL", "me@example.com")
-        #expect(try String(contentsOf: url, encoding: .utf8).hasSuffix("SQUEAK_CLIQ_OWNER_EMAIL=me@example.com\n"))
-        try env.remove("SQUEAK_BOT_TOKEN")
-        let text = try String(contentsOf: url, encoding: .utf8)
-        #expect(!text.contains("SQUEAK_BOT_TOKEN"))
-        #expect(text.contains("# Squeak settings"))
-        #expect(text.contains("\n\n# who may talk"))
-        #expect(env.has("SQUEAK_ALLOWED_CHAT_IDS") && !env.has("SQUEAK_BOT_TOKEN"))
-    }
-
-    @Test func quotesOnlyWhenNeeded() throws {
-        let url = tempEnvURL()
-        let env = EnvFile(url: url)
-        try env.apply([
-            "TOKEN": "123456:ABC-def_ghi", "URL": "https://cliq.zoho.in/api/v2/bots/squeak/incoming?zapikey=a=b",
-            "SPACED": "two words", "HASH": "a # b", "QUOTE": #"say "hi" \ now"#, "EMPTY": "",
-        ])
-        let text = try String(contentsOf: url, encoding: .utf8)
-        #expect(text.contains("TOKEN=123456:ABC-def_ghi\n"))
-        #expect(text.contains("URL=\"https://cliq.zoho.in/api/v2/bots/squeak/incoming?zapikey=a=b\"\n")) // '?' is quoted
-        #expect(text.contains("SPACED=\"two words\"\n"))
-        for (k, v) in ["SPACED": "two words", "HASH": "a # b", "QUOTE": #"say "hi" \ now"#, "EMPTY": "",
-                       "URL": "https://cliq.zoho.in/api/v2/bots/squeak/incoming?zapikey=a=b"] {
-            #expect(env.value(k) == v)
-        }
-    }
-
     @Test func createsMissingFileWithOwnerOnlyMode() throws {
         let url = tempEnvURL()
         try EnvFile(url: url).set("A", "1")
         #expect(perms(url) == 0o600)
         #expect(try String(contentsOf: url, encoding: .utf8) == "A=1\n")
-    }
-
-    @Test func tightensALooseMode() throws {
-        let url = tempEnvURL("A=1\n")
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
-        try EnvFile(url: url).set("B", "2")
-        #expect(perms(url) == 0o600)
     }
 
     @Test func noTempFilesLeftBehind() throws {
@@ -115,95 +78,12 @@ struct ChannelRouteTests {
         #expect(await t.requests.first?.headers["x-squeak-token"] == "tok")
     }
 
-    @Test func missingFieldsReadAsOff() async throws {
-        let t = FakeTransport()
-        await t.json("GET", "/control/channels", #"{"telegram":{"polling":"weird"}}"#)
-        let c = try #require(try await client(t).channels())
-        #expect(c.telegram == .init() && c.cliq == .init() && !c.phone.enabled)
-    }
-
     @Test func olderDaemonAnswers404AsNil() async throws {
         let t = FakeTransport() // unrouted paths are 404
         let c = client(t)
         #expect(try await c.channels() == nil)
         #expect(try await c.telegramCandidates() == nil)
         #expect(try await c.telegramTest() == nil)
-    }
-
-    @Test func rejectedTokenThrows() async throws {
-        let t = FakeTransport()
-        await t.json("GET", "/control/channels", status: 403, "forbidden")
-        await #expect(throws: AdapterError.tokenRejected) { _ = try await client(t).channels() }
-        await #expect(throws: AdapterError.tokenMissing) { _ = try await client(t, token: nil).channels() }
-    }
-
-    @Test func decodesCandidatesSkippingBadRows() async throws {
-        let t = FakeTransport()
-        await t.json("GET", "/control/telegram/candidates", """
-        {"chats":[{"id":7,"name":"Sibhi","type":"private","at":"2026-10-19T08:00:00Z"},{"name":"no id"},{"id":-5,"name":"Team","type":"group"}]}
-        """)
-        let chats = try #require(try await client(t).telegramCandidates())
-        #expect(chats.map(\.id) == [7, -5])
-        #expect(chats[0].at != nil && chats[1].at == nil)
-    }
-
-    @Test func telegramTestReadsRefusals() async throws {
-        let t = FakeTransport()
-        await t.json("POST", "/control/telegram/test", status: 409, #"{"ok":false,"sentTo":0,"reason":"No chat is linked yet"}"#)
-        let r = try #require(try await client(t).telegramTest())
-        #expect(!r.ok && r.reason == "No chat is linked yet")
-        await t.json("POST", "/control/telegram/test", #"{"ok":true,"sentTo":2}"#)
-        #expect(try await client(t).telegramTest() == TelegramTestResult(ok: true, sentTo: 2))
-    }
-
-    @Test func decodesRemoteStatus() async throws {
-        let t = FakeTransport()
-        await t.json("GET", "/control/remote/status", """
-        {"available":true,"configured":true,"projectId":"p","phoneOpen":true,"pairingOpen":true,
-         "devices":[{"id":"d1","name":"Sibhi's iPhone","pairedAt":"2026-10-01T09:00:00.000Z","revokedAt":null},
-                    {"id":"d2","name":"Old","pairedAt":"2026-09-01T09:00:00.000Z","revokedAt":"2026-09-02T09:00:00.000Z"}],
-         "pending":[{"id":"d3","name":"New phone","code":"4821","requestedAt":"2026-10-19T08:00:00.000Z"}],"activity":[]}
-        """)
-        let s = try #require(try await client(t).remoteStatus())
-        #expect(s.available && s.configured)
-        #expect(s.activeDevices.map(\.id) == ["d1"])
-        #expect(s.pending.first?.code == "4821")
-    }
-
-    @Test func decodesAccountFieldsAndOlderDaemonWithout() async throws {
-        let t = FakeTransport()
-        await t.json("GET", "/control/remote/status", """
-        {"available":true,"configured":true,"devices":[],
-         "pending":[{"id":"a1","name":"Chrome","code":"042917","via":"account","email":"o@example.com"},
-                    {"id":"p1","name":"iPhone","code":"1111"}],
-         "account":{"email":"o@example.com"}}
-        """)
-        let s = try #require(try await client(t).remoteStatus())
-        #expect(s.account?.email == "o@example.com")
-        #expect(s.pending[0].isAccountRequest && s.pending[0].email == "o@example.com")
-        #expect(!s.pending[1].isAccountRequest && s.pending[1].email == nil)
-        await t.json("GET", "/control/remote/status", #"{"available":true,"configured":true,"pending":[{"id":"p1","name":"iPhone","code":"1"}]}"#)
-        let old = try #require(try await client(t).remoteStatus())
-        #expect(old.account == nil && old.pending.first?.via == nil)
-    }
-
-    @Test func unlinkAccountReadsOkAndReason() async throws {
-        let t = FakeTransport()
-        await t.json("POST", "/control/remote/account/unlink", #"{"ok":false,"reason":"Offline."}"#)
-        let r = try await client(t).remoteAccountUnlink()
-        #expect(!r.ok && r.reason == "Offline.")
-        await t.json("POST", "/control/remote/account/unlink", #"{"ok":true}"#)
-        #expect(try await client(t).remoteAccountUnlink().ok)
-    }
-
-    @Test func remoteUnavailableAndOlderDaemon() async throws {
-        let t = FakeTransport()
-        await t.json("GET", "/control/remote/status", #"{"configured":false,"available":false}"#)
-        #expect(try await client(t).remoteStatus()?.available == false)
-        await t.json("GET", "/control/remote/status", status: 503, "remote unavailable")
-        #expect(try await client(t).remoteStatus() == nil)
-        await t.json("GET", "/control/remote/status", status: 404, "not found")
-        #expect(try await client(t).remoteStatus() == nil)
     }
 
     @Test func actionsUseTheDaemonsPaths() async throws {

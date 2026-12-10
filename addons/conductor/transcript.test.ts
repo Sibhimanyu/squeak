@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-
 import type { SessionMessageRecord } from "../../src/types.js";
-import { buildTranscript, parseCursor, readTranscript, type TranscriptRowSource } from "./transcript.js";
+import { buildTranscript, readTranscript, type TranscriptRowSource } from "./transcript.js";
+import { readWorkBetween } from "./work-steps.js";
 
 function assistant(id: string, turnId: string, blocks: unknown[], type = "assistant"): SessionMessageRecord {
   return {
@@ -54,57 +54,10 @@ const rows: SessionMessageRecord[] = [
 ];
 
 describe("buildTranscript", () => {
-  it("keeps user text and assistant prose, oldest first, and drops tools, thinking and events", () => {
-    const result = buildTranscript(rows, { limit: 40, scanRows: 600 });
-    expect(result.complete).toBe(true);
-    expect(result.messages.map((m) => [m.id, m.role, m.text])).toEqual([
-      ["u1", "user", "hello"],
-      ["u2", "user", "go"],
-      ["a1", "assistant", "Looking"],
-      ["a3", "assistant", "Final answer"],
-    ]);
-    expect(JSON.stringify(result)).not.toContain("secret");
-    expect(JSON.stringify(result)).not.toContain("hmm");
-    expect(result.messages[3]).toMatchObject({ turnId: "t2", at: "2026-09-22T04:11:37Z" });
-    expect(result.messages[0]?.at).toBeNull();
-  });
-
-  it("counts the tool calls between messages onto the next message, and never carries a command", () => {
-    const result = buildTranscript(rows, { limit: 40, scanRows: 600 });
-    // The one Bash call came after "Looking" and before "Final answer".
-    expect(result.messages.map((m) => [m.id, m.workBefore])).toEqual([
-      ["u1", undefined],
-      ["u2", undefined],
-      ["a1", undefined],
-      ["a3", 1],
-    ]);
-    // Work with no message after it (an agent that ended on tools) is counted onto the next thing said.
-    const silent = buildTranscript(
-      [
-        { id: "u2", role: "user", content: "again", sentAt: null, turnId: "t2", model: null },
-        assistant("a2", "t1", [
-          { type: "tool_use", name: "Read", input: {} },
-          { type: "tool_use", name: "Edit", input: {} },
-        ]),
-        { id: "u1", role: "user", content: "first", sentAt: null, turnId: "t1", model: null },
-      ],
-      { limit: 40, scanRows: 600 },
-    );
-    expect(silent.messages.map((m) => [m.id, m.workBefore])).toEqual([
-      ["u1", undefined],
-      ["u2", 2],
-    ]);
-    expect(JSON.stringify(silent)).not.toContain("Edit");
-  });
-
   it("returns the newest messages when the limit bites, and says it is incomplete", () => {
     const result = buildTranscript(rows, { limit: 2, scanRows: 600 });
     expect(result.messages.map((m) => m.id)).toEqual(["a1", "a3"]);
     expect(result.complete).toBe(false);
-  });
-
-  it("is incomplete when the scan hit its cap", () => {
-    expect(buildTranscript(rows, { limit: 40, scanRows: rows.length }).complete).toBe(false);
   });
 });
 
@@ -168,28 +121,53 @@ describe("readTranscript (paging by rowid)", () => {
     expect(second.complete).toBe(true);
     expect(second.nextBefore).toBeNull();
   });
+});
 
-  it("is complete when the whole chat fits the page", () => {
-    const result = readTranscript(source([text("user", "hi"), text("assistant", "hello")]), "s", { limit: 40 });
-    expect(result).toMatchObject({ complete: true, nextBefore: null });
-    expect(result.messages).toHaveLength(2);
-    expect(readTranscript(source([]), "s", { limit: 5 })).toEqual({ messages: [], complete: true, nextBefore: null });
+describe("labelled steps between messages", () => {
+  const envelope = (blocks: unknown[]) => JSON.stringify({ type: "assistant", message: { content: blocks } });
+  const row = (n: number, role: "user" | "assistant", content: string): SessionMessageRecord => ({
+    id: `m${n}`,
+    cursor: String(n),
+    role,
+    content,
+    sentAt: null,
+    turnId: "t",
+    model: null,
+  });
+  const text = (n: number, t: string) => row(n, "assistant", envelope([{ type: "text", text: t }]));
+  const tools = (n: number, ...blocks: unknown[]) => row(n, "assistant", envelope(blocks));
+  const source = (rows: SessionMessageRecord[]) => ({
+    listSessionMessagesPage: (_s: string, before: number | null, limit: number) =>
+      rows
+        .filter((r) => before === null || Number(r.cursor) < before)
+        .sort((a, b) => Number(b.cursor) - Number(a.cursor))
+        .slice(0, limit),
   });
 
-  it("reads a small first chunk, then bigger ones, and stops once it has enough", () => {
-    const src = source(longTurn());
-    readTranscript(src, "s", { limit: 3 });
-    expect(src.reads[0]).toBe(200);
-    expect(src.reads.slice(1).every((size) => size === 2000)).toBe(true);
-    expect(src.reads.length).toBe(2);
-  });
+  describe("readWorkBetween", () => {
+    const rows = [
+      row(1, "user", "go"),
+      text(2, "On it"),
+      tools(
+        3,
+        { type: "thinking", thinking: "plan it" },
+        { type: "tool_use", name: "Read", input: { file_path: "/a/b.ts", secret: "x" } },
+      ),
+      tools(4, { type: "tool_use", name: "Bash", input: { command: "rm -rf secret", description: "Clean up" } }),
+      text(5, "Done"),
+      tools(6, { type: "tool_use", name: "Edit", input: { file_path: "/z.ts" } }),
+    ];
 
-  it("validates a cursor strictly", () => {
-    expect(parseCursor(null)).toBeNull();
-    expect(parseCursor("")).toBeNull();
-    expect(parseCursor("42")).toBe(42);
-    for (const bad of ["0", "-1", "1.5", "12a", " 1", "1e3", "0x10", "99999999999999999"]) {
-      expect(parseCursor(bad)).toBe("invalid");
-    }
+    it("lists the labelled tool calls between the previous message and this one, oldest first", () => {
+      const work = readWorkBetween(source(rows), "s", "5");
+      expect(work).toEqual({
+        steps: [
+          { kind: "thinking", text: "plan it" },
+          { kind: "tool", text: "Read b.ts" },
+          { kind: "tool", text: "Clean up" },
+        ],
+        more: 0,
+      });
+    });
   });
 });

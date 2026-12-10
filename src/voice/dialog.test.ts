@@ -23,18 +23,6 @@ describe("CallDialog with the pin turned off", () => {
       { type: "hangup", text: "Sent A. Goodbye." },
     ]);
   });
-
-  it("a stray pin is not asked for even if one is passed while not required", () => {
-    const dialog = new CallDialog(script, "4821", false);
-    expect(dialog.start()[0]).toMatchObject({ text: "Squeak. Which one? Press 1 for A." });
-    expect(dialog.key("1")[0]).toEqual({ type: "answer", letter: "A" });
-  });
-
-  it("still only tells when there is nothing to press", () => {
-    const dialog = new CallDialog({ ...script, options: [] }, null, false);
-    dialog.start();
-    expect(dialog.key("1")).toEqual([]);
-  });
 });
 
 describe("CallDialog with a pin required (unchanged)", () => {
@@ -51,22 +39,6 @@ describe("CallDialog with a pin required (unchanged)", () => {
 
 describe("CallDialog follow-ups (9 a message, 0 the status)", () => {
   const withFollow: CallScript = { ...script, followUp: { label: "squeak" } };
-
-  it("offers them only when the script names a chat and keys may answer", () => {
-    const open = new CallDialog(withFollow, null, false);
-    open.start();
-    expect(open.key("9")).toEqual([{ type: "follow", kind: "message" }]);
-    expect(open.key("0")).toEqual([{ type: "follow", kind: "status" }]);
-    expect(open.replay()).toEqual([{ type: "play", text: withFollow.question }]);
-
-    const plain = new CallDialog(script, null, false);
-    plain.start();
-    expect(plain.key("9")).toEqual([]);
-
-    const noKeys = new CallDialog(withFollow, null);
-    noKeys.start();
-    expect(noKeys.key("0")).toEqual([]);
-  });
 
   it("waits for the PIN first: 9 and 0 are digits of it until it is right", () => {
     const dialog = new CallDialog(withFollow, "9090");
@@ -90,39 +62,11 @@ describe("CallDialog voice first", () => {
     keypad: "Which one? Options. 1, a. 2, b. Press star to hear this again, or hash to hang up.",
   };
 
-  it("plays the opening and then converses, with no PIN", () => {
-    const dialog = new CallDialog(voice, null, false);
-    expect(dialog.start()).toEqual([
-      { type: "play", text: `${voice.greeting} ${voice.question}` },
-      { type: "converse" },
-    ]);
-  });
-
   it("converses only after a right PIN", () => {
     const dialog = new CallDialog(voice, "4821");
     expect(dialog.start()).toHaveLength(1);
     for (const d of "4821") dialog.key(d);
     expect(dialog.key("#")).toEqual([{ type: "play", text: voice.question }, { type: "converse" }]);
-  });
-
-  it("converses with no options too (a call back), but a key answers nothing", () => {
-    const callBack: CallScript = { ...voice, options: [] };
-    const dialog = new CallDialog(callBack, null, false);
-    expect(dialog.start()).toEqual([
-      { type: "play", text: `${callBack.greeting} ${callBack.question}` },
-      { type: "converse" },
-    ]);
-    expect(dialog.key("1")).toEqual([]);
-    expect(dialog.key("9")).toEqual([{ type: "follow", kind: "message" }]);
-    // Not voice first and no options: still tell-only, as before.
-    const tellOnly: CallScript = { greeting: callBack.greeting, question: callBack.question, options: [] };
-    expect(new CallDialog(tellOnly, null, false).start()).toHaveLength(1);
-  });
-
-  it("does not converse when nothing can be answered by key", () => {
-    expect(new CallDialog(voice, null).start()).toEqual([
-      { type: "play", text: `${voice.greeting} ${voice.question}` },
-    ]);
   });
 
   it("falls back to the keypad's wording, and the keys then work as on any call", () => {

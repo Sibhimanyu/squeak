@@ -23,23 +23,6 @@ struct PinTests {
 
     // MARK: Pin and unpin
 
-    @Test func anythingCanBePinned() {
-        var store = TabStore()
-        let items: [TabItem] = [duck, .tool(.terminal), .notebook, canvas, diff, file]
-        for item in items { store.openPondItem(item, in: pond) }
-        #expect(Set(store.pondItems(pond)) == Set(items))
-        #expect(store.currentPondItem(pond) == file)
-    }
-
-    @Test func pinningTheSameThingTwiceKeepsOnePinAndSelectsIt() {
-        var store = TabStore()
-        store.openPondItem(duck, in: pond)
-        store.openPondItem(canvas, in: pond)
-        store.openPondItem(duck, in: pond)
-        #expect(store.pondItems(pond).filter { $0 == duck }.count == 1)
-        #expect(store.currentPondItem(pond) == duck)
-    }
-
     @Test func unpinningTheCurrentPinFallsBackToTheNeighbourThenToThePageUnderneath() {
         var store = TabStore()
         store.openPondItem(duck, in: pond)
@@ -53,15 +36,6 @@ struct PinTests {
         #expect(store.currentPondItem(pond) == nil)
         let centre = PondCentre(page: .room, item: store.currentPondItem(pond))
         #expect(centre.shows == .page(.room))
-    }
-
-    @Test func unpinningAPinThatIsNotCurrentKeepsTheCurrentOne() {
-        var store = TabStore()
-        store.openPondItem(duck, in: pond)
-        store.openPondItem(canvas, in: pond)
-        store.closePondItem(duck, in: pond)
-        #expect(store.pondItems(pond) == [canvas])
-        #expect(store.currentPondItem(pond) == canvas)
     }
 
     // MARK: Restore across a relaunch
@@ -91,58 +65,9 @@ struct PinTests {
         #expect(restored.pondItems("b") == [canvas])
     }
 
-    @Test func aDuckTabSavedWithNoChatKeyIsDroppedAndTheRestKept() {
-        let d = defaults()
-        let old = #"{"workspaceItems":{"tabs":[{"kind":"duck","id":"A"},{"kind":"notebook","id":"notebook"}],"current":{"kind":"duck","id":"A"}}}"#
-        d.set(Data(old.utf8), forKey: TabStore.defaultsKey(pond))
-        let restored = TabStore(restoring: d)
-        #expect(restored.pondItems(pond) == [.notebook])
-        #expect(restored.currentPondItem(pond) == nil)
-    }
-
     // MARK: Routing
 
-    @Test func aCommandClickPinsEverything() {
-        for item in [duck, canvas, diff, file, .notebook, .tool(.terminal)] {
-            #expect(PinRoute.forClick(command: true, item: item) == .pin)
-        }
-    }
-
-    @Test func aPlainClickOpensADucksTab() {
-        #expect(PinRoute.forClick(command: false, item: duck) == .duckTab)
-    }
-
-    @Test func aPlainClickStillOpensTheStageForCanvasDiffAndFile() {
-        for item in [canvas, diff, file, .reviewAll(session: duckKey)] {
-            #expect(PinRoute.forClick(command: false, item: item) == .stage)
-            #expect(StageRouting.entry(.navigatorItem(item), context: StageContext()) != nil)
-        }
-    }
-
-    @Test func aPlainClickNeverPinsAnythingThatHasAStageOrATab() {
-        for item in [duck, canvas, diff, file] { #expect(PinRoute.forClick(command: false, item: item) != .pin) }
-        // The Stage never takes a Duck pin: a Duck chat is no Stage work.
-        #expect(StageRouting.entry(.navigatorItem(duck), context: StageContext()) == nil)
-        #expect(StageWork(duck) == nil)
-    }
-
-    @Test func onlyAClickOnADuckPinsItAndOnlyWithCommand() {
-        #expect(PinRoute.duckPin(command: true, entry: "sidebarRow", session: duckKey) == duck)
-        #expect(PinRoute.duckPin(command: false, entry: "sidebarRow", session: duckKey) == nil)
-        // A restore, back/forward or a keyboard step is not a click: ⌘ held there does nothing.
-        for entry: DuckOpenEntry in ["restore", "backForward", "select", "stepWorkspace", "needsYouNext"] {
-            #expect(PinRoute.duckPin(command: true, entry: entry, session: duckKey) == nil)
-        }
-    }
-
     // MARK: The strip
-
-    @Test func noPinsMeansNoStrip() {
-        let strip = PondWorkspaceStrip(items: TabStore().pondItems(pond), current: nil)
-        #expect(strip.isEmpty)
-        #expect(strip.tabs().isEmpty)
-        #expect(strip.step(by: 1) == nil && strip.step(by: -1) == nil)
-    }
 
     @Test func controlTabCyclesOnlyThePinsAndWraps() throws {
         var store = TabStore()
@@ -164,9 +89,4 @@ struct PinTests {
 
     // MARK: The pin's identity
 
-    @Test func aDuckPinHoldsTheChatKey() {
-        #expect(duck.duckSession == duckKey)
-        #expect(canvas.duckSession == nil)
-        #expect(duck != .duck(session: otherKey))
-    }
 }

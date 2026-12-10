@@ -5,7 +5,8 @@ import Testing
 
 // Phase B2 "measure first": the headless benchmarks behind the felt-latency intervals (`PerfSignpost`). Generated data only
 // (no live host, no database), the real Core types, one `perf <name> median=<ms> budget=<ms>` line each. Budgets: `Perf`.
-// Run alone: `swift test --filter PerfBenchmarkTests` (add `-c release -Xswiftc -enable-testing` for release numbers).
+// On demand only: the suite is skipped unless SQUEAK_BENCH is set, so the normal run never times anything.
+// Run alone: `SQUEAK_BENCH=1 swift test --filter PerfBenchmarkTests` (add `-c release -Xswiftc -enable-testing` for release numbers).
 
 // MARK: Generated chat
 
@@ -90,7 +91,7 @@ private func generatedDucks(_ n: Int) -> [PondDuck] {
 
 // MARK: The benchmarks
 
-@Suite("Perf harness", .serialized)
+@Suite("Perf harness", .serialized, .enabled(if: ProcessInfo.processInfo.environment["SQUEAK_BENCH"] != nil))
 struct PerfBenchmarkTests {
     @Test func generatedChatIsTwoThousandEvents() {
         let events = generatedChat(events: 2000)

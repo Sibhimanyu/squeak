@@ -2,9 +2,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import http from "node:http";
+
 import { afterEach, describe, expect, it } from "vitest";
 
-import { discoverSlashEntries } from "./slash-commands.js";
+import { composeForTest } from "../test-support/compose.js";
+import { compactRequest, discoverSlashEntries } from "./slash-commands.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -119,25 +122,67 @@ describe("discoverSlashEntries", () => {
     expect(all.map((e) => e.name)).toEqual(expect.arrayContaining(["ship-it", "git:pr"]));
     expect(all.find((e) => e.name === "git:pr")?.detail).toBe("Open a PR");
   });
+});
 
-  it("adds the bundled plugins and sorts case-insensitively", () => {
-    const home = tmp();
-    const bundled = path.join(home, "agent-plugin");
-    write(path.join(bundled, ".claude-plugin/plugin.json"), JSON.stringify({ name: "squeak" }));
-    skill(path.join(bundled, "skills/squeak"), "Squeak");
-    skill(path.join(home, ".claude/skills/Zed"), "z");
-    skill(path.join(home, ".claude/skills/alpha"), "a");
-    expect(discoverSlashEntries({ home, extraPlugins: [bundled] }).map((e) => e.name)).toEqual([
-      "alpha",
-      "squeak:squeak",
-      "Zed",
-    ]);
+describe("compactRequest", () => {
+  it("matches /compact with or without instructions, and nothing longer", () => {
+    expect(compactRequest("/compact")).toEqual({ instructions: "" });
+    expect(compactRequest("  /compact  keep decisions \n")).toEqual({ instructions: "keep decisions" });
+    expect(compactRequest("/compactfoo")).toBeNull();
   });
+});
 
-  it("is empty, not an error, with no .claude folder or a broken installed_plugins.json", () => {
-    const home = tmp();
-    expect(discoverSlashEntries({ home })).toEqual([]);
-    write(path.join(home, ".claude/plugins/installed_plugins.json"), "{nope");
-    expect(discoverSlashEntries({ home })).toEqual([]);
+describe("POST /native/sessions/:id/compact", () => {
+  it("passes the instructions, refuses a non-string, and queues while the chat is working", async () => {
+    const dir = tmp();
+    const home = path.join(dir, "home");
+    fs.mkdirSync(home);
+    const cwd = path.join(dir, "proj");
+    fs.mkdirSync(cwd);
+    const sent: string[] = [];
+    const tokenPath = path.join(dir, "token");
+    const { store, server } = composeForTest({
+      dir,
+      tokenPath,
+      routines: false,
+      commandsHome: home,
+      workspaces: { squeakRoot: path.join(dir, "ws") },
+      host: {
+        runnerFactory: () =>
+          ({ canSteer: false, send: async (t: string) => void sent.push(t), close: async () => {} }) as never,
+      },
+    });
+    const port = await server.start();
+    const token = fs.readFileSync(tokenPath, "utf8").trim();
+    const call = (url: string, body?: string): Promise<{ status: number; body: string }> =>
+      new Promise((resolve, reject) => {
+        const r = http.request(
+          {
+            host: "127.0.0.1",
+            port,
+            path: url,
+            method: "POST",
+            headers: { "x-squeak-token": token, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+          },
+          (res) => {
+            let b = "";
+            res.on("data", (c: Buffer) => (b += c.toString()));
+            res.on("end", () => resolve({ status: res.statusCode ?? 0, body: b }));
+          },
+        );
+        r.on("error", reject);
+        r.end(body);
+      });
+    try {
+      const s = store.createSession({ cwd, agent: "claude", model: "m", permissionMode: "default" });
+      expect((await call(`/native/sessions/${s.id}/compact`, JSON.stringify({ instructions: 5 }))).status).toBe(400);
+      const ok = await call(`/native/sessions/${s.id}/compact`, JSON.stringify({ instructions: "  keep decisions " }));
+      expect(JSON.parse(ok.body)).toEqual({ ok: true, queued: false });
+      expect(sent.at(-1)).toBe("/compact keep decisions");
+      const none = await call(`/native/sessions/${s.id}/compact`);
+      expect(JSON.parse(none.body)).toEqual({ ok: true, queued: true });
+    } finally {
+      await server.stop();
+    }
   });
 });

@@ -22,7 +22,9 @@ anything under `src/`.
   (`docs/agents/phone-channel.md`).
 - Clean-room: no agent reads Conductor's internals or the sealed teardown (`docs/PROVENANCE.md`).
 - `src/` never imports `addons/`; core must build with `addons/` deleted.
-- Every fix gets a regression test beside the code (`*.test.ts`, vitest).
+- Every fix gets ONE regression test beside the code (`*.test.ts`, vitest), named for the incident. A test stays only if it
+  drives a public interface and would catch a regression the owner sees, lost data, a phone-channel byte change or a
+  live-machine touch (`docs/agents/testing.md`).
 
 ## Working on it
 

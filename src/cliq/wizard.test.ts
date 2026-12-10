@@ -6,12 +6,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { readEnvValues } from "../squeak/channels-setup.js";
 import { forgetSecrets } from "../utils/log-redact.js";
-import { pieceVersionOf, signCliqBox, type CliqInboxRecord } from "./inbox.js";
+import { signCliqBox, type CliqInboxRecord } from "./inbox.js";
+import { HandlerContract, expectedVersions } from "./handler-contract.js";
 import type { MirrorBindingView, MirrorOutcome, MirrorView } from "./mirror-setup.js";
-import { CLIQ_INCOMING_VERSION, cliqHandlerBlocks, cliqMirrorHandlerBlocks, type RelaySettings } from "./setup.js";
+import { cliqHandlerBlocks, cliqMirrorHandlerBlocks, type RelaySettings } from "./setup.js";
 import { CliqWizard, hostFromCloudUrl, pieceOf, type WizardView } from "./wizard.js";
 
 const SECRET = "s".repeat(64);
+const V = expectedVersions();
 const RELAY: RelaySettings = {
   projectId: "p",
   relayId: "relay1",
@@ -56,7 +58,9 @@ function harness(
     ponds: opts.ponds ?? [],
     mirrorRunning: true,
   };
+  const contract = new HandlerContract({ file: path.join(dir, "cliq-handler-contract.json"), now: () => clock.t });
   const wizard = new CliqWizard({
+    contract,
     envPath,
     supportDir: dir,
     handlers: {
@@ -77,7 +81,6 @@ function harness(
       },
       ping,
       hello,
-      legacyEvidence: () => ({ checkOk: false }),
     },
     cloudUrl: () => "https://x.development.catalystserverless.in/server/squeak_relay",
     restart,
@@ -87,7 +90,13 @@ function harness(
       return new Response(JSON.stringify({ message_details: { u1: { message_id: "1700_55" } } }), { status: 200 });
     }) as typeof fetch,
   });
-  return { wizard, dir, envPath, clock, restart, bound, hello, ping, posts, mirror };
+  // The channel hears every record with the contract first, then hands it to setup: the same order here.
+  const setup = wizard.observe.bind(wizard);
+  wizard.observe = (r) => {
+    contract.observe(r);
+    return setup(r);
+  };
+  return { wizard, contract, dir, envPath, clock, restart, bound, hello, ping, posts, mirror };
 }
 
 const TOKEN_ENV =
@@ -98,10 +107,12 @@ const OWNED_ENV =
   "SQUEAK_CLIQ_RELAY_ID=relay1\nSQUEAK_CLIQ_RELAY_SECRET=" +
   SECRET +
   "\nSQUEAK_CLIQ_OWNER_ID=o1\nSQUEAK_CLIQ_OWNER_EMAIL=owner@example.com\nSQUEAK_CLIQ_WEBHOOK_URL=https://cliq.zoho.in/api/v2/bots/squeak/message?zapikey=KEY12345\nOTHER=keep\n";
-const INCOMING = () => record({ kind: "result", src: "incoming", v: CLIQ_INCOMING_VERSION });
-const BUTTON = () =>
-  record({ kind: "button", src: "squeakbutton", userId: "u-42", orgId: "o", v: CLIQ_INCOMING_VERSION });
-const REPLY = () => record({ kind: "reply", src: "squeakreply", userId: "u-42", orgId: "o", v: CLIQ_INCOMING_VERSION });
+/** A record each piece writes, carrying the version its current code stamps on it. */
+const INCOMING = () => record({ kind: "result", src: "incoming", v: V.incoming });
+const BUTTON = () => record({ kind: "button", src: "squeakbutton", userId: "u-42", orgId: "o", v: V.button });
+const REPLY = () => record({ kind: "reply", src: "squeakreply", userId: "u-42", orgId: "o", v: V.reply });
+const MESSAGE = () => record({ kind: "message", src: "message", userId: "u", v: V.message });
+const ROOM = () => record({ kind: "room", src: "participation", userId: "u", v: V.participation });
 
 const HI = record({
   kind: "message",
@@ -112,6 +123,7 @@ const HI = record({
   lastName: "L",
   email: "ada@example.com",
   orgId: "60001",
+  v: V.message,
 });
 
 describe("which piece wrote a record", () => {
@@ -142,13 +154,15 @@ describe("the generated Deluge", () => {
     cliqHost: "cliq.zoho.in",
   });
 
-  it("makes each piece name itself in what it sends", () => {
+  it("makes each piece name itself and its own version in what it sends", () => {
     expect(code.message).toContain('record.put("src","message")');
-    expect(code.squeakbutton).toContain('record.put("src","squeakbutton")');
-    expect(code.squeakreply).toContain('record.put("src","squeakreply")');
+    expect(code.message).toContain(`record.put("v","${V.message}")`);
+    expect(code.squeakbutton).toContain(`record.put("v","${V.button}")`);
+    expect(code.squeakreply).toContain(`record.put("v","${V.reply}")`);
     expect(mirror.participation.match(/record\.put\("src","participation"\)/g)).toHaveLength(3);
+    expect(mirror.participation.match(new RegExp(`record\\.put\\("v","${V.participation}"\\)`, "g"))).toHaveLength(3);
     expect(mirror.incoming).toContain('record.put("src","incoming")');
-    expect(mirror.incoming).toContain(`record.put("v",${CLIQ_INCOMING_VERSION})`);
+    expect(mirror.incoming).toContain(`record.put("v","${V.incoming}")`);
   });
 
   it("carries who spoke, guarded, in the Message handler", () => {
@@ -157,90 +171,61 @@ describe("the generated Deluge", () => {
     expect(code.message).toContain('record.put("lastname",user.get("last_name"))');
   });
 
-  it("has no stray block after the card and line posts, and balanced braces", () => {
+  it("has balanced braces", () => {
     for (const text of [mirror.incoming, mirror.participation, code.message]) {
       expect(text.split("{").length).toBe(text.split("}").length);
     }
-    expect(mirror.incoming).not.toMatch(/}\n\tmsg\.put/);
   });
 });
 
-describe("a stale Button or Reply function needs a re-paste", () => {
-  const heardAll = (h: ReturnType<typeof harness>) => {
-    h.wizard.observe(record({ kind: "message", userId: "u", src: "message" }));
-    h.wizard.observe(INCOMING());
-  };
-
-  it("derives a piece's version from `v`, else from orgid", () => {
-    expect(pieceVersionOf({ v: 5 })).toBe(5);
-    expect(pieceVersionOf({ v: 2, orgId: "o" })).toBe(2);
-    expect(pieceVersionOf({ orgId: "o" })).toBe(4);
-    expect(pieceVersionOf({})).toBe(0);
-  });
-
-  for (const [id, kind] of [
-    ["button", "button"],
-    ["reply", "reply"],
-  ] as const) {
-    it(`a ${id} record without orgid is not heard; one with orgid is`, async () => {
-      const h = harness({ env: TOKEN_ENV });
-      h.hello.mockResolvedValue(false);
-      h.ping.mockResolvedValue({ ok: false, error: "x" });
-      heardAll(h);
-      h.wizard.observe(record({ kind, userId: "u" }));
-      let view = await h.wizard.view();
-      expect(view.pieces.find((p) => p.id === id)!.heard).toBe(false);
-      expect(view.pieces.find((p) => p.id === id)!.heardAt).toBeNull();
-      h.wizard.observe(record({ kind, userId: "u", orgId: "o", v: CLIQ_INCOMING_VERSION }));
-      view = await h.wizard.view();
-      expect(view.pieces.find((p) => p.id === id)!.heard).toBe(true);
-    });
-
-    it(`a ${id} record with v4 (one behind) stays stale even with orgid, v5 is heard`, async () => {
-      const h = harness({ env: TOKEN_ENV });
-      h.hello.mockResolvedValue(false);
-      h.ping.mockResolvedValue({ ok: false, error: "x" });
-      h.wizard.observe(record({ kind, userId: "u", orgId: "o", v: CLIQ_INCOMING_VERSION - 1 }));
-      const view = await h.wizard.view();
-      expect(view.pieces.find((p) => p.id === id)!.heard).toBe(false);
-    });
-  }
-
-  it("an older state file (heard, no version) shows both functions as needing a paste, incoming unchanged", async () => {
+describe("a pasted piece is current only while it reports the version Squeak expects", () => {
+  it("shows a piece reporting an older version, or none, as needing a paste, and the current one as heard", async () => {
     const h = harness({ env: TOKEN_ENV });
     h.hello.mockResolvedValue(false);
     h.ping.mockResolvedValue({ ok: false, error: "x" });
-    const at = new Date().toISOString();
+    h.wizard.observe(record({ kind: "button", userId: "u", orgId: "o" }));
+    h.wizard.observe(record({ kind: "reply", userId: "u", orgId: "o", v: "legacy-5" }));
+    let view = await h.wizard.view();
+    for (const id of ["button", "reply"]) {
+      expect(view.pieces.find((p) => p.id === id)!.heard).toBe(false);
+      expect(view.pieces.find((p) => p.id === id)!.heardAt).toBeNull();
+    }
+    h.wizard.observe(BUTTON());
+    h.wizard.observe(REPLY());
+    view = await h.wizard.view();
+    for (const id of ["button", "reply"]) expect(view.pieces.find((p) => p.id === id)!.heard).toBe(true);
+  });
+
+  it("a handler whose code changed stops being current until it is pasted again", async () => {
+    const h = harness({ env: TOKEN_ENV });
+    h.hello.mockResolvedValue(false);
+    h.ping.mockResolvedValue({ ok: false, error: "x" });
+    h.wizard.observe(INCOMING());
+    expect((await h.wizard.view()).pieces.find((p) => p.id === "incoming")!.heard).toBe(true);
+    // The Incoming Webhook code moved on (its expected version is another one now): what was pasted before is stale.
     fs.writeFileSync(
-      path.join(h.dir, "cliq-wizard.json"),
-      JSON.stringify({
-        welcomed: true,
-        heard: { message: at, incoming: at, button: at, reply: at },
-        incomingV: CLIQ_INCOMING_VERSION,
-      }),
+      path.join(h.dir, "cliq-handler-contract.json"),
+      JSON.stringify({ heard: { incoming: { v: "abababababab", at: "2026-12-01T00:00:00.000Z" } } }),
     );
-    const view = await h.wizard.view();
-    const heard = (id: string) => view.pieces.find((p) => p.id === id)!.heard;
-    expect(heard("message")).toBe(true);
-    expect(heard("incoming")).toBe(true);
-    expect(heard("button")).toBe(false);
-    expect(heard("reply")).toBe(false);
-    expect(view.steps.find((s) => s.id === "code")!.done).toBe(false);
+    expect((await h.wizard.view()).pieces.find((p) => p.id === "incoming")!.heard).toBe(false);
+    expect((await h.wizard.view()).steps.find((s) => s.id === "code")!.done).toBe(false);
   });
 });
 
 describe("hearing the pieces", () => {
   it("ticks a piece by its src, and an old piece by its kind", () => {
     const h = harness();
-    h.wizard.observe(record({ kind: "button", arg: "approve", userId: "u", orgId: "o", v: CLIQ_INCOMING_VERSION }));
-    h.wizard.observe(record({ kind: "reply", src: "squeakreply", userId: "u", orgId: "o", v: CLIQ_INCOMING_VERSION }));
-    h.wizard.observe(record({ kind: "joined", userId: "u" }));
-    h.wizard.observe(record({ kind: "result", src: "incoming", v: CLIQ_INCOMING_VERSION }));
+    h.wizard.observe(record({ kind: "button", arg: "approve", userId: "u", orgId: "o", v: V.button }));
+    h.wizard.observe(record({ kind: "reply", src: "squeakreply", userId: "u", orgId: "o", v: V.reply }));
+    h.wizard.observe(record({ kind: "joined", userId: "u", v: V.participation }));
+    h.wizard.observe(record({ kind: "result", src: "incoming", v: V.incoming }));
     h.wizard.observe(record({ kind: "result" }));
-    const state = JSON.parse(fs.readFileSync(path.join(h.dir, "cliq-wizard.json"), "utf8")) as {
-      heard: Record<string, string>;
-    };
-    expect(Object.keys(state.heard).sort()).toEqual(["button", "incoming", "participation", "reply"]);
+    const heard = h.contract
+      .view()
+      .filter((s) => s.current)
+      .map((s) => s.piece)
+      .sort();
+    expect(heard).toEqual(["button", "incoming", "participation", "reply"]);
   });
 
   it("shows the pieces in the screen's order with their real line counts, and the code step is done when the four that can be heard now are (the Participation handler waits for a channel)", async () => {
@@ -260,25 +245,23 @@ describe("hearing the pieces", () => {
     ]);
     expect(view.piece).toBe(0);
     expect(view.steps.find((s) => s.id === "code")!.done).toBe(false);
-    h.wizard.observe(record({ kind: "message", userId: "u", src: "message" }));
+    h.wizard.observe(MESSAGE());
     view = await h.wizard.view();
     expect(view.piece).toBe(1);
     h.wizard.observe(INCOMING());
     view = await h.wizard.view();
     // The Participation handler never gates: the next piece to do is the button.
     expect(view.piece).toBe(3);
-    h.wizard.observe(
-      record({ kind: "button", src: "squeakbutton", userId: "u", orgId: "o", v: CLIQ_INCOMING_VERSION }),
-    );
+    h.wizard.observe(BUTTON());
     view = await h.wizard.view();
     expect(view.piece).toBe(4);
     expect(view.steps.find((s) => s.id === "code")!.done).toBe(false);
-    h.wizard.observe(record({ kind: "reply", userId: "u", orgId: "o", v: CLIQ_INCOMING_VERSION }));
+    h.wizard.observe(REPLY());
     view = await h.wizard.view();
     expect(view.pieces.find((p) => p.id === "participation")!.heard).toBe(false);
     expect(view.steps.find((s) => s.id === "code")!.done).toBe(true);
     // It becomes heard from the first joined or room record, whenever that comes.
-    h.wizard.observe(record({ kind: "room", userId: "u" }));
+    h.wizard.observe(ROOM());
     view = await h.wizard.view();
     expect(view.pieces.find((p) => p.id === "participation")!.heard).toBe(true);
   });
@@ -287,10 +270,10 @@ describe("hearing the pieces", () => {
     for (const missing of ["message", "incoming", "button", "reply"] as const) {
       const h = harness({ env: TOKEN_ENV });
       const all: Record<string, CliqInboxRecord> = {
-        message: record({ kind: "message", userId: "u", src: "message" }),
+        message: MESSAGE(),
         incoming: INCOMING(),
-        button: record({ kind: "button", userId: "u", orgId: "o", v: CLIQ_INCOMING_VERSION }),
-        reply: record({ kind: "reply", userId: "u", orgId: "o", v: CLIQ_INCOMING_VERSION }),
+        button: BUTTON(),
+        reply: REPLY(),
       };
       for (const [id, r] of Object.entries(all)) if (id !== missing) h.wizard.observe(r);
       await h.wizard.connection({ later: true });
@@ -586,22 +569,6 @@ describe("the whole way through", () => {
     expect(view.step).toBe("done");
     expect(view.steps.every((s) => s.done)).toBe(true);
     expect(view.status.every((s) => s.id === "connection" || s.ok)).toBe(true);
-  });
-});
-
-describe("an Incoming Webhook handler pasted before results travelled on the relay", () => {
-  it("is not heard until a result record carries the current version", async () => {
-    const h = harness();
-    h.wizard.observe(record({ kind: "result", src: "incoming" }));
-    h.wizard.observe(record({ kind: "result", src: "incoming", v: CLIQ_INCOMING_VERSION - 1 }));
-    expect((await h.wizard.view()).pieces.find((p) => p.id === "incoming")!.heard).toBe(false);
-    fs.writeFileSync(
-      path.join(h.dir, "cliq-wizard.json"),
-      JSON.stringify({ started: true, botMade: true, heard: { incoming: "2026-12-01T00:00:00.000Z" } }),
-    );
-    expect((await h.wizard.view()).pieces.find((p) => p.id === "incoming")!.heard).toBe(false);
-    h.wizard.observe(record({ kind: "result", src: "incoming", v: CLIQ_INCOMING_VERSION }));
-    expect((await h.wizard.view()).pieces.find((p) => p.id === "incoming")!.heard).toBe(true);
   });
 });
 

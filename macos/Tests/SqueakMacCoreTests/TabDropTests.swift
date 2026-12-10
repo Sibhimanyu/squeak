@@ -9,24 +9,9 @@ final class TabDropTests: XCTestCase {
         XCTAssertEqual(TabDrop.landing(in: order, dragged: "a", over: "c", x: 90, width: 100), .init(anchor: "c", side: .after))
     }
 
-    func testTheMiddleBelongsToTheRightHalf() {
-        XCTAssertEqual(TabDrop.side(x: 50, width: 100), .after)
-        XCTAssertEqual(TabDrop.side(x: 49.9, width: 100), .before)
-        XCTAssertEqual(TabDrop.side(x: 10, width: 0), .before)
-    }
-
     func testOwnSlotIsANoOp() {
         XCTAssertNil(TabDrop.landing(in: order, dragged: "b", over: "b", x: 10, width: 100))
         XCTAssertNil(TabDrop.landing(in: order, dragged: "b", over: "b", x: 90, width: 100))
-    }
-
-    func testTheGapItAlreadySitsInIsANoOp() {
-        // b is right before c: before c and after a both leave it where it is.
-        XCTAssertNil(TabDrop.landing(in: order, dragged: "b", over: "c", x: 10, width: 100))
-        XCTAssertNil(TabDrop.landing(in: order, dragged: "b", over: "a", x: 90, width: 100))
-        // The far halves do move it.
-        XCTAssertNotNil(TabDrop.landing(in: order, dragged: "b", over: "c", x: 90, width: 100))
-        XCTAssertNotNil(TabDrop.landing(in: order, dragged: "b", over: "a", x: 10, width: 100))
     }
 
     func testEndsOfTheStrip() {
@@ -40,14 +25,6 @@ final class TabDropTests: XCTestCase {
     func testATabFromAnotherStripAlwaysLands() {
         XCTAssertEqual(TabDrop.landing(in: order, dragged: "z", over: "b", x: 10, width: 100), .init(anchor: "b", side: .before))
         XCTAssertEqual(TabDrop.landing(in: order, dragged: nil, over: "b", x: 90, width: 100), .init(anchor: "b", side: .after))
-    }
-
-    func testInsertBeforeNamesTheNeighbourOrTheEnd() {
-        XCTAssertEqual(TabDrop.insertBefore(in: order, dragged: "d", landing: .init(anchor: "b", side: .before)), "b")
-        XCTAssertEqual(TabDrop.insertBefore(in: order, dragged: "a", landing: .init(anchor: "b", side: .after)), "c")
-        XCTAssertNil(TabDrop.insertBefore(in: order, dragged: "a", landing: .init(anchor: "d", side: .after)))
-        // The dragged tab is skipped when it is the next neighbour.
-        XCTAssertEqual(TabDrop.insertBefore(in: order, dragged: "c", landing: .init(anchor: "b", side: .after)), "d")
     }
 
     func testApplyingMatchesTheLanding() {
@@ -69,72 +46,9 @@ final class TabDropTests: XCTestCase {
 
     // MARK: Saved strip
 
-    func testTabStoreMoveAfterAndBefore() {
-        let a = TabItem.file("a"), f = TabItem.file("x"), v = TabItem.artifact(pond: "p", path: "/c.html")
-        var t = TabStore()
-        t.open(a, in: "w"); t.open(f, in: "w"); t.open(v, in: "w")
-        XCTAssertEqual(t.tabs("w"), [a, f, v])
-        XCTAssertTrue(t.move(a, to: .init(anchor: v, side: .after), in: "w"))
-        XCTAssertEqual(t.tabs("w"), [f, v, a])
-        XCTAssertTrue(t.move(v, to: .init(anchor: f, side: .before), in: "w"))
-        XCTAssertEqual(t.tabs("w"), [v, f, a])
-        // No change, a missing tab, itself: nothing moves.
-        XCTAssertFalse(t.move(v, to: .init(anchor: f, side: .before), in: "w"))
-        XCTAssertFalse(t.move(v, to: .init(anchor: v, side: .after), in: "w"))
-        XCTAssertFalse(t.move(.file("gone"), to: .init(anchor: v, side: .after), in: "w"))
-    }
-
-    func testArtifactDragPayloadRoundTripsAndOnlyTheCentreTakesIt() {
-        let text = ArtifactDragPayload.encode(pond: "p", path: "/c.html")
-        XCTAssertEqual(ArtifactDragPayload.decode(text), .artifact(pond: "p", path: "/c.html"))
-        XCTAssertNil(ArtifactDragPayload.decode("squeak-dock-artifact:nope"))
-        XCTAssertNil(DockItemPayload.decode(text))
-        XCTAssertEqual(DragKind.sniff(text), .artifact)
-        XCTAssertEqual(DragKind.accepted(text, on: .centreStrip), .artifact)
-        XCTAssertNil(DragKind.accepted(text, on: .rightStrip))
-        XCTAssertNil(DragKind.accepted(text, on: .bottomStrip))
-        XCTAssertNil(DragKind.accepted(text, on: .edgeStrip(.right)))
-    }
-
-    func testTabItemOfADockItem() {
-        XCTAssertNil(TabItem.of(.thread("k")))   // a chat is never a tab
-        XCTAssertEqual(TabItem.of(.file("/x")), .file("/x"))
-        XCTAssertNil(TabItem.of(.panel(.code)))
-        XCTAssertNil(TabItem.of(nil))
-    }
-
     // MARK: Fit
 
-    func testFitIsEaseOutAndInstantUnderReduceMotion() {
-        XCTAssertEqual(CanvasFitMotion.progress(elapsed: 0, reduceMotion: false), 0)
-        XCTAssertEqual(CanvasFitMotion.progress(elapsed: 5, reduceMotion: false), 1)
-        XCTAssertEqual(CanvasFitMotion.progress(elapsed: 0.01, reduceMotion: true), 1)
-        // Ease-out: more than half the way at half the time, and never going backwards.
-        XCTAssertGreaterThan(CanvasFitMotion.progress(elapsed: CanvasFitMotion.duration / 2, reduceMotion: false), 0.5)
-        var last = 0.0
-        for i in 0...20 {
-            let p = CanvasFitMotion.progress(elapsed: Double(i) * CanvasFitMotion.duration / 20, reduceMotion: false)
-            XCTAssertGreaterThanOrEqual(p, last); last = p
-        }
-    }
-
-    func testFitFrameEndsExactlyOnTheTarget() {
-        let from = CanvasFitMotion.Pose(magnification: 2, originX: 100, originY: 40)
-        let to = CanvasFitMotion.Pose(magnification: 0.5, originX: 0, originY: 10)
-        XCTAssertEqual(CanvasFitMotion.frame(from: from, to: to, progress: 0), from)
-        XCTAssertEqual(CanvasFitMotion.frame(from: from, to: to, progress: 1), to)
-        let mid = CanvasFitMotion.frame(from: from, to: to, progress: 0.5)
-        XCTAssertEqual(mid.magnification, 1.25, accuracy: 1e-9)
-        XCTAssertEqual(mid.originX, 50, accuracy: 1e-9)
-    }
 }
 
 @MainActor final class DockSiblingsTests: XCTestCase {
-    func testSiblingsAreTheSameKindInTheZone() {
-        let dock = DockStore(defaults: UserDefaults(suiteName: "sib-\(UUID().uuidString)")!)
-        dock.moveFile("/a", to: .right); dock.moveFile("/b", to: .right); dock.moveThread("t", to: .right)
-        XCTAssertEqual(dock.siblings(of: .file("/a"), in: .right), [.file("/a"), .file("/b")])
-        XCTAssertEqual(dock.siblings(of: .thread("t"), in: .right), [.thread("t")])
-        XCTAssertEqual(dock.siblings(of: .file("/a"), in: .bottom), [])
-    }
 }

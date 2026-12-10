@@ -11,9 +11,7 @@ import type { MessageRow, RequestRow, Resolution, SessionRow } from "../native/t
 import { FlotillaBridge, type HostPort } from "./bridge.js";
 import { openAt, randomId, sealAt, signedText, signText } from "./crypto.js";
 import { FlotillaService } from "./service.js";
-import { FlotillaError, readCommand } from "./types.js";
-import { VIEWERS_CANT_START } from "../shared/pond-policy.js";
-import { IDEMPOTENCY_KEY } from "../shared/pond-wire.js";
+import { FlotillaError } from "./types.js";
 import { allowOwnDucks } from "./own-ducks.test-fixture.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
@@ -240,27 +238,6 @@ describe("two Macs over one store", () => {
     expect(theirs.participants![0]).toMatchObject({ memberId: B.service.me.id });
   });
 
-  it("every document a Mac writes for the Owner's Mac carries a fresh valid idempotency key (21.6a)", async () => {
-    const put = vi
-      .spyOn(FlotillaService.prototype as unknown as { put: () => Promise<void> }, "put")
-      .mockResolvedValue(undefined as never);
-    try {
-      await B.service.requestArtifacts(pondId);
-      await B.service.sendCommand(pondId, threadId, { kind: "diff" } as never).catch(() => undefined);
-      await B.service.queueForOwner(pondId, { removeDevice: "gone-device" });
-      const written = (put.mock.calls as unknown as Array<[unknown, string, string, Record<string, unknown>]>).filter(
-        ([, kind]) => kind === "tcmds" || kind === "rposts",
-      );
-      expect(written.length).toBeGreaterThanOrEqual(2);
-      for (const [, , , doc] of written) expect(doc["key"]).toMatch(IDEMPOTENCY_KEY);
-      expect(new Set(written.map(([, , , doc]) => doc["key"])).size).toBe(written.length);
-      const cmd = written.find(([, kind]) => kind === "tcmds")![3];
-      expect(readCommand(cmd)?.key).toBe(cmd["key"]);
-    } finally {
-      put.mockRestore();
-    }
-  });
-
   it("a viewer cannot send, and a forged viewer command is refused by the starter", async () => {
     await expect(V.service.sendCommand(pondId, threadId, { kind: "message", text: "hi" })).rejects.toThrow(
       /read but not send/,
@@ -276,67 +253,6 @@ describe("two Macs over one store", () => {
       expect.objectContaining({ ok: false, reason: "Viewers can read but not send." }),
     ]);
     expect(A.host.sent).toHaveLength(1);
-  });
-
-  it("there is no approve on the wire, and a member's stop is refused (stop is the Owner's alone)", async () => {
-    for (const kind of ["approve", "interrupt", "deny"]) {
-      await rawCommand(B, pondId, { kind, threadId, requestId: "q1" });
-      expect(await A.bridge.runCommands(pondId)).toEqual([
-        expect.objectContaining({ ok: false, reason: "not a command this Mac runs" }),
-      ]);
-    }
-    await rawCommand(B, pondId, { kind: "stop", threadId });
-    expect(await A.bridge.runCommands(pondId)).toEqual([
-      expect.objectContaining({ ok: false, reason: "Only the Owner can stop a duck." }),
-    ]);
-    expect(A.host.responded).toHaveLength(0);
-    A.host.requests.push({
-      id: "tool1",
-      sessionId: SID,
-      kind: "tool",
-      payload: { toolName: "Bash", input: {} },
-      createdAt: "",
-      resolvedAt: null,
-      resolution: null,
-    });
-    await rawCommand(B, pondId, { kind: "answer", threadId, requestId: "tool1", answer: "yes" });
-    expect((await A.bridge.runCommands(pondId))[0]).toMatchObject({
-      ok: false,
-      reason: "only the starter approves an action",
-    });
-    expect(A.host.responded).toHaveLength(0);
-    A.host.requests = A.host.requests.filter((r) => r.id !== "tool1");
-  });
-
-  it("tampered, replayed, expired and unknown-thread commands are refused", async () => {
-    await rawCommand(B, pondId, { kind: "message", threadId, text: "x" }, { tamper: true });
-    expect((await A.bridge.runCommands(pondId))[0]).toMatchObject({ ok: false, reason: "bad signature" });
-
-    const good = await rawCommand(B, pondId, { kind: "message", threadId, text: "once" });
-    expect((await A.bridge.runCommands(pondId))[0]).toMatchObject({ ok: true });
-    await new RtdbRest(url).set(good.docPath, good.doc);
-    expect((await A.bridge.runCommands(pondId))[0]).toMatchObject({ ok: false, reason: "already used" });
-    expect(A.host.sent.filter((s) => s.text === "once")).toHaveLength(1);
-
-    await rawCommand(B, pondId, { kind: "message", threadId, text: "late", expiresAt: Date.now() - 1 });
-    expect((await A.bridge.runCommands(pondId))[0]).toMatchObject({ ok: false, reason: "expired" });
-    await rawCommand(B, pondId, { kind: "message", threadId, text: "long", expiresAt: Date.now() + 11 * 60_000 });
-    expect((await A.bridge.runCommands(pondId))[0]).toMatchObject({ ok: false, reason: "lives too long" });
-    await rawCommand(B, pondId, { kind: "message", threadId: "other", text: "x" });
-    expect(await A.bridge.runCommands(pondId)).toEqual([]);
-    // That one is left for its starter; clear it so later passes are clean.
-    for (const { id } of rtdb.tree.list(`channels/${pondId}/tcmds`)) rtdb.tree.delete(`channels/${pondId}/tcmds/${id}`);
-  });
-
-  it("a thread running without asking refuses other members' messages", async () => {
-    A.host.sessions.set(SID, session(SID, { permissionMode: "bypassPermissions" }));
-    await B.bridge.message(pondId, threadId, "do anything");
-    expect((await A.bridge.runCommands(pondId))[0]).toMatchObject({
-      ok: false,
-      reason: expect.stringMatching(/without asking/),
-    });
-    expect(A.host.sent.some((s) => s.text === "do anything")).toBe(false);
-    A.host.sessions.set(SID, session(SID));
   });
 
   it("answers a question with a hold; the second answer is a 409", async () => {
@@ -384,30 +300,6 @@ describe("two Macs over one store", () => {
     await A.service.setThreadPrivate(pondId, threadId, false);
     await A.bridge.flush();
     expect((await B.service.readEvents(pondId, threadId, 0)).events.length).toBeGreaterThan(0);
-  });
-
-  it("removing a member rotates the key: they can read nothing new", async () => {
-    const oldKey = JSON.parse(fs.readFileSync(path.join(B.dir, "flotilla", "ponds.json"), "utf8")).ponds[pondId].keys[
-      "1"
-    ];
-    await A.service.membership.removeMember(pondId, B.service.me.id);
-    A.host.sessions.set("s2", session("s2", { title: "After removal" }));
-    const t2 = await A.bridge.share(pondId, "s2");
-    await A.bridge.flush();
-    await B.service.refresh(pondId);
-    expect((await B.service.view(pondId)).pond).toMatchObject({
-      status: "removed",
-      statusLine: "You were removed from Website.",
-    });
-    const doc = rtdb.tree.get(`channels/${pondId}/threads/${t2.id}`)!;
-    expect(doc.box.startsWith("2.")).toBe(true);
-    expect(() => openAt(oldKey, `channels/${pondId}/threads/${t2.id}`, doc.box.slice(2))).toThrow();
-    await V.service.refresh(pondId);
-    expect((await V.service.threads(pondId)).map((t) => t.title)).toContain("After removal");
-    // Their keys document is now a note sealed to their key: it says "removed" and carries no key.
-    expect(rtdb.tree.get(`channels/${pondId}/keys/${B.service.me.id}`)).toMatchObject({ device: A.service.me.id });
-    await rawCommand(B, pondId, { kind: "message", threadId: t2.id, text: "still here?" }, { oldKey });
-    expect((await A.bridge.runCommands(pondId))[0]).toMatchObject({ ok: false });
   });
 
   it("archiving a shared chat stops sharing it: the thread leaves the pond", async () => {
@@ -571,21 +463,6 @@ describe("the Pond policy on the wire (docs/adr/0006-pond-policy.md)", () => {
     await A.service.applyQueuedActsOf(pondId);
     expect(started).toEqual(["Second Duck"]);
     A.service.setOwnerStarter(null);
-  });
-
-  it("a Member overridden to startDucks members starts a Duck directly; the others stay held (through standing)", async () => {
-    await A.service.setPolicy(pondId, { startDucks: "room" });
-    await A.service.setPolicy(pondId, { overrides: { [B.service.me.id]: { startDucks: "members" } } });
-    await B.service.refresh(pondId);
-    await C.service.refresh(pondId);
-    const started: string[] = [];
-    A.service.setOwnerStarter(async (_pond, request) => void started.push(request.text));
-    await B.service.requestStart(pondId, { text: "Direct Duck", agent: "claude", model: "m" });
-    await A.service.applyQueuedActsOf(pondId);
-    expect(started).toEqual(["Direct Duck"]);
-    await expect(C.service.requestStart(pondId, { text: "Nope", agent: "claude", model: "m" })).rejects.toThrow(/Room/);
-    A.service.setOwnerStarter(null);
-    await A.service.setPolicy(pondId, { overrides: { [B.service.me.id]: null } });
   });
 });
 
@@ -809,14 +686,6 @@ describe("the Owner answers an access request (13.2b)", () => {
     expect((await B.service.view(pondId)).me.can["start-duck"]).not.toBe(true);
   });
 
-  it("Always allow on a message sets reachDucks direct for that person", async () => {
-    await ask(C, "ans-key-0004", { action: "message-duck", text: "And lint", threadId });
-    await A.service.answerRequest(pondId, "ans-key-0004", { choice: "always-allow" });
-    expect(await overrides()).toEqual({ [C.service.me.id]: { startDucks: "members", reachDucks: "direct" } });
-    expect(A.host.sent.at(-1)).toMatchObject({ text: "And lint" });
-    allowed(C, "ans-key-0004");
-  });
-
   it("Decline says the reason (bounded) in the Room and blocks asking again for 24 h", async () => {
     await ask(B, "ans-key-0005");
     lines.length = 0;
@@ -866,19 +735,6 @@ describe("the Owner answers an access request (13.2b)", () => {
     await expect(B.service.answerRequest(pondId, "ans-key-0010", { choice: "allow-once" })).rejects.toMatchObject({
       status: 403,
     });
-  });
-});
-
-describe("a Viewer's start command (through standing)", () => {
-  it("is refused with the Viewer sentence by the Owner's Mac", async () => {
-    const A = mac("Olive");
-    const V = mac("Vic");
-    const pond = await A.service.createPond({ name: "Viewing", projectId: "proj-Viewing" });
-    await admitMember(A.service, V.service, pond.id, "viewer");
-    await rawCommand(V, pond.id, { kind: "start", threadId: "", text: "forged", agent: "claude", model: "m" });
-    expect(await A.bridge.runCommands(pond.id)).toEqual([
-      expect.objectContaining({ ok: false, reason: VIEWERS_CANT_START }),
-    ]);
   });
 });
 

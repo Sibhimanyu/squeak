@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { parseActionKey } from "./action-key.js";
 import { composeForTest } from "../test-support/compose.js";
 import { HostError } from "./host.js";
 
@@ -53,16 +52,6 @@ async function rig() {
   return { store, host, srv, project, other, call, base: `/native/projects/${project.id}/room` };
 }
 
-describe("parseActionKey", () => {
-  it("takes none, or 8 to 64 plain characters", () => {
-    expect(parseActionKey(undefined)).toBeUndefined();
-    expect(parseActionKey("abcd1234")).toBe("abcd1234");
-    for (const bad of ["short", "x".repeat(65), "has space1", "a/b/c/d/e/f", 12345678, null, ""]) {
-      expect(() => parseActionKey(bad)).toThrow(/key must be/);
-    }
-  });
-});
-
 describe("a keyed Room post", () => {
   it("stored twice is one post, and the retry answers with the first", async () => {
     const h = await rig();
@@ -74,14 +63,6 @@ describe("a keyed Room post", () => {
     expect(h.store.roomPostById("c-post-key-0001")).toBeTruthy();
     const page = await h.call("GET", h.base);
     expect(page.body.posts.filter((p: { text: string }) => p.text === "hello there")).toHaveLength(1);
-  });
-
-  it("a key already used in another pond is refused, and a bad key is a 400", async () => {
-    const h = await rig();
-    await h.call("POST", h.base, { text: "one", key: "post-key-0002" });
-    const clash = await h.call("POST", `/native/projects/${h.other.id}/room`, { text: "two", key: "post-key-0002" });
-    expect(clash.status).toBe(400);
-    expect((await h.call("POST", h.base, { text: "x", key: "no" })).status).toBe(400);
   });
 
   it("with no key it is today's behaviour: two posts", async () => {

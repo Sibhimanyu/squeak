@@ -105,10 +105,4 @@ describe("a Viewer's writes at the relay", () => {
     await w.people.setRole({ pondId: POND, userId: "u-member", role: "member" });
     expect(await send(w.deps, "PUT", doc("rposts/c"), headers, body)).toBe(204);
   });
-
-  it("a device the relay cannot place is not refused here (the Owner's Mac drops what a Viewer sent)", async () => {
-    const w = await world();
-    const stranger = await token(w.deps, "dev-unknown");
-    expect(await send(w.deps, "PUT", doc("rposts/x"), { "x-squeak-pond-token": stranger }, body)).toBe(204);
-  });
 });

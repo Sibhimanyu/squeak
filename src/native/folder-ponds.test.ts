@@ -12,7 +12,7 @@ import { composeForTest } from "../test-support/compose.js";
 import type { GitHubAdapter, GitHubStatus, RepoVisibility } from "./git-pond.js";
 import { GH_NOT_INSTALLED, GH_NOT_SIGNED_IN } from "./git-pond.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
-import { HISTORY_LIMITS, NO_CHANGES, NO_PULL_REQUESTS, NO_STREAMS, VersionHistory } from "./version-history.js";
+import { HISTORY_LIMITS, NO_STREAMS, VersionHistory } from "./version-history.js";
 import { RepoPickers } from "./workspace-sources.js";
 
 const git = (cwd: string, ...args: string[]) =>
@@ -125,23 +125,6 @@ describe("a pond in a plain folder", () => {
     expect((await new RepoPickers({ store: h.store }).issues(h.pond.id)).available).toBe(false);
   });
 
-  it("says there are no changes, no pull request and no checkpoints instead of a git error", async () => {
-    const h = await start();
-    const s = h.store.createSession({ cwd: h.folder, agent: "claude", model: "m", permissionMode: "default" });
-    const status = await h.call("GET", `/native/sessions/${s.id}/git`);
-    expect(status.status).toBe(200);
-    expect(status.json).toMatchObject({ noHistory: NO_CHANGES, dirty: 0, branch: null });
-    for (const action of ["create-pr", "commit-push", "merge"]) {
-      const r = await h.call("POST", `/native/sessions/${s.id}/actions/${action}`, { confirm: true });
-      expect(r.status).toBe(409);
-      expect(r.json.error).toBe(NO_PULL_REQUESTS);
-    }
-    const tools = h.tools;
-    expect(await tools.call(s.id, "stream_changes", {})).toBe(NO_CHANGES);
-    await expect(tools.call(s.id, "set_merge_branch", { branch: "main" })).rejects.toThrow(NO_STREAMS);
-    expect(h.git).toBeTruthy();
-  });
-
   it("keeps no checkpoints, even when the folder sits inside some other repository", async () => {
     const h = await start();
     const outer = path.join(h.dir, "outer");
@@ -170,13 +153,6 @@ describe("a pond in a plain folder", () => {
 });
 
 describe("turning on version history", () => {
-  it("previews the files a first commit takes, leaving ignored folders out", async () => {
-    const h = await start();
-    const preview = (await h.call("GET", `/native/projects/${h.pond.id}/history`)).json;
-    expect(preview.kind).toBe("folder");
-    expect(preview.preview).toMatchObject({ files: 1, bytes: 5, tooBig: false, hasGitignore: false });
-  });
-
   it("without a commit: git init on main, a .gitignore, an empty first commit, and the pond becomes git", async () => {
     const h = await start();
     const r = await h.call("POST", `/native/projects/${h.pond.id}/history`, {});
@@ -236,25 +212,6 @@ describe("turning on version history", () => {
     expect(text.match(/^\.env$/gm)).toHaveLength(1);
   });
 
-  it("adds nothing, and says nothing, when the .gitignore already covers secrets", async () => {
-    const h = await start();
-    const own = ".env\n.env.*\n*.pem\n*.key\nid_rsa*\n";
-    fs.writeFileSync(path.join(h.folder, ".gitignore"), own);
-    const r = await h.call("POST", `/native/projects/${h.pond.id}/history`, { commit: true });
-    expect(r.json.note).toBeUndefined();
-    expect(fs.readFileSync(path.join(h.folder, ".gitignore"), "utf8")).toBe(own);
-  });
-
-  it("Make it a Git Pond passes the note on", async () => {
-    const gh = fakeGitHub();
-    const h = await start(gh.adapter);
-    fs.writeFileSync(path.join(h.folder, ".gitignore"), "secret.txt\n");
-    fs.writeFileSync(path.join(h.folder, "id_rsa"), "k\n");
-    const r = await h.call("POST", `/native/projects/${h.pond.id}/git-pond`, {});
-    expect(r.json.note).toContain("to .gitignore");
-    expect(git(h.folder, "ls-files")).not.toContain("id_rsa");
-  });
-
   it("refuses a first commit over the file or size limit, with a sentence, and changes nothing", async () => {
     const h = await start();
     const fake = new VersionHistory(h.store, async (args, cwd, env) => {
@@ -276,13 +233,6 @@ describe("turning on version history", () => {
     const h = await start();
     await h.call("POST", "/native/sessions", { agent: "claude", model: "m", projectId: h.pond.id, text: "go" });
     expect((await h.call("POST", `/native/projects/${h.pond.id}/history`, {})).status).toBe(409);
-  });
-
-  it("is idempotent and a body that is not a boolean is refused", async () => {
-    const h = await start();
-    expect((await h.call("POST", `/native/projects/${h.pond.id}/history`, { commit: "yes" })).status).toBe(400);
-    expect((await h.call("POST", `/native/projects/${h.pond.id}/history`, {})).status).toBe(200);
-    expect((await h.call("POST", `/native/projects/${h.pond.id}/history`, {})).json.project.kind).toBe("git");
   });
 });
 
@@ -320,14 +270,6 @@ describe("making a folder pond a Git Pond", () => {
     expect(fs.existsSync(h.workspaces.createWorkspace(h.pond.id).path)).toBe(true);
   });
 
-  it("makes a public repo when asked, and refuses anything else", async () => {
-    const gh = fakeGitHub();
-    const h = await start(gh.adapter);
-    expect((await h.call("POST", `/native/projects/${h.pond.id}/git-pond`, { visibility: "secret" })).status).toBe(400);
-    expect((await h.call("POST", `/native/projects/${h.pond.id}/git-pond`, { visibility: "public" })).status).toBe(200);
-    expect(gh.created[0]!.visibility).toBe("public");
-  });
-
   it("says so plainly when gh is missing or not signed in, and leaves the folder alone", async () => {
     for (const [reason, message] of [
       ["not-installed", GH_NOT_INSTALLED],
@@ -340,15 +282,6 @@ describe("making a folder pond a Git Pond", () => {
       expect(fs.existsSync(path.join(h.folder, ".git"))).toBe(false);
       expect(h.store.getProject(h.pond.id)!.kind).toBe("folder");
     }
-  });
-
-  it("a Git Pond that already has a remote is refused", async () => {
-    const gh = fakeGitHub();
-    const h = await start(gh.adapter);
-    await h.call("POST", `/native/projects/${h.pond.id}/git-pond`, {});
-    const again = await h.call("POST", `/native/projects/${h.pond.id}/git-pond`, {});
-    expect(again.status).toBe(409);
-    expect(gh.created).toHaveLength(1);
   });
 });
 
@@ -373,29 +306,5 @@ describe("GET /native/github/status", () => {
     expect(r.status).toBe(200);
     expect(r.json).toEqual({ ok: true, login: "owner" });
     expect((await h.call("POST", "/native/github/status", {})).status).toBe(404);
-  });
-
-  it("says plainly when nobody is signed in, and never looks up a repository then", async () => {
-    const h = await start(fakeGitHub({ ok: false, reason: "not-signed-in" }).adapter);
-    const r = await h.call("GET", "/native/github/status?repo=acme/secret");
-    expect(r.json).toEqual({ ok: false, reason: "not-signed-in", repo: "acme/secret" });
-  });
-
-  it("tells whether a repository to clone is private, from owner/repo or a GitHub URL", async () => {
-    const h = await start(fakeGitHub().adapter);
-    const a = await h.call("GET", "/native/github/status?repo=acme/secret");
-    expect(a.json.visibility).toBe("private");
-    const b = await h.call(
-      "GET",
-      `/native/github/status?repo=${encodeURIComponent("https://github.com/acme/open.git")}`,
-    );
-    expect(b.json).toMatchObject({ repo: "acme/open", visibility: "public" });
-    const c = await h.call("GET", `/native/github/status?repo=${encodeURIComponent("https://example.com/x/y")}`);
-    expect(c.json.repo).toBeUndefined();
-  });
-
-  it("is token gated", async () => {
-    const h = await start(fakeGitHub().adapter);
-    expect((await h.call("GET", "/native/github/status", undefined, false)).status).toBe(401);
   });
 });

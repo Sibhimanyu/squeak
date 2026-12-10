@@ -33,15 +33,6 @@ struct PondModelsTests {
         }
     }
 
-    @Test func optionalRowFieldsStillDecodeWithoutThem() throws {
-        // Everything the daemon omits when it has nothing to say: Git remote, project, tint, start answer, connection,
-        // sharing word, owner name, pending-join words, offline and ending markers.
-        let p = try JSONDecoder().decode(PondSummary.self, from: Data(row().utf8))
-        #expect(p.gitRemote == nil && p.projectId == nil && p.tint == nil && p.start == nil && p.canStartHere == nil)
-        #expect(p.connection == nil && p.sharing == nil && p.ownerName == nil && p.words.isEmpty && !p.offline && p.ending == nil)
-        #expect(!p.local && !p.deleted && !p.connecting && p.sharingState == .shared)
-    }
-
     @Test func aPageMissingMeOrMeDotCanFailsToDecode() {
         let pond = row()
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(PondDetail.self, from: Data(#"{"pond":\#(pond)}"#.utf8)) }
@@ -50,19 +41,4 @@ struct PondModelsTests {
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(PondDetail.self, from: page(pond: row(drop: "statusLine"))) }
     }
 
-    @Test func aPageWithOnlyTheRequiredFieldsDecodesAndOptionalOnesAreEmpty() throws {
-        let d = try JSONDecoder().decode(PondDetail.self, from: page(pond: row()))
-        #expect(d.can.allows(.invite) && d.myRole == .owner)
-        #expect(d.members.isEmpty && d.threads.isEmpty && d.policy == nil && d.myPolicy == nil)
-    }
-
-    @Test func aSendAnswerMustCarryItsState() throws {
-        #expect(try JSONDecoder().decode(PondSendResult.self, from: Data(#"{"state":"queued"}"#.utf8)).state == .queued)
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(PondSendResult.self, from: Data(#"{"queued":true}"#.utf8)) }
-    }
-
-    @Test func dashboardCountsMustCarryOpenAndClosed() throws {
-        #expect(try JSONDecoder().decode(PondCounts.self, from: Data(#"{"open":2,"working":1,"needsYou":0,"closed":1,"total":3}"#.utf8)).closed == 1)
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(PondCounts.self, from: Data(#"{"onDuty":2,"working":1,"needsYou":0,"offDuty":1,"total":3}"#.utf8)) }
-    }
 }

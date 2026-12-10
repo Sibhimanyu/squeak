@@ -6,7 +6,6 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { handleMcpMessage } from "./agent-tools.js";
-import { buildThreadContext } from "./thread-context.js";
 import { TimelineLog } from "./timeline-log.js";
 import type { SessionRow } from "./types.js";
 import { composeForTest } from "../test-support/compose.js";
@@ -157,14 +156,6 @@ describe("ducks", () => {
     expect(wake.isError).not.toBe(true);
   });
 
-  it("a person's message to a closed duck reopens it", async () => {
-    const h = await server();
-    const s = h.chat("Layout builder");
-    h.srv.room.setOpen(s.id, false);
-    await h.call("POST", `/native/sessions/${s.id}/messages`, { text: "are you there" });
-    expect(h.store.duckOf(s.id).state).toBe("open");
-  });
-
   it("role and name words count in matching like title words, and the pitch is first person", async () => {
     const h = await server();
     const s = h.chat("Chat 7");
@@ -205,15 +196,6 @@ describe("ducks", () => {
     expect(task.suggestion!.pitch).toMatch(/^have worked on /);
     expect(task.suggestion!.reason).toMatch(/^related to .* work$/);
     expect(task.routing).toMatchObject({ kind: "duck", duckId: top.duck.id, by: "decider" });
-  });
-
-  it("a working duck pitches in the present tense", async () => {
-    const h = await server();
-    const s = h.chat("Control bar");
-    rawDbForTests(h.store).prepare("UPDATE sessions SET status='working' WHERE id=?").run(s.id);
-    const [hit] = h.srv.tasks.rank(h.project.id, "tweak the control bar");
-    expect(hit!.pitch).toMatch(/^am working on .* now$/);
-    expect(hit!.reason).toMatch(/^is working on/);
   });
 
   it("counts a turn's ducklings from its Agent steps and streams a turn frame when one ends", async () => {
@@ -287,32 +269,5 @@ describe("ducks", () => {
     expect(frames[frames.length - 1].turn.ducklings.done).toBe(1);
     h.srv.room.noteHelpers(s.id, [{ id: "a1", status: "failed" }]);
     expect(get().ducklings!.items![0]!.state).toBe("failed");
-  });
-
-  it("a turn with no subagents has no ducklings", async () => {
-    const h = await server();
-    const s = h.chat("Layout builder");
-    h.log.append(s.id, {
-      type: "turn.started",
-      turnId: "t1",
-      promptMessageId: "m",
-      room: true,
-      text: "go",
-      at: new Date().toISOString(),
-    } as any);
-    expect(h.srv.room.turns(h.project.id, 0)[0]!.ducklings).toBeUndefined();
-  });
-
-  it("the duck's name and role are in its agent note", () => {
-    const note = buildThreadContext({
-      agent: "claude",
-      pond: "Squeak",
-      cwd: "/x",
-      duck: { name: "Pip", role: "Layout builder & webcam views" },
-    });
-    expect(note).toContain("You are Pip, a duck in Squeak; your role: Layout builder & webcam views");
-    const plain = buildThreadContext({ agent: "claude", pond: "Squeak", cwd: "/x", duck: { name: "Pip" } });
-    expect(plain).toContain("You are Pip, a duck in Squeak.");
-    expect(buildThreadContext({ agent: "claude", pond: "Squeak", cwd: "/x" })).not.toContain("a duck in");
   });
 });

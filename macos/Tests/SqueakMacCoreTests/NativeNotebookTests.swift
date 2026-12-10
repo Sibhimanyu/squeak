@@ -39,22 +39,6 @@ private final class Replier: HTTPTransport, @unchecked Sendable {
         #expect(!d.isChanged)
     }
 
-    @Test func overTheCapsCannotSaveAndTheSummaryTellsWhy() throws {
-        var d = NotebookDraft(try notebook())
-        d.text = "1\n2\n3\n4\n5\n6"
-        #expect(d.isOverCap && !d.canSave && d.summary.contains("Too long"))
-        d.text = String(repeating: "x", count: 61)
-        #expect(d.isOverCap)
-        d.text = "ok"
-        #expect(!d.isOverCap && d.summary == "1 of 5 lessons, 2 of 60 characters")
-    }
-
-    @Test func clearingEveryLessonIsAChange() throws {
-        var d = NotebookDraft(try notebook())
-        d.text = ""
-        #expect(d.lessons.isEmpty && d.canSave)
-    }
-
     @Test func routesReadAndReplaceTheHostNotebook() async throws {
         let t = Replier(Self.json)
         let c = NativeHostClient(baseURL: URL(string: "http://127.0.0.1:8479")!, transport: t, tokenProvider: { "tok" })

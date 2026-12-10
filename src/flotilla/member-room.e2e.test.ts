@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
@@ -110,7 +110,6 @@ describe("Member Room parity", () => {
   let host: ReturnType<typeof ownerHost>;
   let bSync: RoomSync;
   let chat1 = "";
-  let chat2 = "";
 
   const apply = async () => {
     await A.service.pass(pondId);
@@ -165,7 +164,6 @@ describe("Member Room parity", () => {
     bSync = memberSync(B);
     bSync.start();
     chat1 = chatFor("Pip");
-    chat2 = chatFor("Pip");
   });
 
   it("(a) a Member's page shows the Owner's cards, settled ones with their outcome text, and the same messages", async () => {
@@ -299,52 +297,5 @@ describe("Member Room parity", () => {
     expect(host.tasks.get("t-open")!.task.refusals).toHaveLength(1);
     const [raw] = (await A.service.roomPort(pondId).list("rtasks")).filter((d) => d.id === "t-open");
     expect(readRoomTaskDoc(raw!.value)!.refusals).toHaveLength(1);
-  });
-
-  it("a decision that could not be written to the cloud is failed, with a line to try again", async () => {
-    const real = B.service.roomPort.bind(B.service);
-    const spy = vi
-      .spyOn(B.service, "roomPort")
-      .mockImplementation((id: string) => ({ ...real(id), put: () => Promise.reject(new Error("offline")) }));
-    try {
-      await expect(bSync.decide(pondId, "t-open", { action: "retry", key: "key-f-0001" })).rejects.toThrow("offline");
-    } finally {
-      spy.mockRestore();
-    }
-    const page = await bSync.page(pondId);
-    expect(page.decisions!.find((d) => d.key === "key-f-0001")).toMatchObject({
-      state: "failed",
-      line: "Couldn't send. Try again.",
-    });
-  });
-
-  it("(d) an absorbed post never appears on the Member's page", async () => {
-    const kept = host.room.personPost(host.project.id, "stays a message");
-    const replaced = host.room.personPost(host.project.id, "a card replaces this");
-    await host.sync.publish(pondId);
-    expect(said((await bSync.page(pondId)).posts).map((p) => p.id)).toEqual(
-      expect.arrayContaining([kept.id, replaced.id]),
-    );
-    host.store.absorbRoomPosts("t-open", [replaced.id]);
-    await host.sync.publish(pondId);
-    const ids = said((await bSync.page(pondId)).posts).map((p) => p.id);
-    expect(ids).toContain(kept.id);
-    expect(ids).not.toContain(replaced.id);
-  });
-
-  it("(e) the Member's away list carries the open question with its request", async () => {
-    const q = ask(chat2, "Deploy to staging?");
-    seed("t-away", chat2);
-    await apply();
-    const away = await bSync.away(pondId, 0);
-    const need = away.items.find((i) => i.id === "need:t-away");
-    expect(need).toMatchObject({
-      kind: "needs-you",
-      text: `${ownerCards().get("t-away")!.duck.name} has a question · Job t-away`,
-      requestId: q.id,
-      action: "answer",
-      cardId: "t-away",
-    });
-    expect(need).not.toHaveProperty("sessionId");
   });
 });

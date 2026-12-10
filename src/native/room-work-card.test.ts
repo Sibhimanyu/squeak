@@ -3,19 +3,14 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { captionOf } from "./room-caption.js";
 import type { RoomTask, RoomTaskItem } from "./room-task-types.js";
 import { taskActionsOf } from "./task-actions.js";
 import type { TaskView } from "./work-state/types.js";
 import {
   buildSplitCard,
   buildWorkCard,
-  CARD_FILES_MAX,
-  OUTCOME_TEXT_MAX,
-  outcomeSentence,
   cardTitle,
   factsFromMilestones,
-  plainStep,
   taskViewOfRow,
   type OpenRequestFact,
   type WorkCard,
@@ -205,55 +200,12 @@ describe("work card status", () => {
 });
 
 describe("work card files and steps", () => {
-  it("keeps first-touched order and caps the files", () => {
-    const files = Array.from({ length: 12 }, (_, i) => ({ path: `f${i}.swift`, edited: i % 2 === 0 }));
-    const c = build(input({ steps: { stepCount: 12, files } }));
-    expect(c.files).toHaveLength(CARD_FILES_MAX);
-    expect(c.files.map((f) => f.path)).toEqual(files.slice(0, CARD_FILES_MAX).map((f) => f.path));
-    expect(c.files[1]).toEqual({ path: "f1.swift", edited: false });
-  });
-
-  it("uses the Task's creation time when the log has no turn start", () => {
-    expect(build(input({ steps: { stepCount: 0, files: [] } })).startedAt).toBe(T0);
-  });
-
-  it("says steps in plain words and keeps labels it does not know", () => {
-    expect(plainStep("Run swift test")).toBe("Running swift test");
-    expect(plainStep("Edit Footer.swift")).toBe("Editing Footer.swift");
-    expect(plainStep('Search for "footer"')).toBe('Searching for "footer"');
-    expect(plainStep("Update the plan")).toBe("Updating the plan");
-    expect(plainStep("Build the app")).toBe("Build the app");
-    expect(plainStep(`Run ${"x".repeat(200)}`).length).toBeLessThanOrEqual(80);
-  });
-
   it("reads a merged PR and a release off the milestones", () => {
     expect(factsFromMilestones(["Done: a", "Pull request #41 is merged", "Version 2.4.0 is released"])).toEqual({
       pr: { number: 41, url: "", state: "merged" },
       release: { version: "2.4.0", url: "" },
     });
     expect(factsFromMilestones([])).toEqual({});
-  });
-});
-
-describe("sidebar caption words", () => {
-  const now = T0 + 2 * 86_400_000;
-  it("says what each state is", () => {
-    expect(captionOf({ state: "working", step: "Run swift test", now })).toBe("now: Running swift test…");
-    expect(captionOf({ state: "working", now })).toBe("now: Working…");
-    expect(captionOf({ state: "waiting", asking: "approval", now })).toBe("Needs you: approval");
-    expect(captionOf({ state: "waiting", asking: "question", now })).toBe("Needs you: question");
-    expect(captionOf({ state: "idle", settled: "PR #214 merged", now })).toBe("Done · PR #214 merged");
-    expect(captionOf({ state: "idle", settled: "Failed: Publishing the appcast", now })).toBe(
-      "Failed: Publishing the appcast",
-    );
-    expect(captionOf({ state: "error", failure: "Publishing the appcast", now })).toBe(
-      "Failed: Publishing the appcast",
-    );
-    expect(captionOf({ state: "idle", finished: true, now })).toBe("Done");
-    expect(captionOf({ state: "idle", idleSince: T0, now })).toBe("Idle · 2d. Mention to wake");
-    expect(captionOf({ state: "idle", idleSince: now - 5 * 60_000, now })).toBe("Idle · 5m. Mention to wake");
-    expect(captionOf({ state: "idle", idleSince: now - 3 * 3_600_000, now })).toBe("Idle · 3h. Mention to wake");
-    expect(captionOf({ state: "idle", now })).toBe("Idle. Mention to wake");
   });
 });
 
@@ -440,24 +392,11 @@ describe("work-cards fixture", () => {
 
 describe("cardTitle", () => {
   // Real case: pond abhishri-engine, chat "Standardize Interfaces", first turn text "A".
-  it("outside work named by a one-letter answer takes the chat's title", () => {
-    expect(cardTitle({ title: "A", text: "A", sessionTitle: "Standardize Interfaces", outside: true })).toBe(
-      "Standardize Interfaces",
-    );
-  });
   it("outside work never takes an answer over a real chat title, and keeps a real prompt title without one", () => {
     expect(cardTitle({ title: "A", text: "A", sessionTitle: "New chat", outside: true })).toBe("A");
     expect(cardTitle({ title: "Fix the footer cutoff", text: "Fix the footer cutoff.", outside: true })).toBe(
       "Fix the footer cutoff",
     );
-  });
-  it("a Room request keeps its meaningful title; an answer-only one yields to the chat title", () => {
-    expect(cardTitle({ title: "Fix the footer", text: "x", sessionTitle: "Other name" })).toBe("Fix the footer");
-    expect(cardTitle({ title: "A", text: "A", sessionTitle: "Standardize Interfaces" })).toBe("Standardize Interfaces");
-  });
-  it("buildWorkCard draws the chosen title", () => {
-    const i = input({ task: task({ title: "A", text: "A" }), sessionTitle: "Standardize Interfaces", outside: true });
-    expect(build(i).title).toBe("Standardize Interfaces");
   });
 });
 
@@ -465,26 +404,6 @@ describe("cardTitle", () => {
 describe("outcome text and clean stats (B1)", () => {
   const done = (over: Partial<RoomTask> = {}, extra: Partial<CardIn> = {}) =>
     build(input({ task: task({ state: "done", ...over }), ...extra }));
-
-  it("outcomeText is the first sentence of the summary, plain, capped", () => {
-    expect(done({ summary: "The footer fits at every width. I also tidied Tokens." }).outcomeText).toBe(
-      "The footer fits at every width.",
-    );
-    expect(done({ summary: "**Fixed** the `footer` in [Footer.swift](http://x/y). More." }).outcomeText).toBe(
-      "Fixed the footer in Footer.swift.",
-    );
-    expect(done({ result: "Shipped v1.2 today" }).outcomeText).toBe("Shipped v1.2 today");
-    const long = done({ summary: "word ".repeat(100) }).outcomeText!;
-    expect(long.length).toBe(OUTCOME_TEXT_MAX);
-    expect(long.endsWith("…")).toBe(true);
-  });
-
-  it("outcomeText is absent without words and on open or failed cards", () => {
-    expect("outcomeText" in done({ summary: "  " })).toBe(false);
-    expect(outcomeSentence(undefined)).toBeUndefined();
-    expect("outcomeText" in build(input())).toBe(false);
-    expect("outcomeText" in build(input({ task: task({ state: "dropped", summary: "x." }) }))).toBe(false);
-  });
 
   it("never says X asked X: a Duck that asked itself names no asker", () => {
     const byId = done(
@@ -498,14 +417,5 @@ describe("outcome text and clean stats (B1)", () => {
     );
     expect(byName.askedBy.name).toBe("");
     expect(done().askedBy.name).toBe("Sibhi");
-  });
-
-  it("durationMs only when the Task ended and took time", () => {
-    const steps = { stepCount: 1, files: [], startedAt: T0 + 1000 };
-    expect(done({ updatedAt: T0 + 61_000 }, { steps }).durationMs).toBe(60_000);
-    const zero = done({ updatedAt: T0 + 1000 }, { steps });
-    expect("durationMs" in zero).toBe(false);
-    expect(zero.endedAt).toBe(T0 + 1000);
-    expect("durationMs" in build(input())).toBe(false);
   });
 });

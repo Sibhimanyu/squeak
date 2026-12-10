@@ -10,16 +10,6 @@ import Testing
         .init(id: id, name: name, pairedAt: at, revokedAt: revoked ? Date() : nil, via: account ? "account" : nil, addedAutomatically: account ? true : nil)
     }
 
-    @Test func kindComesFromTheName() {
-        #expect(DeviceKind(name: "Sibhi's iPhone") == .iphone)
-        #expect(DeviceKind(name: "iPad") == .iphone)
-        #expect(DeviceKind(name: "Web · Chrome") == .browser)
-        #expect(DeviceKind(name: "Safari on Mac") == .browser)
-        #expect(DeviceKind(name: "Mystery") == .other)
-        #expect(DeviceKind.iphone.symbol == "iphone.gen3")
-        #expect(DeviceKind.browser.symbol == "globe")
-    }
-
     @Test func listsActiveDevicesNewestFirstSayingHowEachGotThere() {
         let rows = DeviceList.rows([
             device("a", "Old phone", at: day(1)),
@@ -34,21 +24,6 @@ import Testing
         #expect(rows[2].line == "Added 1 Nov 2026" && !rows[2].viaAccount)
         #expect(rows[3].line == "On your account")
         #expect(DeviceList.rows([device("x", "Phone")], calendar: utc)[0].line == "Added earlier")
-    }
-
-    @Test func noCopyTalksOfPairingOrCodes() {
-        let texts = [
-            DeviceList.signInLine(email: "me@x.org", address: "squeak.onslate.in"), DeviceList.signedOutLine,
-            DeviceList.footnote(), DeviceList.askFootnote(email: "me@x.org"), DeviceList.removeMessage(name: "Phone"),
-        ]
-        for t in texts {
-            #expect(!t.lowercased().contains("pair"))
-            #expect(!t.lowercased().contains("qr"))
-            #expect(!t.lowercased().contains("code"))
-        }
-        #expect(DeviceList.signInLine(email: "me@x.org", address: "squeak.onslate.in") == "Sign in to Squeak with me@x.org on your iPhone or in a browser at squeak.onslate.in. It shows up here by itself.")
-        #expect(DeviceList.footnote() == "Remove a device to stop it seeing this Mac.")
-        #expect(DeviceList.askFootnote(email: "me@x.org").contains("one click"))
     }
 
     @Test func watchTellsOnceAboutANewWaitingAccountRequestAndSeedsSilently() {

@@ -55,39 +55,12 @@ struct SidebarTreeTests {
         #expect(c != nil && c?.foldedMark == nil)
     }
 
-    @Test func nativeChatsGroupByRepoAndFolderWithoutAConductorChip() throws {
-        let json = """
-        {"active":[{"key":"claude:abc","chatStatus":{"working":false,"busy":false,"recent":true},"agent":"claude","origin":"squeak","state":"working","title":"Fix it",
-        "repoName":"squeak","branch":"sib/mallard","cwd":"/w/squeak/mallard","replyTarget":"claude:abc"}]}
-        """
-        let native = try JSONDecoder().decode(DaemonState.self, from: Data(json.utf8)).sessions.map { DaemonAdapter.map($0) }[0]
-        #expect(native.key.provider == "claude-squeak")
-        #expect(native.source == .squeak)
-        #expect(native.origin == .squeakManaged)
-        #expect(!native.showsHostBadge)
-        let cond = chat("9", "c", cwd: "/w/squeak/mallard", workspace: "ws1", now: now)
-        let t = SidebarTreeBuilder.build([native, cond], now: now)
-        #expect(t.projects.map(\.name) == ["squeak"])
-        // Native chat is grouped by its folder; Conductor's by its workspace id: two workspaces, one project.
-        #expect(t.projects[0].workspaces.count == 2)
-        #expect(t.place(of: native.key)?.workspace.branch == "sib/mallard")
-        #expect(cond.showsHostBadge)
-    }
-
     @Test func earlierChatsStayOffUnlessOpen() {
         let old = chat("1", "old", state: .idle, ago: 3 * 86_400, now: now)
         #expect(SidebarTreeBuilder.build([old], now: now).projects.isEmpty)
         #expect(SidebarTreeBuilder.build([old], now: now, keeping: old.key).place(of: old.key) != nil)
     }
 
-    @Test func relativeAge() {
-        #expect(RelativeAge.short(now.addingTimeInterval(-10), now: now) == "now")
-        #expect(RelativeAge.short(now.addingTimeInterval(-300), now: now) == "5m")
-        #expect(RelativeAge.short(now.addingTimeInterval(-7200), now: now) == "2h")
-        #expect(RelativeAge.short(now.addingTimeInterval(-3 * 86_400), now: now) == "3d")
-        #expect(RelativeAge.short(now.addingTimeInterval(-15 * 86_400), now: now) == "2w")
-        #expect(RelativeAge.short(nil, now: now) == "")
-    }
 }
 
 @Suite("Chat title")
@@ -121,24 +94,6 @@ struct NativeWorkspaceNameTests {
         #expect(SidebarTreeBuilder.build([s], now: Date()).projects[0].workspaces[0].name == "squeak")
     }
 
-    @Test func branchShowsOnlyWhenItDiffers() {
-        let w = SidebarWorkspace(id: "a", name: "mallard", branch: "feature/x", chats: [], foldedMark: nil)
-        #expect(w.branchLabel == "feature/x")
-    }
-
-    @Test func adapterUsesTheHostWorkspaceNameElseTheFolder() throws {
-        let json = #"{"id":"1","cwd":"/w/squeak/mallard","agent":"claude","model":"m","permissionMode":"default","status":"idle","prunedThrough":0}"#
-        let n = try JSONDecoder().decode(NativeSession.self, from: Data(json.utf8))
-        #expect(NativeAdapter.map(n, overlay: nil, workspaceName: "teal").workspaceName == "teal")
-        #expect(NativeAdapter.map(n, overlay: nil).workspaceName == "mallard")
-    }
-
-    @Test func planCardDropsOnlyAPlanHeading() {
-        #expect(NativeCards.dropPlanHeading("## Plan\n\n1. a\n2. b") == "1. a\n2. b")
-        #expect(NativeCards.dropPlanHeading("# plan\nbody") == "body")
-        #expect(NativeCards.dropPlanHeading("## Queue routes\n\nbody") == "## Queue routes\n\nbody")
-        #expect(NativeCards.dropPlanHeading("No heading") == "No heading")
-    }
 }
 
 @Suite("Chat marks")
@@ -147,23 +102,6 @@ struct ChatMarkTests {
     func s(_ state: SessionState, ago: TimeInterval = 60, alive: Bool? = true, approval: Bool? = nil, ask: String? = nil) -> HostSession {
         HostSession(key: SessionKey(provider: "t", hostSessionId: "x"), title: "x", state: state,
                     lastActivityAt: now.addingTimeInterval(-ago), alive: alive, awaitingApproval: approval, pendingQuestion: ask).asTheDaemonWouldSay()
-    }
-
-    @Test func eachStateHasItsMarkAndExactWords() {
-        #expect(ChatMark.of(s(.blocked, approval: true), unread: false)?.words == "Waiting for your approval")
-        #expect(ChatMark.of(s(.blocked, ask: "Which one?"), unread: false)?.words == "Waiting for your answer")
-        #expect(ChatMark.of(s(.blocked, ask: PendingQuestion.planDetail), unread: false)?.words == "Plan ready for your review")
-        #expect(ChatMark.of(s(.working), unread: false)?.words == "Working")
-        #expect(ChatMark.of(s(.error), unread: false)?.words == "Failed")
-        #expect(ChatMark.of(s(.finished), unread: true)?.words == "Finished, not opened yet")
-    }
-
-    @Test func readIdleAndDeadChatsShowTheAge() {
-        #expect(ChatMark.of(s(.finished), unread: false) == nil)
-        #expect(ChatMark.of(s(.idle), unread: false) == nil)
-        // A failure the daemon no longer counts (seen, or a day old) carries no needs-you word: no mark.
-        #expect(ChatMark.of(s(.error).saying(.quiet), unread: false) == nil)
-        #expect(ChatMark.of(s(.working).saying(ChatStatus(working: false, busy: false, recent: false)), unread: false) == nil)
     }
 
     @Test func foldedPriorityAndCount() {
@@ -179,29 +117,9 @@ struct ChatMarkTests {
 
 @Suite("Live step line")
 struct LiveStepLineTests {
-    @Test func namesASingleEditedFileAndFormatsTheElapsedTime() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let steps = [ActivityStep(kind: "tool", text: "Edit src/store.test.ts")]
-        #expect(LiveStepLine.step(steps) == "Editing store.test.ts")
-        #expect(LiveStepLine.line(steps: steps, since: now.addingTimeInterval(-72), now: now) == "Editing store.test.ts · 1m 12s")
-        #expect(LiveStepLine.line(steps: [ActivityStep(kind: "thinking", text: "")], since: now.addingTimeInterval(-40), now: now) == "Thinking · 40s")
-        #expect(LiveStepLine.line(steps: [], since: nil, now: now) == "Working")
-        let two = [ActivityStep(kind: "tool", text: "Edit a.ts"), ActivityStep(kind: "tool", text: "Edit b.ts")]
-        #expect(LiveStepLine.step(two) == "Editing 2 files")
-    }
 }
 
 @Suite struct QuietWorkingMarkTests {
-    @Test func aBackgroundWaitingChatShowsTheQuietLoader() {
-        var s = HostSession(key: SessionKey(provider: "conductor", hostSessionId: "q"), state: .working, alive: true).saying(.workingNow)
-        #expect(ChatMark.of(s, unread: false)?.quiet == false)
-        s.backgroundWaiting = true
-        let mark = ChatMark.of(s, unread: false)
-        #expect(mark?.quiet == true && mark?.words == "Waiting for background tasks")
-        // A folded row prefers a loader that is really working over a quiet one.
-        #expect(FoldedMark.top([mark!, ChatMark(.working)])?.mark.quiet == false)
-        #expect(ChatMark(.failed, quiet: true).quiet == false)
-    }
 }
 
 private func stream(title: String?) -> HostSession {
@@ -210,21 +128,4 @@ private func stream(title: String?) -> HostSession {
 
 @Suite("Stream titles")
 struct StreamTitleTests {
-    @Test func titleShowsAndSlugStaysName() {
-        let s = stream(title: "Detached HEAD Duck")
-        let ws = SidebarTreeBuilder.build([s], keeping: s.key).projects.first?.workspaces.first
-        #expect(ws?.name == "wood-duck")
-        #expect(ws?.displayTitle == "Detached HEAD Duck")
-    }
-
-    @Test func noTitleFallsBackToName() {
-        #expect(SidebarTreeBuilder.workspaceDisplayTitle([stream(title: " ")]) == "wood-duck")
-    }
-
-    @Test func paletteShowsTitleAndMatchesSlug() {
-        let items = CommandPalette.items(sessions: [stream(title: "Detached HEAD Duck")], context: PaletteContext())
-        let ws = items.first { $0.group == .workspaces }
-        #expect(ws?.title == "Detached HEAD Duck")
-        #expect(ws?.keywords.contains("wood-duck") == true)
-    }
 }

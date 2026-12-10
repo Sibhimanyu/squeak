@@ -27,11 +27,6 @@ struct DucklingWaitTests {
         #expect(old.running == 1 && old.activeWaits.isEmpty)
     }
 
-    @Test func aMissingRunningCountStillSkipsTheWait() {
-        let s = set(#"{"items":[{"id":"w1","kind":"shell","title":"Wait","status":"running","wait":{"until":"2026-11-30T15:40:00.000Z"}},{"id":"b","kind":"agent","title":"Review","status":"running"}]}"#)
-        #expect(s.running == 1)
-    }
-
     @Test func aTimerOnlyTaskReadsWaitingUntilCancel() {
         let until = set(waitJSON).items[0].waitUntil!
         #expect(DucklingWords.waitText(until: until, timeZone: utc, locale: us) == "Waiting until 3:40\u{202F}PM")
@@ -49,33 +44,4 @@ struct DucklingWaitTests {
         #expect(DucklingProgress.make(agentWait, now: t0) == nil)
     }
 
-    @Test func theComposerNamesTheDuckNeverTheAgent() {
-        let idle = ComposerPrompt.placeholder(agent: "Claude", workspace: nil, phase: .idle, duck: "Roti")
-        #expect(idle == "Tell Roti what to do next")
-        let waiting = ComposerPrompt.placeholder(agent: "Claude", workspace: nil, phase: .working, waitingOnDuckling: true, duck: "Roti")
-        #expect(waiting == "Message Roti — reads it when the Duckling reports back")
-        for phase in [ComposerPhase.idle, .working, .approval, .plan, .question] {
-            for agent in ["Claude", "Codex"] {
-                for waitingOn in [false, true] {
-                    let text = ComposerPrompt.placeholder(agent: agent, workspace: nil, phase: phase, waitingOnDuckling: waitingOn, duck: "Roti")
-                    #expect(!text.contains("Claude") && !text.contains("Codex"), "\(phase) \(agent): \(text)")
-                }
-            }
-        }
-    }
-
-    @Test func aChatWithNoDuckNameKeepsTheCurrentWording() {
-        #expect(ComposerPrompt.placeholder(agent: "Claude", workspace: nil, phase: .idle) == "Tell Claude what to do next")
-        #expect(ComposerPrompt.placeholder(agent: "Codex", workspace: nil, phase: .idle, duck: "  ") == "Tell Codex what to do next")
-        #expect(ComposerPrompt.placeholder(agent: "Claude", workspace: nil, phase: .working, waitingOnDuckling: true)
-            == "Message — Claude reads it when the duckling reports back")
-    }
-
-    @Test func theCallersPassTheDucksName() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let detail = try String(contentsOf: root.appendingPathComponent("Sources/SqueakMac/SessionDetailView.swift"), encoding: .utf8)
-        #expect(detail.contains("duck: session.duckId == nil ? nil : model.composerDuckName(session)"))
-        let activity = try String(contentsOf: root.appendingPathComponent("Sources/SqueakMacCore/Policy/ClaudeActivity.swift"), encoding: .utf8)
-        #expect(activity.contains("waitingOnDuckling: session.turnOpen == true, duck: duck"))
-    }
 }

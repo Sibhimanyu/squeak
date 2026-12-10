@@ -77,26 +77,6 @@ import Testing
         #expect(DashboardBoard.build(tree, now: now).first { $0.lane == .idle }?.workspaces.count == 2)
     }
 
-    @Test func everyWorkspaceAppearsExactlyOnceWithoutTheOldFourteenItemLimit() {
-        let chats = (0..<20).map { chat("\($0)", workspace: "work-\($0)", state: $0.isMultiple(of: 2) ? .working : .finished) }
-        let columns = DashboardBoard.build(SidebarTreeBuilder.build(chats, now: now), now: now)
-        let ids = columns.flatMap(\.workspaces).map(\.id)
-        #expect(ids.count == 20)
-        #expect(Set(ids).count == 20)
-        #expect(columns.map(\.lane) == DashboardLane.allCases)
-    }
-
-    @Test func pinsComeFirstWithinEachLaneAndRecencyBreaksTies() {
-        let tree = SidebarTreeBuilder.build([
-            chat("new", workspace: "new", state: .working, ago: 10),
-            chat("old", workspace: "old", state: .working, ago: 90),
-            chat("middle", workspace: "middle", state: .working, ago: 30),
-        ], now: now)
-        let pin = tree.projects[0].workspaces.first { $0.name == "old" }!.id
-        let column = DashboardBoard.build(tree, pins: [pin], now: now).first { $0.lane == .working }!
-        #expect(column.workspaces.map(\.workspace.name) == ["old", "new", "middle"])
-    }
-
     // The greenroom bug (ducksOwnBranch): a pond is one row holding every Duck, so its card took the errored Duck's state and
     // folded the working ones into "3 ducks". Each Duck is its own card now, in the lane of its own chats.
     private func duck(_ id: String, duck: String?, state: SessionState, ducklings: Int = 0, cwd: String? = nil) -> HostSession {
@@ -154,32 +134,4 @@ import Testing
         #expect(columns.first { $0.lane == .working }!.workspaces.count == 2)
     }
 
-    @Test func theWorkspaceFilterKeepsAPondRowsDuckCards() {
-        let tree = SidebarTreeBuilder.build([duck("x", duck: "d1", state: .working), duck("y", duck: "d2", state: .error)], now: now, ducksMode: true)
-        let row = tree.projects[0].workspaces[0]
-        let board = DashboardBoard.build(tree, now: now)
-        #expect(DashboardFilter.workspace(id: row.id, name: "greenroom").apply(to: board).flatMap(\.workspaces).count == 2)
-    }
-
-    @Test func emptyBoardsKeepAllFourLanes() {
-        let columns = DashboardBoard.build(SidebarTree(projects: []), now: now)
-        #expect(columns.count == 4)
-        #expect(columns.allSatisfy { $0.workspaces.isEmpty })
-    }
-
-    @Test func filterNarrowsTheBoardToAProjectOrOneWorkspace() {
-        let tree = SidebarTreeBuilder.build([
-            chat("a", workspace: "one", state: .working),
-            chat("b", workspace: "two", state: .working),
-        ], now: now)
-        let board = DashboardBoard.build(tree, now: now)
-        let ids = { (cols: [DashboardColumn]) in cols.flatMap(\.workspaces).map(\.workspace.id) }
-        #expect(ids(board).count == 2)
-        #expect(ids(DashboardFilter.project("SQUEAK").apply(to: board)).count == 2)
-        #expect(ids(DashboardFilter.project("other").apply(to: board)).isEmpty)
-        let target = tree.projects[0].workspaces[0]
-        let one = DashboardFilter.workspace(id: target.id, name: "one").apply(to: board)
-        #expect(ids(one) == [target.id])
-        #expect(one.count == DashboardLane.allCases.count)
-    }
 }

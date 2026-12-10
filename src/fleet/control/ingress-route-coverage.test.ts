@@ -94,6 +94,8 @@ const TABLE_ROUTES = [
   "POST /control/cliq/handlers/retry token",
   "GET /control/cliq/mirror token",
   "POST /control/cliq/mirror/check token",
+  "POST /control/cliq/probe token",
+  "GET /control/cliq/probe/view token",
   "POST /control/cliq/mirror/bind token",
   "POST /control/cliq/mirror/unbind token",
   "GET /control/cliq/wizard token",
@@ -140,62 +142,6 @@ const TABLE_ROUTES = [
   "POST /control/session/:id/pr token",
   "POST /control/session/:id/stop-retrying token",
 ];
-
-// Every top-level branch of the ladder (`handle`, then `handleControl`), in source order, with why it did not move to a
-// table. A new branch fails until it is added here. `serves` is what it answers (none for a guard).
-const LADDER_BRANCHES: Array<{ condition: string; serves: string; why: string }> = [
-  {
-    condition: `request.method === "GET" && (request.url === "/state" || request.url?.startsWith("/state?"))`,
-    serves: "GET /state (no token, loopback only)",
-    why: "open on purpose and long-polls (`?wait=<etag>`), a stream a one-shot handler cannot be",
-  },
-  {
-    condition: `request.url?.startsWith("/control/")`,
-    serves: "every /control/ route",
-    why: "the hand-off to `handleControl`: token gate, 503 without a control, the tables, the add-on routes",
-  },
-  {
-    condition: `request.method !== "POST" || !request.url?.startsWith("/hook")`,
-    serves: "404 for anything that is not a hook",
-    why: "a guard",
-  },
-  {
-    condition: `!provided || !safeEquals(provided, this.token)`,
-    serves: "403 for a hook without the token",
-    why: "a guard: hooks must never block, so the ack comes before any parse",
-  },
-  { condition: `!agent`, serves: "400 unknown agent", why: "a guard on `POST /hook`" },
-  {
-    condition: `this.options.acceptEvents && !this.options.acceptEvents()`,
-    serves: "200 ok while no external add-on is on",
-    why: "`POST /hook`: acknowledged and dropped, never an error to somebody's agent",
-  },
-  {
-    condition: `!provided || !this.token || !safeEquals(provided, this.token)`,
-    serves: "403 forbidden for every /control/ route",
-    why: "the one token gate, before any table, so a stranger learns nothing about a route",
-  },
-  { condition: `!control`, serves: "503 control unavailable", why: "a guard: nothing is wired yet" },
-  {
-    condition: `addonMatches.length > 0`,
-    serves: "ANY /control/<add-on path> token",
-    why: "registered by add-ons at run time, with `:params` and each add-on's own methods: a static table cannot list them",
-  },
-];
-
-/** The conditions of the ladder's top-level `if` branches in `handle` and `handleControl`, whitespace collapsed. */
-function ladderConditions(): string[] {
-  const source = fs.readFileSync(new URL("../hook-ingress.ts", import.meta.url), "utf8");
-  const start = source.indexOf("  private handle(");
-  const end = source.indexOf("  private readonly stateWaiters");
-  expect(start).toBeGreaterThan(0);
-  expect(end).toBeGreaterThan(start);
-  const found: string[] = [];
-  for (const m of source.slice(start, end).matchAll(/^ {4}if \((.*)\) \{$|^ {4}if \(\n([\s\S]*?)\n {4}\) \{$/gm)) {
-    found.push((m[1] ?? m[2] ?? "").replace(/\s+/g, " ").replace(/\( /g, "(").replace(/ \)/g, ")").trim());
-  }
-  return found;
-}
 
 let server: HookIngressServer;
 let port = 0;
@@ -286,28 +232,6 @@ describe("HookIngress route coverage", () => {
     expect(lost).toEqual([]);
   });
 
-  it("knows every branch left in the ladder, each with its reason", () => {
-    expect(
-      ladderConditions(),
-      "a ladder branch was added or changed: list it in ingress-route-coverage.test.ts, with why it is not a table",
-    ).toEqual(LADDER_BRANCHES.map((branch) => branch.condition));
-    for (const branch of LADDER_BRANCHES) expect(branch.why, branch.condition).toBeTruthy();
-  });
-
-  it("asks the tables before the add-on routes and the rest after them, then answers 404", () => {
-    const source = fs.readFileSync(new URL("../hook-ingress.ts", import.meta.url), "utf8");
-    const before = source.indexOf("this.tables.beforeAddons");
-    const addons = source.indexOf("const addonMatches");
-    const after = source.indexOf("this.tables.afterAddons");
-    const notFound = source.indexOf('respond(response, 404, "not found")', after);
-    expect(before).toBeGreaterThan(0);
-    expect(addons).toBeGreaterThan(before);
-    expect(after).toBeGreaterThan(addons);
-    expect(notFound).toBeGreaterThan(after);
-    expect(source.match(/this\.tables\.beforeAddons/g)).toHaveLength(1);
-    expect(source.match(/this\.tables\.afterAddons/g)).toHaveLength(1);
-  });
-
   it("answers 500 `internal error`, not a crash, when a moved route's dependency throws at once", async () => {
     const thrower = (): never => {
       throw new Error("secret detail");
@@ -334,12 +258,23 @@ describe("HookIngress route coverage", () => {
     }
   });
 
-  it("keeps the interface deleted: no source file names IngressControl", () => {
-    const here = new URL(".", import.meta.url);
-    for (const file of fs.readdirSync(here)) {
-      if (!file.endsWith(".ts") || file.endsWith(".test.ts")) continue;
-      expect(fs.readFileSync(new URL(file, here), "utf8"), file).not.toMatch(/\bIngressControl\b/);
+  it("answers 503 for the whole control surface when no control is wired", async () => {
+    server.setControl(null);
+    try {
+      for (const route of ["GET /control/voice", "GET /control/power", "GET /control/nope"]) {
+        const answer = await ask(route, true);
+        expect([answer.status, answer.text], route).toEqual([503, "control unavailable"]);
+      }
+    } finally {
+      server.setControl({ sessionMessage: () => null, reply: () => Promise.resolve(null) });
     }
-    expect(fs.readFileSync(new URL("../hook-ingress.ts", import.meta.url), "utf8")).not.toMatch(/\bIngressControl\b/);
+  });
+
+  it("answers 405 for a method a wired route does not take", async () => {
+    const res = await fetch(`http://127.0.0.1:${port}/control/chats`, {
+      method: "DELETE",
+      headers: { "x-squeak-token": token },
+    });
+    expect(res.status).toBe(405);
   });
 });

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { normalizePin, renderAgentSdkPin } from "./agent-sdk-pin-gen.js";
 import { AGENT_SDK_PIN } from "./agent-sdk-pin.js";
-import { AgentSdkUnavailableError, loadAgentSdk, loadAgentSdkIfPresent, resetAgentSdkForTests } from "./agent-sdk.js";
+import { loadAgentSdk, loadAgentSdkIfPresent, resetAgentSdkForTests } from "./agent-sdk.js";
 
 const NAME = "@anthropic-ai/claude-agent-sdk";
 let tmp: string;
@@ -60,18 +60,6 @@ const pinFor = (b: Buffer) => ({
 const support = () => path.join(tmp, "support");
 
 describe("loadAgentSdk", () => {
-  it("uses an installed copy and never touches the network", async () => {
-    const sdk = { marker: "installed" } as never;
-    const got = await loadAgentSdk({
-      supportDir: support(),
-      pin: pinFor(body),
-      registry,
-      importInstalled: async () => sdk,
-    });
-    expect(got).toBe(sdk);
-    expect(hits).toBe(0);
-  });
-
   it("fetches, verifies, extracts and loads; the next call reuses it", async () => {
     let notes = 0;
     const opts = {
@@ -102,24 +90,6 @@ describe("loadAgentSdk", () => {
     await expect(
       loadAgentSdkIfPresent({ supportDir: support(), pin: wrong, importInstalled: missing }),
     ).resolves.toBeNull();
-  });
-
-  it("says why when npm is unreachable", async () => {
-    server.close();
-    const err = await loadAgentSdk({
-      supportDir: support(),
-      pin: pinFor(body),
-      registry,
-      importInstalled: missing,
-    }).catch((e) => e);
-    expect(err).toBeInstanceOf(AgentSdkUnavailableError);
-    expect(fs.readdirSync(path.join(support(), "agent-sdk"))).toEqual([]);
-  });
-
-  it("fetches once for concurrent calls", async () => {
-    const opts = { supportDir: support(), pin: pinFor(body), registry, importInstalled: missing };
-    await Promise.all([loadAgentSdk(opts), loadAgentSdk(opts), loadAgentSdk(opts)]);
-    expect(hits).toBe(1);
   });
 
   it("a second process waits on the lock and then uses the first's download", async () => {

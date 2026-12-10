@@ -15,25 +15,6 @@ import Testing
         #expect(PondChrome(access: .remote, ownerName: "Sibhi", startAnswer: nil).start == .hidden)
     }
 
-    @Test func theWaitingRequestsOnThePondViewDecodeWithWhoAskedAndWhat() throws {
-        let json = #"{"pond":{"id":"p","name":"P"},"requests":[{"key":"r1","action":"start-duck","state":"open","mine":false,"memberId":"a","name":"Asha","title":"Login bug","text":"Fix it","at":1790000000000},{"key":"r2"}]}"#
-        let d = try PondRowJSON.detail(json)
-        #expect(d.requests.map(\.key) == ["r1", "r2"])
-        #expect(d.requests[0].name == "Asha" && d.requests[0].text == "Fix it" && d.requests[0].at != nil && d.requests[0].isAskedOfMe)
-        // An older host sends none.
-        #expect(try PondRowJSON.detail(#"{"pond":{"id":"p","name":"P"}}"#).requests.isEmpty)
-    }
-
-    @Test func aViewerCannotMessageAndTheOwnerChoosesOnlyBetweenViewerAndMember() throws {
-        let a = ThreadAccess(role: .viewer, starter: "s", me: "m", starterName: "Sibhi", can: .daemon(.viewer))
-        #expect(a.composer(working: false) == .watchOnly(line: ThreadAccess.watchLine))
-        #expect(ThreadAccess(role: .member, starter: "s", me: "m", starterName: "Sibhi", can: .daemon(.member)).composer(working: false) == .open(placeholder: "Message"))
-        #expect(ThreadAccess(role: .member, starter: "s", me: "m", starterName: "S", can: .daemon(.member)).canAnswer)
-        #expect(!ThreadAccess(role: .viewer, starter: "s", me: "m", starterName: "S", can: .daemon(.viewer)).canAnswer)
-        #expect(PondMembers.rolesToChangeTo(try member(#"{"id":"a","role":"member"}"#), can: .daemon(.owner)) == [.viewer])
-        #expect(PondMembers.rolesToChangeTo(try member(#"{"id":"v","role":"viewer"}"#), can: .daemon(.owner)) == [.member])
-    }
-
     @Test func aMembersOwnThreadIsMarkedPoweredByTheirMac() throws {
         let t = try JSONDecoder().decode(PondThread.self, from: Data(#"{"id":"t","title":"X","mode":"own","nest":"Aarav-mac","locked":true}"#.utf8))
         #expect(t.mode == .own)

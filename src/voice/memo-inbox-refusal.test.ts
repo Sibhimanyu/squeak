@@ -93,18 +93,6 @@ describe("MemoInbox: the Mac's clip on a refusal, and audio documents not writte
     expect(down?.status === "refused" && down.audio?.text).toBe(REFUSED_SAYS.noAnswering);
   });
 
-  it("sends text only to an add-on that does not, or when the clip is not ready", async () => {
-    withAudio = false;
-    const plain = await staleStatus();
-    expect(plain?.status === "refused" && plain.audio).toBeFalsy();
-    withAudio = true;
-    inbox.stop();
-    inbox = make({ speech: async () => undefined });
-    const late = await staleStatus();
-    expect(late).toMatchObject({ status: "refused" });
-    expect(late?.status === "refused" && late.audio).toBeFalsy();
-  });
-
   it("does not write an audio document again when its clips are unchanged under a new list", async () => {
     await inbox.publish();
     await waitFor(

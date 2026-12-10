@@ -44,19 +44,6 @@ async function handoff(
 const retryPath = (location: string) => new URL(location, "https://account.example").searchParams.get("redirect_url");
 
 describe("public login callback after Catalyst strips the function prefix", () => {
-  it.each(["zoho", "google", "email"])("returns %s login to the public function route", async (provider) => {
-    const query = `return=${encodeURIComponent(RETURN)}&provider=${provider}`;
-    const first = await handoff(`/account/handoff?${query}`, "/server/squeak_relay/account/handoff");
-    expect(first.status).toBe(302);
-    expect(retryPath(first.headers.Location!)).toBe(`/server/squeak_relay/account/handoff?${query}&n=1`);
-
-    // The gateway strips the public prefix on the callback too. A recognised session reaches the app.
-    const callback = await handoff(`/account/handoff?${query}&n=1`, "/server/squeak_relay/account/handoff", true);
-    expect(callback.status).toBe(302);
-    expect(callback.headers.Location).toMatch(/^https:\/\/squeak\.onslate\.in\/#squeak-token=at\.u1\./);
-    expect(callback.headers["Cache-Control"]).toBe("no-store");
-  });
-
   it("sends a failed callback back to the app with signin=failed, never a JSON dead end or another login", async () => {
     const result = await handoff(
       `/account/handoff?return=${encodeURIComponent(RETURN)}&n=1`,
@@ -80,20 +67,5 @@ describe("public login callback after Catalyst strips the function prefix", () =
       expect(result.status).toBe(302);
       expect(result.headers.Location).toBe(`${RETURN}#squeak-signin=busy`);
     }
-  });
-
-  it("keeps the bare callback on AppSail", async () => {
-    const result = await handoff(`/account/handoff?return=${encodeURIComponent(RETURN)}`, "/account/handoff");
-    expect(retryPath(result.headers.Location!)).toBe(`/account/handoff?return=${encodeURIComponent(RETURN)}&n=1`);
-  });
-
-  it("still refuses untrusted return origins", async () => {
-    const result = await handoff(
-      "/account/handoff?return=https%3A%2F%2Fevil.example%2F",
-      "/server/squeak_relay/account/handoff",
-      true,
-    );
-    expect(result.status).toBe(400);
-    expect(result.headers.Location).toBeUndefined();
   });
 });

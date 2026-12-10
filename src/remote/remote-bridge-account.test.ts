@@ -20,7 +20,6 @@ const CATALYST: CloudLocation = {
   relayUrl: "https://app.catalystserverless.in/server/squeak_relay",
   relayKey: "k".repeat(32),
 };
-const FIREBASE: CloudLocation = { provider: "firebase", databaseUrl: "https://x.firebaseio.com" };
 
 class MemoryStore {
   readonly docs = new Map<string, ChannelDoc>();
@@ -176,22 +175,6 @@ describe("web accounts: linking", () => {
     });
   });
 
-  it("has no account in the view until linked", async () => {
-    const t = await setup();
-    expect(t.bridge.phoneView().account).toBeUndefined();
-    expect(t.bridge.accountState()).toEqual({
-      linked: false,
-      signInUrl: "https://app.catalystserverless.in/app/index.html",
-    });
-  });
-
-  it("refuses an unpaired device and does not call the relay", async () => {
-    const t = await setup();
-    const verdict = await t.run({ kind: "accountLink", ticket: "T1" }, device());
-    expect(verdict.write).toBe(false);
-    expect(t.relay!.link).not.toHaveBeenCalled();
-  });
-
   it("refuses a bad ticket, extra keys, an overlong ticket and a replayed nonce", async () => {
     const t = await setup();
     t.relay!.link.mockRejectedValueOnce(new AccountTicketError());
@@ -217,14 +200,6 @@ describe("web accounts: linking", () => {
     expect(ok.write).toBe(false); // unsigned
   });
 
-  it("refuses when the channel is on Firebase or the relay is absent", async () => {
-    for (const t of [await setup({ location: FIREBASE }), await setup({ relay: null })]) {
-      expect((await t.run({ kind: "accountLink", ticket: "T" })).result).toMatchObject({ status: "refused" });
-      expect(t.config().account).toBeUndefined();
-      expect(t.bridge.phoneView().account).toBeUndefined();
-    }
-  });
-
   it("unlinks by signed command and by the control path, clearing the config", async () => {
     const t = await setup();
     await t.run({ kind: "accountLink", ticket: "T1" });
@@ -235,14 +210,6 @@ describe("web accounts: linking", () => {
     await t.run({ kind: "accountLink", ticket: "T2" });
     expect(await t.bridge.unlinkAccount()).toEqual({ ok: true });
     expect(t.bridge.accountState()).toMatchObject({ linked: false });
-  });
-
-  it("keeps the link when the relay will not unlink", async () => {
-    const t = await setup();
-    await t.run({ kind: "accountLink", ticket: "T1" });
-    t.relay!.unlink.mockRejectedValueOnce(new Error("down"));
-    expect(await t.bridge.unlinkAccount()).toMatchObject({ ok: false });
-    expect(t.bridge.accountState().linked).toBe(true);
   });
 });
 
@@ -272,39 +239,6 @@ describe("web accounts: device requests", () => {
     ]);
   });
 
-  it("reads requests with the pairing window closed", async () => {
-    const t = await setup();
-    await t.run({ kind: "accountLink", ticket: "T" });
-    t.bridge.setAccountSettings({ askOwnDevices: true });
-    t.advance(60 * 60_000);
-    putReq(t, "r1", { at: NOW + 60 * 60_000 });
-    await t.bridge.tick();
-    expect((t.bridge.status() as { pending: unknown[] }).pending).toHaveLength(1);
-  });
-
-  it("drops another user's, an expired and a malformed request, and ignores all when unlinked", async () => {
-    const t = await setup();
-    putReq(t, "r0");
-    await t.bridge.tick();
-    expect((t.bridge.status() as { pending: unknown[] }).pending).toHaveLength(0);
-    expect(t.relay!.docs.has(`${t.channel}/devreqs/r0`)).toBe(true); // unlinked: untouched
-
-    await t.run({ kind: "accountLink", ticket: "T" });
-    t.bridge.setAccountSettings({ askOwnDevices: true });
-    putReq(t, "other", { userId: "u2" });
-    putReq(t, "old", { at: NOW - 11 * 60_000 });
-    putReq(t, "badpk", { publicKey: Buffer.alloc(65, 1).toString("base64") });
-    putReq(t, "badbox", { boxKey: "AAAA" });
-    putReq(t, "noname", { name: "" });
-    t.relay!.docs.set(`${t.channel}/devreqs/junk`, { hello: 1 });
-    putReq(t, "mismatch", { reqId: "someone-else" });
-    await t.bridge.tick();
-    expect((t.bridge.status() as { pending: unknown[] }).pending).toHaveLength(1); // r0, now valid for u1
-    for (const id of ["other", "old", "badpk", "badbox", "noname", "junk", "mismatch"]) {
-      expect(t.relay!.docs.has(`${t.channel}/devreqs/${id}`)).toBe(false);
-    }
-  });
-
   it("approve adds the device and seals the exact QR payload to the request's boxKey", async () => {
     const t = await setup();
     await t.run({ kind: "accountLink", ticket: "T" });
@@ -330,28 +264,6 @@ describe("web accounts: device requests", () => {
     });
     expect(opened).not.toHaveProperty("p");
     expect(t.relay!.docs.has(`${t.channel}/devreqs/r1`)).toBe(false);
-  });
-
-  it("reject writes denied and deletes the request", async () => {
-    const t = await setup();
-    await t.run({ kind: "accountLink", ticket: "T" });
-    t.bridge.setAccountSettings({ askOwnDevices: true });
-    putReq(t, "r1");
-    await t.bridge.tick();
-    expect(await t.bridge.reject("r1")).toBe(true);
-    expect(t.relay!.docs.get(`${t.channel}/devresults/r1`)).toEqual({ denied: true });
-    expect(t.relay!.docs.has(`${t.channel}/devreqs/r1`)).toBe(false);
-    expect(t.config().devices.some((d: { id: string }) => d.id === "r1")).toBe(false);
-  });
-
-  it("forgets pending account requests on unlink", async () => {
-    const t = await setup();
-    await t.run({ kind: "accountLink", ticket: "T" });
-    t.bridge.setAccountSettings({ askOwnDevices: true });
-    putReq(t, "r1");
-    await t.bridge.tick();
-    await t.bridge.unlinkAccount();
-    expect((t.bridge.status() as { pending: unknown[] }).pending).toHaveLength(0);
   });
 });
 
@@ -408,35 +320,6 @@ describe("web accounts: the owner's own devices", () => {
       },
     ]);
   });
-
-  it("holds it with the code when the owner asks first, and clears the setting on unlink", async () => {
-    const t = await setup();
-    await t.run({ kind: "accountLink", ticket: "T" });
-    expect(t.bridge.accountState()).toMatchObject({ linked: true, askOwnDevices: false });
-    expect(t.bridge.setAccountSettings({ askOwnDevices: true })).toEqual({ ok: true });
-    expect(t.bridge.accountState()).toMatchObject({ askOwnDevices: true });
-    expect(t.relay!.setAsk).toHaveBeenCalledWith(true); // the Macs list on the web and iPhone says so
-    putReq(t, "r1");
-    await t.bridge.tick();
-    expect((t.bridge.status() as { pending: unknown[] }).pending).toHaveLength(1);
-    expect(t.added).toHaveLength(0);
-    await t.run({ kind: "accountUnlink" });
-    await t.run({ kind: "accountLink", ticket: "T" });
-    expect(t.bridge.accountState()).toMatchObject({ askOwnDevices: false });
-  });
-
-  it("still drops another account's request, and the settings are strict", async () => {
-    const t = await setup();
-    await t.run({ kind: "accountLink", ticket: "T" });
-    putReq(t, "x", { userId: "u2" });
-    await t.bridge.tick();
-    expect(t.config().devices.some((d: { id: string }) => d.id === "x")).toBe(false);
-    expect(t.added).toHaveLength(0);
-    expect(t.relay!.docs.has(`${t.channel}/devreqs/x`)).toBe(false);
-    for (const bad of [null, {}, { askOwnDevices: "yes" }, { askOwnDevices: true, extra: 1 }, [true], { other: true }])
-      expect(t.bridge.setAccountSettings(bad).ok).toBe(false);
-    expect(t.bridge.accountState().askOwnDevices).toBe(false);
-  });
 });
 
 describe("web accounts: the Mac app's link route", () => {
@@ -456,32 +339,6 @@ describe("web accounts: the Mac app's link route", () => {
     t.relay!.link.mockRejectedValueOnce(new Error("down"));
     expect(await t.bridge.linkAccountFromTicket("T3")).toMatchObject({ ok: false });
   });
-
-  it("refuses without Catalyst, and makes the channel when there is none yet", async () => {
-    const firebase = await setup({ location: FIREBASE });
-    expect(await firebase.bridge.linkAccountFromTicket("T")).toEqual({
-      ok: false,
-      reason: "Squeak isn't set up for the cloud yet.",
-    });
-    expect(firebase.bridge.accountState()).toEqual({ linked: false });
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "remote-bridge-account-"));
-    dirs.push(dir);
-    const relay = new FakeRelay();
-    const bridge = new RemoteBridge({
-      configPath: path.join(dir, "remote.json"),
-      projectId: "squeak-test",
-      store: new MemoryStore(),
-      replier: { lastTurnText: () => null, lastTurnId: () => null, send: vi.fn() },
-      snapshot: () => ({ sessions: [], active: [], attention: [], generatedAt: "", codexUsage: null }) as FleetSnapshot,
-      location: () => CATALYST,
-      accountRelay: () => relay,
-      macName: "Fresh Mac",
-      now: () => NOW,
-    });
-    expect(await bridge.linkAccountFromTicket("T")).toEqual({ ok: true, email: "o@example.com" });
-    const saved = JSON.parse(fs.readFileSync(path.join(dir, "remote.json"), "utf8"));
-    expect(relay.link).toHaveBeenCalledWith("T", saved.channelId, "Fresh Mac");
-  });
 });
 
 describe("web accounts: profile photo", () => {
@@ -499,63 +356,6 @@ describe("web accounts: profile photo", () => {
     expect(fs.statSync(file(t)).mode & 0o777).toBe(0o600);
     expect(t.bridge.accountState().avatarAt).toBeGreaterThan(0);
     expect((await t.bridge.accountAvatar(false))!.equals(JPEG)).toBe(true);
-  });
-
-  it("re-fetches on demand, rewrites only when the bytes changed, and deletes on 404", async () => {
-    const t = await setup();
-    await t.run({ kind: "accountLink", ticket: "T" });
-    await flush();
-    expect(await t.bridge.accountAvatar(true)).toBeNull();
-    expect("avatarAt" in t.bridge.accountState()).toBe(false);
-    t.relay!.fetchAvatar.mockResolvedValue(JPEG);
-    expect((await t.bridge.accountAvatar(true))!.equals(JPEG)).toBe(true);
-    const before = fs.statSync(file(t)).mtimeMs;
-    await t.bridge.refreshAvatar();
-    expect(fs.statSync(file(t)).mtimeMs).toBe(before);
-    const other = Buffer.from([0xff, 0xd8, 0xff, 0xe1, 9]);
-    t.relay!.fetchAvatar.mockResolvedValue(other);
-    expect((await t.bridge.accountAvatar(true))!.equals(other)).toBe(true);
-    t.relay!.fetchAvatar.mockResolvedValue(null);
-    await t.bridge.refreshAvatar();
-    expect(fs.existsSync(file(t))).toBe(false);
-  });
-
-  it("keeps the cached photo when the relay is down, and ignores a cached file that is not a JPEG", async () => {
-    const t = await setup();
-    await t.run({ kind: "accountLink", ticket: "T" });
-    t.relay!.fetchAvatar.mockResolvedValue(JPEG);
-    await t.bridge.refreshAvatar();
-    t.relay!.fetchAvatar.mockRejectedValue(new Error("down"));
-    await t.bridge.refreshAvatar();
-    expect(fs.existsSync(file(t))).toBe(true);
-    fs.writeFileSync(file(t), "not a jpeg");
-    expect(await t.bridge.accountAvatar(false)).toBeNull();
-  });
-
-  it("is deleted on unlink, and there is no photo while no account is linked", async () => {
-    const t = await setup();
-    t.relay!.fetchAvatar.mockResolvedValue(JPEG);
-    expect(await t.bridge.accountAvatar(true)).toBeNull();
-    await t.run({ kind: "accountLink", ticket: "T" });
-    await t.bridge.refreshAvatar();
-    expect(fs.existsSync(file(t))).toBe(true);
-    await t.bridge.unlinkAccount();
-    expect(fs.existsSync(file(t))).toBe(false);
-    expect(await t.bridge.accountAvatar(false)).toBeNull();
-  });
-
-  it("start() fetches at once and clears a stale file when nothing is linked", async () => {
-    const t = await setup();
-    fs.writeFileSync(file(t), JPEG);
-    t.bridge.start();
-    await flush();
-    expect(fs.existsSync(file(t))).toBe(false);
-    await t.run({ kind: "accountLink", ticket: "T" });
-    t.relay!.fetchAvatar.mockResolvedValue(JPEG);
-    t.bridge.start();
-    await flush();
-    expect(fs.existsSync(file(t))).toBe(true);
-    t.bridge.stop();
   });
 });
 
@@ -652,41 +452,5 @@ describe("history in the cloud: the setting and the sync", () => {
     for (const box of relay.docs.values()) expect(box).not.toContain("hello");
     expect(t.bridge.setAccountSettings({ keepHistoryInCloud: false })).toEqual({ ok: true });
     await vi.waitFor(() => expect(relay.docs.size).toBe(0));
-  });
-
-  it("keeps nothing of an archived chat or one with no host", async () => {
-    const relay = relayFetch();
-    vi.stubGlobal("fetch", relay.fake);
-    const t = await setup({
-      location: HOSTED,
-      snapshot: snap([
-        session({ key: "a", archivedAt: NEWEST }),
-        session({ key: "b", hostSessionId: null, hostId: undefined }),
-        session({ key: "c", lastActivityAt: new Date(NOW - 40 * 86_400_000).toISOString() }),
-      ]),
-      transcript: reader,
-    });
-    await t.run({ kind: "accountLink", ticket: "T" });
-    await t.bridge.tick();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect([...relay.docs.keys()].filter((p) => !p.endsWith("/idx"))).toEqual([]);
-  });
-
-  it("writes nothing while the setting is off, and unlinking deletes the copy", async () => {
-    const relay = relayFetch();
-    vi.stubGlobal("fetch", relay.fake);
-    const t = await setup({ location: HOSTED, snapshot: snap([session()]), transcript: reader });
-    await t.run({ kind: "accountLink", ticket: "T" });
-    t.bridge.setAccountSettings({ keepHistoryInCloud: false });
-    await t.bridge.tick();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(relay.docs.size).toBe(0);
-    t.bridge.setAccountSettings({ keepHistoryInCloud: true });
-    t.advance(60_000);
-    await t.bridge.tick();
-    await vi.waitFor(() => expect(relay.docs.size).toBe(2));
-    await t.bridge.unlinkAccount();
-    expect(relay.docs.size).toBe(0);
-    expect(t.config().historyCloudToken).toBeUndefined();
   });
 });

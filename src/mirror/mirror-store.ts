@@ -629,15 +629,19 @@ export class MirrorStore {
   outboxEnqueue(
     o: { platform: string; pondId: string; postId: string; op: OutboxOp; as: MirrorKind; msg: string },
     now: number,
-    runningId: number | null,
+    running: number | readonly number[] | null,
   ): boolean {
+    // The sends going out now: a change to the same post never merges into one of them.
+    const ids = running === null ? [] : typeof running === "number" ? [running] : [...running];
+    const except = ids.length ? ids.map(() => "?").join(",") : "?";
+    const exceptArgs = ids.length ? ids : [-1];
     if (o.op === "delete") {
       // A deletion supersedes what still waits for the post: an unsent post or edit is never sent, then the delete goes in.
       this.db
         .prepare(
-          `DELETE FROM mirror_outbox WHERE platform = ? AND pond_id = ? AND post_id = ? AND posted = 0 AND id <> ?`,
+          `DELETE FROM mirror_outbox WHERE platform = ? AND pond_id = ? AND post_id = ? AND posted = 0 AND id NOT IN (${except})`,
         )
-        .run(o.platform, o.pondId, o.postId, runningId ?? -1);
+        .run(o.platform, o.pondId, o.postId, ...exceptArgs);
       this.db
         .prepare(
           `INSERT INTO mirror_outbox (platform, pond_id, post_id, op, as_kind, msg, queued_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -647,10 +651,10 @@ export class MirrorStore {
     }
     const waiting = this.db
       .prepare(
-        `SELECT id, op FROM mirror_outbox WHERE platform = ? AND pond_id = ? AND post_id = ? AND posted = 0 AND id <> ?
+        `SELECT id, op FROM mirror_outbox WHERE platform = ? AND pond_id = ? AND post_id = ? AND posted = 0 AND id NOT IN (${except})
          ORDER BY id DESC LIMIT 1`,
       )
-      .get(o.platform, o.pondId, o.postId, runningId ?? -1) as { id: number; op: OutboxOp } | undefined;
+      .get(o.platform, o.pondId, o.postId, ...exceptArgs) as { id: number; op: OutboxOp } | undefined;
     if (waiting) {
       if (waiting.op === "delete" || o.op === "check") return true;
       const op = waiting.op === "post" ? "post" : o.op;
@@ -667,10 +671,27 @@ export class MirrorStore {
 
   /** The oldest waiting send of a lane (one platform, one Pond): the order the Room made them in. */
   outboxHead(platform: string, pondId: string): OutboxRow | null {
-    const row = this.db
-      .prepare(`SELECT * FROM mirror_outbox WHERE platform = ? AND pond_id = ? ORDER BY id LIMIT 1`)
-      .get(platform, pondId) as OutboxDbRow | undefined;
-    return row ? toOutbox(row) : null;
+    return this.outboxFront(platform, pondId, 1)[0] ?? null;
+  }
+
+  /** The oldest `limit` waiting sends of a lane, in the order the Room made them (a batch is taken from here). */
+  outboxFront(platform: string, pondId: string, limit: number): OutboxRow[] {
+    const stmt = this.db.prepare(
+      `SELECT * FROM mirror_outbox WHERE platform = ? AND pond_id = ? ORDER BY id LIMIT ?`,
+    ) as unknown as { all(...a: unknown[]): OutboxDbRow[] };
+    return stmt.all(platform, pondId, limit).map(toOutbox);
+  }
+
+  /** Every platform message id the mirror knows in a Pond (a post's, a part's): a message not among them is new to it. */
+  knownExternalIds(platform: string, pondId: string): Set<string> {
+    const ids = new Set<string>();
+    for (const table of ["mirror_message", "mirror_delivery_part"]) {
+      const stmt = this.db.prepare(
+        `SELECT external_id FROM ${table} WHERE platform = ? AND pond_id = ? AND external_id IS NOT NULL AND external_id <> ''`,
+      ) as unknown as { all(...a: string[]): Array<{ external_id: string }> };
+      for (const r of stmt.all(platform, pondId)) ids.add(r.external_id);
+    }
+    return ids;
   }
 
   /** Every lane that has something waiting. */

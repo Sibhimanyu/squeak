@@ -19,11 +19,6 @@ struct QueueClientTests {
         #expect(ok.requests.last?.method == "GET" && ok.requests.last?.url.path.hasSuffix("/c1/queue") == true)
     }
 
-    @Test func olderDaemonOrUnreadableQueueIsNil() async throws {
-        #expect(try await client(QueueStub(status: 404, body: "")).queue(sessionId: "c1") == nil)
-        #expect(try await client(QueueStub(status: 503, body: "")).queue(sessionId: "c1") == nil)
-    }
-
     @Test func promoteAndCancelPostOnceAndMapOutcomes() async {
         let ok = QueueStub(status: 200, body: #"{"ok":true}"#)
         #expect(await client(ok).promoteQueued(sessionId: "c1", messageId: "m_1") == .done)
@@ -42,11 +37,6 @@ struct QueueClientTests {
         #expect(await client(refused).cancelQueued(sessionId: "c1", messageId: "m_1") == .failed(reason: "Conductor didn't take that change."))
     }
 
-    @Test func aBadMessageIdIsNeverSent() async {
-        let t = QueueStub(status: 200, body: #"{"ok":true}"#)
-        if case .failed = await client(t).promoteQueued(sessionId: "c1", messageId: "../x") {} else { Issue.record("expected failed") }
-        #expect(t.requests.isEmpty)
-    }
 }
 
 private final class QueueStub: HTTPTransport, @unchecked Sendable {

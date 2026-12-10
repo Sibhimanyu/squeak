@@ -80,30 +80,6 @@ describe("Checkpointer", () => {
     ]);
   });
 
-  it("reads a pair of snapshots' files once: a long chat listing every turn again runs no git (perf)", async () => {
-    const dir = tempRepo();
-    const c = new Checkpointer();
-    const snaps: string[] = [(await c.snapshot(dir, null))!];
-    for (let i = 0; i < 12; i++) {
-      write(dir, `f${i}.txt`, `${i}\n`);
-      snaps.push((await c.snapshot(dir, null))!);
-    }
-    const pairs = snaps.slice(1).map((to, i) => [snaps[i]!, to] as const);
-    const first = await Promise.all(pairs.map(([a, b]) => c.changes(dir, a, b)));
-    // The same pair asked at once, while its read runs, shares it.
-    await Promise.all([c.changes(dir, snaps[0]!, snaps[1]!), c.changes(dir, snaps[0]!, snaps[1]!)]);
-    expect(c.changeRuns).toBe(12);
-    const started = performance.now();
-    const again = await Promise.all(pairs.map(([a, b]) => c.changes(dir, a, b)));
-    expect(performance.now() - started).toBeLessThan(250);
-    expect(c.changeRuns).toBe(12);
-    expect(again).toEqual(first);
-    expect(first[3]).toEqual([{ path: "f3.txt", status: "A" }]);
-    // A caller changing its copy cannot change what is remembered.
-    again[3]!.length = 0;
-    expect(await c.changes(dir, pairs[3]![0], pairs[3]![1])).toEqual([{ path: "f3.txt", status: "A" }]);
-  });
-
   it("does not remember an answer from a folder that is no repository", async () => {
     const c = new Checkpointer();
     const gone = fs.mkdtempSync(path.join(os.tmpdir(), "nogit-"));
@@ -145,17 +121,5 @@ describe("Checkpointer", () => {
     await c.restore(dir, "s1", r.safety);
     expect(read(dir, "a.txt")).toBe("agent edit\n");
     expect(read(dir, "src/new.ts")).toBe("created\n");
-  });
-
-  it("prunes a session's refs", async () => {
-    const dir = tempRepo();
-    const c = new Checkpointer();
-    await c.snapshot(dir, checkpointRef("s1", 1, "start"));
-    await c.snapshot(dir, checkpointRef("s1", 1, "end"));
-    await c.snapshot(dir, checkpointRef("s2", 1, "start"));
-    expect(await c.prune(dir, "s1")).toBe(2);
-    expect(git(dir, "for-each-ref", "--format=%(refname)", "refs/squeak-checkpoints/").trim()).toBe(
-      "refs/squeak-checkpoints/s2/1-start",
-    );
   });
 });

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { claudeContent, codexInput, promptParts, withoutEchoedImages } from "./inline-images.js";
+import { promptParts, withoutEchoedImages } from "./inline-images.js";
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const token = (rel: string) => `@⟦${path.basename(rel)}⟧(${encodeURIComponent(rel)})`;
@@ -47,27 +47,6 @@ describe("pictures named inside a message", () => {
     fs.symlinkSync(outside, path.join(dir, "link.png"));
     expect(promptParts(token("link.png"), dir).some((p) => p.type === "image")).toBe(false);
     fs.rmSync(outside);
-  });
-
-  it("gives Claude text and base64 image blocks in order, and the plain string with no picture", () => {
-    expect(claudeContent("just words", dir)).toBe("just words");
-    const blocks = claudeContent(`a ${one} b`, dir) as Array<Record<string, unknown>>;
-    expect(blocks).toEqual([
-      { type: "text", text: `a ${one}` },
-      { type: "image", source: { type: "base64", media_type: "image/png", data: PNG.toString("base64") } },
-      { type: "text", text: " b" },
-    ]);
-  });
-
-  it("gives Codex text and localImage items in order", () => {
-    expect(codexInput("hi", dir)).toEqual([{ type: "text", text: "hi", text_elements: [] }]);
-    const items = codexInput(`a ${one}`, dir);
-    expect(items[0]).toEqual({ type: "text", text: `a ${one}`, text_elements: [] });
-    expect(items[1]).toEqual({
-      type: "localImage",
-      path: fs.realpathSync(path.join(dir, ".context/attachments/c39f865b/image-1.png")),
-    });
-    expect(items).toHaveLength(2);
   });
 
   it("stores the echoed message with a note in place of each picture's bytes", () => {

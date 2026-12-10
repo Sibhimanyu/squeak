@@ -18,6 +18,9 @@ function fakeBridge(answer: (op: BridgeOp, f: Record<string, string>) => BridgeR
       if (r instanceof Error) throw r;
       return r;
     },
+    batch: async () => {
+      throw new Error("not used here");
+    },
   };
 }
 

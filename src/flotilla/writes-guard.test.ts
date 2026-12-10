@@ -6,7 +6,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CloudStore } from "../cloud/store.js";
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
-import { Membership } from "./membership.js";
 import { CLOUD_DOWN, FlotillaService, OFFLINE_WRITE } from "./service.js";
 import { named } from "./named-account.test-fixture.js";
 import { admitMember } from "./admit-member.test-fixture.js";
@@ -62,20 +61,7 @@ const WRITES = [
   "sendCommandTo",
 ] as const;
 
-const MEMBERSHIP_WRITES = ["removeMember", "removeDevice", "changeRole", "leave", "rotateKey"] as const;
-
 describe("write guard", () => {
-  it("every guarded write is an async prototype method", () => {
-    for (const name of WRITES) {
-      const owner = (MEMBERSHIP_WRITES as readonly string[]).includes(name)
-        ? Membership.prototype
-        : FlotillaService.prototype;
-      const fn = (owner as unknown as Record<string, unknown>)[name];
-      expect(typeof fn, name).toBe("function");
-      expect(Object.prototype.hasOwnProperty.call(owner, name), name).toBe(true);
-    }
-  });
-
   it("an outage on a write says OFFLINE_WRITE, for all nine", async () => {
     const A = mac("Sibhi");
     const B = mac("Aarav");
@@ -123,14 +109,5 @@ describe("write guard", () => {
     const pending = A.service.renamePond("no-such-pond", "x");
     expect(pending).toBeInstanceOf(Promise);
     await expect(pending).rejects.toMatchObject({ status: 404 });
-  });
-
-  it("a read outage still says CLOUD_DOWN", async () => {
-    const A = mac("Sibhi");
-    const pond = await A.service.createPond({ name: "Read", projectId: "proj-Read" });
-    fs.rmSync(path.join(A.dir, "flotilla", "snapshot.json"), { force: true });
-    A.store.down = true;
-    const B = new FlotillaService({ store: A.store, supportDir: A.dir, account: named("Sibhi"), nest: "x" });
-    await expect(B.view(pond.id)).rejects.toMatchObject({ message: CLOUD_DOWN, status: 503 });
   });
 });

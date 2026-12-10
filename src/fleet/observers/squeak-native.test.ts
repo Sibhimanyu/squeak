@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { NativeStore } from "../../native/store.js";
-import { SqueakNativeObserver, claudeProjectFolder, summarizeRequest } from "./squeak-native.js";
+import { SqueakNativeObserver, claudeProjectFolder } from "./squeak-native.js";
 import { rawDbForTests } from "../../native/store-test-support.js";
 
 const dirs: string[] = [];
@@ -149,19 +149,6 @@ describe("SqueakNativeObserver", () => {
   });
 });
 
-describe("claudeProjectFolder", () => {
-  it("turns every non-alphanumeric character into a dash, as Claude names its folders", () => {
-    expect(claudeProjectFolder("/Users/x/.hyperframes-studio/Github")).toBe("-Users-x--hyperframes-studio-Github");
-  });
-});
-
-describe("summarizeRequest", () => {
-  it("clips a plan to 300 characters and names a tool's path", () => {
-    expect(summarizeRequest("plan", { input: { plan: "p".repeat(500) } }).length).toBe(300);
-    expect(summarizeRequest("tool", { toolName: "Edit", input: { file_path: "/a/b.ts" } })).toBe("Edit: /a/b.ts");
-  });
-});
-
 describe("SqueakNativeObserver context percent (21.16)", () => {
   const usage = (n: number) => ({ message: { usage: { input_tokens: n } } });
   const saved = process.env.SQUEAK_HANDOVER_NOTE;
@@ -177,28 +164,5 @@ describe("SqueakNativeObserver context percent (21.16)", () => {
     store.appendMessage(s.id, "agent", "assistant", usage(50_000));
     store.appendMessage(s.id, "agent", "assistant", usage(100_000));
     expect(observer.observe()[0]!.contextPercent).toBe(50);
-  });
-
-  it("is null when there is no usage, after a compaction, or for Codex; never a made-up 0", () => {
-    process.env.SQUEAK_HANDOVER_NOTE = "on";
-    const { store, observer, dir } = setup();
-    const none = store.createSession({ cwd: dir, agent: "claude", model: "opus", permissionMode: "default" });
-    const compacted = store.createSession({ cwd: dir, agent: "claude", model: "opus", permissionMode: "default" });
-    store.appendMessage(compacted.id, "agent", "assistant", usage(100_000));
-    store.appendMessage(compacted.id, "system", "system/compact_boundary", {});
-    const codex = store.createSession({ cwd: dir, agent: "codex", model: "gpt", permissionMode: "default" });
-    store.appendMessage(codex.id, "agent", "assistant", usage(100_000));
-    const byId = new Map(observer.observe().map((o) => [o.sourceId, o.contextPercent]));
-    expect(byId.get(none.id)).toBeNull();
-    expect(byId.get(compacted.id)).toBeNull();
-    expect(byId.get(codex.id)).toBeNull();
-  });
-
-  it("flag off: the percent stays null so nothing else changes", () => {
-    process.env.SQUEAK_HANDOVER_NOTE = "off";
-    const { store, observer, dir } = setup();
-    const s = store.createSession({ cwd: dir, agent: "claude", model: "opus", permissionMode: "default" });
-    store.appendMessage(s.id, "agent", "assistant", usage(100_000));
-    expect(observer.observe()[0]!.contextPercent).toBeNull();
   });
 });

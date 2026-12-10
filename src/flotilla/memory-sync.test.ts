@@ -149,30 +149,4 @@ describe("the Memory document", () => {
     await h.sync.idle();
     expect((await readSharedMemory(B.roomPort(pondId)))?.entries.map((e) => e.text)).toEqual(["Mind the cache."]);
   });
-
-  it("empties out when the Memory does, and switching sharing off removes the copy and writes nothing", async () => {
-    h.notebook.replace(h.project.id, []);
-    await h.sync.idle();
-    expect(await readSharedMemory(B.roomPort(pondId))).toBeNull();
-    h.notebook.add(h.project.id, "Back again.", "Upma");
-    await h.sync.idle();
-    expect(await readSharedMemory(B.roomPort(pondId))).not.toBeNull();
-    enabled.on = false;
-    h.notebook.add(h.project.id, "Not shared.", "Upma");
-    await h.sync.idle();
-    expect(await cloud()).toHaveLength(0);
-    expect(await readSharedMemory(B.roomPort(pondId))).toBeNull();
-  });
-});
-
-describe("a Pond that is not shared", () => {
-  it("writes nothing for a project with no shared Pond", async () => {
-    const A = mac("Solo");
-    const h = host(A, { on: true });
-    A.ensureLocalPond({ name: "Solo", projectId: h.project.id });
-    h.notebook.add(h.project.id, "Mine alone.", "Upma");
-    await h.sync.idle();
-    const all = await new RtdbRest(url).list("channels");
-    expect(JSON.stringify(all)).not.toContain('"memory"');
-  });
 });

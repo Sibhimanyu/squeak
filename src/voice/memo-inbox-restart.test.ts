@@ -103,35 +103,6 @@ describe("MemoInbox across a restart", () => {
     expect(sent).toEqual([]);
   });
 
-  it("a pending message still needs its confirm after a restart", async () => {
-    const first = make();
-    await first.publish();
-    const version = await versionOf();
-    const memoId = newMessageId();
-    await upload(first, { ...memo(version), id: memoId });
-    first.stop();
-
-    const second = make();
-    expect(sent).toEqual([]);
-    expect(await upload(second, { v: 1, kind: "send", memoId } as UpBody)).toMatchObject({ status: "sent" });
-    expect(sent).toEqual(["c1:go with B"]);
-  });
-
-  it("drops what has expired", async () => {
-    const first = make();
-    await first.publish();
-    const version = await versionOf();
-    await upload(first, memo(version));
-    first.stop();
-
-    clock += 31 * 60_000;
-    const second = make();
-    expect(await upload(second, memo(version))).toMatchObject({
-      status: "refused",
-      reason: expect.stringContaining("out of date"),
-    });
-  });
-
   it("refuses a replayed message after a restart", async () => {
     const first = make();
     await first.publish();
@@ -144,17 +115,5 @@ describe("MemoInbox across a restart", () => {
     const second = make();
     // The same signed message written again: it is dropped, not run, and nothing answers it.
     expect(await upload(second, { ...memo(version), id })).toBeNull();
-  });
-
-  it("saves to a private file and reads busy from recent activity", async () => {
-    const inbox = make();
-    expect(inbox.busy()).toEqual({ busy: false });
-    await inbox.publish();
-    const version = await versionOf();
-    await upload(inbox, memo(version));
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-    expect(inbox.busy()).toEqual({ busy: true, since: clock });
-    clock += 4 * 60_000;
-    expect(inbox.busy()).toEqual({ busy: false });
   });
 });

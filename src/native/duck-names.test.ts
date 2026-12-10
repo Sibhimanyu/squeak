@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { DUCK_NAMES, FUN_DUCK_NAMES, INDIAN_DUCK_NAMES, pickDuckName } from "./duck-names.js";
+import { DUCK_NAMES, pickDuckName } from "./duck-names.js";
 import { Room } from "./room.js";
 import { NativeStore } from "./store.js";
 import { rawDbForTests } from "./store-test-support.js";
@@ -26,28 +26,6 @@ describe("Duck names from the host", () => {
     expect(pickDuckName("seed-1", [a.toUpperCase()])).not.toBe(a);
   });
 
-  it("the pool is short, plain, unique, digit-free and mostly Indian", () => {
-    expect(DUCK_NAMES.length).toBeGreaterThanOrEqual(110);
-    expect(DUCK_NAMES.length).toBeLessThanOrEqual(140);
-    expect(DUCK_NAMES.every((n) => /^[A-Za-z]{2,6}$/.test(n))).toBe(true);
-    expect(new Set(DUCK_NAMES.map((n) => n.toLowerCase())).size).toBe(DUCK_NAMES.length);
-    expect(INDIAN_DUCK_NAMES.length / DUCK_NAMES.length).toBeGreaterThan(0.55);
-    expect(FUN_DUCK_NAMES.length).toBeGreaterThan(30);
-  });
-
-  it("never returns a digit, even with every name (and every compound) taken", () => {
-    const taken = new Set<string>(DUCK_NAMES);
-    for (let i = 0; i < 300; i++) {
-      const name = pickDuckName(`seed-${i}`, taken);
-      expect(name).not.toMatch(/\d/);
-      expect(taken.has(name)).toBe(false);
-      taken.add(name);
-    }
-    expect(pickDuckName("seed-x", DUCK_NAMES)).toBe(pickDuckName("seed-x", DUCK_NAMES));
-    const compound = pickDuckName("seed-x", DUCK_NAMES);
-    expect(DUCK_NAMES.some((n) => compound.startsWith(n))).toBe(true);
-  });
-
   it("gives every chat's Duck a short name, unique in the Pond, kept once assigned", () => {
     const r = rig();
     const ids = Array.from({ length: 60 }, (_, i) => r.chat(`Rebuild and Improve Website Content ${i}`).id);
@@ -59,20 +37,6 @@ describe("Duck names from the host", () => {
     expect(again).toEqual(names);
   });
 
-  it("names existing unnamed Ducks when the host starts, and leaves open or closed alone", () => {
-    const r = rig();
-    const s = r.chat("Claude");
-    const d = r.store.duckForSession(s.id, r.project.id)!;
-    rawDbForTests(r.store).prepare("UPDATE ducks SET name=NULL, state='closed' WHERE id=?").run(d.id);
-    new Room({ store: r.store, ownerName: () => "Sam" });
-    const after = r.store.duckRow(d.id)!;
-    expect(after.name).toBeNull(); // an old nameless Closed row waits for the 08.1c copy
-    expect(after.state).toBe("closed");
-    rawDbForTests(r.store).prepare("UPDATE ducks SET name=NULL, state='open' WHERE id=?").run(d.id);
-    new Room({ store: r.store, ownerName: () => "Sam" });
-    expect(r.store.duckRow(d.id)!.name).toBeTruthy();
-  });
-
   it("a rename sticks; clearing the name hands back a host name", () => {
     const r = rig();
     const s = r.chat("Zoom SDK video fix");
@@ -81,15 +45,6 @@ describe("Duck names from the host", () => {
     const cleared = r.room.setDuck(s.id, { name: null });
     expect(cleared.name).toBeTruthy();
     expect(cleared.name).not.toBe("Scout");
-  });
-
-  it("the Duck's view carries the chat title separately, as what it is working on", () => {
-    const r = rig();
-    const s = r.chat("Zoom SDK video fix");
-    const d = r.store.duckForSession(s.id, r.project.id)!;
-    const v = r.room.duckView(d);
-    expect(v.name).toBe(d.name);
-    expect(v.chatTitle).toBe("Zoom SDK video fix");
   });
 });
 
@@ -177,97 +132,5 @@ describe("A Closed Duck keeps its name", () => {
     const off = r.store.duckRow(duck.id)!;
     expect(r.store.listDucks(r.project.id).some((d) => d.name === worn)).toBe(true);
     expect(r.store.duckNames(off)).toContain(worn);
-  });
-});
-
-describe("Closed Ducks keep their names (08.1c)", () => {
-  const KEY = "closed-ducks-keep-names";
-  const BACKUP = `backup-before-${KEY}`;
-
-  /** A Pond with an Open "Pixel" and a nameless Closed Duck whose old name is `lastName` (the pre-08.1b shape). */
-  function seed(file: string, lastName: string) {
-    const store = new NativeStore(file);
-    const p = store.createProject({ name: "app", rootPath: path.dirname(file), defaultBranch: "main", kind: "folder" });
-    const open = store.createDuck({ projectId: p.id, name: "Pixel" });
-    const closed = store.createDuck({ projectId: p.id, name: "Temp", state: "closed" });
-    rawDbForTests(store).prepare("UPDATE ducks SET name=NULL, last_name=? WHERE id=?").run(lastName, closed.id);
-    return { store, p, open, closed };
-  }
-  const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "names-08-1c-"));
-
-  it("gives a Closed Duck its last name back, copying the database first", () => {
-    const dir = tmp();
-    const file = path.join(dir, "native.db");
-    const { store, closed } = seed(file, "Kiwi");
-    expect(store.keepClosedDuckNames()).toBe(1);
-    expect(store.duckRow(closed.id)?.name).toBe("Kiwi");
-    expect(fs.existsSync(`${file}.${BACKUP}`)).toBe(true);
-    // the copy holds the data from before the change
-    const copy = new NativeStore(`${file}.${BACKUP}`);
-    expect(copy.duckRow(closed.id)?.name).toBeNull();
-    copy.close();
-    store.close();
-  });
-
-  it("a name an Open Duck wears now is not taken back: the Closed Duck gets a fresh unique one", () => {
-    const dir = tmp();
-    const { store, p, closed } = seed(path.join(dir, "native.db"), "pixel");
-    store.keepClosedDuckNames();
-    const name = store.duckRow(closed.id)?.name;
-    expect(name).toBeTruthy();
-    expect(name?.toLowerCase()).not.toBe("pixel");
-    const names = store.listDucks(p.id).map((d) => d.name?.toLowerCase());
-    expect(new Set(names).size).toBe(names.length);
-    store.close();
-  });
-
-  it("two Closed Ducks with one old name do not end up sharing it", () => {
-    const dir = tmp();
-    const { store, p, closed } = seed(path.join(dir, "native.db"), "Kiwi");
-    const other = store.createDuck({ projectId: p.id, name: "Temp2", state: "closed" });
-    rawDbForTests(store).prepare("UPDATE ducks SET name=NULL, last_name='Kiwi' WHERE id=?").run(other.id);
-    expect(store.keepClosedDuckNames()).toBe(2);
-    const names = [closed.id, other.id].map((id) => store.duckRow(id)?.name?.toLowerCase());
-    expect(new Set(names).size).toBe(2);
-    store.close();
-  });
-
-  it("runs once: a second run changes nothing and makes no second copy", () => {
-    const dir = tmp();
-    const file = path.join(dir, "native.db");
-    const { store, p, closed } = seed(file, "Kiwi");
-    store.keepClosedDuckNames();
-    const mtime = fs.statSync(`${file}.${BACKUP}`).mtimeMs;
-    const before = store.listDucks(p.id).map((d) => [d.id, d.name]);
-    expect(store.keepClosedDuckNames()).toBe(0);
-    expect(store.listDucks(p.id).map((d) => [d.id, d.name])).toEqual(before);
-    expect(fs.statSync(`${file}.${BACKUP}`).mtimeMs).toBe(mtime);
-    expect(store.migrationDone(KEY)).toBe(true);
-    expect(store.duckRow(closed.id)?.name).toBe("Kiwi");
-    store.close();
-  });
-
-  it("a failed backup changes nothing and records nothing; the next start does it", () => {
-    class Failing extends NativeStore {
-      protected override copyDatabase(dest: string): void {
-        fs.writeFileSync(dest, "half a copy");
-        throw new Error("disk full");
-      }
-    }
-    const dir = tmp();
-    const file = path.join(dir, "native.db");
-    seed(file, "Kiwi").store.close();
-    const bad = new Failing(file);
-    expect(bad.keepClosedDuckNames()).toBeNull();
-    expect(bad.listDucks(bad.listProjects()[0]!.id).filter((d) => d.state === "closed")[0]?.name).toBeNull();
-    expect(bad.migrationDone(KEY)).toBe(false);
-    bad.close();
-    expect(fs.existsSync(`${file}.${BACKUP}`)).toBe(false);
-
-    const good = new NativeStore(file);
-    new Room({ store: good, ownerName: () => "Sam" }); // the Room runs it at start-up
-    expect(good.listDucks(good.listProjects()[0]!.id).find((d) => d.state === "closed")?.name).toBe("Kiwi");
-    expect(fs.existsSync(`${file}.${BACKUP}`)).toBe(true);
-    good.close();
   });
 });

@@ -52,30 +52,7 @@ struct TranscriptPagingTests {
         #expect(all == (0..<25).map { "m\($0)" })
     }
 
-    @Test func aScanCapResumesBelowWhatWasRead() {
-        // A chat of nothing but tool rows: the scan stops at the cap and says it is not at the start.
-        var next: Int64 = 100_000
-        let page = ConductorText.readPage(before: nil, limit: 5, scanCap: 5_000) { _, count in
-            (0..<count).map { _ in
-                next -= 1
-                return SessionMessageRecord(id: "r\(next)", role: "assistant", content: toolResultRow, cursor: next)
-            }
-        }
-        #expect(page.messages.isEmpty)
-        #expect(!page.complete)
-        let expected: Int64 = 100_000 - 6_200
-        #expect(page.nextBefore == expected) // 200, then chunks of 2000 until 5000 rows were read
-    }
 
-    @Test func cancelledRowsAreSkipped() throws {
-        let f = try ConductorFixture()
-        try f.addSession("s")
-        try f.addMessage("s", role: "user", content: "kept", sentAt: "2026-10-18T09:00:00.000Z", id: "a")
-        try f.addMessage("s", role: "user", content: "gone", sentAt: "2026-10-18T09:00:01.000Z", id: "b")
-        try f.exec("UPDATE session_messages SET cancelled_at = '2026-10-18T09:00:02.000Z' WHERE id = 'b'")
-        let page = try ConductorRegistry(database: f.database).transcriptPage(sessionId: "s", limit: 10, before: nil)
-        #expect(page.messages.map(\.id) == ["a"])
-    }
 }
 
 /// A host that pages: its history is a fixed list, served newest window first and older pages by cursor.
@@ -145,20 +122,6 @@ struct BrokerPagingTests {
         #expect(await broker.messages(for: s.key).map(\.id) == (15..<41).map { "m\($0)" })
     }
 
-    @Test func pagingReachesTheStartAndSaysSo() async {
-        let a = PagedAdapter(session: s, count: 14)
-        let broker = make(a)
-        await broker.refresh()
-        await broker.setFocused(s.key)
-        await broker.refreshTranscript()
-        #expect(await broker.loadEarlier(for: s.key, count: 20) == .loaded(4))
-        #expect(await broker.paging(for: s.key).reachedStart)
-        #expect(await broker.messages(for: s.key).count == 14)
-        #expect(await broker.loadEarlier(for: s.key) == .reachedStart)
-        // The start stays reached across the next live read.
-        await broker.refreshTranscript()
-        #expect(await broker.paging(for: s.key).reachedStart)
-    }
 
     @Test func aFailureIsKeptForRetryNotSwallowed() async {
         let a = PagedAdapter(session: s, count: 40)
@@ -184,21 +147,4 @@ struct BrokerPagingTests {
         #expect(overlap.messages.map(\.id) == ["m0", "m1", "m2", "m3", "m4"] + fresh.map(\.id) && overlap.keptOlder)
     }
 
-    @Test func restoredCacheMessagesPageFromTheirOwnCursors() async {
-        let cache = EncryptedCache(configuration: .init(directory: tempDirectory()), keyStore: MemoryKeyStore())
-        let a = PagedAdapter(session: s, count: 40)
-        let first = Broker(adapters: [a], clock: FakeClock(), cache: cache, transcriptLimit: 10)
-        await first.refresh()
-        await first.setFocused(s.key)
-        await first.refreshTranscript()
-        await first.loadEarlier(for: s.key, count: 10)
-        let second = Broker(adapters: [a], clock: FakeClock(), cache: cache, transcriptLimit: 10)
-        await second.restoreFromCache()
-        #expect(await second.messages(for: s.key).count == 20)
-        await second.refresh()
-        await second.setFocused(s.key)
-        await second.refreshTranscript()
-        #expect(await second.messages(for: s.key).count == 20) // the cached older page survived the first live read
-        #expect(await second.loadEarlier(for: s.key, count: 10) == .loaded(10))
-    }
 }

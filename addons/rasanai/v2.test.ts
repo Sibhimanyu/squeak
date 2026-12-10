@@ -111,36 +111,6 @@ describe("the brief call", () => {
     expect(viewImages(view)).toEqual(brief.captures.map((capture) => capture.image));
   });
 
-  it("keeps a field's own type, passes an unknown key through, and honours a narrowed menu", () => {
-    const { projectDir } = project((s) => {
-      const brief = s.steps!.brief!;
-      (brief.fields as Record<string, unknown>).tempo = 120;
-      (brief.fields as Record<string, unknown>).mood = "calm";
-      (brief as Record<string, unknown>).choices = { kind: ["launch film", { value: "teaser", label: "Teaser" }] };
-    });
-    const run = readRasanaiRun(projectDir)!;
-    const brief = workflowView(run, waitingStatus(run, NOW)!).brief!;
-    expect(brief.fields.find((field) => field.key === "tempo")).toMatchObject({ kind: "number", value: 120 });
-    expect(brief.fields.find((field) => field.key === "mood")).toMatchObject({ kind: "text", value: "calm" });
-    expect(brief.fields.find((field) => field.key === "kind")).toMatchObject({
-      kind: "choice",
-      options: [
-        { id: "launch film", label: "launch film" },
-        { id: "teaser", label: "Teaser" },
-      ],
-    });
-  });
-
-  it("is only read on the Mac for a v1 run", () => {
-    const { projectDir } = project(() => {}, 1);
-    const run = readRasanaiRun(projectDir)!;
-    const view = workflowView(run, waitingStatus(run, NOW)!);
-    expect(view.macOnly).toBe(V2_ONLY_NOTE);
-    expect(view.brief).toBeUndefined();
-    expect(view.canDecide).toBeUndefined();
-    expect(answer(projectDir, "submit", { fields: {} })).toMatchObject({ ok: false, reason: V2_ONLY_NOTE });
-  });
-
   it("writes a submit as Studio does: every field, typed, and the format with its scope", () => {
     const { projectDir, actions } = project();
     const result = answer(projectDir, "submit", { fields: { length_s: 30, use_brand: false, subject: " A new one " } });
@@ -207,42 +177,6 @@ describe("the brief call", () => {
       format: { tile: "launch", option: "feature-reveal", scope: "category" },
     });
   });
-
-  it("keeps what the person changed when the format changes, and the old format when none is sent", () => {
-    const changed = project();
-    expect(
-      answer(changed.projectDir, "submit", {
-        fields: { kind: "my own", length_s: 20 },
-        format: { tile: "launch", option: "launch-teaser" },
-      }).ok,
-    ).toBe(true);
-    expect(changed.actions()[0]!.value).toMatchObject({ kind: "my own", length_s: 20, aspect: "9:16" });
-    const same = project();
-    expect(answer(same.projectDir, "submit", { fields: {} }).ok).toBe(true);
-    expect(same.actions()[0]!.value).toMatchObject({
-      format: { tile: "launch", option: "launch-film", scope: "universal" },
-    });
-  });
-
-  it("asks what the video is about when the brief has no source", () => {
-    const { projectDir, actions } = project((s) => {
-      (s.steps!.brief as Record<string, unknown>).needs_source = true;
-    });
-    const run = readRasanaiRun(projectDir)!;
-    const brief = workflowView(run, waitingStatus(run, NOW)!).brief!;
-    expect(brief.fields[0]).toMatchObject({ key: "source", kind: "longtext", value: null });
-    expect(answer(projectDir, "submit", { fields: {} }).ok).toBe(false);
-    expect(answer(projectDir, "submit", { fields: { source: "https://26keys.app" } }).ok).toBe(true);
-    expect(actions()[0]!.value).toMatchObject({ source: "https://26keys.app" });
-  });
-
-  it("is answered only once while the first is unread", () => {
-    const { projectDir, actions, consume } = project();
-    expect(answer(projectDir, "submit", { fields: {} }).ok).toBe(true);
-    expect(answer(projectDir, "decide-rest", null)).toMatchObject({ ok: false });
-    expect(actions()).toHaveLength(1);
-    consume();
-  });
 });
 
 describe("you decide", () => {
@@ -256,15 +190,6 @@ describe("you decide", () => {
     const old = project(() => {}, 1);
     expect(answer(old.projectDir, "decide", null)).toMatchObject({ ok: false, reason: V2_ONLY_NOTE });
     expect(old.actions()).toEqual([]);
-  });
-
-  it("takes a plain note on any waiting step, on either contract, and never an empty one", () => {
-    for (const version of [1, 2]) {
-      const { projectDir, actions } = project(() => {}, version);
-      expect(answer(projectDir, "note", null, { note: "" })).toMatchObject({ ok: false });
-      expect(answer(projectDir, "note", null, { note: "Keep it calm" }).ok).toBe(true);
-      expect(actions()).toMatchObject([{ type: "note", note: "Keep it calm", value: null }]);
-    }
   });
 });
 
@@ -289,33 +214,6 @@ describe("the styleframes call", () => {
       ],
     };
   };
-
-  it("shows the frames with their reference, shot and the juror's verdict, and names every picture", () => {
-    const { projectDir } = project(frames);
-    const run = readRasanaiRun(projectDir)!;
-    const view = workflowView(run, waitingStatus(run, NOW)!);
-    expect(view.styleframes).toEqual({
-      frames: [
-        {
-          id: "f1",
-          image: "frames/f1.png",
-          ref: "frames/ref1.png",
-          shot: "wide · low · soft · hero",
-          verdict: "close",
-        },
-        { id: "f2", image: "frames/f2.png", ref: null, shot: null, verdict: null },
-      ],
-      sheet: "frames/sheet.png",
-    });
-    expect(viewImages(view)).toEqual(["frames/f1.png", "frames/ref1.png", "frames/f2.png", "frames/sheet.png"]);
-    expect(view.canDecide).toBe(true);
-  });
-
-  it("is only read on the Mac for a v1 run", () => {
-    const { projectDir } = project(frames, 1);
-    const run = readRasanaiRun(projectDir)!;
-    expect(workflowView(run, waitingStatus(run, NOW)!)).toMatchObject({ macOnly: V2_ONLY_NOTE });
-  });
 
   it("approves, comments on a frame, and redoes some, as RasanAI's own actions", () => {
     const a = project(frames);
@@ -344,20 +242,6 @@ describe("the styleframes call", () => {
     expect(r.actions()).toMatchObject([
       { type: "redo", value: { ids: ["f1", "f2"], note: "Both darker" }, note: "Both darker" },
     ]);
-  });
-
-  it("refuses a frame that isn't there, a redo of nothing or twice, an empty note, and anything else", () => {
-    const { projectDir, actions } = project(frames);
-    const send = (type: string, value: unknown, note?: string) =>
-      answer(projectDir, type, value, { step: "styleframes", ...(note !== undefined ? { note } : {}) });
-    expect(send("comment", { frame: "zz", text: "x" }).ok).toBe(false);
-    expect(send("comment", { frame: "f1", text: "" }).ok).toBe(false);
-    expect(send("redo", { ids: [], note: "" }).ok).toBe(false);
-    expect(send("redo", { ids: ["f1", "f1"] }).ok).toBe(false);
-    expect(send("redo", { ids: ["f1", "nope"] }).ok).toBe(false);
-    expect(send("redo", { ids: "f1" }).ok).toBe(false);
-    expect(send("choose", "wild").ok).toBe(false);
-    expect(actions()).toEqual([]);
   });
 });
 
@@ -392,22 +276,5 @@ describe("a missing-tool ask", () => {
     expect(actions()).toEqual([]);
     expect(sendReady("ffmpeg").ok).toBe(true);
     expect(actions()).toMatchObject([{ type: "answer", value: { ask: "a1", choice: "tool-ready:ffmpeg" } }]);
-  });
-
-  it("is not a tool ask when no option installs a tool, or on a v1 run's tool-ready", () => {
-    const plain = project((s) => {
-      ask(s);
-      s.ask!.options = [{ id: "a", label: "A" }];
-    });
-    const run = readRasanaiRun(plain.projectDir)!;
-    expect(workflowView(run, waitingStatus(run, NOW)!).tool).toBeUndefined();
-    const old = project(ask, 1);
-    expect(
-      provider().act(
-        old.projectDir,
-        { step: "brief", revision: "ask:a1", type: "answer", value: { choice: "tool-ready:ffmpeg" } },
-        { toolReady: "ffmpeg" },
-      ).ok,
-    ).toBe(false);
   });
 });

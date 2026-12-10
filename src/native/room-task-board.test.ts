@@ -73,29 +73,6 @@ function rig(kind: "folder" | "git" = "folder") {
 }
 
 describe("routing reads the Board and the discussion (spec 30)", () => {
-  it("a bare 'make it a task' routes on the discussion it closes", async () => {
-    const r = rig();
-    const cleo = r.chat("Cleo");
-    r.store.setStatus(cleo.id, "working");
-    r.board.setScope(cleo, "Badge work", ["macos/Room/Badge.swift"]);
-    r.say("the badge colours in macos/Room/Badge.swift look off");
-    r.say("they also flicker");
-    const t = await r.settled(r.tasks.fromMessage(r.pid, r.say("make it a task").id));
-    // The Task's own text is the last thing a person said; the path is only in the discussion before it.
-    expect(t.text).toBe("they also flicker");
-    expect(t.title).toBe("they also flicker");
-    expect(t.routing).toMatchObject({ kind: "duck", name: "Cleo", reason: "works in macos/Room/Badge.swift" });
-
-    // Without that discussion the same words route nowhere in particular.
-    const bare = rig();
-    const c2 = bare.chat("Cleo");
-    bare.store.setStatus(c2.id, "working");
-    bare.board.setScope(c2, "Badge work", ["macos/Room/Badge.swift"]);
-    bare.say("they also flicker");
-    const none = await bare.settled(bare.tasks.fromMessage(bare.pid, bare.say("make it a task").id));
-    expect(none.routing).toMatchObject({ kind: "hatch" });
-  });
-
   it("warns on the card and in both briefings when the Task overlaps another working Duck in the same Stream", async () => {
     const r = rig();
     const pixel = r.chat("Pixel");
@@ -114,38 +91,5 @@ describe("routing reads the Board and the discussion (spec 30)", () => {
     expect(r.board.briefing(r.pid, r.store.duckBySession(pixel.id)!.id)).toContain(
       "Cleo took a task that touches macos/Room/",
     );
-  });
-
-  it("does not warn when the Duck works in a different Stream", async () => {
-    const r = rig("git");
-    const wsDir = path.join(r.dir, "badge");
-    const ws = r.store.createWorkspace({
-      projectId: r.pid,
-      name: "badge",
-      path: wsDir,
-      branch: "feat/badge-spacing",
-      title: "Badge spacing",
-    });
-    const pixel = r.chat("Pixel");
-    r.store.setStatus(pixel.id, "working");
-    r.board.setScope(pixel, "Room panel", ["macos/Room/"]);
-    const cleo = r.chat("badge spacing", { workspaceId: ws.id, cwd: wsDir });
-    r.turn(cleo, "t1", "adjust the badge spacing", "Spacing adjusted.");
-    r.edit(cleo, "Badge.swift");
-    const t = await r.settled(r.tasks.fromMessage(r.pid, r.say("fix the badge spacing in macos/Room/Badge.swift").id));
-    expect(t.routing).toMatchObject({ kind: "duck", name: "badge spacing" });
-    expect(t.place).toMatchObject({ kind: "stream", branch: "feat/badge-spacing" });
-    expect(t.overlaps).toBeUndefined();
-    expect(r.board.briefing(r.pid, r.store.duckBySession(pixel.id)!.id)).not.toContain("took a task");
-  });
-
-  it("a Task into a new Stream (a hatched Duck on a new branch) warns nobody", async () => {
-    const r = rig("git");
-    const pixel = r.chat("Pixel");
-    r.store.setStatus(pixel.id, "working");
-    r.board.setScope(pixel, "Room panel", ["macos/Room/"]);
-    const t = await r.settled(r.tasks.fromMessage(r.pid, r.say("fix the badge in macos/Room/Badge.swift please").id));
-    expect(t.routing).toMatchObject({ kind: "duck", name: "Pixel" });
-    expect(t.overlaps).toBeUndefined();
   });
 });

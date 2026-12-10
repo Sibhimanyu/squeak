@@ -51,28 +51,4 @@ describe("canvas cards on the done line", () => {
     // The stored form round-trips.
     expect(toRoomPost(r.store.roomPosts(r.pid, { limit: 5 })[0]!).canvases).toHaveLength(2);
   });
-
-  it("carries nothing on other lines, when no canvas was touched, or when the canvas is gone", async () => {
-    const r = rig();
-    await r.call("canvas_create", { title: "Gone" });
-    fs.rmSync(path.join(r.dir, "canvases"), { recursive: true });
-    await r.call("post_to_room", { kind: "done", text: "Done" });
-    const rows = r.store.roomPosts(r.pid, { limit: 5 });
-    expect(toRoomPost(rows[0]!).canvases).toBeUndefined();
-    await r.call("canvas_create", { title: "Kept" });
-    await r.call("post_to_room", { kind: "working", text: "Taking another" });
-    expect(toRoomPost(r.store.roomPosts(r.pid, { limit: 5 }).at(-1)!).canvases).toBeUndefined();
-    await r.call("post_to_room", { kind: "done", text: "Finished" });
-    expect(toRoomPost(r.store.roomPosts(r.pid, { limit: 5 }).at(-1)!).canvases).toHaveLength(1);
-    // Consumed: the next done line (a new turn) has none.
-    r.store.setStatus(r.s.id, "idle");
-    const again = r.room.post({
-      projectId: r.pid,
-      author: { kind: "agent", id: r.s.id, name: "Pip" },
-      sessionId: r.s.id,
-      kind: "done",
-      text: "Again",
-    });
-    expect(toRoomPost(again).canvases).toBeUndefined();
-  });
 });

@@ -1,10 +1,10 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- the relay is untyped CommonJS served in-process */
 // The real relay (handler.js, with the people tables, the change feed and a Stratus bucket in memory, and the live hub on its
 // notice bus) served over HTTP in-process, and Macs wired the way a daemon builds them (src/flotilla/index.ts): HttpPondRelay,
 // HttpPondInvites, CatalystStore, FlotillaService, FlotillaBridge. Used by the journeys that must prove the Owner's Mac and an
 // invited person's devices agree through the relay's one invite record. Every request a device makes is counted (`requests`),
 // the relay's own clock can run ahead (`skew`), and the Owner's Mac can be marked away (`owner`).
 import fs from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { expect } from "vitest";
@@ -134,12 +134,13 @@ export class RelayWorld {
       people,
       mail: { send: async (m: { to: string; subject: string; text: string }) => void w.sent.push(m) },
     };
-    const asFunction = (req: any, res: any) => {
+    const asFunction = (req: IncomingMessage, res: ServerResponse) => {
       const who = req.headers["x-test-user"];
       const user = who ? (JSON.parse(String(who)) as TestUser) : null;
       return createRelay({ ...common, currentUser: async () => user })(req, res);
     };
-    const asAppSail = (req: any, res: any) => createRelay({ ...common, currentUser: async () => null })(req, res);
+    const asAppSail = (req: IncomingMessage, res: ServerResponse) =>
+      createRelay({ ...common, currentUser: async () => null })(req, res);
     w.functionUrl = await w.listen(createServer({ handle: asFunction, log: () => {} }));
     w.deviceUrl = await w.listen(createServer({ handle: asAppSail, log: () => {}, noCatalystUsers: true }));
     return w;
@@ -235,7 +236,7 @@ export class RelayWorld {
 
   /** A device's open stream to the live hub: the events it was sent, and whether it was ended. */
   async watch(userId: string, deviceId: string, ponds: string[]) {
-    const events: Array<{ event: string | null; data: any }> = [];
+    const events: Array<{ event: string | null; data: unknown }> = [];
     let ended = false;
     await this.hub.open({
       userId,
@@ -251,7 +252,9 @@ export class RelayWorld {
       },
       notices: () =>
         events.filter((e) => e.event === "notice").map((e) => e.data as { pond: string; seq: number; kind: string }),
-      refused: () => (events.find((e) => e.event === "hello")?.data.refused ?? []) as string[],
+      refused: () =>
+        ((events.find((e) => e.event === "hello")?.data as { refused?: string[] } | undefined)?.refused ??
+          []) as string[],
       removed: () => events.some((e) => e.event === "removed"),
     };
   }

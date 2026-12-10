@@ -41,6 +41,7 @@ import {
 import { CLIQ_BUTTON_FUNCTION } from "./channel.js";
 import { CliqStore } from "./cliq-store.js";
 import { CliqReconciler } from "./cliq-reconcile.js";
+import type { HandlerContract } from "./handler-contract.js";
 import { markdownToCliq } from "./client.js";
 import { RoomCardTaps, type CardTap } from "../mirror/room-card-taps.js";
 import { askFamily, ASK_FAMILY, ASK_TYPED, parseAskPostId, type AsksPort } from "../mirror/ask-card.js";
@@ -400,8 +401,9 @@ export function buildCliqMirrorParts(
   env: CliqMirrorEnv,
   deps: {
     fetch?: typeof fetch;
-    sleep?: (ms: number) => Promise<void>;
     transport?: BridgeTransport;
+    /** The handler contract the adapter's lanes wait on (handler-contract.ts). Absent: the lanes never wait. */
+    contract?: Pick<HandlerContract, "isCurrent" | "refresh">;
     /** Who can be @mentioned: where the PeopleBook keeps what it learned, and the daemon's directory it is seeded from. */
     people?: PeopleBookOptions;
   } = {},
@@ -418,6 +420,7 @@ export function buildCliqMirrorParts(
     bridge,
     echoes,
     people,
+    ...(deps.contract ? { contract: deps.contract } : {}),
     ...(env.image ? { defaultImage: env.image } : {}),
     direct: {
       webhookUrl: env.webhookUrl,
@@ -425,7 +428,6 @@ export function buildCliqMirrorParts(
       ...(env.ownerEmail ? { buttonFunction: { name: CLIQ_BUTTON_FUNCTION, owner: env.ownerEmail } } : {}),
       ...(deps.fetch ? { fetch: deps.fetch } : {}),
     },
-    ...(deps.sleep ? { sleep: deps.sleep } : {}),
   });
   return { bridge, adapter, waiter, botName: botNameFrom(env.webhookUrl), echoes, people };
 }
@@ -443,6 +445,12 @@ export interface StartCliqMirrorDeps {
   adapter?: MirrorAdapter;
   transport?: BridgeTransport;
   fetch?: typeof fetch;
+  /**
+   * What the pasted handlers must be and last were. While the Incoming Webhook handler is not current the Cliq lanes
+   * wait (their queue is durable) and the mirror asks it to say hello now and then; the moment it answers current the
+   * lanes go and Cliq's history is read. Absent: no gate (a test).
+   */
+  contract?: HandlerContract;
   /** Who a linked account is in a Pond. Absent: the Owner only. */
   members?: RoomMirrorOptions["members"];
   /** Whether a bound channel has threads on, as setup learned it. Absent: yes. */
@@ -472,6 +480,38 @@ export interface StartCliqMirrorDeps {
   personNameOf?: CliqMirrorServiceOptions["personNameOf"];
 }
 
+/** How often a stale Incoming Webhook handler is asked to say hello again (the owner may have pasted it meanwhile). */
+export const HELLO_WHILE_STALE_MS = 60_000;
+
+/**
+ * The Room mirror's gate on the handler contract. Becoming stale pauses nothing by itself (the adapter's `ready` does);
+ * becoming current resumes every Cliq lane and reads Cliq's history. While stale a `hello` goes out on a slow timer so
+ * the first current answer is noticed even if the daemon's cue is lost. One log line per change is the contract's.
+ */
+export function gateOnContract(
+  contract: HandlerContract,
+  bridge: Pick<CliqBridge, "execute">,
+  mirror: Pick<RoomMirror, "resume">,
+  reconciler: Pick<CliqReconciler, "trigger">,
+  reconcile: boolean,
+  everyMs = HELLO_WHILE_STALE_MS,
+): () => void {
+  const unsubscribe = contract.subscribe((piece, current) => {
+    if (piece !== "incoming" || !current) return;
+    mirror.resume(CLIQ_PLATFORM);
+    if (reconcile) void reconciler.trigger("version").catch(() => undefined);
+  });
+  const timer = setInterval(() => {
+    contract.refresh();
+    if (!contract.isCurrent("incoming")) void bridge.execute("hello").catch(() => undefined);
+  }, everyMs);
+  timer.unref?.();
+  return () => {
+    unsubscribe();
+    clearInterval(timer);
+  };
+}
+
 export interface RunningCliqMirror {
   service: CliqMirrorService;
   controls?: Pick<ControlsPort, "view">;
@@ -482,6 +522,8 @@ export interface RunningCliqMirror {
   waiter: ResultWaiter;
   /** Reads Cliq's history and imports what the Room missed; also the hook outbound reconcile hangs off (`onReconcile`). */
   reconciler: CliqReconciler;
+  /** The handler contract, when the host gates on it: the daemon's cue (`kind: "contract"`) makes it look at the file again. */
+  contract: HandlerContract | null;
   /** The live mirror and Duck-thread feed, handed to outbound reconcile so it enqueues into the same outbox. */
   mirror: RoomMirror;
   duckThreads: DuckThreadMirror | null;
@@ -497,7 +539,11 @@ export async function handleMirrorInbound(
 ): Promise<Record<string, unknown>> {
   // The daemon asking whether a mirror is running at all (Room in Cliq setup): any answer says yes.
   if (body.kind === "status") return { ok: true, running: true };
-  // The daemon heard a Deluge piece change version: read the history again (the new handler can read what the old one could not).
+  // The daemon heard the Incoming Webhook handler report a version: look at the contract again (it resumes the lanes).
+  if (body.kind === "contract") {
+    running.contract?.refresh();
+    return { ok: true };
+  }
   if (body.kind === "reconcile") {
     void running.reconciler.trigger("version").catch(() => undefined);
     return { ok: true };
@@ -624,6 +670,7 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
   const parts = buildCliqMirrorParts(d.env, {
     ...(d.transport ? { transport: d.transport } : {}),
     ...(d.fetch ? { fetch: d.fetch } : {}),
+    ...(d.contract ? { contract: d.contract } : {}),
     ...(d.people ? { people: d.people } : {}),
   });
   // The mirror asks `accounts` and the service asks the mirror: one reference closes the loop.
@@ -749,7 +796,12 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
   });
   // Only the host asks for the timer (`reconcile`): a test that starts a mirror never reads Cliq's history unasked.
   const stopReconcile = d.reconcile ? reconciler.start() : () => undefined;
+  // The gate: stale handlers pause the lanes; a current one (told by the daemon, or seen on the file) lets them go, once.
+  const stopGate = d.contract
+    ? gateOnContract(d.contract, parts.bridge, mirror, reconciler, d.reconcile === true)
+    : () => undefined;
   const stop = (): void => {
+    stopGate();
     stopReconcile();
     stopThreads();
     stopMirror();
@@ -764,6 +816,7 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
     cardOf,
     waiter: parts.waiter,
     reconciler,
+    contract: d.contract ?? null,
     mirror,
     duckThreads,
     stop,

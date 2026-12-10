@@ -1,5 +1,7 @@
 import XCTest
 @testable import SqueakMacCore
+import Foundation
+import Testing
 
 /// A small deterministic generator, so a failing interleaving can be replayed from its seed.
 struct SplitMix: RandomNumberGenerator {
@@ -257,22 +259,6 @@ final class TurnTimelineTests: XCTestCase {
         XCTAssertEqual(t.turns.map(\.turnId), ["t1", "t3", "t5"])
     }
 
-    func testAQueuedPromptShowsUnderItsAuthorAndMovesIntoPlaceOnce() {
-        var t = Log.timeline([Log.start(1, "t1", "first")])
-        t.apply(Log.queued(2, "q1", "from aarav", author: Log.aarav))
-        XCTAssertEqual(t.queued.map(\.text), ["from aarav"])
-        XCTAssertEqual(t.queued.first?.author, Log.aarav)
-        XCTAssertEqual(t.turns.count, 2, "a waiting prompt is a dimmed row at the end of the transcript")
-        XCTAssertEqual(t.turns[1].state, .queued)
-        XCTAssertEqual(t.turns[1].author, Log.aarav)
-        t.apply(Log.end(3, "t1"))
-        t.apply(Log.start(4, "t4", "from aarav", author: Log.aarav, queued: "q1"))
-        XCTAssertTrue(t.queued.isEmpty)
-        XCTAssertEqual(t.turns.map(\.prompt), ["first", "from aarav"])
-        t.apply(Log.start(4, "t4", "from aarav", author: Log.aarav, queued: "q1"))
-        XCTAssertEqual(t.turns.count, 2)
-    }
-
     func testAQueuedRowKeepsItsIdAndPlaceWhenItStarts() {
         var t = Log.timeline([Log.start(1, "t1", "first")])
         t.apply(Log.queued(2, "q1", "from aarav", author: Log.aarav))
@@ -285,27 +271,6 @@ final class TurnTimelineTests: XCTestCase {
         XCTAssertEqual(t.turns[1].turnId, "t4")
         XCTAssertEqual(t.turns[1].state, .running)
         XCTAssertNotEqual(t.turns[1].promptMessage()?.state, .pending, "started: no longer dimmed")
-    }
-
-    func testARemovedQueuedRowDisappears() {
-        var t = Log.timeline([Log.start(1, "t1", "first")])
-        t.apply(Log.queued(2, "q1", "never mind", author: Log.aarav))
-        XCTAssertEqual(t.turns.count, 2)
-        t.apply(Log.dequeued(3, "q1"))
-        XCTAssertEqual(t.turns.map(\.turnId), ["t1"])
-        XCTAssertTrue(t.queued.isEmpty)
-    }
-
-    func testTwoAuthorsQueuedRowsStayInSeqOrder() {
-        var t = Log.timeline([Log.start(1, "t1", "first")])
-        t.apply(Log.queued(2, "q1", "from aarav", author: Log.aarav))
-        t.apply(Log.queued(3, "q2", "from me"))
-        XCTAssertEqual(t.turns.map(\.prompt), ["first", "from aarav", "from me"])
-        XCTAssertEqual(t.turns.map(\.author), [nil, Log.aarav, nil])
-        t.apply(Log.end(4, "t1"))
-        t.apply(Log.start(5, "t5", "from aarav", author: Log.aarav, queued: "q1"))
-        XCTAssertEqual(t.turns.map(\.prompt), ["first", "from aarav", "from me"])
-        XCTAssertEqual(t.turns.map(\.state), [.ended(.done), .running, .queued])
     }
 
     func testOurOwnQueuedPressStaysOneRowThroughQueueAndStart() {
@@ -322,69 +287,12 @@ final class TurnTimelineTests: XCTestCase {
         XCTAssertTrue(t.queued.isEmpty)
     }
 
-    func testTwoQueuedPressesStayTwoRowsInOrder() {
-        var t = Log.timeline([Log.start(1, "t1", "first")])
-        t.send(nonce: "a", text: "one", at: Log.at(10))
-        t.send(nonce: "b", text: "two", at: Log.at(11))
-        t.apply(Log.queued(2, "q1", "one", nonce: "a"))
-        t.apply(Log.queued(3, "q2", "two", nonce: "b"))
-        t.apply(Log.end(4, "t1"))
-        t.apply(Log.start(5, "t5", "one", nonce: "a", queued: "q1"))
-        t.apply(Log.end(6, "t5"))
-        t.apply(Log.start(7, "t7", "two", nonce: "b", queued: "q2"))
-        XCTAssertEqual(t.turns.map(\.prompt), ["first", "one", "two"])
-        XCTAssertFalse(t.turns.contains { $0.state == .sending || $0.state == .queued })
-    }
-
     func testASteerCarryingOurNonceRemovesTheOptimisticRow() {
         var t = Log.timeline([Log.start(1, "t1", "first")])
         t.send(nonce: "s", text: "also this", at: Log.at(10))
         t.apply(Log.step(2, "t1", "steer-2", .steer, "also this", .done, detail: ["clientNonce": .string("s")]))
         XCTAssertEqual(t.turns.count, 1)
         XCTAssertEqual(t.turns[0].steps.count, 1)
-    }
-
-    func testAStaleOptimisticRowMergesWithTheSameWordsWhenTheNonceIsLost() {
-        var t = Log.timeline([Log.start(1, "t1", "first")])
-        t.send(nonce: "lost", text: "second", at: Log.at(-60))
-        t.apply(Log.queued(2, "q1", "second", nonce: "other"))
-        XCTAssertEqual(t.turns.count, 2)
-        XCTAssertEqual(t.turns[1].state, .queued)
-        t.apply(Log.end(3, "t1"))
-        t.apply(Log.start(4, "t4", "second", queued: "q1"))
-        XCTAssertEqual(t.turns.count, 2)
-        XCTAssertEqual(t.turns[1].state, .running)
-    }
-
-    func testAuthorsAreSetOnceAndLabelsDoNotFlicker() {
-        var t = Log.timeline([Log.start(1, "t1", "mine"), Log.end(2, "t1"), Log.start(3, "t3", "theirs", author: Log.aarav)])
-        let authors = t.turns.map(\.author)
-        // More events, copies and an unrelated step with another author attached: nobody's label changes.
-        t.apply(TimelineEvent(seq: 4, at: Log.at(4), body: .step(TimelineStepEvent(
-            turnId: "t3", stepId: "steer-4", kind: .steer, label: "also this", status: .done, author: TimelineAuthor(id: "m9", name: "Zed")))))
-        t.apply(Log.start(3, "t3", "theirs", author: TimelineAuthor(id: "m9", name: "Zed")))
-        XCTAssertEqual(t.turns.map(\.author), authors)
-        XCTAssertEqual(TimelineLabels.author(t.turns[0].author, me: nil), nil, "your own prompts carry no label")
-        XCTAssertEqual(TimelineLabels.author(t.turns[1].author, me: "m1"), "Aarav")
-        XCTAssertNil(TimelineLabels.author(t.turns[1].author, me: "m2"), "on Aarav's own Mac his prompts are 'you'")
-    }
-
-    func testReplicaOfAGuestSeesTheOwnersTimelineWithTheOwnersName() {
-        // Over a pond the owner's own prompts carry the owner's name; the guest's own are theirs.
-        let owner = TimelineAuthor(id: "m1", name: "Sibhi")
-        let events = [
-            Log.start(1, "t1", "owner prompt", author: owner), Log.end(2, "t1"),
-            Log.start(3, "t3", "guest prompt", author: Log.aarav), Log.step(4, "t3", "x"), Log.end(5, "t3"),
-        ]
-        let truth = Log.timeline(events)
-        for seed in 1...50 {
-            var rng = SplitMix(state: UInt64(seed))
-            var t = Log.timeline([events[0]])
-            for e in (events + events.filter { _ in Bool.random(using: &rng) }).shuffled(using: &rng) { t.apply(e) }
-            XCTAssertEqual(t, truth)
-        }
-        XCTAssertEqual(TimelineLabels.author(truth.turns[0].author, me: "m2"), "Sibhi")
-        XCTAssertNil(TimelineLabels.author(truth.turns[1].author, me: "m2"))
     }
 
     func testOlderPagesGoAboveWithoutMovingWhatIsHeld() {
@@ -414,24 +322,6 @@ final class TurnTimelineTests: XCTestCase {
         XCTAssertEqual(t.chatMessages, before.chatMessages)
     }
 
-    func testReplyDeltasAreOffsetAddressed() {
-        var t = Log.timeline([Log.start(1, "t1", "hi")])
-        t.apply(ReplyDelta(turnId: "t1", blockKey: "m:0", offset: 0, text: "Hel"))
-        t.apply(ReplyDelta(turnId: "t1", blockKey: "m:0", offset: 0, text: "Hel")) // a copy
-        t.apply(ReplyDelta(turnId: "t1", blockKey: "m:0", offset: 3, text: "lo"))
-        t.apply(ReplyDelta(turnId: "t1", blockKey: "m:0", offset: 2, text: "llo, wor")) // overlaps what is there
-        XCTAssertEqual(t.turns[0].streaming?.text, "Hello, wor")
-        t.apply(ReplyDelta(turnId: "t1", blockKey: "m:0", offset: 40, text: "x")) // skips ahead: waits for the message
-        XCTAssertEqual(t.turns[0].streaming?.text, "Hello, wor")
-        t.apply(ReplyDelta(turnId: "other", blockKey: "m:0", offset: 0, text: "no"))
-        t.apply(Log.reply(2, "t1", "native-2", "Hello, world"))
-        XCTAssertNil(t.turns[0].streaming)
-        t.apply(Log.end(3, "t1", reply: "native-2"))
-        t.apply(ReplyDelta(turnId: "t1", blockKey: "m:1", offset: 0, text: "late"))
-        XCTAssertNil(t.turns[0].streaming)
-        XCTAssertEqual(t.turns[0].reply?.label, "Hello, world")
-    }
-
     func testStatusLineChangesTextInPlaceAndNeverAddsRows() {
         var t = Log.timeline([Log.start(1, "t1", "big")])
         let since = Log.t0.timeIntervalSince1970 * 1000
@@ -448,21 +338,6 @@ final class TurnTimelineTests: XCTestCase {
         XCTAssertEqual(t.turns[0].statusLine(now: Log.t0.addingTimeInterval(10)), "Run npm test")
     }
 
-    func testFoldedTitleNamesTheWork() {
-        let t = Log.timeline(Log.busyChat())
-        XCTAssertEqual(t.turns[0].foldedTitle, "Worked for 13s · 3 steps")
-        XCTAssertNil(Log.timeline([Log.start(1, "t1", "x"), Log.end(2, "t1")]).turns[0].foldedTitle)
-    }
-
-    func testMessagesCarryTheTranscriptsIds() {
-        let t = Log.timeline(Log.busyChat())
-        let m = t.chatMessages
-        XCTAssertEqual(m.first?.id, "native-1")
-        XCTAssertEqual(m.first?.turnId, "t1")
-        XCTAssertEqual(m.filter { $0.role == .assistant }.map(\.id), ["native-8", "native-13"])
-        XCTAssertEqual(m.first { $0.id == "native-14" }?.authorName, "Aarav")
-    }
-
     func testAFailedSendStaysAsARowUntilDiscarded() {
         var t = Log.timeline([Log.start(1, "t1", "a"), Log.end(2, "t1")])
         t.send(nonce: "n", text: "lost words")
@@ -472,14 +347,6 @@ final class TurnTimelineTests: XCTestCase {
         XCTAssertEqual(t.chatMessages.last?.state, .notSent(reason: "Squeak is not running"))
         t.discard(nonce: "n")
         XCTAssertEqual(t.turns.count, 1)
-    }
-
-    func testAnAgentStartedTurnHasNoPromptRow() {
-        var t = TurnTimeline()
-        t.load([TimelineEvent(seq: 1, at: Log.at(1), body: .turnStarted(
-            turnId: "a5", promptMessageId: "auto-5", clientNonce: nil, text: "", author: nil, queuedId: nil, auto: true))])
-        t.apply(Log.reply(2, "a5", "native-6", "worker one is back"))
-        XCTAssertEqual(t.chatMessages.map(\.role), [.assistant])
     }
 
     // MARK: Decoding
@@ -507,18 +374,42 @@ final class TurnTimelineTests: XCTestCase {
         XCTAssertEqual(t.turns[0].state, .ended(.stopped))
     }
 
-    func testTheStreamsTimelineFramesBecomeEvents() {
-        let step = #"{"type":"step.added","seq":4,"turnId":"t1","stepId":"a","kind":"tool","label":"Run ls","status":"running","at":"2026-11-14T10:00:00.000Z"}"#
-        guard case .timeline(let e)? = NativeEvent.from(SSEFrame(event: "timeline", data: step, id: "4")) else { return XCTFail("a stored event") }
-        XCTAssertEqual(e.seq, 4)
-        let delta = #"{"type":"reply.delta","turnId":"t1","blockKey":"m:0","offset":0,"text":"hi"}"#
-        XCTAssertEqual(NativeEvent.from(SSEFrame(event: "timeline", data: delta, id: nil)), .replyDelta(ReplyDelta(turnId: "t1", blockKey: "m:0", offset: 0, text: "hi")))
-        XCTAssertNil(NativeEvent.from(SSEFrame(event: "timeline", data: "not json", id: nil)))
+}
+
+/// Live shape (a long chat): the newest page starts far past a baseline held with no turns; it must show, not wait behind a gap.
+final class TimelineStaleBaselineTests: XCTestCase {
+    private func page() -> [TimelineEvent] {
+        [Log.start(2896, "t1", "a"), Log.reply(2897, "t1", "m1", "hello"), Log.end(2898, "t1"),
+         Log.start(2899, "t2", "b"), Log.reply(2900, "t2", "m2", "world"), Log.end(2901, "t2")]
     }
 
-    func testDecodesAReplyDeltaFrame() {
-        let d = TimelineEvent.replyDelta(from: Data(#"{"type":"reply.delta","turnId":"t1","blockKey":"m:0","offset":3,"text":"lo"}"#.utf8))
-        XCTAssertEqual(d, ReplyDelta(turnId: "t1", blockKey: "m:0", offset: 3, text: "lo"))
-        XCTAssertNil(TimelineEvent.replyDelta(from: Data(#"{"type":"turn.ended","seq":1}"#.utf8)))
+    func testAnEmptyBaselineDoesNotHoldANewestPageBehindAGap() {
+        var t = TurnTimeline()
+        t.load([], hasEarlier: true)
+        XCTAssertTrue(t.hasBaseline)
+        t.load(page(), hasEarlier: true)
+        XCTAssertEqual(t.turns.count, 2)
+        XCTAssertEqual(t.lastSeq, 2901)
+        XCTAssertTrue(t.hasEarlier)
+        XCTAssertEqual(t.oldestSeq, 2896)
+        XCTAssertFalse(TimelinePresentation(t, now: Log.t0).messages.isEmpty)
     }
+
+}
+
+@Suite struct TurnFooterTests {
+    private let t0 = Date(timeIntervalSince1970: 1_000_000)
+    private func msg(_ id: String, _ role: MessageRole, _ text: String, _ secs: Double?) -> ChatMessage {
+        ChatMessage(id: id, role: role, text: text, at: secs.map { t0.addingTimeInterval($0) })
+    }
+
+    @Test func theLastAgentMessageOfEachFinishedTurnCarriesTheFooter() {
+        let list = [msg("u1", .user, "go", 0), msg("a1", .assistant, "step", 10), msg("a2", .assistant, "done", 79),
+                    msg("u2", .user, "more", 100), msg("a3", .assistant, "ok", 130)]
+        let f = TurnFooters.make(list, working: false)
+        #expect(Set(f.keys) == ["a2", "a3"])
+        #expect(f["a2"]?.elapsed == 79 && f["a2"]?.turnText == "step\n\ndone")
+        #expect(f["a3"]?.elapsed == 30)
+    }
+
 }

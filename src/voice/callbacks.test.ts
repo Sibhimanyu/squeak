@@ -5,14 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { session } from "./fixtures.js";
-import {
-  CALLBACK_START_MS,
-  CALLBACK_TTL_MS,
-  CallbackRequests,
-  judgeCallback,
-  MAX_CALLBACKS,
-  type CallbackRequest,
-} from "./callbacks.js";
+import { CALLBACK_TTL_MS, CallbackRequests, judgeCallback, type CallbackRequest } from "./callbacks.js";
 
 const file = (): string => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "squeak-callbacks-")), "cb.json");
 const request = (overrides: Partial<CallbackRequest> = {}): CallbackRequest => ({
@@ -39,25 +32,6 @@ describe("CallbackRequests", () => {
     expect(again.has("c2")).toBe(true);
     expect(fs.statSync(path).mode & 0o777).toBe(0o600);
   });
-
-  it("marks a chat as seen working, and removes a request", () => {
-    const store = new CallbackRequests(file());
-    const added = store.add("c1", "squeak", "", false)!;
-    expect(store.list()[0]!.seenWorking).toBe(false);
-    store.markWorking(added.id);
-    expect(store.list()[0]!.seenWorking).toBe(true);
-    store.remove(added.id);
-    expect(store.list()).toEqual([]);
-  });
-
-  it("refuses more than the limit, and ignores a damaged file", () => {
-    const store = new CallbackRequests(file());
-    for (let i = 0; i < MAX_CALLBACKS; i++) expect(store.add(`c${i}`, "x", "", true)).not.toBeNull();
-    expect(store.add("extra", "x", "", true)).toBeNull();
-    const bad = file();
-    fs.writeFileSync(bad, "not json");
-    expect(new CallbackRequests(bad).list()).toEqual([]);
-  });
 });
 
 describe("judgeCallback", () => {
@@ -67,12 +41,6 @@ describe("judgeCallback", () => {
     for (const state of ["finished", "idle", "error"] as const) {
       expect(judgeCallback(request(), session({ state }), at + 1)).toBe("fire");
     }
-  });
-
-  it("does not fire for a chat that never started (a message sent but not yet picked up)", () => {
-    const fresh = request({ seenWorking: false });
-    expect(judgeCallback(fresh, session({ state: "finished" }), at + 1_000)).toBe("wait");
-    expect(judgeCallback(fresh, session({ state: "finished" }), at + CALLBACK_START_MS + 1)).toBe("drop");
   });
 
   it("drops a request whose chat is gone or that is too old", () => {

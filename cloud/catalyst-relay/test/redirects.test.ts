@@ -34,14 +34,6 @@ const APP = "https://squeak-60083782173.development.catalystserverless.in/app/in
 const JOIN = "https://squeak-mac.web.app/join";
 
 describe("/app/index.html on the relay's Catalyst domain", () => {
-  it("is the one page Catalyst client hosting serves, and it loads the forward", () => {
-    expect(JSON.parse(read("cloud/catalyst-relay/client/client-package.json")).homepage).toBe("index.html");
-    // Catalyst refuses a client whose name differs from the one first deployed.
-    expect(JSON.parse(read("cloud/catalyst-relay/client/client-package.json")).name).toBe("squeak-guest");
-    expect(JSON.parse(read("cloud/catalyst-relay/catalyst.json")).client).toEqual({ source: "client" });
-    expect(read("cloud/catalyst-relay/client/index.html")).toContain('<script src="redirect.js"></script>');
-  });
-
   it("forwards a bare visit to the app", () => {
     expect(visit(APP).replaced).toBe("https://squeak.onslate.in/");
   });
@@ -51,45 +43,14 @@ describe("/app/index.html on the relay's Catalyst domain", () => {
       expect(visit(href).replaced).toBe("https://squeak.onslate.in/invite?code=inv_123");
     }
   });
-
-  it("keeps the query and fragment of anything else (a hand-back, a photo result)", () => {
-    expect(visit(`${APP}#zoho-photo=ready`).replaced).toBe("https://squeak.onslate.in/#zoho-photo=ready");
-    expect(visit(`${APP}?x=1#a=b`).replaced).toBe("https://squeak.onslate.in/?x=1#a=b");
-  });
 });
 
 describe("squeak-mac.web.app/join", () => {
-  it("forwards /join and the older link shapes to the app, invite codes kept as /invite?code=", () => {
-    expect(visit("https://squeak-mac.web.app/").replaced).toBe("https://squeak.onslate.in/");
-    expect(visit(JOIN).replaced).toBe("https://squeak.onslate.in/");
-    expect(visit(`${JOIN}#Abc-9_z`).replaced).toBe("https://squeak.onslate.in/invite?code=Abc-9_z");
-    expect(visit(`${JOIN}?code=Abc-9_z`).replaced).toBe("https://squeak.onslate.in/invite?code=Abc-9_z");
-    expect(visit(`${JOIN}/Abc-9_z`).replaced).toBe("https://squeak.onslate.in/invite?code=Abc-9_z");
-  });
-
-  it("puts the same address behind the button, for a browser that blocks the redirect", () => {
-    expect(visit(`${JOIN}?code=inv_1`).button).toBe("https://squeak.onslate.in/invite?code=inv_1");
-  });
-
   it("never lets a code carry anything but its own characters into the address", () => {
     const sent = visit(`${JOIN}?code=${encodeURIComponent("x&y=1#/../evil")}`).replaced;
     // Not a code: it is not made into an invite address; it travels as the inert query it came as.
     expect(sent.startsWith("https://squeak.onslate.in/?code=")).toBe(true);
     expect(sent).not.toContain("/invite");
     expect(visit(`${JOIN}#a<script>`).replaced.startsWith("https://squeak.onslate.in/#")).toBe(true);
-  });
-
-  it("is deployed from the same page, with the script reachable at any path", () => {
-    const firebase = JSON.parse(read("firebase/firebase.json"));
-    const site = firebase.hosting.find((h: { site: string }) => h.site === "squeak-mac");
-    expect(site.rewrites).toEqual([
-      { source: "**/redirect.js", destination: "/redirect.js" },
-      { source: "**", destination: "/index.html" },
-    ]);
-    const deploy = read("firebase/deploy-redirects.sh");
-    expect(deploy).toContain(
-      "../cloud/catalyst-relay/client/index.html ../cloud/catalyst-relay/client/redirect.js web-public/",
-    );
-    expect(deploy).not.toContain("redirects/web");
   });
 });

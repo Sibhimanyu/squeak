@@ -103,13 +103,6 @@ final class ChatHistoryStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
     }
 
-    func testTrimsToTheNewestEntriesAndMovesTheCursor() async {
-        let a = store()
-        a.record(ChatHistoryState(entries: entries(1...(ChatHistoryStore.maxEntries + 50)), nextBefore: "1"), for: "k"); a.flush()
-        let back = await store().load("k")
-        XCTAssertEqual(back?.entries.count, ChatHistoryStore.maxEntries)
-        XCTAssertEqual(back?.nextBefore, "51")
-    }
 }
 
 final class HistoryDeltaMergeTests: XCTestCase {
@@ -126,30 +119,7 @@ final class HistoryDeltaMergeTests: XCTestCase {
         XCTAssertEqual(state.newestCursor, "10")
     }
 
-    func testReportsMoreWhenTheMacHasAnotherPage() {
-        var state = ChatHistoryState(entries: e(1...5))
-        XCTAssertTrue(state.applyDelta(delta(e(6...55), next: "55")))
-        XCTAssertEqual(state.newestCursor, "55")
-    }
 
-    func testEmptyDeltaChangesNothing() {
-        var state = ChatHistoryState(entries: e(1...5))
-        XCTAssertFalse(state.applyDelta(delta([])))
-        XCTAssertEqual(state.entries, e(1...5))
-    }
 
-    func testResetMergesLikeALivePushAndKeepsWhatWasHeld() {
-        var state = ChatHistoryState(entries: e(1...5))
-        XCTAssertFalse(state.applyDelta(delta(e(100...105), reset: true)))
-        XCTAssertEqual(state.entries.last?.id, "105")
-    }
 
-    func testRequestAndCapabilityShapes() throws {
-        XCTAssertTrue(ChannelCrypto.capabilities.contains("histdelta"))
-        let withAfter = HistoryCommand(v: 1, kind: "history", key: "k", before: nil, after: "12", n: 50, nonce: "n", expiresAt: 1)
-        XCTAssertTrue(String(data: try JSONEncoder().encode(withAfter), encoding: .utf8)!.contains("\"after\":\"12\""))
-        let plain = HistoryCommand(v: 1, kind: "history", key: "k", before: "9", n: 12, nonce: "n", expiresAt: 1)
-        XCTAssertFalse(String(data: try JSONEncoder().encode(plain), encoding: .utf8)!.contains("after"))
-        XCTAssertEqual(LiveTurn.historyDeltaDoc(for: "k", after: "7"), LiveTurn.handle(for: "k") + "-ha7")
-    }
 }

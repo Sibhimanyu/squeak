@@ -25,13 +25,6 @@ private func chat(_ id: String, repo: String = "squeak", cwd: String, state: Ses
         #expect(WorkspaceNavigation.recent(tree(), limit: 2).count == 2)
     }
 
-    @Test func pinnedWorkspacesGoFirstInTheirProjectOnly() {
-        let t = tree()
-        let ids = t.projects.flatMap(\.workspaces).filter { $0.name == "teal" }.map(\.id)
-        let flat = WorkspaceNavigation.flat(t, pins: Set(ids))
-        #expect(flat.map(\.name) == ["x", "teal", "heron", "mallard"])
-    }
-
     @Test func stepsWrapBothWays() {
         let t = tree()
         #expect(WorkspaceNavigation.step(from: key("c"), by: 1, in: t)?.name == "heron")
@@ -52,22 +45,6 @@ private func chat(_ id: String, repo: String = "squeak", cwd: String, state: Ses
         #expect(WorkspaceNavigation.nextAttention(after: key("a"), in: SidebarTreeBuilder.build([chat("a", cwd: "/w/s/h", now: now)], now: now), mark: mark([])) == nil)
     }
 
-    @Test func pinsToggle() {
-        var p = WorkspacePins()
-        #expect(p.toggle("w") == true && p.contains("w"))
-        #expect(p.toggle("w") == false && !p.contains("w"))
-    }
-
-    @Test func theJumpPillSaysWhatIsNextAndHowManyWait() {
-        let unread: Set<String> = ["d"]
-        let jump = AttentionJump.make(after: key("c"), in: tree(unread), mark: mark(unread))
-        #expect(jump?.key == key("b") && jump?.kind == .waiting && jump?.count == 2)
-        #expect(jump?.label == "Next request · 2")
-        let one = AttentionJump.make(after: key("c"), in: tree([]), mark: mark([]))
-        #expect(one?.label == "Next request")
-        #expect(AttentionJump.make(after: key("b"), in: tree(["d"]), mark: mark(["d"]))?.label == "Next update")
-    }
-
     @Test func theChatOnScreenIsNeverTheNextOne() {
         // The selected key is a started chat's stand-in (another provider spelling, same host id): still the same chat.
         let t = tree(["d"])
@@ -76,14 +53,6 @@ private func chat(_ id: String, repo: String = "squeak", cwd: String, state: Ses
         #expect(WorkspaceNavigation.attentionCount(excluding: standIn, in: t, mark: mark(["d"])) == 1)
     }
 
-    @Test func noButtonWhenNothingElseNeedsYou() {
-        let t = SidebarTreeBuilder.build([
-            chat("a", cwd: "/w/squeak/heron", state: .working, ago: 5, now: now),
-            chat("b", cwd: "/w/squeak/mallard", ago: 90, now: now),
-        ], now: now, isUnread: { _ in false })
-        #expect(AttentionJump.make(after: key("a"), in: t, mark: mark([])) == nil)
-        #expect(AttentionJump.make(after: nil, in: t, mark: mark([])) == nil)
-    }
 }
 
 @Suite struct ReadGateTests {
@@ -94,23 +63,4 @@ private func chat(_ id: String, repo: String = "squeak", cwd: String, state: Ses
                     agent: "claude", state: state, lastActivityAt: now.addingTimeInterval(-ago), alive: true).asTheDaemonWouldSay()
     }
 
-    @Test func streamAndPondAreUnreadWhenAnyThreadIs() {
-        let a = chat("a", .finished, ago: 10), b = chat("b", .finished, ago: 20)
-        #expect(ReadGate.anyUnread([a, b]) { $0.key.hostSessionId == "b" })
-        #expect(!ReadGate.anyUnread([a, b]) { _ in false })
-        #expect(!ReadGate.anyUnread([]) { _ in true })
-    }
-
-    @Test func theNextPillWalksNeedsYouThenUnreadNewestFirstAndEmptiesWhenAllSeen() {
-        let list = [chat("old", .finished, ago: 500), chat("new", .finished, ago: 20), chat("ask", .blocked, ago: 900), chat("cur", .finished, ago: 5)]
-        let tree = SidebarTreeBuilder.build(list, now: now)
-        let unread: Set<String> = ["old", "new", "cur"]
-        let mark: (HostSession) -> ChatMark? = { ChatMark.of($0, unread: unread.contains($0.key.hostSessionId)) }
-        let cur = list[3].key
-        let order = WorkspaceNavigation.attentionTargets(excluding: cur, in: tree, mark: mark).map(\.chat.key.hostSessionId)
-        #expect(order == ["ask", "new", "old"])
-        #expect(AttentionJump.make(after: cur, in: tree, mark: { ChatMark.of($0, unread: false) })?.kind == .waiting)
-        let seen = SidebarTreeBuilder.build(Array(list.dropFirst(0).filter { $0.state != .blocked }), now: now)
-        #expect(AttentionJump.make(after: cur, in: seen, mark: { ChatMark.of($0, unread: false) }) == nil)
-    }
 }

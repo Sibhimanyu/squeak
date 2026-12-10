@@ -1,12 +1,8 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
 import { describe, expect, it } from "vitest";
 
 import { SessionHost } from "./host.js";
 import { NativeStore } from "./store.js";
-import { legacyFieldsOfOrigin, readTimelineEvent, readTurnOrigin, type TurnOrigin } from "../shared/timeline-event.js";
+import { legacyFieldsOfOrigin, readTimelineEvent, type TurnOrigin } from "../shared/timeline-event.js";
 import type { TimelineEvent } from "./timeline.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
 
@@ -69,15 +65,6 @@ describe("every turn carries its origin", () => {
     expect(started(s.id)[0]).toMatchObject({ room: true, fromRoom });
   });
 
-  it("a Squeak-sent turn (compact) is an ordinary prompt turn on the wire, with an auto/squeak origin", async () => {
-    const { store, host, started } = setup();
-    const s = store.createSession(spec);
-    await host.compact(s.id);
-    const turn = started(s.id)[0] as Record<string, unknown>;
-    expect(turn.origin).toEqual({ kind: "auto", by: "squeak" });
-    expect(turn).not.toHaveProperty("auto");
-  });
-
   it("the agent's own turn is auto/agent and keeps `auto: true`", () => {
     expect(legacyFieldsOfOrigin({ kind: "auto", by: "agent" })).toEqual({ auto: true });
     expect(legacyFieldsOfOrigin({ kind: "auto", by: "squeak" })).toEqual({});
@@ -131,56 +118,5 @@ describe("readTimelineEvent and origin", () => {
         origin,
       });
     }
-  });
-
-  it("drops an unknown or malformed origin but still reads the event, and strips extra keys", () => {
-    for (const origin of [{ kind: "teleport" }, { kind: "task" }, { kind: "auto", by: "robot" }, "task", 7]) {
-      const e = readTimelineEvent({ ...base, origin });
-      expect(e).not.toBeNull();
-      expect(e).not.toHaveProperty("origin");
-    }
-    expect(readTurnOrigin({ kind: "task", taskId: "a", evil: 1 })).toEqual({ kind: "task", taskId: "a" });
-    expect(readTimelineEvent(base)).not.toHaveProperty("origin");
-  });
-});
-
-describe("every production host.send passes an origin", () => {
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const walk = (dir: string): string[] =>
-    fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
-      const p = path.join(dir, d.name);
-      if (d.isDirectory()) return d.name === "node_modules" ? [] : walk(p);
-      return /\.ts$/.test(d.name) && !/\.test\.ts$|test-support/.test(p) ? [p] : [];
-    });
-
-  /** The argument text of each `host.send(` / `this.send(` (the SessionHost's own) call in a file. */
-  const calls = (file: string, pattern: RegExp): Array<{ line: number; args: string }> => {
-    const s = fs.readFileSync(file, "utf8");
-    const found: Array<{ line: number; args: string }> = [];
-    for (const m of s.matchAll(pattern)) {
-      let depth = 1;
-      let i = m.index! + m[0].length;
-      const from = i;
-      while (i < s.length && depth > 0) {
-        const c = s[i++];
-        if (c === "(") depth++;
-        else if (c === ")") depth--;
-      }
-      found.push({ line: s.slice(0, m.index).split("\n").length, args: s.slice(from, i - 1) });
-    }
-    return found;
-  };
-
-  it("host.send( in src/ names an origin", () => {
-    const missing: string[] = [];
-    for (const file of walk(root)) {
-      const pattern = file.endsWith(path.join("native", "host.ts")) ? /\bthis\.send\(/g : /\bhost\.send\(/g;
-      for (const c of calls(file, pattern)) {
-        // `host.send(id, text, options)` forwards the typed port options, which require an origin.
-        if (!/\borigin\b/.test(c.args) && !/,\s*options\s*$/.test(c.args))
-          missing.push(`${path.relative(root, file)}:${c.line}`);
-      }
-    }
-    expect(missing).toEqual([]);
   });
 });

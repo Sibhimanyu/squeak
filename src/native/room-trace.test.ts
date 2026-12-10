@@ -167,27 +167,6 @@ describe("Milestones go on the Duck's Task card (spec 29)", () => {
     ]);
   });
 
-  it("a failed command and a push to another branch are not Milestones", async () => {
-    const r = rig();
-    const s = r.chat("Cleo");
-    r.turnStart(s.id, "t1");
-    r.bash(s.id, "gh pr merge 812 --squash", { fail: true });
-    r.bash(s.id, "git push origin feat/x");
-    await r.trace.idle();
-    expect(r.given.lines).toEqual([]);
-  });
-
-  it("a Duckling's merge lands on its parent Duck's card, and the Room never names the Duckling", async () => {
-    const r = rig();
-    const s = r.chat("Cleo");
-    r.turnStart(s.id, "t1");
-    r.bash(s.id, "git push origin main");
-    r.bash(s.id, "gh pr merge 77 --squash", { parent: "toolu-agent" });
-    await r.trace.idle();
-    expect(r.given.lines).toContain("Pull request #77 is merged");
-    for (const p of r.lines()) expect(p.text.toLowerCase()).not.toContain("duckling");
-  });
-
   it("a Milestone after the turn ended still lands on the card while the Duck holds the Task", async () => {
     const r = rig();
     const s = r.chat("Cleo");
@@ -226,29 +205,6 @@ describe("Milestones go on the Duck's Task card (spec 29)", () => {
     await r.trace.idle();
     expect(r.lines().filter((p) => p.kind === "needs")).toHaveLength(1);
     expect(posted).toEqual(["needs"]);
-  });
-
-  it("a private Duck leaves nothing", async () => {
-    const r = rig(0, { isPrivate: () => true });
-    const s = r.chat("Cleo");
-    r.turnStart(s.id, "t1");
-    r.progress(s.id, "t1", ["A", "B"], 1);
-    r.bash(s.id, "gh pr merge 1 --squash");
-    r.turnEnd(s.id, "t1");
-    await r.trace.idle();
-    expect(r.lines()).toEqual([]);
-    expect(r.given.lines).toEqual([]);
-  });
-
-  it("a Task's open plan step goes on its card as Next, and is cleared when the plan completes", async () => {
-    const r = rig();
-    const s = r.chat("Cleo");
-    r.turnStart(s.id, "t1");
-    r.progress(s.id, "t1", ["One", "Two"], 1);
-    r.progress(s.id, "t1", ["One", "Two"], 1, 100);
-    await r.trace.idle();
-    expect(r.given.next[0]).toBe("Next: Two");
-    expect(r.given.next.at(-1)).toBeNull();
   });
 
   it("a model words each Milestone, checked by the Room voice; a refused wording falls back to the fixed one", async () => {

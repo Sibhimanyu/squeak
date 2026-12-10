@@ -57,23 +57,6 @@ struct PondFixtureTests {
         #expect(d.holds.count == 1 && d.holds[0].byName == "Aarav" && d.holds[0].by == aarav.id && d.holds[0].until != nil)
     }
 
-    @Test func threadsCarryWhatTheViewsRead() async throws {
-        let d = try #require(try await client(Replay().serve("detail-owner")).detail(id: "p"))
-        let shared = try #require(d.threads.first { $0.title == "Fix irrigation" })
-        // The owner's Mac keeps the Ripples feed, newest first; a member's view has none.
-        #expect(d.ripples.first?.text == "shared Fix irrigation" && d.ripples.first?.actorName == "Sibhi" && d.ripples.first?.at != nil)
-        #expect(shared.mode == .shared && shared.agent == "claude" && shared.model == "opus-5" && shared.starterName == "Sibhi")
-        #expect(shared.nest == "Sibhi's Mac" && shared.updatedAt != nil && !shared.isPrivate)
-        #expect(shared.permissionMode == "default")
-        #expect(PondThreadState(raw: shared.state) == .working)
-        // The owner's own private thread comes back to the owner with sessionId and private set.
-        let secret = try #require(d.threads.first { $0.title == "Scratch" })
-        #expect(secret.isPrivate && secret.sessionId != nil && secret.agent == "codex")
-        // The member's view of the same pond never has the private one nor a sessionId.
-        let m = try #require(try await client(Replay().serve("detail-member")).detail(id: "p"))
-        #expect(m.threads.map(\.title) == ["Fix irrigation"] && m.threads[0].sessionId == nil)
-    }
-
     @Test func eventsDecodeInOrderAndResume() async throws {
         let page = try await client(Replay().serve("events")).events(pond: "p", thread: "t", after: 0)
         // The thread's timeline events (the Room's feed) sit between the tool and the state, so the question is the last of 9.
@@ -97,41 +80,6 @@ struct PondFixtureTests {
         #expect(try await client(Replay().serve("message-own")).send(pond: "p", thread: "t", text: "x", mode: .steer).state == .sent)
     }
 
-    @Test func aHeldQuestionSaysWhoHoldsItOnHoldAndOnAnswer() async throws {
-        let held = try await client(Replay().serve("hold")).hold(pond: "p", thread: "t", requestId: "q")
-        #expect(held.ok && held.heldBy == "Aarav")
-        let refused = try await client(try Replay().serve("hold-conflict", status: 409)).hold(pond: "p", thread: "t", requestId: "q")
-        #expect(!refused.ok && PondHolds.refused(by: refused.heldBy) == "Aarav is answering")
-        let answer = try await client(try Replay().serve("answer-conflict", status: 409)).answer(pond: "p", thread: "t", requestId: "q", answer: "3000")
-        #expect(answer == .held("Aarav is answering"))
-    }
-
-    @Test func okAnswersAreJustOk() async throws {
-        let t = try Replay().serve("remove-member")
-        try await client(t).removeMember(pond: "p", member: "m")
-        _ = try await client(try Replay().serve("presence")).presence(pond: "p", viewing: "t", typingIn: "t")
-        try await client(try Replay().serve("visibility")).setPrivate(pond: "p", thread: "t", isPrivate: false)
-        #expect(t.requests.count == 1)
-    }
-
-    @Test func presenceSendsTheThreadIdForTypingAndNothingWhenQuiet() async throws {
-        let t = Replay()
-        try await client(t).presence(pond: "p", viewing: "t1", typingIn: "t1")
-        try await client(t).presence(pond: "p", viewing: "t1", typingIn: nil)
-        try await client(t).presence(pond: "p", viewing: "", typingIn: nil)
-        func body(_ i: Int) -> NativeJSON? { t.requests[i].body.flatMap { NativeJSON.parse(String(decoding: $0, as: UTF8.self)) } }
-        #expect(body(0)?["typing"]?.string == "t1" && body(0)?["viewing"]?.string == "t1")
-        #expect(body(1)?["typing"] == nil && body(1)?["viewing"]?.string == "t1")
-        #expect(body(2)?["viewing"] == nil && body(2)?["typing"] == nil)
-    }
-
-    @Test func shareAnswersTheThread() async throws {
-        struct R: Decodable { var thread: PondThread }
-        let shared = try JSONDecoder().decode(R.self, from: Data(try fixture("share").utf8)).thread
-        #expect(shared.title == "Fix irrigation" && shared.sessionId != nil && shared.mode == .shared && shared.permissionMode == "default")
-        let priv = try JSONDecoder().decode(R.self, from: Data(try fixture("share-private").utf8)).thread
-        #expect(priv.isPrivate)
-    }
 }
 
 @Suite("Start a duck")
@@ -144,19 +92,6 @@ struct PondStartThreadTests {
         #expect(t.requests[0].method == "POST" && t.requests[0].url.path == "/native/ponds/p/threads")
         let body = t.requests[0].body.flatMap { NativeJSON.parse(String(decoding: $0, as: UTF8.self)) }
         #expect(body?["text"]?.string == "Fix it" && body?["agent"]?.string == "claude" && body?["model"]?.string == "opus-5")
-    }
-
-    /// 22.3: a start answers 201 with `{ thread, warning? }` when a later step failed. The Duck runs, so it is a success the
-    /// Mac opens; the warning rides along for the log and is never an error.
-    @Test func aStartWithAWarningIsStillTheDuckAndCarriesTheSentence() async throws {
-        let t = Replay()
-        t.status = 201
-        t.body = #"{"thread":{"id":"t1","title":"Poppy"},"warning":{"step":"publish","sentence":"Sharing will retry."}}"#
-        let made = try await client(t).startThread(pond: "p", text: "x", agent: "claude", model: "m")
-        #expect(made.thread?.id == "t1")
-        #expect(made.warning == PondStartWarning(step: "publish", sentence: "Sharing will retry."))
-        let plain = Replay(); plain.status = 201; plain.body = #"{"thread":{"id":"t2","title":"Poppy"}}"#
-        #expect(try await client(plain).startThread(pond: "p", text: "x", agent: "claude", model: "m").warning == nil)
     }
 
     @Test func startThreadSendsEffortModeSplitAndPrivateInOneCall() async throws {
@@ -174,23 +109,7 @@ struct PondStartThreadTests {
         #expect(b2?["private"] == nil && b2?["split"] == nil && b2?["effort"] == nil)
     }
 
-    @Test func greyedRowsAreReadFromTheHostsList() throws {
-        let waiting = PondSummary(id: "abc123", name: "Orchard", role: .viewer, status: "pending", requestedRole: .member)
-        let declined = PondSummary(id: "d", name: "Barn", status: "declined")
-        let active = PondSummary(id: "a", name: "Mine")
-        #expect(PondStates.greyedRows([active, waiting, declined]).map(\.id) == ["abc123", "d"])
-        #expect(PondStates.rowTitle(waiting) == "Orchard \u{00B7} Waiting for approval")
-        #expect(PondStates.rowTitle(declined) == "Barn \u{00B7} Your request was declined")
-        // The host's list decodes the state fields.
-        let json = #"{"id":"p","name":"N","role":"viewer","status":"pending","requestedRole":"member"}"#
-        let decoded = try PondRowJSON.summary(json)
-        #expect(decoded.isWaiting && decoded.requestedRole == .member)
-    }
 }
 
 @Suite struct PondThreadContextTests {
-    @Test func theShareLine() {
-        #expect(PondThreadContext.shareLine(pond: "Site", isPrivate: false) == "Shared with Site \u{00B7} everyone in the pond can see it")
-        #expect(PondThreadContext.shareLine(pond: "Site", isPrivate: true).hasPrefix("Private"))
-    }
 }

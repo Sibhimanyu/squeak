@@ -24,6 +24,7 @@ import type { FleetStore } from "../fleet/fleet-store.js";
 import type { CliqStore } from "./cliq-store.js";
 import type { MirrorSetupEvents } from "./mirror-setup.js";
 import type { CliqWizard } from "./wizard.js";
+import type { HandlerContract } from "./handler-contract.js";
 import type { CloudLocation } from "../cloud/location.js";
 
 export interface CliqHostDeps {
@@ -46,6 +47,10 @@ export interface CliqHostDeps {
   mirrorInbound?: (body: Record<string, unknown>) => Promise<unknown>;
   /** The Room in Cliq setup (cliq/mirror-setup.ts): told what arrives so its steps can tick, and handed bridge results. */
   mirrorSetup?: Pick<MirrorSetupEvents, "heard" | "joined" | "deliverResult">;
+  /** What each pasted handler last reported; every record is heard by it. */
+  contract?: Pick<HandlerContract, "observe"> | null;
+  /** The live probe's ear: its own button tap is consumed, not acted on. */
+  probe?: { observe(record: CliqInboxRecord): boolean } | null;
   /** The setup wizard's ear (cliq/wizard.ts): sees every signed record first, and hears the first ones before an owner exists. */
   wizard?: Pick<CliqWizard, "observe">;
   /** Linking Cliq people to Squeak accounts (relay `cliq-links.js`). Absent: only the owner is heard from Cliq. */
@@ -328,6 +333,8 @@ export function createCliqChannel(deps: CliqHostDeps): CliqChannel | null {
         }
       : null;
     return new CliqChannel({
+      contract: deps.contract ?? null,
+      probe: deps.probe ?? null,
       setup,
       webhook,
       monitor: deps.monitor(),
@@ -354,10 +361,6 @@ export function createCliqChannel(deps: CliqHostDeps): CliqChannel | null {
             ownerId: twoWay.ownerId,
             ownerEmail: twoWay.ownerEmail,
             onOwnerRecord: () => deps.cliqHandlers.recordTap(),
-            // A Deluge piece changed version: the host reads Cliq's history again (ADR 0017, inbound reconcile).
-            onVersionChange: () => {
-              void deps.mirrorInbound?.({ kind: "reconcile", reason: "version" })?.catch(() => undefined);
-            },
             ...(deps.mirrorInbound
               ? mirrorHooks(
                   deps.mirrorInbound,

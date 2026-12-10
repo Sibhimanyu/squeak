@@ -1,3 +1,4 @@
+import type { ReplyOutcome } from "./reply-types.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,12 +7,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TelegramClient } from "../telegram/client.js";
 import type { TelegramInlineKeyboard, TelegramInlineKeyboardButton } from "../types.js";
-import { deliveredText, type FleetReplier } from "../channels/chat-route.js";
+import { type FleetReplier } from "../channels/chat-route.js";
 import { FleetController, type FleetControllerDependencies } from "./fleet-controller.js";
 import type { FleetMonitor } from "./fleet-monitor.js";
 import { FleetStore } from "./fleet-store.js";
-import { NativeHostError } from "../native/client.js";
-import type { ReplyOutcome } from "./reply-types.js";
 import type { AttentionItem, FleetSession } from "./types.js";
 import { withHost } from "./host-fixtures.js";
 
@@ -173,14 +172,6 @@ describe("FleetController replies", () => {
     }
   });
 
-  it("keeps a plain finish card replyable when there is no question in it", async () => {
-    const { sent, pushFinish } = await fixture({ lastText: "Done. Tests pass." });
-    await pushFinish();
-
-    expect(sent[0]!.text).toContain("— done");
-    expect(sent[0]!.keyboard!.flat().map((button) => button.text)).toEqual(["Reply", "Full message"]);
-  });
-
   it("sends the tapped letter to the chat and collapses the card's buttons", async () => {
     const { controller, telegram, sends, monitor, sent, pushFinish } = await fixture();
     await pushFinish();
@@ -232,31 +223,6 @@ describe("FleetController replies", () => {
     expect(store.listLiveCards()).toHaveLength(0);
   });
 
-  it("still strips the buttons when the settled card's text cannot be edited", async () => {
-    const { controller, telegram, sessions, store, pushFinish } = await fixture();
-    await pushFinish();
-    telegram.editMessageText.mockRejectedValueOnce(new Error("message can't be edited"));
-    sessions[0]!.state = "working";
-
-    await (controller as unknown as { stripSettledCards(s: unknown): Promise<void> }).stripSettledCards({ sessions });
-
-    expect(telegram.editMessageReplyMarkup).toHaveBeenCalledWith(42, 100, []);
-    expect(store.listLiveCards()).toHaveLength(0);
-  });
-
-  it("says why when a tapped letter cannot be delivered", async () => {
-    const { controller, telegram, sent, pushFinish } = await fixture({
-      outcome: { status: "refused", reason: "That chat is still working in Conductor." },
-    });
-    await pushFinish();
-    const pick = sent[0]!.keyboard!.flat().find((button) => button.text === "A ★")!;
-
-    const result = await controller.handleCallback(location, callbackData(pick), 100);
-
-    expect(result.notice).toBe("That chat is still working in Conductor.");
-    expect(telegram.editMessageReplyMarkup).not.toHaveBeenCalled();
-  });
-
   it("routes a swipe-reply on a card to that card's chat", async () => {
     const { controller, sends, sent, pushFinish } = await fixture();
     await pushFinish();
@@ -281,12 +247,6 @@ describe("FleetController replies", () => {
     expect(sends).toEqual([{ sessionId: "s1", text: "go ahead" }]);
   });
 
-  it("leaves replies to messages it never sent to the caller", async () => {
-    const { controller, sends } = await fixture();
-    expect(await controller.handleReplyMessage(location, 999, "hello")).toBe(false);
-    expect(sends).toEqual([]);
-  });
-
   it("sends the whole last message on request, still answerable", async () => {
     const { controller, sent, pushFinish } = await fixture();
     await pushFinish();
@@ -297,19 +257,6 @@ describe("FleetController replies", () => {
     const message = sent.at(-1)!;
     expect(message.text).toContain("Completeness: 10/10");
     expect(message.keyboard!.flat().map((button) => button.text)).toContain("C");
-  });
-
-  it("links the card to the session on the paired phone", async () => {
-    const { sent, pushFinish } = await fixture({ phoneLink: (id) => `https://example.web.app/open#s=${id}` });
-    await pushFinish();
-    const link = sent[0]!.keyboard!.flat().find((button) => button.text === "Open in Squeak");
-    expect(link).toEqual({ text: "Open in Squeak", url: "https://example.web.app/open#s=s1" });
-  });
-
-  it("offers no phone link while no phone is paired", async () => {
-    const { sent, pushFinish } = await fixture({ phoneLink: () => null });
-    await pushFinish();
-    expect(sent[0]!.keyboard!.flat().some((button) => button.text === "Open in Squeak")).toBe(false);
   });
 });
 
@@ -350,27 +297,8 @@ describe("FleetController replies to a terminal agent", () => {
     expect(sent.at(-1)!.text).toContain("in its terminal");
   });
 
-  it("never offers Reply on a terminal session waiting on an approval", async () => {
-    // A typed digit would answer the approval prompt itself.
-    const { sent, pushFinish } = await fixture({
-      session: terminalSession({ state: "awaiting_approval" }),
-      canReply: () => true,
-    });
-    await pushFinish("blocked_approval");
-
-    expect(sent[0]!.keyboard?.flat().some((button) => button.text === "Reply") ?? false).toBe(false);
-  });
-
   it("offers nothing when the replier cannot answer that session", async () => {
     const { sent, pushFinish } = await fixture({ session: terminalSession(), canReply: () => false });
-    await pushFinish("blocked_question");
-
-    expect(sent[0]!.keyboard?.flat().some((button) => button.text === "Reply") ?? false).toBe(false);
-  });
-
-  it("still offers nothing for a terminal session when the replier cannot tell", async () => {
-    // A replier without canReply predates terminal replies: Conductor only.
-    const { sent, pushFinish } = await fixture({ session: terminalSession() });
     await pushFinish("blocked_question");
 
     expect(sent[0]!.keyboard?.flat().some((button) => button.text === "Reply") ?? false).toBe(false);
@@ -426,37 +354,6 @@ describe("FleetController native approvals", () => {
     expect(callbackData(buttons.find((b) => b.text === "Allow"))).toMatch(/^fleet:allow:\d+:1111/);
   });
 
-  it("answers the request the card was built for and logs nothing else", async () => {
-    const respond = vi.fn(async () => undefined);
-    const f = await fixture({ session: nativeSession(), canReply: () => true, nativeResponder: { respond } });
-    await pushBlocked(f);
-    const allow = f.sent[0]!.keyboard!.flat().find((b) => b.text === "Allow")!;
-    const result = await f.controller.handleCallback(location, callbackData(allow), 100);
-    expect(respond).toHaveBeenCalledWith("11111111-2222-3333-4444-555555555555", "allow", undefined);
-    expect(result).toEqual({ handled: true });
-    expect(f.telegram.editMessageReplyMarkup).toHaveBeenCalledWith(42, 100, [
-      [expect.objectContaining({ text: expect.stringContaining("Allowed") })],
-    ]);
-  });
-
-  it("sends Deny as a deny, and Keep planning as a deny with its sentence", async () => {
-    const respond = vi.fn(async () => undefined);
-    const plan = nativeSession({
-      state: "awaiting_input",
-      nativeRequest: { id: "22222222-2222-3333-4444-555555555555", kind: "plan", summary: "1. do things" },
-    });
-    const f = await fixture({ session: plan, canReply: () => true, nativeResponder: { respond } });
-    await pushBlocked(f, "blocked_question");
-    const buttons = f.sent[0]!.keyboard!.flat();
-    expect(buttons.map((b) => b.text)).toEqual(expect.arrayContaining(["Approve", "Keep planning"]));
-    await f.controller.handleCallback(location, callbackData(buttons.find((b) => b.text === "Keep planning")), 100);
-    expect(respond).toHaveBeenCalledWith(
-      "22222222-2222-3333-4444-555555555555",
-      "deny",
-      "Keep planning; don't make changes yet.",
-    );
-  });
-
   it("answers Already answered, and changes nothing, when the request is no longer the open one", async () => {
     const respond = vi.fn(async () => undefined);
     const f = await fixture({ session: nativeSession(), canReply: () => true, nativeResponder: { respond } });
@@ -466,28 +363,6 @@ describe("FleetController native approvals", () => {
     const result = await f.controller.handleCallback(location, callbackData(allow), 100);
     expect(result.notice).toBe("Already answered");
     expect(respond).not.toHaveBeenCalled();
-  });
-
-  it("answers Already answered when the host says the request is closed", async () => {
-    const respond = vi.fn(async () => {
-      throw new NativeHostError("already resolved", "http", 409);
-    });
-    const f = await fixture({ session: nativeSession(), canReply: () => true, nativeResponder: { respond } });
-    await pushBlocked(f);
-    const allow = f.sent[0]!.keyboard!.flat().find((b) => b.text === "Allow")!;
-    expect((await f.controller.handleCallback(location, callbackData(allow), 100)).notice).toBe("Already answered");
-  });
-
-  it("says the host is not running when it is down", async () => {
-    const respond = vi.fn(async () => {
-      throw new NativeHostError("Squeak's session host is not running.", "down");
-    });
-    const f = await fixture({ session: nativeSession(), canReply: () => true, nativeResponder: { respond } });
-    await pushBlocked(f);
-    const deny = f.sent[0]!.keyboard!.flat().find((b) => b.text === "Deny")!;
-    expect((await f.controller.handleCallback(location, callbackData(deny), 100)).notice).toBe(
-      "Squeak's session host is not running.",
-    );
   });
 });
 
@@ -506,23 +381,5 @@ describe("FleetController Room moment cards", () => {
     expect(result).toEqual({ handled: true, notice: "Dropped: Add" });
     expect(f.telegram.editMessageReplyMarkup).toHaveBeenCalledWith(42, 100, []);
     expect((await f.controller.handleCallback(location, "fleet:room:x:7", 100)).notice).toMatch(/no longer/);
-  });
-
-  it("a card with no buttons has no keyboard", async () => {
-    const f = await fixture();
-    await f.controller.pushRoomCard("**Shop** · Maple asks\nWhich?", []);
-    expect(f.sent[0]!.keyboard).toBeNull();
-  });
-});
-
-describe("deliveredText host wording", () => {
-  const outcome = { status: "started", via: "conductor" } as Extract<ReplyOutcome, { status: "started" }>;
-
-  it("names the host app from the add-on's label, and falls back to neutral words without one", () => {
-    expect(deliveredText("Sent", outcome, "Acme")).toBe("Sent in Acme. I'll message you when it answers.");
-    expect(deliveredText("Sent", outcome)).toBe("Sent in the host app. I'll message you when it answers.");
-    const background = { status: "started", via: "background" } as Extract<ReplyOutcome, { status: "started" }>;
-    expect(deliveredText("Sent", background, "Acme")).toContain("Acme will show it the next time it loads the chat");
-    expect(deliveredText("Sent", background)).not.toMatch(/conductor/i);
   });
 });

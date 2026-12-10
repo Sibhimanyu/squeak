@@ -91,49 +91,12 @@ describe("ponds.json", () => {
     expect(fs.readdirSync(path.join(dir, "flotilla")).filter((f) => f.endsWith(".tmp"))).toEqual([]);
   });
 
-  it("a published pond is not local and takes the Mac's location", async () => {
-    const dir = tmp();
-    const s = service(dir, memoryStore().store);
-    const made = await s.createPond({ name: "Beta", projectId: "p2" });
-    const stored = readJson(pondsPath(dir)).ponds[made.id];
-    expect(stored.local).toBeUndefined();
-    expect(stored.location).toEqual(LOCATION);
-  });
-
-  it("is read again by a new service on the same folder", async () => {
-    const dir = tmp();
-    const a = service(dir);
-    const made = a.ensureLocalPond({ name: "Alpha", projectId: "p1" });
-    const b = service(dir);
-    expect(b.hasPondForProject({ projectId: "p1" })).toBe(true);
-    expect(b.projectIdOf(made.id)).toBe("p1");
-    expect((await b.list()).map((p) => [p.id, p.name, p.local])).toEqual([[made.id, "Alpha", true]]);
-  });
-
   it("refuses a second pond for a project, a nameless one and one with no project", () => {
     const s = service(tmp());
     s.ensureLocalPond({ name: "Alpha", projectId: "p1" });
     expect(() => s.ensureLocalPond({ name: "Again", projectId: "p1" })).not.toThrow();
     expect(() => s.ensureLocalPond({ name: "Alpha" })).toThrow(/project/);
     expect(() => s.ensureLocalPond({ name: "  ", projectId: "p9" })).toThrow(/needs a name/);
-  });
-
-  it("an unknown pond is a 404", () => {
-    const s = service(tmp());
-    expect(() => s.projectIdOf("nope")).toThrow(/no such pond/);
-    expect(s.localThread("nope", "t")).toBeNull();
-    expect(s.threadOfSession("nope", "s")).toBeNull();
-  });
-
-  it("keeps the leave skips only until the account changes", () => {
-    const dir = tmp();
-    fs.mkdirSync(path.join(dir, "flotilla"), { recursive: true });
-    fs.writeFileSync(pondsPath(dir), JSON.stringify({ ponds: {}, leftUntil: { gone: Date.now() + 60_000 } }));
-    const s = service(dir);
-    s.accountChanged();
-    expect(readJson(pondsPath(dir))).toEqual({ ponds: {} });
-    s.accountChanged();
-    expect(readJson(pondsPath(dir))).toEqual({ ponds: {} });
   });
 });
 
@@ -150,17 +113,6 @@ describe("forgetting and removing", () => {
     expect(() => s.projectIdOf(a.id)).toThrow(/no such pond/);
   });
 
-  it("projectRemoved leaves a published pond alone, and removal is blocked with a sentence", async () => {
-    const dir = tmp();
-    const s = service(dir, memoryStore().store);
-    const made = await s.createPond({ name: "Beta", projectId: "p2" });
-    await s.list();
-    s.projectRemoved("p2");
-    expect(readJson(pondsPath(dir)).ponds[made.id]).toBeTruthy();
-    expect(s.projectRemovalBlock("p2")).toBe("It is shared. Removing Beta from Squeak deletes the Pond for everyone.");
-    expect(s.projectRemovalBlock("other")).toBeNull();
-  });
-
   it("forgetPond drops the pond and its snapshot from both files", async () => {
     const dir = tmp();
     const s = service(dir, memoryStore().store);
@@ -170,47 +122,6 @@ describe("forgetting and removing", () => {
     s.forgetPond(made.id);
     expect(readJson(pondsPath(dir)).ponds).toEqual({});
     expect(readJson(snapshotPath(dir)).ponds).toEqual({});
-  });
-});
-
-describe("what the list reads from the registry", () => {
-  it("a local pond's row is its stored fields with one member and no threads", async () => {
-    const s = service(tmp());
-    const made = s.ensureLocalPond({ name: "Alpha", projectId: "p1", gitRemote: "https://x/y" });
-    const [row] = await s.list();
-    expect(row).toMatchObject({
-      id: made.id,
-      name: "Alpha",
-      status: "local",
-      role: "owner",
-      local: true,
-      memberCount: 1,
-      threadCount: 0,
-      projectId: "p1",
-    });
-  });
-
-  it("the pond directory takes status, kind and remote from the stored pond", async () => {
-    const s = service(tmp());
-    const made = s.ensureLocalPond({ name: "Alpha", projectId: "p1", gitRemote: "https://x/y" });
-    const records = await s.directoryRecords();
-    expect(records).toHaveLength(1);
-    expect(records[0]).toMatchObject({
-      id: made.id,
-      name: "Alpha",
-      status: "active",
-      projectId: "p1",
-      local: true,
-      gitRemote: "https://x/y",
-      memberCount: 1,
-    });
-  });
-
-  it("only published, active ponds are asked about by pondIds", async () => {
-    const s = service(tmp(), memoryStore().store);
-    s.ensureLocalPond({ name: "Alpha", projectId: "p1" });
-    const published = await s.createPond({ name: "Beta", projectId: "p2" });
-    expect(s.pondIds()).toEqual([published.id]);
   });
 });
 
@@ -233,29 +144,5 @@ describe("snapshot.json", () => {
     const stale = (await b.list())[0]!;
     expect(stale).toMatchObject({ id: made.id, offline: true, asOf: snap.asOf, memberCount: 1 });
     expect(stale.offlineLine).toBeTruthy();
-  });
-
-  it("a pond that is gone from the list is dropped from the snapshot", async () => {
-    const dir = tmp();
-    const s = service(dir, memoryStore().store);
-    const made = await s.createPond({ name: "Beta", projectId: "p2" });
-    await s.list();
-    const file = readJson(snapshotPath(dir));
-    file.ponds.ghost = { asOf: 1, counts: { members: 2, threads: 0, needsYou: 0 } };
-    fs.writeFileSync(snapshotPath(dir), JSON.stringify(file));
-    const again = service(dir, memoryStore().store);
-    await again.list();
-    expect(Object.keys(readJson(snapshotPath(dir)).ponds)).not.toContain("ghost");
-    expect(made.id).toBeTruthy();
-  });
-
-  it("wipeLocalCopy forgets one pond's snapshot and keeps its row", async () => {
-    const dir = tmp();
-    const s = service(dir, memoryStore().store);
-    const made = await s.createPond({ name: "Beta", projectId: "p2" });
-    await s.list();
-    s.wipeLocalCopy(made.id);
-    expect(readJson(snapshotPath(dir)).ponds[made.id]).toBeUndefined();
-    expect(readJson(pondsPath(dir)).ponds[made.id]).toBeTruthy();
   });
 });

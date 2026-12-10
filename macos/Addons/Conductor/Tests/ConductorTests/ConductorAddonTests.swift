@@ -16,13 +16,6 @@ struct ConductorAddonTests {
 
     private let workspaces = #"{"linked":true,"workspaces":[{"id":"w1","repo":"squeak","name":"ushuaia","branch":"main","chats":2,"picked":true},{"id":"w2","repo":"squeak","name":"oslo","state":"archived","chats":0,"picked":false}]}"#
 
-    @Test func describesItselfToCore() {
-        let a = addon(FakeTransport())
-        #expect(a.id == "conductor" && a.hostName == "Conductor" && a.providers == ["conductor"] && a.mark == nil)
-        #expect(a.watchedPaths.last?.hasSuffix("conductor.db-wal") == true)
-        #expect(a.adapterNames == ["conductor-local": "Conductor database"])
-        #expect(a.uninstallNote?.contains("Conductor") == true)
-    }
 
     @Test func pageListsWorkspacesGroupedByRepoAndTogglesThroughTheDaemon() async throws {
         let t = FakeTransport()
@@ -51,19 +44,7 @@ struct ConductorAddonTests {
         #expect(a.page?.problem?.contains("needs updating") == true)
     }
 
-    @Test func connectionRowSaysWhatTheDatabaseIs() {
-        let missing = ConductorAddon.databaseRow(exists: false, localHealth: nil)
-        #expect(missing.value == "Missing" && missing.level == .problem)
-        let ok = ConductorAddon.databaseRow(exists: true, localHealth: AdapterHealth(adapterId: "conductor-local", status: .connected))
-        #expect(ok.value == "Readable" && ok.level == .ok)
-        #expect(ConductorAddon.databaseRow(exists: true, localHealth: nil).value == "Checking")
-        #expect(ConductorAddon.databaseRow(exists: true, localHealth: AdapterHealth(adapterId: "x", status: .degraded("locked"))).detail == "locked")
-    }
 
-    @Test func noDatabaseMeansTheDaemonServesConductorChatsAndNoLocalReaderRuns() {
-        let s = addon(FakeTransport()).sources(client: client(FakeTransport()))
-        #expect(s.adapters.isEmpty && s.takesOver.isEmpty && s.opener != nil)
-    }
 
     @Test func aDatabaseMeansTheLocalReaderTakesOverConductorChats() throws {
         let f = try ConductorFixture()

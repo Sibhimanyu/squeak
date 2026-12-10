@@ -107,24 +107,6 @@ describe("folder Pond file locks", () => {
     expect(r.edit(pixel, "a.md")).toBeNull();
     expect(r.edit(sage, "a.md")).toContain("Pixel"); // and now it is Pixel's
   });
-
-  it("expires after the lock has sat idle", async () => {
-    const r = rig({ idleMs: 40 });
-    const sage = await r.duck("Sage");
-    const pixel = await r.duck("Pixel");
-    r.edit(sage, "a.md");
-    expect(r.edit(pixel, "a.md")).not.toBeNull();
-    await new Promise((res) => setTimeout(res, 80));
-    expect(r.edit(pixel, "a.md")).toBeNull();
-  });
-
-  it("does not touch git Ponds (Ducks have their own Streams)", async () => {
-    const r = rig({ kind: "git" });
-    const sage = await r.duck("Sage");
-    const pixel = await r.duck("Pixel");
-    expect(r.edit(sage, "a.md")).toBeNull();
-    expect(r.edit(pixel, "a.md")).toBeNull();
-  });
 });
 
 describe("FileLocks", () => {

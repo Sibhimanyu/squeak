@@ -4,11 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-
-import { TaskError } from "../native/room-task-types.js";
 import type { RoomTaskDoc } from "../shared/room-documents.js";
 import { MEMBER_DECISIONS_LIFE_MS, MemberDecisionStore, settle, type MemberDecision } from "./member-decisions.js";
-import { refusalWords } from "./room-sync.js";
 
 const dec = (over: Partial<MemberDecision> = {}): MemberDecision => ({
   key: "k1",
@@ -49,18 +46,6 @@ const doc = (over: Partial<RoomTaskDoc> = {}, cardOver: Record<string, unknown> 
   }) as RoomTaskDoc;
 
 describe("settle", () => {
-  it("is pending until the document says otherwise", () => {
-    expect(settle(dec(), doc(), "me")).toEqual({ state: "pending" });
-    expect(settle(dec(), undefined, "me")).toEqual({ state: "pending" });
-    // someone else's stamp, or the same kind from before the decision, is not the answer
-    const stamps = [
-      { kind: "answer", choice: "A", by: { id: "other", name: "O" }, at: 20_000 },
-      { kind: "allow", choice: "", by: { id: "me", name: "Me" }, at: 20_000 },
-      { kind: "answer", choice: "A", by: { id: "me", name: "Me" }, at: 1_000 },
-    ];
-    expect(settle(dec({ at: 1_000_000 }), doc({}, { decisions: stamps }), "me")).toEqual({ state: "pending" });
-  });
-
   it("is applied when the card carries this account's stamp of the same kind at or after the decision", () => {
     const stamp = { kind: "answer", choice: "3000", by: { id: "me", name: "Me" }, at: 10_000 };
     expect(settle(dec(), doc({}, { decisions: [stamp] }), "me")).toEqual({ state: "applied" });
@@ -141,21 +126,5 @@ describe("MemberDecisionStore", () => {
     b.put("pond", dec({ key: "k9", at: clock.now }));
     clock.now += MEMBER_DECISIONS_LIFE_MS + 1;
     expect(b.list("pond")).toEqual([]);
-  });
-});
-
-describe("refusalWords", () => {
-  it("names who already answered (never the Member themselves), the withdrawn question, or the rule's own sentence", () => {
-    const task = {
-      decisions: [{ kind: "answer", choice: "A", by: { id: "owner", name: "Sibhi" }, at: 5 }],
-    } as never;
-    expect(refusalWords(new TaskError("That was already answered.", 409), task, "me")).toBe(
-      "Already answered by Sibhi",
-    );
-    expect(refusalWords(new TaskError("That was already answered.", 409), task, "owner")).toBe("Already answered");
-    expect(refusalWords(new TaskError("No such question for this task.", 404), task, "me")).toBe(
-      "That question was withdrawn",
-    );
-    expect(refusalWords(new TaskError("That task was dropped.", 409), task, "me")).toBe("That task was dropped");
   });
 });

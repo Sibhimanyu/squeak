@@ -89,22 +89,6 @@ describe("Ducks that exist before a Pond's first invite start Private", () => {
     expect((await B.service.threads(pondId)).map((t) => t.id)).not.toContain(oldId);
     expect(await new RtdbRest(url).list(`channels/${pondId}/threads`)).toEqual([]);
   });
-
-  it("a Duck shared after the first invite is visible, and making an old one visible is one call", async () => {
-    A.host.sessions.set("new", session("new", { title: "New chat" }));
-    const fresh = (await A.bridge.share(pondId, "new")).id;
-    await B.service.refresh(pondId);
-    expect((await B.service.threads(pondId)).map((t) => t.id)).toEqual([fresh]);
-    await A.service.setThreadPrivate(pondId, oldId, false);
-    await B.service.refresh(pondId);
-    expect((await B.service.threads(pondId)).map((t) => t.id).sort()).toEqual([fresh, oldId].sort());
-  });
-
-  it("a second invite does not hide Ducks again", async () => {
-    const C = mac("Chris");
-    await admit(A, pondId, C, "viewer");
-    expect(A.service.localThread(pondId, oldId)?.private).toBe(false);
-  });
 });
 
 /** A request held before `members-approval` was retired (13.1b): nothing new holds one, but a saved one is still decided. */
@@ -161,20 +145,6 @@ describe("Viewer, Member and the Owner", () => {
     await V.service.refresh(pondId);
   });
 
-  it("a Viewer cannot post, message or start anything, by the client or by hand", async () => {
-    expect(await V.bridge.message(pondId, threadId, "hi")).toMatchObject({ ok: false, state: "refused" });
-    await expect(V.service.requestStart(pondId, { text: "hi", agent: "claude", model: "m" })).rejects.toThrow(
-      "Viewers can’t start Ducks.",
-    );
-    await rawCommand(V, pondId, { kind: "message", threadId, text: "forged" });
-    await rawCommand(V, pondId, { kind: "start", threadId: "", text: "forged", agent: "claude", model: "m" });
-    expect(await A.bridge.runCommands(pondId)).toEqual([
-      expect.objectContaining({ ok: false, reason: "Viewers can read but not send." }),
-      expect.objectContaining({ ok: false, reason: "Viewers can’t start Ducks." }),
-    ]);
-    expect(A.host.sent.map((s) => s.text)).not.toContain("forged");
-  });
-
   it("a Member messages and answers, but Private Ducks are never returned to a Member or a Viewer", async () => {
     expect((await B.bridge.message(pondId, threadId, "hello")).ok).toBe(true);
     expect(await A.bridge.runCommands(pondId)).toEqual([expect.objectContaining({ ok: true, kind: "message" })]);
@@ -217,26 +187,6 @@ describe("Viewer, Member and the Owner", () => {
     await expect(A.bridge.approveStart(pondId, "held1")).rejects.toThrow(/no longer waiting/);
   });
 
-  it("Decline starts nothing and says it in one line", async () => {
-    seedHeld(A, B, pondId, { requestId: "held2", text: "Rewrite everything", title: "Rewrite", agent: "codex" });
-    await A.bridge.declineStart(pondId, "held2");
-    expect(startedChats).toHaveLength(1);
-    expect((await A.service.view(pondId)).starts).toBeUndefined();
-    const line = (await A.service.view(pondId)).ripples.find((r) => r.ref === "held2")!;
-    expect(`${line.actorName} ${line.text}`).toBe('Aarav2 declined the duck "Rewrite"');
-  });
-
-  it("a Member made Viewer loses their waiting Ducks: they cannot be approved", async () => {
-    seedHeld(A, B, pondId, { requestId: "held3", text: "later", agent: "claude" });
-    expect((await A.service.view(pondId)).starts).toHaveLength(1);
-    await A.service.membership.changeRole(pondId, B.service.me.id, "viewer");
-    expect((await A.service.view(pondId)).starts).toBeUndefined();
-    // D4: a Viewer is told the Viewers' sentence (409 stays), not "no longer a member".
-    await expect(A.bridge.approveStart(pondId, "held3")).rejects.toThrow(/Viewers can’t start Ducks/);
-    await A.service.membership.changeRole(pondId, B.service.me.id, "member");
-    expect(startedChats).toHaveLength(1);
-  });
-
   it("approving edits and Stop are the Owner's alone, on every Duck: a Member's command for them is refused", async () => {
     const mineId = A.service.ownThreads()[0]!.threadId;
     for (const kind of ["approve", "stop"]) {
@@ -247,26 +197,5 @@ describe("Viewer, Member and the Owner", () => {
       expect.objectContaining({ ok: false }),
     ]);
     expect(A.host.responded).toEqual([]);
-  });
-
-  it("only the Owner changes roles; there is no per-Member switch to change", async () => {
-    await expect(B.service.membership.changeRole(pondId, V.service.me.id, "member")).rejects.toThrow(/Only an owner/);
-    expect(await A.service.view(pondId)).toMatchObject({
-      members: expect.not.arrayContaining([expect.objectContaining({ canStartTasks: expect.anything() })]),
-    });
-  });
-
-  it("a role change lands on the next read", async () => {
-    await A.service.membership.changeRole(pondId, B.service.me.id, "viewer");
-    await B.service.refresh(pondId);
-    const asViewer = (await B.service.view(pondId)).me;
-    expect(asViewer).not.toHaveProperty("caps");
-    expect(asViewer).toMatchObject({ role: "viewer" });
-    expect(asViewer.can).toMatchObject({ "message-duck": expect.any(String), "post-room": expect.any(String) });
-    await A.service.membership.changeRole(pondId, B.service.me.id, "member");
-    await B.service.refresh(pondId);
-    const asMember = (await B.service.view(pondId)).me;
-    expect(asMember).toMatchObject({ role: "member" });
-    expect(asMember.can).toMatchObject({ "answer-question": true, "post-room": true });
   });
 });

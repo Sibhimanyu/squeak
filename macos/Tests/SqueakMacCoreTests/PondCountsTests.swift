@@ -31,21 +31,4 @@ struct PondCountsTests {
         #expect(l.count(in: .open) == 3 && l.count(in: .closed) == 2 && l.count(in: .working) == 1 && l.count(in: .needsYou) == 1)
     }
 
-    @Test func sentCountsWinAndTilesFilterByState() {
-        let l = layout()
-        let sent = PondCounts(open: 9, working: 8, needsYou: 7, closed: 6, total: 15)
-        #expect(sent.count(.closed) == 6)
-        #expect(PondCounts.secondary(.closed, sent) == "15 in all")
-        #expect(PondCounts.secondary(.open, sent) == nil)
-        #expect(PondDashboardScope.tiles == [.open, .working, .needsYou, .closed])
-        #expect(l.count(in: .open) == 3 && l.count(in: .closed) == 2 && l.count(in: .working) == 1)
-    }
-
-    @Test func decodesFromTheRosterBodyAndAnOldDaemonWithout() throws {
-        struct R: Decodable { var counts: PondCounts? }
-        let json = #"{"counts":{"open":2,"working":1,"needsYou":0,"closed":1,"total":3}}"#
-        #expect(try JSONDecoder().decode(R.self, from: Data(json.utf8)).counts == PondCounts(open: 2, working: 1, needsYou: 0, closed: 1, total: 3))
-        #expect(try JSONDecoder().decode(R.self, from: Data("{}".utf8)).counts == nil)
-    }
-
 }

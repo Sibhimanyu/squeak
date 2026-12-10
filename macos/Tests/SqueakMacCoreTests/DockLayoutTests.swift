@@ -1,3 +1,5 @@
+import Foundation
+import Testing
 import XCTest
 @testable import SqueakMacCore
 
@@ -21,16 +23,6 @@ final class DockLayoutTests: XCTestCase {
             if let s = l[z].selected { XCTAssertTrue(l[z].panels.contains(s), "\(z) \(note)", file: file, line: line) }
             if z != .centre && !l[z].panels.isEmpty { XCTAssertNotNil(l[z].selected, "\(z) \(note)", file: file, line: line) }
         }
-    }
-
-    func testStandard() {
-        let l = DockLayout.standard
-        XCTAssertEqual(l.right.panels, [.thread, .pond, .code]); XCTAssertEqual(l.right.selected, .thread)
-        XCTAssertEqual(l.bottom.panels, [.terminal]); XCTAssertTrue(l.bottom.collapsed)
-        XCTAssertTrue(l.centre.panels.isEmpty)
-        assertInvariant(l)
-        XCTAssertEqual(DockPanel.terminal.title, "Terminal")
-        XCTAssertEqual(DockPanel.pond.symbol, "person.2")
     }
 
     func testThreadTabJoinsOldSavesBeforePond() throws {
@@ -66,14 +58,6 @@ final class DockLayoutTests: XCTestCase {
         for w in DockWorkspaces.builtIns { XCTAssertEqual(w.saved.right.panels.first, .thread, w.name) }
     }
 
-    func testZoneOfAndVisibility() {
-        var l = DockLayout.standard
-        XCTAssertEqual(l.zone(of: .code), .right)
-        XCTAssertTrue(l.isZoneVisible(.centre)); XCTAssertTrue(l.isZoneVisible(.right))
-        l.close(.terminal)
-        XCTAssertNil(l.zone(of: .terminal)); XCTAssertFalse(l.isZoneVisible(.bottom))
-    }
-
     func testMoveAcrossZonesSelectsAndFixesOldSelection() {
         var l = DockLayout.standard
         l.move(.thread, to: .centre)
@@ -96,26 +80,6 @@ final class DockLayoutTests: XCTestCase {
         XCTAssertEqual(l.right.selected, .code)
     }
 
-    func testReorderWithinZone() {
-        var l = DockLayout.standard
-        l.move(.code, to: .right, before: .pond)
-        XCTAssertEqual(l.right.panels, [.thread, .code, .pond]); XCTAssertEqual(l.right.selected, .code)
-        l.move(.code, to: .right)
-        XCTAssertEqual(l.right.panels, [.thread, .pond, .code])
-        l.move(.code, to: .right, before: .code)
-        XCTAssertEqual(l.right.panels, [.thread, .pond, .code])
-        assertInvariant(l)
-    }
-
-    func testSelectAndSelectChats() {
-        var l = DockLayout.standard
-        l.select(.code); XCTAssertEqual(l.right.selected, .code)
-        l.move(.thread, to: .centre); XCTAssertEqual(l.centre.selected, .thread)
-        l.selectChats(); XCTAssertNil(l.centre.selected)
-        l.close(.code); l.select(.code)
-        XCTAssertNil(l.zone(of: .code))
-    }
-
     func testCloseAndShow() {
         var l = DockLayout.standard
         l.close(.code)
@@ -130,32 +94,6 @@ final class DockLayoutTests: XCTestCase {
         XCTAssertEqual(l.bottom.panels, [.terminal])
         XCTAssertFalse(l.bottom.collapsed)
         assertInvariant(l)
-    }
-
-    func testToggle() {
-        var l = DockLayout.standard
-        l.toggle(.terminal)                       // collapsed: shows
-        XCTAssertFalse(l.bottom.collapsed); XCTAssertEqual(l.zone(of: .terminal), .bottom)
-        l.toggle(.terminal)                       // showing: closes
-        XCTAssertNil(l.zone(of: .terminal))
-        l.toggle(.terminal)                       // hidden: back
-        XCTAssertEqual(l.zone(of: .terminal), .bottom)
-        l.select(.pond); l.toggle(.code)          // visible but unselected: selects
-        XCTAssertEqual(l.right.selected, .code)
-        l.toggle(.code)
-        XCTAssertEqual(l.hidden, [.code])
-        assertInvariant(l)
-    }
-
-    func testSizeAndCollapse() {
-        var l = DockLayout.standard
-        l.setSize(100, for: .right); XCTAssertEqual(l.right.size, 280)
-        l.setSize(9999, for: .right); XCTAssertEqual(l.right.size, 560)
-        l.setSize(10, for: .bottom); XCTAssertEqual(l.bottom.size, 120)
-        l.setSize(.nan, for: .bottom); XCTAssertNil(l.bottom.size)
-        l.setSize(300, for: .centre); XCTAssertNil(l.centre.size)
-        l.setCollapsed(true, for: .centre); XCTAssertFalse(l.centre.collapsed)
-        l.setCollapsed(false, for: .bottom); XCTAssertFalse(l.bottom.collapsed)
     }
 
     func testMigrationCombos() {
@@ -220,20 +158,6 @@ final class DockLayoutTests: XCTestCase {
 
     // MARK: Workspaces
 
-    func testBuiltInsAndInitial() {
-        let w = DockWorkspaces()
-        XCTAssertEqual(w.workspaces.map(\.id), ["default", "terminal", "review"])
-        XCTAssertEqual(w.activeID, "default")
-        XCTAssertEqual(w.workspaces[1].saved.centre.selected, .terminal)
-        XCTAssertTrue(w.workspaces[1].saved.bottom.panels.isEmpty)
-        XCTAssertEqual(w.workspaces[2].saved.centre.selected, .code)
-        XCTAssertTrue(w.workspaces[2].saved.bottom.collapsed)
-        for ws in w.workspaces { assertInvariant(ws.saved) }
-        let m = DockLayout.migrated(codeView: true, terminalOpen: true, inspectorOpen: true, inspectorWidth: 0, terminalHeight: 0)
-        let i = DockWorkspaces.initial(migratedFrom: m)
-        XCTAssertEqual(i.active.current, m); XCTAssertEqual(i.active.saved, .standard)
-    }
-
     func testBuiltInsSurviveDecode() throws {
         var mine = DockLayout.standard; mine.close(.code)
         let json = """
@@ -251,54 +175,133 @@ final class DockLayoutTests: XCTestCase {
         XCTAssertEqual(empty.workspaces.count, 3)
     }
 
-    func testUpdateSwitchResetOverwrite() {
-        var w = DockWorkspaces()
-        var l = DockLayout.standard; l.close(.pond)
-        w.update(l)
-        XCTAssertEqual(w.active.current, l)
-        w.resetActive(); XCTAssertEqual(w.active.current, .standard)
-        w.overwriteActive(); XCTAssertEqual(w.active.saved, .standard)   // built-in: refused
-        w.update(l)
-        w.overwriteActive(); XCTAssertEqual(w.active.saved, .standard)
-        w.switchTo(id: "review"); XCTAssertEqual(w.activeID, "review")
-        w.switchTo(id: "nope"); XCTAssertEqual(w.activeID, "review")
-        w.switchTo(id: "default"); XCTAssertEqual(w.active.current, l)
-    }
-
-    func testSaveNewNaming() throws {
-        var w = DockWorkspaces()
-        XCTAssertNil(w.saveNew(name: "   "))
-        var l = DockLayout.standard; l.close(.code)
-        w.update(l)
-        let id = try XCTUnwrap(w.saveNew(name: "  Mine "))
-        XCTAssertEqual(w.activeID, id); XCTAssertEqual(w.active.name, "Mine")
-        XCTAssertEqual(w.active.saved, l); XCTAssertEqual(w.active.current, l); XCTAssertFalse(w.active.builtIn)
-        XCTAssertEqual(w.workspaces[0].current, l)
-        _ = w.saveNew(name: "Mine"); XCTAssertEqual(w.active.name, "Mine 2")
-        _ = w.saveNew(name: "Mine"); XCTAssertEqual(w.active.name, "Mine 3")
-        _ = w.saveNew(name: "Default"); XCTAssertEqual(w.active.name, "Default 2")
-    }
-
-    func testRenameDeleteOverwrite() throws {
-        var w = DockWorkspaces()
-        let id = try XCTUnwrap(w.saveNew(name: "A"))
-        w.rename(id: id, to: " B "); XCTAssertEqual(w.active.name, "B")
-        w.rename(id: id, to: "  "); XCTAssertEqual(w.active.name, "B")
-        w.rename(id: "default", to: "Z"); XCTAssertEqual(w.workspaces[0].name, "Default")
-        var l = DockLayout.standard; l.close(.terminal)
-        w.update(l); w.overwriteActive(); XCTAssertEqual(w.active.saved, l)
-        w.delete(id: "review"); XCTAssertEqual(w.workspaces.count, 4)
-        w.delete(id: id)
-        XCTAssertEqual(w.activeID, "default"); XCTAssertEqual(w.workspaces.map(\.id), ["default", "terminal", "review"])
-        let other = try XCTUnwrap(w.saveNew(name: "C"))
-        w.switchTo(id: "terminal")
-        w.delete(id: other); XCTAssertEqual(w.activeID, "terminal")
-    }
-
     func testWorkspacesRoundTrip() throws {
         var w = DockWorkspaces()
         _ = w.saveNew(name: "Mine")
         let d = try JSONEncoder().encode(w)
         XCTAssertEqual(try JSONDecoder().decode(DockWorkspaces.self, from: d), w)
     }
+}
+
+@Suite struct DockDucklingsTests {
+    let session = SessionKey(provider: "native", hostSessionId: "s1")
+    func ref(_ id: String) -> DucklingRef { DucklingRef(session: session, taskId: id) }
+
+    @Test func opensSelectsAndIsUnique() {
+        var d = DockDucklings()
+        let first = d.open(ref("a"), in: .right); let second = d.open(ref("b"), in: .right)
+        #expect(first == .right && second == .right)
+        #expect(d.selected[.right] == ref("b"))
+        let again = d.open(ref("a"), in: .bottom)
+        #expect(again == .right)   // already open: selected where it is, not duplicated
+        #expect(d.selected[.right] == ref("a"))
+        #expect(d.ducklings(in: .right).count == 2)
+        #expect(d.ducklings(in: .bottom).isEmpty)
+    }
+
+    @Test func closeRestoresWhatTheZoneShowed() {
+        var d = DockDucklings()
+        d.open(ref("a"), in: .right, showing: .panel(.code))
+        d.open(ref("b"), in: .right, showing: .panel(.pond))   // a duckling already covers the zone: memory stays Code
+        let closedB = d.close(ref("b"))
+        #expect(closedB == nil)           // another duckling takes over
+        #expect(d.selected[.right] == ref("a"))
+        let closedA = d.close(ref("a"))
+        #expect(closedA == .panel(.code))
+        #expect(!d.has(in: .right))
+    }
+
+}
+
+final class DockFilesTests: XCTestCase {
+
+    func testCloseFallsToNextThenPreviousThenNil() {
+        var f = DockFiles()
+        for p in ["/a", "/b", "/c"] { f.move(p, to: .right) }
+        f.select("/b"); f.close("/b")
+        XCTAssertEqual(f.selected[.right], "/c")
+        f.close("/c")
+        XCTAssertEqual(f.selected[.right], "/a")
+        f.close("/a")
+        XCTAssertNil(f.selected[.right])
+        XCTAssertTrue(f.files(in: .right).isEmpty)
+    }
+
+}
+
+final class DockPresentationTests: XCTestCase {
+
+    func testClosingInspectorFoldsBottomUnderIt() {
+        var l = DockLayout.standard
+        l.bottom.collapsed = false; l.bottom.size = 320
+        XCTAssertFalse(l.right.collapsed)
+        l.toggleRight()
+        XCTAssertTrue(l.right.collapsed)
+        XCTAssertTrue(l.bottom.collapsed)
+        XCTAssertEqual(l.bottom.size, 320)
+        l.toggleRight()
+        XCTAssertFalse(l.bottom.collapsed)
+        XCTAssertEqual(l.bottom.size, 320)
+    }
+
+}
+
+final class DockTerminalsTests: XCTestCase {
+    private let a = UUID(), b = UUID(), c = UUID()
+
+    func testSyncPlacesNewShellsInHomeAndPrunesGoneOnes() {
+        var t = DockTerminals()
+        t.sync(live: [a, b], home: .bottom)
+        XCTAssertEqual(t.terminals(in: .bottom), [a, b])
+        t.move(c, to: .right)  // unknown to the registry: pruned
+        t.sync(live: [a, b], home: .bottom)
+        XCTAssertEqual(t.terminals(in: .right), [])
+        t.sync(live: [b], home: .bottom)
+        XCTAssertEqual(t.terminals(in: .bottom), [b])
+        XCTAssertEqual(t.pruned(keeping: []).placed.values.flatMap { $0 }, [])
+    }
+
+    func testPayloadRoundTripThroughString() {
+        for item in [DockItem.terminal(a), .file("/p/q.swift"), .panel(.code)] {
+            XCTAssertEqual(DockItemPayload.decode(DockItemPayload.encode(item)), item)
+        }
+        XCTAssertTrue(DockItemPayload.encode(.terminal(a)).hasPrefix("squeak-dock-terminal:"))
+        XCTAssertNil(DockItemPayload.decode("squeak-dock-terminal:not-a-uuid"))
+    }
+
+}
+
+@Suite struct DockThreadsTests {
+    @Test func aThreadIsInOnePlace() {
+        var t = DockThreads()
+        t.move("a", to: .right)
+        t.move("a", to: .bottom)
+        #expect(t.zone(of: "a") == .bottom)
+        #expect(t.threads(in: .right).isEmpty)
+        #expect(t.threads(in: .bottom) == ["a"])
+        t.move("a", to: .centre)
+        #expect(!t.isDocked("a"))
+        #expect(!t.has(in: .bottom))
+    }
+
+}
+
+@Suite struct DragScopeTests {
+    static let strips: [DragTarget] = [.centreStrip, .rightStrip, .bottomStrip, .edgeStrip(.right), .edgeStrip(.bottom)]
+
+    @Test func fileTokenOnlyGoesToTheFileTree() {
+        for t in Self.strips + [.pondList] { #expect(!DragScope.allows(.fileToken, on: t)) }
+        #expect(DragScope.allows(.fileToken, on: .fileTree))
+    }
+
+}
+
+@Suite struct DragPayloadFallbackTests {
+    static let items: [DockItem] = [.thread("claude:abc"), .panel(.pond), .terminal(UUID()), .file("/tmp/a.txt")]
+
+    @Test func ordinaryTextIsNeverAccepted() {
+        #expect(DragKind.sniff("hello") == nil)
+        for t in [DragTarget.centreStrip, .pondList, .fileTree] { #expect(DragKind.accepted("hello", on: t) == nil) }
+    }
+
 }

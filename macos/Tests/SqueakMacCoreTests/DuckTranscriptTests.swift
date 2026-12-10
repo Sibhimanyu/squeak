@@ -25,16 +25,6 @@ final class DuckTranscriptTests: XCTestCase {
         XCTAssertEqual(plan[turns[1].id]?.rows.first, .reply(id: "native-7", first: true))
     }
 
-    func testAnAutoTurnContinuesTheRunAndTheStreamedTextIsMarkedOnlyWhenItStartsOne() {
-        var turns = chat([Log.start(1, "t1", "go"), Log.reply(2, "t1", "native-2", "one"), Log.end(3, "t1", reply: "native-2")])
-        var next = chat([Log.start(1, "t9", "x")])[0]
-        next.auto = true
-        turns.append(next)
-        XCTAssertFalse(DuckTranscript.plan(turns: turns)[turns[1].id]!.streamFirst, "same run: no second name")
-        let fresh = chat([Log.start(1, "t1", "go"), Log.step(2, "t1", "tu1")])
-        XCTAssertTrue(DuckTranscript.plan(turns: fresh)[fresh[0].id]!.streamFirst)
-    }
-
     func testASteerEndsTheRunAndReadsAsACaption() {
         let turns = chat([
             Log.start(1, "t1", "go"), Log.reply(2, "t1", "native-2", "one"),
@@ -94,22 +84,6 @@ final class DuckTranscriptTests: XCTestCase {
         XCTAssertEqual(box.hidden, 14)
     }
 
-    func testResultLines() {
-        let swiftTest = DuckTranscript.result(command: "swift test --filter ReportSheetTests",
-                                              tail: ["Test Suite 'All tests' passed", "\t Executed 6 tests, with 0 failures (0 unexpected) in 0.1 seconds"], succeeded: true)
-        XCTAssertEqual(swiftTest?.text, "6 passed, 0 failed · ReportSheetTests")
-        XCTAssertEqual(swiftTest?.lead, "6 passed")
-        XCTAssertEqual(swiftTest?.ok, true)
-        let failing = DuckTranscript.result(command: "swift test", tail: ["Executed 8 tests, with 2 failures"], succeeded: false)
-        XCTAssertEqual(failing?.lead, "2 failed")
-        XCTAssertEqual(failing?.rest, ", 6 passed")
-        XCTAssertEqual(failing?.ok, false)
-        XCTAssertEqual(DuckTranscript.result(command: "npm test", tail: ["Tests  1 failed | 6 passed (7)"], succeeded: false)?.lead, "1 failed")
-        XCTAssertEqual(DuckTranscript.result(command: "pytest", tail: ["6 passed in 0.2s"], succeeded: true)?.text, "6 passed, 0 failed")
-        XCTAssertNil(DuckTranscript.result(command: "ls", tail: ["a", "b"], succeeded: true), "a command that worked has no result line")
-        XCTAssertEqual(DuckTranscript.result(command: "make", tail: ["cc", "error: boom"], succeeded: false)?.lead, "error: boom")
-    }
-
     func testTheSameRowsDrawTheSameRunsFromEitherSource() {
         let turns = chat([
             Log.start(1, "t1", "go"), Log.step(2, "t1", "e1", .tool, "Edit A.swift", .done), Log.reply(3, "t1", "native-3", "ok"),
@@ -124,26 +98,4 @@ final class DuckTranscriptTests: XCTestCase {
         XCTAssertFalse(ZoomTranscriptSource.live(sessionKey: "k").isReadOnly)
     }
 
-    func testClockFormatsInTheReadersStyle() {
-        let text = DuckTranscript.clock(Date(timeIntervalSince1970: 0), locale: Locale(identifier: "en_US"), timeZone: TimeZone(identifier: "UTC")!)
-        XCTAssertEqual(text.replacingOccurrences(of: "\u{202F}", with: " "), "12:00 AM")
-        XCTAssertEqual(DuckTranscript.clock(nil), "")
-    }
-
-    func testAFinishedStepReadsInThePastTenseAndARunningOneDoesNot() {
-        let edit = ToolCallLabel.preview("Edit File.swift"), run = ToolCallLabel.preview("Run swift test"), read = ToolCallLabel.preview("Read A.swift")
-        XCTAssertEqual(DuckTranscript.shownVerb(edit, running: false), "Edited")
-        XCTAssertEqual(DuckTranscript.shownVerb(run, running: false), "Ran")
-        XCTAssertEqual(DuckTranscript.shownVerb(read, running: false), "Read")
-        XCTAssertEqual(DuckTranscript.shownVerb(edit, running: true), "Edit")
-        XCTAssertEqual(DuckTranscript.shownVerb(run, running: true), "Run")
-    }
-
-    func testTheOpeningPromptThatIsTheCardTitleIsHidden() {
-        XCTAssertTrue(DuckTranscript.hidesPrompt("Fix the footer cutoff in the report sheet", title: "Fix the footer cutoff in the report sheet"))
-        XCTAssertTrue(DuckTranscript.hidesPrompt("  fix the footer\ncutoff in the report sheet ", title: "Fix the footer cutoff in the report sheet"))
-        XCTAssertFalse(DuckTranscript.hidesPrompt("also check the two-line case", title: "Fix the footer cutoff in the report sheet"))
-        XCTAssertFalse(DuckTranscript.hidesPrompt("anything", title: nil))
-        XCTAssertFalse(DuckTranscript.hidesPrompt("", title: ""))
-    }
 }

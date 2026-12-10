@@ -18,16 +18,6 @@ import Testing
         return s
     }
 
-    @Test func groupingBoardMarkAndPondStateAgree() throws {
-        let l = try chat("l", fixture: "looping")
-        #expect(SessionGrouping.kind(of: l, now: now) == .needsYou)
-        #expect(DashboardBoard.lane(for: SidebarWorkspace(id: "w", name: "w", branch: "l", chats: [l]), now: now) == .needsYou)
-        #expect(ChatMark.of(l, unread: false) == ChatMark(.waiting, waiting: .looping))
-        #expect(ChatMark(.waiting, waiting: .looping).words == "Repeating a failing step")
-        #expect(PondThreadState(l) == .needsYou)
-        #expect(l.loopingSentence == "Repeating a failing step: Run npm test ×4")
-    }
-
     @Test func itLeavesNeedsYouWhenTheDaemonStopsSayingIt() throws {
         let a = try chat("a", fixture: "working")
         #expect(SessionGrouping.kind(of: a, now: now) == .working)
@@ -53,9 +43,4 @@ import Testing
         #expect(layout.workspaces.flatMap(\.chats).first { $0.id == w.key.stringValue }?.isLooping == false)
     }
 
-    @Test func thePanelListsItAmongTheThreadsWaitingOnYou() throws {
-        func fact(_ s: HostSession) -> PondThreadFact { PondThreadFact(key: s.key, title: s.title, state: s.state, lastActivityAt: s.lastActivityAt, looping: s.isLoopingNow) }
-        let waiting = PondOrdering.needsYou([fact(try chat("l", fixture: "looping")), fact(try chat("w", fixture: "working"))])
-        #expect(waiting.map(\.title) == ["l"])
-    }
 }

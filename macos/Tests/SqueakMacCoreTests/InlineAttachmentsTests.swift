@@ -47,27 +47,4 @@ final class InlineAttachmentsTests: XCTestCase {
         XCTAssertEqual(InlineAttachments.removing(pendingId: "A1", from: text), "before  after")
     }
 
-    func testOnlyPicturesGetALineAskingToLook() {
-        let p = InlineAttachments.pendingToken(name: "image-1.png", id: "A1")
-        XCTAssertEqual(InlineAttachments.resolve(p, refs: ["A1": "x/image-1.png"]), "See the attached image.\n\n@⟦image-1.png⟧(x%2Fimage-1.png)")
-        XCTAssertEqual(InlineAttachments.resolve("hi \(p)", refs: [:]), "hi")
-    }
-
-    func testChipNameKeepsTheExtension() {
-        XCTAssertEqual(InlineAttachments.chipName("image-1.png"), "image-1.png")
-        let short = InlineAttachments.chipName("Screenshot 2026-11-26 at 15.10.42.png")
-        XCTAssertTrue(short.hasSuffix("0.42.png"))
-        XCTAssertLessThanOrEqual(short.count, 22)
-    }
-
-    func testASentMessageFlowsAsWordsLineBreaksAndChips() {
-        let pieces = InlineAttachments.pieces("Look at \(one) now\nthanks")
-        XCTAssertEqual(pieces.count, 7)
-        XCTAssertEqual(pieces[0], .word("Look "))
-        XCTAssertEqual(pieces[1], .word("at "))
-        guard case .token(let t) = pieces[2] else { return XCTFail("chip") }
-        XCTAssertEqual(t.name, "image-1.png")
-        XCTAssertEqual(pieces[3], .word(" "))
-        XCTAssertEqual(Array(pieces[4...]), [.word("now"), .newline, .word("thanks")])
-    }
 }

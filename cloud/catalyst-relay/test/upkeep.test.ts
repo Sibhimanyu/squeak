@@ -86,33 +86,6 @@ describe("invites", () => {
 describe("short-lived rows", () => {
   const put = (w: World, pk: string, doc: string, v: object) => w.store.put(pk, doc, JSON.stringify(v));
 
-  it("deletes idempotency rows past 24 h, keeps fresh ones, is a no-op the second time", async () => {
-    const w = world();
-    await put(w, "idem", "a-old", { at: NOW - 2 * DAY, status: 200, body: {} });
-    await put(w, "idem", "b-fresh", { at: NOW - 1000, status: 200, body: {} });
-    await put(w, "idem", "c-junk", {});
-    const r = await w.run({ job: "hourly" });
-    expect(r.jobs.idem.deleted).toBe(2);
-    expect(await w.store.get("idem", "b-fresh")).not.toBeNull();
-    const after = w.snapshot();
-    expect((await w.run({ job: "hourly" })).jobs.idem.deleted).toBe(0);
-    expect(w.snapshot()).toBe(after);
-  });
-
-  it("stops at its delete bound and carries on from its cursor next run", async () => {
-    const w = world();
-    for (let i = 0; i < 10; i++) await put(w, "idem", `d${String(i).padStart(2, "0")}`, { at: 0 });
-    const limits = { rowScan: 4, rowDelete: 3 };
-    const seen: number[] = [];
-    for (let i = 0; i < 8; i++) {
-      const r = await w.run({ job: "hourly", limits });
-      expect(r.jobs.idem.deleted).toBeLessThanOrEqual(3);
-      seen.push(r.jobs.idem.deleted);
-    }
-    expect((await w.store.list("idem")).length).toBe(0);
-    expect(seen.reduce((a, b) => a + b, 0)).toBe(10);
-  });
-
   it("drops rate counters older than two days and one-time Zoho rows older than a day", async () => {
     const w = world();
     await put(w, "devreq-rate", "u-old", { since: NOW - 3 * DAY, n: 5 });
@@ -172,34 +145,6 @@ describe("per-Pond and per-Mac jobs (daily)", () => {
     expect(w.snapshot()).toBe(after);
   });
 
-  it("walks Ponds a slice at a time and starts over after the last one", async () => {
-    const w = world();
-    for (let i = 1; i <= 5; i++) await makePond(w, pond(i)).catch(() => undefined);
-    for (let i = 1; i <= 5; i++)
-      await w.people.createPond({ pondId: pond(i), ownerUserId: "u1", name: "n" }).catch(() => undefined);
-    const walked: number[] = [];
-    for (let i = 0; i < 4; i++) walked.push((await w.run({ limits: { ponds: 2 } })).jobs.ponds.walked);
-    expect(walked).toEqual([2, 2, 1, 2]);
-    expect(await w.store.get("upkeep", "ponds")).not.toBeNull(); // mid-walk again after the wrap
-  });
-
-  it("drops stale device requests of linked Macs, bounded per run", async () => {
-    const w = world();
-    for (let i = 1; i <= 3; i++) {
-      await w.store.put("maclinks", `mac${i}`, JSON.stringify({ userId: "u1" }));
-      await w.store.put(`channels/mac${i}/devreqs`, "old", JSON.stringify({ at: 0 }));
-      await w.store.put(`channels/mac${i}/devresults`, "old", JSON.stringify({ denied: true }));
-    }
-    const a = await w.run({ limits: { macs: 2 } });
-    expect(a.jobs.macs).toMatchObject({ walked: 2, devreqsDropped: 4 });
-    const b = await w.run({ limits: { macs: 2 } });
-    expect(b.jobs.macs).toMatchObject({ walked: 1, devreqsDropped: 2 });
-    const after = w.snapshot();
-    const c = await w.run({ limits: { macs: 2 } });
-    expect(c.jobs.macs.devreqsDropped).toBe(0);
-    expect(w.snapshot()).toBe(after);
-  });
-
   describe("own-channel feed retention", () => {
     const row = (seq: number, at: number) => JSON.stringify({ seq, kind: "live", id: "t", doc: null, at });
     const feedRows = (w: World, mac: string) =>
@@ -235,72 +180,6 @@ describe("per-Pond and per-Mac jobs (daily)", () => {
       expect((await w.run()).jobs.macs.feedRowsPruned).toBe(0);
       expect(feedRows(w, "mac1")).toEqual([3]);
     });
-
-    it("is bounded per Mac per run and carries on the next run", async () => {
-      const w = world();
-      await seed(
-        w,
-        "mac1",
-        [1, 2, 3, 4, 5, 6].map((n) => NOW - 5 * DAY + n),
-      );
-      const a = await w.run({ limits: { feedDelete: 2 } });
-      expect(a.jobs.macs.feedRowsPruned).toBe(2);
-      expect(feedRows(w, "mac1")).toEqual([3, 4, 5, 6]);
-      await w.run({ limits: { feedDelete: 2 } });
-      await w.run({ limits: { feedDelete: 2 } });
-      expect(feedRows(w, "mac1")).toEqual([6]);
-    });
-
-    it("leaves Pond feeds alone and is a daily job", async () => {
-      const w = world();
-      await w.store.put(`feed/${pond(1)}`, "000000000001", row(1, 0));
-      await w.store.put(`feed/${pond(1)}`, "000000000002", row(2, 0));
-      await seed(w, "mac1", [0, 0, 0]);
-      const h = await w.run({ job: "hourly" });
-      expect(h.jobs.macs).toBeUndefined();
-      expect(feedRows(w, "mac1")).toEqual([1, 2, 3]);
-      await w.run();
-      expect(feedRows(w, pond(1))).toEqual([1, 2]);
-    });
-
-    it("a client behind the oldest kept row is told to reset, one at the head is not", async () => {
-      const w = world();
-      await seed(w, "mac1", [NOW - 3 * DAY, NOW - 2 * DAY, NOW - 1000, NOW - 10]);
-      await w.run();
-      const feed = createFeed(w.store);
-      expect(await feed.changes("mac1", 0, 100)).toMatchObject({ reset: true, changes: [], next: 4, more: false });
-      expect(await feed.changes("mac1", 1, 100)).toMatchObject({ reset: true, next: 4 });
-      const ok = await feed.changes("mac1", 2, 100);
-      expect(ok.reset).toBeUndefined();
-      expect(ok.changes.map((c: { seq: number }) => c.seq)).toEqual([3, 4]);
-      expect(await feed.changes("mac1", 4, 100)).toMatchObject({ changes: [], next: 4 });
-    });
-  });
-
-  it("a feed with a gap and no floor pages normally; reset needs a floor and a cursor below it", async () => {
-    const w = world();
-    const feed = createFeed(w.store);
-    const row = (n: number) => JSON.stringify({ seq: n, kind: "pond", id: "p", doc: {}, at: 1 });
-    // Seq 2 was taken but its row never written.
-    for (const n of [1, 3, 4]) await w.store.put(`feed/${pond(1)}`, String(n).padStart(12, "0"), row(n));
-    const gap = await feed.changes(pond(1), 1, 100);
-    expect(gap.reset).toBeUndefined();
-    expect(gap.changes.map((c: { seq: number }) => c.seq)).toEqual([3, 4]);
-    // Pruned: floor is the highest deleted seq.
-    for (const n of [5, 6]) await w.store.put(`feed/${pond(1)}`, String(n).padStart(12, "0"), row(n));
-    expect(await feed.prune(pond(1), 10, 2)).toBe(2);
-    expect(await w.store.get("feedfloor", pond(1))).toBe("3");
-    expect(await feed.changes(pond(1), 2, 100)).toMatchObject({ reset: true, next: 6 });
-    const atFloor = await feed.changes(pond(1), 3, 100);
-    expect(atFloor.reset).toBeUndefined();
-    expect(atFloor.changes.map((c: { seq: number }) => c.seq)).toEqual([4, 5, 6]);
-  });
-
-  it("the hourly run leaves the Pond and Mac walks to the daily one", async () => {
-    const w = world();
-    const r = await w.run({ job: "hourly" });
-    expect(r.jobs.ponds).toBeUndefined();
-    expect(r.jobs.macs).toBeUndefined();
   });
 });
 

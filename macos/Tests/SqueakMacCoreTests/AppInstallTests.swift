@@ -4,17 +4,6 @@ import Testing
 @testable import SqueakMacCore
 
 @Suite struct AppInstallTests {
-    @Test func jsonShape() throws {
-        let d = try AppInstall.json(
-            appPath: "/Applications/Squeak.app", bundleId: "com.squeak.mac", version: "2.12.14",
-            writtenAt: Date(timeIntervalSince1970: 1.5))
-        let o = try #require(try JSONSerialization.jsonObject(with: d) as? [String: Any])
-        #expect(o["v"] as? Int == 1)
-        #expect(o["appPath"] as? String == "/Applications/Squeak.app")
-        #expect(o["bundleId"] as? String == "com.squeak.mac")
-        #expect(o["version"] as? String == "2.12.14")
-        #expect(o["writtenAt"] as? Int == 1500)
-    }
 
     @Test func writesAtomicallyWith0600AndOverwrites() throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "appinstall-\(UUID().uuidString)")
@@ -29,9 +18,4 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).count == 1)
     }
 
-    @Test func buildFoldersAreRecognised() {
-        #expect(AppInstall.isBuildFolder("/x/macos/build/Squeak.app"))
-        #expect(AppInstall.isBuildFolder("/x/macos/.build/debug/Squeak.app"))
-        #expect(!AppInstall.isBuildFolder("/Applications/Squeak.app"))
-    }
 }

@@ -16,6 +16,8 @@ import XCTest
 /// (the profile in `perf/scroll-time-profile.txt` is 98% main thread). Numbers depend on machine load; a run under
 /// `taskpolicy -b` is slower than a foreground one, so compare before and after on the same footing. The result is written to
 /// /tmp/squeak-hitch-<label>.txt (label: env SQUEAK_HITCH_LABEL, default "run").
+///
+/// On demand only: skipped unless SQUEAK_BENCH=1, e.g. `SQUEAK_BENCH=1 macos/scripts/test.sh --filter TranscriptHitchTests`.
 @MainActor
 final class TranscriptHitchTests: XCTestCase {
     // MARK: Fixture
@@ -107,6 +109,7 @@ final class TranscriptHitchTests: XCTestCase {
     }
 
     func testScrollingA2000EventDuckChatHasNoHitches() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SQUEAK_BENCH"] == "1", "perf probe: set SQUEAK_BENCH=1")
         let timeline = Self.timeline(events: 2000)
         XCTAssertGreaterThanOrEqual(timeline.turns.count, 100)
         let feed = ChatFeed(timeline)

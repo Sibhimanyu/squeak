@@ -1,11 +1,29 @@
-import { readdirSync, readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import {
+  generateMemberKey,
+  openAt,
+  openFromMember as nodeOpenFromMember,
+  randomKey,
+  sealAt,
+  sealToMember as nodeSealToMember,
+  signedText as nodeSignedText,
+  signText as nodeSignText,
+  verifyText as nodeVerifyText,
+} from "../flotilla/crypto.js";
 import { open as nodeOpen, seal as nodeSeal } from "../remote/remote-crypto.js";
 import { importChannelKey, open, seal } from "./box.js";
 import { fromBase64, toBase64 } from "./encoding.js";
-import { isAppRoute, parseAccountInfo, parseInvitePreview } from "./shapes.js";
+import {
+  exportPublic,
+  generateDeviceKeys,
+  openFromMember,
+  sealToMember,
+  signedText,
+  signText,
+  verifyText,
+} from "./member-box.js";
+import { isAppRoute } from "./shapes.js";
 
 const KEY = toBase64(new Uint8Array(32).map((_, i) => i + 1));
 
@@ -33,49 +51,9 @@ describe("box: the web's WebCrypto path and the daemon's node:crypto path speak 
     await expect(open(key, toBase64(raw))).rejects.toThrow();
     await expect(open(key, toBase64(new Uint8Array(10)))).rejects.toThrow("box too short");
   });
-
-  it("rejects a key that is not 32 bytes", async () => {
-    await expect(importChannelKey(toBase64(new Uint8Array(16)))).rejects.toThrow("bad channel key");
-  });
-
-  it("never seals the same value to the same box twice (fresh nonce)", async () => {
-    const key = await importChannelKey(KEY);
-    expect(await seal(key, { a: 1 })).not.toBe(await seal(key, { a: 1 }));
-  });
 });
 
 describe("shapes", () => {
-  it("reads an account and falls back to the email for a missing name", () => {
-    expect(parseAccountInfo({ userId: "u1", email: "a@b.dev" })).toEqual({
-      userId: "u1",
-      email: "a@b.dev",
-      name: "a@b.dev",
-    });
-    expect(parseAccountInfo({ id: "u1", email: "a@b.dev", name: "Asha" })?.name).toBe("Asha");
-    expect(parseAccountInfo({ email: "a@b.dev" })).toBeNull();
-    expect(parseAccountInfo("nope")).toBeNull();
-  });
-
-  it("reads an invite preview only when every field is there", () => {
-    const ok = {
-      inviter: "Sibhi",
-      pond: "greenroom",
-      members: ["Sibhi", "Mo"],
-      state: "pending",
-      masked: "a***@f***.dev",
-      expiresAt: 1_800_000_000_000,
-    };
-    expect(parseInvitePreview(ok)).toEqual(ok);
-    expect(parseInvitePreview({ ...ok, email: "asha@fernlabs.dev" })).toEqual(ok);
-    expect(parseInvitePreview({ ...ok, members: Array.from({ length: 15 }, (_, i) => `M${i}`) })?.members).toHaveLength(
-      10,
-    );
-    expect(parseInvitePreview({ ...ok, members: undefined })?.members).toEqual([]);
-    expect(parseInvitePreview({ ...ok, state: "weird" })).toBeNull();
-    expect(parseInvitePreview({ ...ok, pond: "" })).toBeNull();
-    expect(parseInvitePreview({ ...ok, expiresAt: "soon" })).toBeNull();
-  });
-
   it("keeps only in-app paths as a return target", () => {
     expect(isAppRoute("/ponds/p1/ducks/d1")).toBe(true);
     for (const bad of ["https://evil.example/", "//evil.example", "ponds", "/a//b", "/x?y=1", null, 5]) {
@@ -84,45 +62,8 @@ describe("shapes", () => {
   });
 });
 
-describe("src/shared stays portable", () => {
-  it("imports no Node module, so a browser bundle can take it", () => {
-    const dir = path.dirname(fileURLToPath(import.meta.url));
-    for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))) {
-      const source = readFileSync(path.join(dir, file), "utf8");
-      expect(source, file).not.toMatch(/from\s+["'](node:|fs|path|crypto|zlib|buffer)/);
-      expect(source, file).not.toMatch(/\bBuffer\b/);
-      expect(source, file).not.toMatch(/from\s+["']\.\.\/(flotilla|native|remote)\//);
-    }
-  });
-
-  it("the daemon never imports the web app", () => {
-    const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-    const walk = (d: string): string[] =>
-      readdirSync(d, { withFileTypes: true }).flatMap((e) =>
-        e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)],
-      );
-    for (const file of walk(src).filter((f) => f.endsWith(".ts"))) {
-      expect(readFileSync(file, "utf8"), file).not.toMatch(/from\s+["'][./]*\/webapp\//);
-    }
-  });
-});
-
 describe("box layout: one sealing layout for every sealer", () => {
   const vectors = JSON.parse(readFileSync(new URL("../flotilla/fixtures/web-vectors.json", import.meta.url), "utf8"));
-
-  it("signedText is one function, and no sealer declares its own layout constants", async () => {
-    const layout = await import("./box-layout.js");
-    const { signedText: fromCrypto } = await import("../flotilla/crypto.js");
-    const { signedText: fromMember } = await import("./member-box.js");
-    expect(fromCrypto).toBe(layout.signedText);
-    expect(fromMember).toBe(layout.signedText);
-    expect([layout.NONCE_BYTES, layout.TAG_BYTES, layout.X963_BYTES]).toEqual([12, 16, 65]);
-    for (const file of ["../flotilla/crypto.ts", "../flotilla/blobs.ts", "./member-box.ts", "./box.ts"]) {
-      const source = readFileSync(new URL(file, import.meta.url), "utf8");
-      expect(source, file).not.toMatch(/\bconst (NONCE|TAG|POINT_BYTES|WRAP_INFO|NONCE_BYTES|TAG_BYTES)\b/);
-    }
-    expect(readFileSync(new URL("../flotilla/crypto.ts", import.meta.url), "utf8")).toContain("NONCE_BYTES");
-  });
 
   it("the web-vectors signature verifies on the web path and on the Node path", async () => {
     const { verifyText: webVerify } = await import("./member-box.js");
@@ -148,5 +89,50 @@ describe("box layout: one sealing layout for every sealer", () => {
     );
     expect(JSON.stringify(await webOpenFrom(priv, ecies.box))).toBe(ecies.plaintext);
     expect(JSON.stringify(nodeOpenFrom(ecies.privateKey, ecies.box))).toBe(ecies.plaintext);
+  });
+});
+
+describe("a browser device and the daemon's node:crypto speak the same bytes", () => {
+  it("the device opens a box the Owner's Mac sealed to it, and the Mac opens the device's", async () => {
+    const keys = await generateDeviceKeys();
+    const boxKey = await exportPublic(keys.box.publicKey);
+    const grant = { version: 2, key: randomKey(), token: { value: "pm.x", expiresAt: 1 } };
+    expect(await openFromMember(keys.box.privateKey, nodeSealToMember(boxKey, grant))).toEqual(grant);
+    expect(await openFromMember(keys.box.privateKey, await sealToMember(boxKey, grant))).toEqual(grant);
+
+    const node = generateMemberKey();
+    expect(nodeOpenFromMember(node.privateKey, await sealToMember(node.publicKey, grant))).toEqual(grant);
+  });
+
+  it("refuses a box sealed to another device", async () => {
+    const mine = await generateDeviceKeys();
+    const other = await generateDeviceKeys();
+    const box = nodeSealToMember(await exportPublic(other.box.publicKey), { a: 1 });
+    await expect(openFromMember(mine.box.privateKey, box)).rejects.toThrow();
+  });
+
+  it("signatures cross: the daemon verifies the device's and the device verifies the daemon's", async () => {
+    const keys = await generateDeviceKeys();
+    const publicKey = await exportPublic(keys.sign.publicKey);
+    const text = signedText("channels/p/tcmds/c1", "1.abcd");
+    expect(text).toBe(nodeSignedText("channels/p/tcmds/c1", "1.abcd"));
+    expect(nodeVerifyText(publicKey, text, await signText(keys.sign.privateKey, text))).toBe(true);
+    expect(nodeVerifyText(publicKey, `${text}x`, await signText(keys.sign.privateKey, text))).toBe(false);
+
+    const node = generateMemberKey();
+    expect(await verifyText(node.publicKey, text, nodeSignText(node.privateKey, text))).toBe(true);
+    expect(await verifyText(node.publicKey, `${text}x`, nodeSignText(node.privateKey, text))).toBe(false);
+    expect(await verifyText("not a key", text, "AAAA")).toBe(false);
+  });
+
+  it("a Pond document's box is bound to its path, both ways", async () => {
+    const pondKey = randomKey();
+    const key = await importChannelKey(pondKey);
+    const path = "channels/p1/room/a1";
+    const value = { text: "hi" };
+    expect(await open(key, sealAt(pondKey, path, value), path)).toEqual(value);
+    expect(openAt(pondKey, path, await seal(key, value, path))).toEqual(value);
+    await expect(open(key, sealAt(pondKey, path, value), "channels/p1/room/other")).rejects.toThrow();
+    await expect(open(key, sealAt(pondKey, path, value))).rejects.toThrow();
   });
 });

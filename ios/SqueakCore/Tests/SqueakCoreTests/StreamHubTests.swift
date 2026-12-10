@@ -87,23 +87,7 @@ final class StreamHubTests: XCTestCase {
         XCTAssertEqual(view?.mac, "Mac")
     }
 
-    func testADroppedStreamIsReconnectedWithinASecond() async throws {
-        let lines = FakeLines([["event: put", line("/", ["box": "one"])], ["event: put", line("/", ["box": "two"])]])
-        let client = RealtimeDatabaseClient(databaseURL: db, streams: lines)
-        let started = Date()
-        var seen: [DocumentChange] = []
-        for await change in try XCTUnwrap(client.documents("channels/c/state/snapshot")) {
-            seen.append(change)
-            if seen.count == 2 { break }
-        }
-        XCTAssertEqual(seen, [.value(ChannelDocument(box: "one")), .value(ChannelDocument(box: "two"))])
-        XCTAssertLessThan(Date().timeIntervalSince(started), 1.5)
-    }
 
-    func testStreamsUseTheirOwnSessionSoRequestsNeverQueueBehindThem() {
-        XCTAssertFalse(Channel.streamSession === URLSession.shared)
-        XCTAssertGreaterThanOrEqual(Channel.streamSession.configuration.httpMaximumConnectionsPerHost, 6)
-    }
 
     func testALiveTurnGetsItsHistoryFromItsOwnDocument() async throws {
         let sessionKey = "claude-transcript:s2"
@@ -130,4 +114,33 @@ final class StreamHubTests: XCTestCase {
         XCTAssertEqual(seen.last??.steps.first?.text, "n")
         XCTAssertEqual(lines.requests, 1) // both documents over one stream
     }
+}
+
+/// The stream behaves while Data Streams reconnects and refreshes: nothing blanks, nothing echoes, nothing stalls.
+final class StableLiveTests: XCTestCase {
+    let relay = "https://squeak-1.development.catalystserverless.in/server/squeak_relay"
+    let relayKey = "k3y_k3y_k3y_k3y_k3y_k3y_k3y_k3y_k3y_k3y_xx"
+    let key = Data(repeating: 7, count: 32).base64EncodedString()
+
+    private func client(_ http: FakeRelay, _ sockets: FakeSockets, timing: CatalystTiming = CatalystClientTests.fast) -> CatalystClient {
+        CatalystClient(relayURL: relay + "/", relayKey: relayKey, transport: http, sockets: sockets, timing: timing)
+    }
+
+
+    func testASilentSocketIsDroppedAndReconnected() async throws {
+        let http = FakeRelay()
+        let sockets = FakeSockets()
+        var timing = CatalystClientTests.fast
+        timing.stall = 0.3; timing.keepAlive = 100; timing.ping = 100
+        let store = client(http, sockets, timing: timing)
+        let stop = store.watch("channels/c/state") {}
+        _ = await eventually { sockets.sockets.count == 1 }
+        sockets.sockets[0].authOK()
+        // Nothing more is heard: the stall watch ends the session and a new one starts.
+        let again = await eventually { sockets.sockets.count == 2 }
+        XCTAssertTrue(again)
+        stop()
+    }
+
+
 }

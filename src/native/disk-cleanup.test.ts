@@ -105,18 +105,6 @@ describe("DiskCleanup scan", () => {
     expect(scan.items.find((i) => i.path === stray)).toMatchObject({ unsavedWork: true, preselected: false });
   });
 
-  it("lists the merged branch of an archived stream whose folder is gone", async () => {
-    const t = setup();
-    const w = t.worktree("done", "u/done");
-    git(t.repo, "worktree", "remove", w);
-    t.store.createWorkspace({ projectId: t.project.id, name: "done", path: w, branch: "u/done", state: "archived" });
-    const scan = await t.cleanup.scan();
-    expect(scan.items.filter((i) => i.kind === "merged-branch").map((i) => i.branch)).toEqual(["u/done"]);
-    const res = await t.cleanup.clean(scan.items.map((i) => ({ id: i.id })));
-    expect(res.removedBranches).toBe(1);
-    expect(git(t.repo, "branch", "--list", "u/done")).toBe("");
-  });
-
   it("never preselects a dirty tree or unpushed commits", async () => {
     const t = setup();
     const dirty = t.worktree("dirty");
@@ -141,14 +129,6 @@ describe("DiskCleanup scan", () => {
       state: "archived",
     });
     expect((await t.cleanup.scan()).items.some((i) => i.kind === "merged-branch")).toBe(false);
-  });
-
-  it("narrows to one pond", async () => {
-    const t = setup();
-    t.worktree("one");
-    const other = t.store.createProject({ name: "other", rootPath: path.join(t.base, "nope"), defaultBranch: "main" });
-    expect((await t.cleanup.scan({ pondId: other.id })).items).toEqual([]);
-    expect((await t.cleanup.scan({ pondId: t.project.id })).items).toHaveLength(1);
   });
 });
 

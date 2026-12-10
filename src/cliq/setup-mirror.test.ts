@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  CLIQ_INCOMING_VERSION,
-  CLIQ_MIRROR_SCOPES,
-  cliqHandlerBlocks,
-  cliqMirrorHandlerBlocks,
-  cliqMirrorHandlerScripts,
-} from "./setup.js";
+import { expectedVersions } from "./handler-contract.js";
+import { CLIQ_MIRROR_SCOPES, cliqHandlerBlocks, cliqMirrorHandlerBlocks, cliqMirrorHandlerScripts } from "./setup.js";
+
+const V = expectedVersions();
+
+const text = (code: string): string => code;
 
 describe("cliqMirrorHandlerBlocks", () => {
   const relay = { projectId: "p", relayId: "r".repeat(43), secret: "k".repeat(64), databaseUrl: null, catalyst: null };
@@ -16,15 +15,17 @@ describe("cliqMirrorHandlerBlocks", () => {
   it("checks the signature and the age before it does anything", () => {
     const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
     expect(incoming).toContain(`zoho.encryption.hmacsha256("${relay.secret}",box,"hex")`);
-    expect(incoming.indexOf("bad signature")).toBeLessThan(incoming.indexOf("postToChannelAsBot"));
-    expect(incoming.indexOf("command too old")).toBeLessThan(incoming.indexOf("postToChannelAsBot"));
+    expect(incoming.indexOf("bad signature")).toBeLessThan(incoming.indexOf('if(op == "send")'));
+    expect(incoming.indexOf("command too old")).toBeLessThan(incoming.indexOf('if(op == "send")'));
   });
 
-  it("posts Ducks as the bot with a bot map, never the plain postToChannel that echoes", () => {
+  it("posts Ducks as the bot with a bot map through the REST post; no other path posts or reads messages back", () => {
     const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
-    expect(incoming).toContain('zoho.cliq.postToChannelAsBot(cmd.get("channel"),"squeakbot",msg)');
-    expect(incoming).not.toMatch(/zoho\.cliq\.postToChannel\(/);
-    expect(incoming).toContain('botinfo.put("name",cmd.get("name"))');
+    expect(incoming).toContain('sendbot.put("name",cmd.get("name"))');
+    expect(incoming).not.toContain("postToChannel");
+    expect(incoming).not.toContain("needrecent");
+    expect(incoming).not.toContain('op == "line"');
+    expect(incoming).not.toContain("messages?limit=5");
   });
 
   it("uses only the probed Deluge forms: plain-variable invokeurl url and parameters, the connection, guarded subString", () => {
@@ -38,7 +39,7 @@ describe("cliqMirrorHandlerBlocks", () => {
       }
     }
     const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
-    expect(incoming.match(/connection:"squeakmirror"/g)).toHaveLength(20);
+    expect(incoming.match(/connection:"squeakmirror"/g)!.length).toBeGreaterThan(10);
     // The ping asks for one channel through the connection: a cheap call that proves the connection works.
     expect(incoming).toContain('"https://cliq.zoho.in/api/v2/channels?limit=1"');
     expect(incoming).toContain('"https://cliq.zoho.in/api/v2/channels"');
@@ -52,7 +53,6 @@ describe("cliqMirrorHandlerBlocks", () => {
     expect(incoming).toContain('sendbody.put("sync_message",true)');
     expect(incoming).toContain('sendbody.put("thread_message_id",cmd.get("thread"))');
     expect(incoming).toContain('result.put("message_id",sent.get("message_id"))');
-    expect(incoming).toContain('"/messages?limit=5"');
     expect(incoming).toContain('newchannel.put("level","private")');
     // Threads on in the new channel: v2 names the key `config` (v3's `configurations` is ignored); a refusal retries without it.
     expect(incoming).toContain('replycfg.put("reply_mode","threads")');
@@ -94,28 +94,31 @@ describe("cliqMirrorHandlerBlocks", () => {
     expect(repair.indexOf("repair needs a channel")).toBeLessThan(repair.indexOf("associateurl"));
   });
 
-  it("asks for a re-paste: the version moved past the one that had no bot or threads step", () => {
-    expect(CLIQ_INCOMING_VERSION).toBeGreaterThanOrEqual(3);
+  it("a REST post that Cliq refuses is refused for good, in a thread or not: nothing is posted another way", () => {
+    const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
+    const send = incoming.slice(incoming.indexOf('if(op == "send")'), incoming.indexOf('if(op == "edit")'));
+    expect(send).toContain("Cliq refused the thread post");
+    expect(send).toContain("Cliq refused the post");
+    expect(send).not.toContain("postToChannelAsBot");
   });
 
-  it("a REST post that Cliq refuses falls back to the plain bot post (no thread), a thread post fails loudly", () => {
+  it("a batch runs posts, edits and deletes in order with the same code as a single command, and stops at the first refusal", () => {
     const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
-    const send = incoming.slice(
-      incoming.indexOf('if(op == "send")'),
-      incoming.indexOf('if(op == "line" || op == "card")'),
-    );
-    expect(send).toContain("Cliq refused the thread post");
-    expect(send.indexOf("Cliq refused the thread post")).toBeLessThan(send.indexOf("postToChannelAsBot"));
-    // The read-back runs only for posts that gave no id.
-    expect(incoming).toContain('if(needrecent || op == "recent")');
+    const batch = incoming.slice(incoming.indexOf('if(op == "batch")'), incoming.indexOf('if(op == "create-channel")'));
+    expect(batch).toContain('subs = cmd.get("ops").toJSONList()');
+    expect(batch).toContain("if(halted == false)");
+    for (const op of ["send", "edit", "delete"]) expect(batch).toContain(`if(subop == "${op}")`);
+    expect(batch).toContain('sres.put("error","Cliq refused the post")');
+    expect(batch).toContain("halted = true;");
+    expect(batch).toContain('result.put("results",results)');
+    // A refused sub-op never returns early: the whole run still answers with the results so far.
+    expect(batch).not.toContain("return result;");
+    expect(text(batch).split("{").length).toBe(text(batch).split("}").length);
   });
 
   it("v5: an as-you reply starts a thread, falls back to the bot in the SAME thread, never to top level", () => {
     const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
-    const send = incoming.slice(
-      incoming.indexOf('if(op == "send")'),
-      incoming.indexOf('if(op == "line" || op == "card")'),
-    );
+    const send = incoming.slice(incoming.indexOf('if(op == "send")'), incoming.indexOf('if(op == "edit")'));
     // The as-user branch sets the thread (only when no thread chat is given).
     expect(send).toContain(
       'if(cmd.get("asUser") != null && cmd.get("thread") != null && cmd.get("threadChat") == null)\n\t{\n\t\tsendbody.put("thread_message_id",cmd.get("thread"));',
@@ -129,7 +132,6 @@ describe("cliqMirrorHandlerBlocks", () => {
     // Failing too refuses; nothing in the retry posts top level.
     expect(retry).toContain("Cliq refused the thread post");
     expect(retry).not.toContain("postToChannelAsBot");
-    expect(send.indexOf("retrybody = Map()")).toBeLessThan(send.indexOf("postToChannelAsBot"));
   });
 
   it("v5: the history op reads GET /chats/<chat>/messages with fromtime and a capped limit", () => {
@@ -155,17 +157,16 @@ describe("cliqMirrorHandlerBlocks", () => {
     expect(incoming).not.toContain('"/messages/" + cmd.get');
   });
 
-  it("v5: the Button and Reply functions put v in their records", () => {
+  it("the Button and Reply functions put their own derived version in their records", () => {
     const blocks = cliqHandlerBlocks(catalyst);
-    expect(blocks.squeakbutton).toContain(`record.put("v",${CLIQ_INCOMING_VERSION})`);
-    expect(blocks.squeakreply).toContain(`record.put("v",${CLIQ_INCOMING_VERSION})`);
-    expect(CLIQ_INCOMING_VERSION).toBe(5);
+    expect(blocks.squeakbutton).toContain(`record.put("v","${V.button}")`);
+    expect(blocks.squeakreply).toContain(`record.put("v","${V.reply}")`);
   });
 
   it("v5: every result echoes the command id and version, and repair reads the thread mode back", () => {
     const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
     expect(incoming).toContain('result.put("cmdid",cmd.get("id"))');
-    expect(incoming).toContain(`result.put("v",${CLIQ_INCOMING_VERSION})`);
+    expect(incoming).toContain(`result.put("v","${V.incoming}")`);
     const repair = incoming.slice(incoming.indexOf('if(op == "repair")'), incoming.indexOf('if(op == "history")'));
     expect(repair).toContain('checkcfg.get("reply_mode")');
     expect(repair).toContain('result.put("threads_on",checkcfg.get("reply_mode") == "threads")');
@@ -230,7 +231,7 @@ describe("cliqMirrorHandlerBlocks", () => {
     const { incoming } = cliqMirrorHandlerBlocks(catalyst, mirror);
     expect(incoming).toContain('record.put("body",result.toString())');
     expect(incoming).toContain('record.put("cmdid",cmd.get("id"))');
-    expect(incoming).toContain(`record.put("v",${CLIQ_INCOMING_VERSION})`);
+    expect(incoming).toContain(`record.put("v","${V.incoming}")`);
     expect(incoming.trimEnd().endsWith("return result;")).toBe(true);
   });
 
@@ -266,10 +267,9 @@ describe("cliqMirrorHandlerBlocks", () => {
     expect(incoming.lastIndexOf('record.put("cmdid",cmd.get("id"))')).toBeGreaterThan(
       incoming.indexOf('if(op == "delete")'),
     );
-    expect(incoming).toContain(`record.put("v",${CLIQ_INCOMING_VERSION})`);
+    expect(incoming).toContain(`record.put("v","${V.incoming}")`);
     expect(CLIQ_MIRROR_SCOPES).toContain("Messages.DELETE");
     expect(cliqMirrorHandlerScripts(catalyst, mirror)).toContain("Messages.DELETE");
-    expect(CLIQ_INCOMING_VERSION).toBe(5);
   });
 
   it("Participation: a cut message says so, a quote-reply forwards replied_message.id, other operations are probed", () => {

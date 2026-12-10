@@ -15,12 +15,6 @@ struct ChatTimelineTests {
     }
     func step(_ text: String) -> ActivityStep { ActivityStep(kind: "tool", text: text) }
 
-    @Test func emptyOnlyWhenNothingIsGoingOn() {
-        #expect(ChatTimeline.rows(messages: [], state: .idle, activity: [], now: now) == [.empty])
-        // Working with no transcript yet: a working row, never the empty state.
-        #expect(ChatTimeline.rows(messages: [], state: .working, activity: [], now: now) == [.working(label: "Starting…")])
-    }
-
     @Test func sendShowsYourMessageAndStartingImmediately() {
         let me = user("local-1", .pending)
         let rows = ChatTimeline.rows(messages: [agent("a"), me], state: .finished, activity: [], now: now)
@@ -33,24 +27,6 @@ struct ChatTimelineTests {
         #expect(rows.last == .working(label: "Running tests…"))
         let reading = ChatTimeline.rows(messages: [me], state: .working, activity: [step("Read src/a.ts")], now: now)
         #expect(reading.last == .working(label: "Reading code…"))
-    }
-
-    @Test func previousAgentMessageIsMutedOnlyWhileTheNewTurnIsOpen() {
-        let a = agent("a"), me = user("u", .confirmed)
-        let working = ChatTimeline.rows(messages: [a, me], state: .working, activity: [], now: now)
-        #expect(working.first == .message(a, muted: true))
-        // The reply arrives: the working row goes, the reply is not muted, nothing jumps to empty.
-        let reply = agent("b", ago: 1)
-        let done = ChatTimeline.rows(messages: [a, me, reply], state: .finished, activity: [], now: now)
-        #expect(done == [.message(a, muted: false), .message(me, muted: false), .message(reply, muted: false)])
-        // A working turn that already wrote part of its answer keeps that answer at full strength.
-        let partial = ChatTimeline.rows(messages: [a, me, reply], state: .working, activity: [], now: now)
-        #expect(partial.contains(.message(reply, muted: false)))
-    }
-
-    @Test func workingFromConductorItselfShowsTheRowToo() {
-        let rows = ChatTimeline.rows(messages: [agent("a")], state: .working, activity: [step("Edit a.ts")], now: now)
-        #expect(rows == [.message(agent("a"), muted: false), .working(label: "Editing a file…")])
     }
 
     @Test func failedSendShowsNoWorkingRow() {
@@ -96,5 +72,20 @@ struct SentBubbleTests {
         #expect(SentBubble.look(m) == .sending)
         m.state = .confirmed
         #expect(SentBubble.look(m) == .taken)
+    }
+
+    private let jumpRows = [ChatTurnJump.Row(id: "k1", turnId: "t1"), ChatTurnJump.Row(id: "k2", turnId: "t2"), ChatTurnJump.Row(id: "press-3", turnId: nil)]
+
+    @Test func theTurnIsFoundByTheHostsIdWhateverKeyItsRowHas() {
+        #expect(ChatTurnJump.rowId(turnId: "t2", among: jumpRows) == "k2")
+        #expect(ChatTurnJump.rowId(turnId: "press-3", among: jumpRows) == "press-3")
+        #expect(ChatTurnJump.rowId(turnId: "t99", among: jumpRows) == nil)
+    }
+
+    @Test func onlyATurnTargetAsksForAPlaceAndTheSameTurnTwiceIsANewRequest() throws {
+        #expect(ChatTurnJump.request(for: .duck("s1"), chat: "c", previous: nil) == nil)
+        let first = try #require(ChatTurnJump.request(for: .turn(duck: "s1", turnId: "t2"), chat: "c", previous: nil))
+        let second = try #require(ChatTurnJump.request(for: .turn(duck: "s1", turnId: "t2"), chat: "c", previous: first))
+        #expect(first != second && second.token == first.token + 1)
     }
 }

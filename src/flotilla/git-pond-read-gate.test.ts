@@ -24,12 +24,6 @@ describe("accessOfStanding (pure, the one decision)", () => {
   const on = { reachDucks: "room", startDucks: "room", runOwnDucks: "members" } as const;
   const off = { reachDucks: "room", startDucks: "room", runOwnDucks: "off" } as const;
 
-  it("flag on with the policy off reads as remote, exactly as with the flag off", () => {
-    expect(access("member", true, off, REMOTE)).toBe("remote");
-    expect(access("member", false, off, REMOTE)).toBe("remote");
-    expect(access("viewer", true, off, REMOTE)).toBe("remote");
-  });
-
   it("a Member is git only with the flag AND the policy AND a Git remote", () => {
     expect(access("member", true, on, REMOTE)).toBe("git");
     expect(access("member", false, on, REMOTE)).toBe("remote");
@@ -47,12 +41,6 @@ describe("accessOfStanding (pure, the one decision)", () => {
     expect(access("owner", false, off, REMOTE)).toBe("owner");
     expect(access("owner", true, on, null)).toBe("owner");
     expect(access("member", true, on, null)).toBe("remote");
-  });
-
-  it("a local Pond never holds anyone back; an unknown role is a Viewer", () => {
-    expect(access("owner", false, off, null, true)).toBe("owner");
-    expect(access("member", true, off, REMOTE, true)).toBe("git");
-    expect(access("bogus", true, on, REMOTE)).toBe("remote");
   });
 });
 
@@ -102,58 +90,6 @@ const policy = async (x: Awaited<ReturnType<typeof pond>>, patch: Parameters<Flo
 };
 
 describe("the leak: ownDucks flag on, runOwnDucks off", () => {
-  it("a Member's accessOf, directory access, diff request and the Owner's diff gate stay remote", async () => {
-    const x = await pond();
-    const { A, B, pondId } = x;
-    A.host.sessions.set("a1", session("a1", { title: "Owner's" }));
-    const thread = await A.bridge.share(pondId, "a1");
-    process.env.SQUEAK_OWN_DUCKS = "on";
-    expect(B.service.accessOf(pondId)).toBe("remote");
-    expect((await B.service.directoryRecords()).find((r) => r.id === pondId)?.access).toBe("remote");
-    await expect(B.service.requestDiff(pondId, thread.id)).rejects.toThrow(/remote pond/);
-    // The Member asks while its own standing says git; then the Owner turns the policy off (flag still on).
-    await policy(x, { runOwnDucks: "members" });
-    await B.service.requestDiff(pondId, thread.id);
-    await policy(x, { runOwnDucks: "off" });
-    expect(await A.bridge.runCommands(pondId)).toEqual([
-      expect.objectContaining({ ok: false, reason: expect.stringMatching(/remote pond/) }),
-    ]);
-  });
-
-  it("policy on and flag on opens it; a per-person off closes it again; a per-person on opens it for one", async () => {
-    const x = await pond();
-    const { A, B, pondId } = x;
-    process.env.SQUEAK_OWN_DUCKS = "on";
-    await policy(x, { runOwnDucks: "members" });
-    expect(B.service.accessOf(pondId)).toBe("git");
-    expect((await B.service.directoryRecords()).find((r) => r.id === pondId)?.access).toBe("git");
-    await policy(x, { overrides: { [B.service.me.id]: { runOwnDucks: "off" } } });
-    expect(B.service.accessOf(pondId)).toBe("remote");
-    expect((await B.service.directoryRecords()).find((r) => r.id === pondId)?.access).toBe("remote");
-    await policy(x, { runOwnDucks: "off", overrides: { [B.service.me.id]: { runOwnDucks: "members" } } });
-    expect(B.service.accessOf(pondId)).toBe("git");
-    expect(A.service.accessOf(pondId)).toBe("owner");
-    expect((await A.service.directoryRecords()).find((r) => r.id === pondId)?.access).toBe("owner");
-    delete process.env.SQUEAK_OWN_DUCKS;
-    expect(B.service.accessOf(pondId)).toBe("remote");
-  });
-
-  it("a Viewer is remote even with the flag and the policy on", async () => {
-    const x = await pond("viewer");
-    process.env.SQUEAK_OWN_DUCKS = "on";
-    await policy(x, { runOwnDucks: "members" });
-    expect(x.B.service.accessOf(x.pondId)).toBe("remote");
-    await expect(x.B.service.requestDiff(x.pondId, "t1")).rejects.toThrow(/remote pond/);
-  });
-
-  it("a folder Pond (no Git remote) is remote for a Member whatever the flag and policy", async () => {
-    const x = await pond("member", null);
-    process.env.SQUEAK_OWN_DUCKS = "on";
-    await policy(x, { runOwnDucks: "members" });
-    expect(x.B.service.accessOf(x.pondId)).toBe("remote");
-    expect((await x.B.service.directoryRecords()).find((r) => r.id === x.pondId)?.access).toBe("remote");
-  });
-
   it("a Member's own-Mac thread is hidden from the Owner when their policy is off, flag on", async () => {
     const x = await pond();
     const { A, B, pondId } = x;

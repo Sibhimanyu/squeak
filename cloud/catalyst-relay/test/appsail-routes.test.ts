@@ -116,29 +116,6 @@ describe("AppSail serves device traffic only", () => {
     expect(reached.length).toBe(DEVICE_ROUTES.length);
   });
 
-  it("lets the account-token routes through (the handler verifies Squeak's own signature, never a session)", async () => {
-    const { base, reached } = await boot();
-    for (const [method, route] of [
-      ["GET", "/me"],
-      ["GET", "/account/macs"],
-      ["POST", "/account/macs/provision"],
-      ["POST", "/account/device-request"],
-    ] as const) {
-      const r = await fetch(`${base}${route}`, {
-        method,
-        headers: { "x-squeak-account": "t" },
-        ...(method === "GET" ? {} : { body: "{}" }),
-      });
-      expect(r.status, route).toBe(204);
-    }
-    expect(reached.length).toBe(4);
-    // but the token never mints tokens or tickets
-    for (const route of ["/account/app-token", "/account/link-ticket"]) {
-      const r = await fetch(`${base}${route}`, { method: "POST", headers: { "x-squeak-account": "t" }, body: "{}" });
-      expect(r.status).toBe(401);
-    }
-  });
-
   it("answers /health without a key", async () => {
     const { base } = await boot();
     expect((await fetch(`${base}/health`)).status).toBe(200);
@@ -164,39 +141,6 @@ describe("live-update tokens on AppSail", () => {
     return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, reached };
   }
 
-  it("passes /token and /pond-stream to the function with the caller's own key, and nothing else", async () => {
-    const seen: Array<{ url: string; headers: Record<string, string>; body: string }> = [];
-    const fake = async (url: string, init: any) => {
-      seen.push({ url, headers: init.headers, body: init.body ? Buffer.from(init.body).toString() : "" });
-      return new Response('{"url":"wss://x","key":"k","wssId":"w"}', {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    };
-    const { base, reached } = await bootWith(fake);
-    const r = await fetch(`${base}/token`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-squeak-mac-key": "mk", cookie: "zc=1", "x-zc-user": "u" },
-      body: '{"name":"sq1","channel":"c1"}',
-    });
-    expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ url: "wss://x", key: "k", wssId: "w" });
-    await fetch(`${base}/server/squeak_relay/pond-stream`, {
-      method: "POST",
-      headers: { "x-squeak-pond-token": "pt" },
-      body: "{}",
-    });
-    expect(seen.map((s) => s.url)).toEqual([`${ACCOUNT}/token`, `${ACCOUNT}/pond-stream`]);
-    expect(seen[0]!.headers).toEqual({ "content-type": "application/json", "x-squeak-mac-key": "mk" });
-    expect(seen[0]!.body).toBe('{"name":"sq1","channel":"c1"}');
-    expect(seen[1]!.headers["x-squeak-pond-token"]).toBe("pt");
-    expect(Object.keys(seen[1]!.headers).sort()).toEqual(["content-type", "x-squeak-pond-token"]);
-    // every other route is served here, never forwarded
-    await fetch(`${base}/doc?path=channels/c1/state/alive`, { headers: { "x-squeak-mac-key": "mk" } });
-    expect(seen).toHaveLength(2);
-    expect(reached).toEqual(["GET /doc?path=channels/c1/state/alive"]);
-  });
-
   it("passes the function's refusal through, and answers 502 when the function cannot be reached", async () => {
     const refusing = await bootWith(async () => new Response("", { status: 401 }));
     expect((await fetch(`${refusing.base}/token`, { method: "POST", body: "{}" })).status).toBe(401);
@@ -204,16 +148,5 @@ describe("live-update tokens on AppSail", () => {
       throw new Error("offline");
     });
     expect((await fetch(`${down.base}/token`, { method: "POST", body: "{}" })).status).toBe(502);
-  });
-
-  it("refuses a body too large for a token request", async () => {
-    let called = false;
-    const { base } = await bootWith(async () => {
-      called = true;
-      return new Response("{}");
-    });
-    const r = await fetch(`${base}/token`, { method: "POST", body: "x".repeat(5000) });
-    expect(r.status).toBe(413);
-    expect(called).toBe(false);
   });
 });

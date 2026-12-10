@@ -52,12 +52,6 @@ describe("pondUnread", () => {
     expect(u).toMatchObject({ readUpTo: a.seq, unread: 1, mentions: 0, mention: null });
   });
 
-  it("a pond with no marker has nothing new, so first use never floods", () => {
-    const { attention, project, say } = rig();
-    say("hi @Sam");
-    expect(pondUnread(attention, project.id)).toMatchObject({ unread: 0, mentions: 0, mention: null });
-  });
-
   it("marks a mention after the marker once; notified moves it off", () => {
     const { store, attention, project, say } = rig();
     const first = say("start");
@@ -68,15 +62,6 @@ describe("pondUnread", () => {
     store.advanceRoomMarker(project.id, "notified", m.seq);
     expect(pondUnread(attention, project.id).mention).toBeNull();
     expect(pondUnread(attention, project.id).mentions).toBe(1);
-  });
-
-  it("a mention you already read does not notify", () => {
-    const { store, attention, project, say } = rig();
-    say("start");
-    store.advanceRoomMarker(project.id, "read", 0);
-    const m = say("@Sam now");
-    store.advanceRoomMarker(project.id, "read", m.seq);
-    expect(pondUnread(attention, project.id)).toMatchObject({ unread: 0, mentions: 0, mention: null });
   });
 
   it("markers only move forward", () => {

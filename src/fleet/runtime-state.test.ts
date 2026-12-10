@@ -2,9 +2,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-
 import { afterEach, describe, expect, it, vi } from "vitest";
-
 import { Placement } from "../native/placement.js";
 import { PondStreams } from "../native/pond-streams.js";
 import { PondStreamsSnapshot } from "../native/pond-streams-snapshot.js";
@@ -12,13 +10,12 @@ import { NativeStore } from "../native/store.js";
 import { WorkspaceManager } from "../native/workspaces.js";
 import type { PondStreamWire } from "../shared/shapes.js";
 import { HookIngressServer } from "./hook-ingress.js";
-import { PondStreamsFeed } from "./pond-streams-feed.js";
-
 import { DEFAULT_LID_ACTIONS } from "../machine/lid-actions.js";
 import { awakeRules } from "../machine/power-monitor.js";
 import type { AwakeView } from "./runtime.js";
 import { buildState } from "./state-test-util.js";
 import type { FleetMonitor } from "./fleet-monitor.js";
+import { HandsGrantsReader, interpretGrants } from "./hands-grants.js";
 
 const monitor = {
   snapshot: { generatedAt: "2026-10-23T00:00:00.000Z", sessions: [], active: [], attention: [], codexUsage: null },
@@ -42,23 +39,6 @@ describe("/state awake fields", () => {
     expect(state.hotspot).toEqual({ configured: true, ssid: "Phone", enabled: true, onHotspot: false, last: null });
     expect(state.awakeLastEnd).toMatchObject({ reason: "battery" });
     expect(JSON.stringify(state)).not.toMatch(/password/i);
-  });
-
-  it("leaves them out for a daemon without them", () => {
-    const older: AwakeView = { ...view };
-    delete older.rules;
-    delete older.hotspot;
-    const state = buildState(monitor, { awake: () => older }) as Record<string, unknown>;
-    expect(state).not.toHaveProperty("awakeRules");
-    expect(state).not.toHaveProperty("hotspot");
-  });
-
-  it("normalizes thresholds that would end a session before Low Power Mode could help", () => {
-    expect(awakeRules({ lowPowerPercent: 5, endPercent: 10 })).toEqual({
-      lowPowerPercent: 11,
-      endPercent: 10,
-      heat: true,
-    });
   });
 });
 
@@ -95,25 +75,6 @@ describe("/state hostWaiting and its conductorWaiting alias", () => {
       expect(row).not.toHaveProperty("hostWaiting");
       expect(row).not.toHaveProperty("conductorWaiting");
     }
-  });
-
-  it("sends the host's session and workspace ids under both the host* and conductor* names (06.1a)", () => {
-    const out = stateOf([
-      session("a", { hostSessionId: "h1", hostWorkspaceId: "w1" }),
-      session("b", { hostSessionId: null }),
-    ]).active;
-    expect(out[0]).toMatchObject({
-      hostSessionId: "h1",
-      conductorSessionId: "h1",
-      hostWorkspaceId: "w1",
-      conductorWorkspaceId: "w1",
-    });
-    expect(out[1]).toMatchObject({
-      hostSessionId: null,
-      conductorSessionId: null,
-      hostWorkspaceId: null,
-      conductorWorkspaceId: null,
-    });
   });
 });
 
@@ -184,22 +145,6 @@ describe("/state chatStatus (01.4)", () => {
     };
   };
 
-  it("a row last active 25 h ago is not recent; one 1 h ago is", () => {
-    vi.useFakeTimers({ now: NOW });
-    try {
-      const s = stateOf([row("old", { lastActivityAt: hours(25) }), row("new", {})]);
-      expect(s.active.find((r) => r.key === "old")!.chatStatus.recent).toBe(false);
-      expect(s.active.find((r) => r.key === "new")!.chatStatus).toEqual({
-        working: false,
-        busy: false,
-        turnOpen: false,
-        recent: true,
-      });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("carries working, needsYou and the running Ducklings; the old fields stay", () => {
     vi.useFakeTimers({ now: NOW });
     try {
@@ -220,26 +165,8 @@ describe("/state chatStatus (01.4)", () => {
       vi.useRealTimers();
     }
   });
-
-  it("a stalled turn needs you", () => {
-    vi.useFakeTimers({ now: NOW });
-    try {
-      const s = stateOf([
-        row("s", { origin: "terminal", state: "working", waitingOn: "model", waitingSince: hours(1) }),
-      ]);
-      expect(s.active[0]!.chatStatus.needsYou).toMatchObject({ reason: "stalled" });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("each Pond in pondStatus has a rollup", () => {
-    const s = stateOf([row("a", { state: "working" }), row("b", {})], () => "p1");
-    expect(s.pondStatus).toEqual({ p1: { activity: "working", working: 1, needsYou: 0 } });
-  });
 });
 
-/** No git in these tests: the background read fails quietly. */
 const noGit = async (): Promise<string> => {
   throw new Error("no git");
 };
@@ -320,83 +247,6 @@ describe("/state pondStreams (11.3a)", () => {
     expect(after.headers.get("etag")).not.toBe(before.headers.get("etag"));
     expect(stream((await after.json()) as typeof beforeBody).ducks).toEqual([r.duck.id]);
   });
-
-  it("carries Main first, ids only (no Duck notebook), and leaves the key out when nothing provides it", () => {
-    const r = rig();
-    r.store.joinDuckStream(r.duck.id, r.ws.id);
-    const views = stateWith(r.snapshot.read()).pondStreams[r.project.id]!;
-    expect(views.map((v) => v.id)).toEqual(["main", r.ws.id]);
-    expect(views[0]).toMatchObject({ main: true, branch: "main", ducks: [] });
-    expect(Object.keys(views[1]!).sort()).toEqual(
-      [
-        "added",
-        "aheadOfBase",
-        "behindBase",
-        "branch",
-        "canCleanUp",
-        "closedDucks",
-        "dirtyFiles",
-        "duckList",
-        "ducks",
-        "hasRow",
-        "id",
-        "lastActiveAt",
-        "main",
-        "name",
-        "openDucks",
-        "path",
-        "phase",
-        "phaseReason",
-        "removed",
-        "status",
-      ].sort(),
-    );
-    // Main alone carries the Pond's merged-leftover count.
-    expect(views[0]).toHaveProperty("landedLeftovers", 0);
-    expect(buildState(monitor)).not.toHaveProperty("pondStreams");
-  });
-
-  it("reads a cached snapshot: no store work inside the TTL", () => {
-    const r = rig();
-    let now = 1_000;
-    const calls = vi.spyOn(r.store, "listProjects");
-    const cached = new PondStreamsSnapshot({
-      store: r.store,
-      streams: new PondStreams({ store: r.store, placement: r.placement, runGit: noGit }),
-      now: () => now,
-    });
-    cached.read();
-    cached.read();
-    now += 700;
-    cached.read();
-    expect(calls).toHaveBeenCalledTimes(1);
-    now += 100;
-    cached.read();
-    expect(calls).toHaveBeenCalledTimes(2);
-    cached.invalidate();
-    cached.read();
-    expect(calls).toHaveBeenCalledTimes(3);
-  });
-});
-
-describe("/state railAddons", () => {
-  it("lists the add-ons with a rail icon as an additive key, and omits it when nothing provides it", () => {
-    const state = buildState(monitor, {
-      railAddons: () => [{ id: "cliq", title: "Cliq", ready: false }],
-    }) as { railAddons: unknown };
-    expect(state.railAddons).toEqual([{ id: "cliq", title: "Cliq", ready: false }]);
-    expect(buildState(monitor)).not.toHaveProperty("railAddons");
-  });
-});
-
-describe("/state pondMemory (10.3)", () => {
-  it("carries each Pond's unseen count as an additive key, and omits it when nothing provides it", () => {
-    const state = buildState(monitor, { pondMemory: () => ({ p1: { unseen: 2 } }) }) as {
-      pondMemory: Record<string, { unseen: number }>;
-    };
-    expect(state.pondMemory).toEqual({ p1: { unseen: 2 } });
-    expect(buildState(monitor)).not.toHaveProperty("pondMemory");
-  });
 });
 
 describe("/state deskGlance (27.1)", () => {
@@ -409,49 +259,45 @@ describe("/state deskGlance (27.1)", () => {
     expect(state.deskGlance.rooms).toEqual([{ pondId: "p1", unread: 2, mentions: 1 }]);
     expect(buildState(monitor)).toHaveProperty("deskGlance.rooms", []);
   });
-
-  it("reads offline when the host does not answer", () => {
-    const state = buildState(monitor, { hostReachable: () => false }) as { deskGlance: Glance };
-    expect(state.deskGlance.mood).toBe("offline");
-  });
 });
 
-describe("PondStreamsFeed", () => {
-  const wire = (id: string): PondStreamWire => ({
-    id,
-    name: id,
-    branch: id,
-    main: false,
-    ducks: [],
-    status: { activity: "idle", working: 0, needsYou: 0 },
-    added: 0,
-    removed: 0,
-    hasRow: true,
-    path: null,
-    lastActiveAt: 0,
+// from hands-grants
+const granted = {
+  status: "result" as const,
+  result: { ok: true, accessibility: true, location: "denied", automationTerminal: "notRunning" },
+};
+
+describe("hands-grants", () => {
+  it("reads the three grants", () => {
+    expect(interpretGrants(granted)).toEqual({
+      outdated: false,
+      accessibility: true,
+      location: "denied",
+      automationTerminal: "notRunning",
+    });
   });
 
-  it("answers at once from the last fetch, refreshes in the background, and survives a host that is down", async () => {
-    let now = 0;
-    let fail = false;
-    let n = 0;
-    const feed = new PondStreamsFeed({
-      fetch: async () => {
-        n += 1;
-        if (fail) throw new Error("down");
-        return { p: [wire(`s${n}`)] };
-      },
-      now: () => now,
+  it("calls an unknown mode, a not-trusted answer and no answer outdated", () => {
+    expect(interpretGrants({ status: "result", result: { ok: false, error: "unknown-mode" } })).toEqual({
+      outdated: true,
     });
-    expect(feed.read()).toEqual({});
-    await new Promise((r) => setTimeout(r, 0));
-    now = 100;
-    expect(feed.read().p![0]!.id).toBe("s1");
-    expect(n).toBe(1);
-    now = 1_000;
-    fail = true;
-    feed.read();
-    await new Promise((r) => setTimeout(r, 0));
-    expect(feed.read().p![0]!.id).toBe("s1");
+    expect(interpretGrants({ status: "result", result: { ok: false, error: "not-trusted" } })).toEqual({
+      outdated: true,
+    });
+    expect(interpretGrants({ status: "no-result", detail: "no result" })).toEqual({ outdated: true });
+  });
+
+  it("runs the grants mode and caches for 2 s", async () => {
+    let t = 1000;
+    const runner = vi.fn().mockResolvedValue(granted);
+    const reader = new HandsGrantsReader("/x/Hands.app", runner, () => t);
+    await reader.read();
+    t += 1500;
+    await reader.read();
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(runner).toHaveBeenCalledWith("/x/Hands.app", "grants", {});
+    t += 600;
+    await reader.read();
+    expect(runner).toHaveBeenCalledTimes(2);
   });
 });

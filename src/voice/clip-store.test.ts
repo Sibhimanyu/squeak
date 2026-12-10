@@ -21,13 +21,6 @@ describe("ClipStore", () => {
     expect(new ClipStore(dir).load()).toEqual([{ text: "Hello, this is Squeak.", mulaw: "AAEC" }]);
   });
 
-  it("keeps one file per text, the newest recording", () => {
-    const store = new ClipStore(temp());
-    store.save([{ text: "Goodbye.", mulaw: "AAAA" }]);
-    store.save([{ text: "Goodbye.", mulaw: "BBBB" }]);
-    expect(store.load()).toEqual([{ text: "Goodbye.", mulaw: "BBBB" }]);
-  });
-
   it("drops the oldest past the limit and skips torn files", () => {
     const dir = temp();
     const store = new ClipStore(dir, 2);
@@ -46,12 +39,5 @@ describe("ClipStore", () => {
         .map((clip) => clip.text)
         .sort(),
     ).toEqual(["b", "c"]);
-  });
-
-  it("never throws when it cannot write", () => {
-    const blocked = path.join(temp(), "file");
-    fs.writeFileSync(blocked, "x");
-    expect(() => new ClipStore(path.join(blocked, "clips")).save([{ text: "x", mulaw: "AAAA" }])).not.toThrow();
-    expect(new ClipStore(path.join(blocked, "clips")).load()).toEqual([]);
   });
 });

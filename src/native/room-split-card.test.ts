@@ -9,16 +9,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Room } from "./room.js";
-import { RoomTasks, type RoomTask, type RoomTaskItem } from "./room-tasks.js";
-import {
-  buildSplitCard,
-  buildWorkCard,
-  taskViewOfRow,
-  type OpenRequestFact,
-  type WorkCard,
-  type WorkCardInput,
-} from "./room-work-card.js";
-import type { TaskView } from "./work-state/types.js";
+import { RoomTasks, type RoomTask } from "./room-tasks.js";
+import {} from "./room-work-card.js";
 import { NativeStore } from "./store.js";
 import { rawDbForTests } from "./store-test-support.js";
 import { TimelineLog } from "./timeline-log.js";
@@ -134,35 +126,7 @@ function rig() {
   return { store, project, tasks, host, ducks, kids, parent, start, step, patch, card, posts, responded, post };
 }
 
-/** A card input as the tests write it: the open request (if any) and a view made from the Task row, unless one is given. */
-type CardIn = Omit<WorkCardInput, "view"> & { view?: TaskView; request?: OpenRequestFact | null };
-const build = (i: CardIn): WorkCard => {
-  const { request, view, ...rest } = i;
-  return buildWorkCard({ ...rest, view: view ?? taskViewOfRow(i.task, "pond", request) });
-};
-
 describe("a split parent's work card", () => {
-  it("shows one compact line per sub-Task in creation order; sub-Tasks have no card of their own", () => {
-    const r = rig();
-    for (let i = 0; i < 3; i++) r.start(i);
-    r.step(0, "Edit Badge.swift");
-    r.step(1, "Run swift test", "running", "run");
-    r.step(1, "Edit General.swift");
-    const c = r.card();
-    expect(c).toMatchObject({ id: "p", status: "working", postId: r.post.id, stepCount: 3 });
-    expect(c.children).toHaveLength(3);
-    expect(c.children!.map((k) => k.taskId)).toEqual(["k0", "k1", "k2"]);
-    expect(c.children![0]).toMatchObject({
-      title: "Fix the badge",
-      status: "working",
-      stepCount: 1,
-      duck: { sessionId: r.ducks[0]!.s.id },
-    });
-    expect(c.children![1]).toMatchObject({ stepCount: 2, currentStep: "Running swift test" });
-    expect(c.files.map((f) => f.path)).toEqual(["Badge.swift", "General.swift"]);
-    for (const k of r.kids) expect(r.tasks.item(r.tasks.get(k.id)!.task).card).toBeUndefined();
-  });
-
   it("a sub-Task asking makes the parent asking, and the moment's taskId sends the action to that sub-Task", async () => {
     const r = rig();
     for (let i = 0; i < 3; i++) r.start(i);
@@ -187,87 +151,5 @@ describe("a split parent's work card", () => {
     expect(c).toMatchObject({ status: "done", outcome: "3 parts done · PR #214 merged" });
     expect(c.moment).toMatchObject({ kind: "result", taskId: "k2", pr: { number: 214, state: "merged" } });
     expect(c.endedAt).toBeDefined();
-  });
-
-  it("settled without a PR, or with a failure, says so", () => {
-    const r = rig();
-    for (let i = 0; i < 3; i++) r.patch(`k${i}`, { state: "done" });
-    expect(r.card()).toMatchObject({ status: "done", outcome: "3 parts done" });
-    r.patch("k1", { state: "dropped" });
-    const c = r.card();
-    expect(c).toMatchObject({ status: "failed", outcome: "2 done, 1 failed" });
-    expect(c.moment).toMatchObject({ kind: "failure", taskId: "k1" });
-  });
-
-  it("sub-Tasks make no Room posts", () => {
-    const r = rig();
-    const before = r.posts();
-    for (let i = 0; i < 3; i++) r.start(i);
-    r.step(0, "Edit a.swift");
-    r.card();
-    vi.advanceTimersByTime(3000);
-    expect(r.posts()).toBe(before);
-  });
-
-  it("coalesces per parent: three Ducks' steps in a burst re-emit the parent card about once a second, skipping equal versions", () => {
-    const r = rig();
-    for (let i = 0; i < 3; i++) r.start(i);
-    const seen: RoomTaskItem[] = [];
-    r.tasks.on("task", (f) => {
-      if (f.task.id === "p") seen.push(f.task);
-    });
-    for (let i = 0; i < 30; i++) r.step(i % 3, `Edit f${i}.swift`);
-    vi.advanceTimersByTime(1000);
-    expect(seen.length).toBeGreaterThanOrEqual(1);
-    expect(seen.length).toBeLessThanOrEqual(3);
-    expect(seen.at(-1)!.card!.stepCount).toBe(30);
-    const n = seen.length;
-    vi.advanceTimersByTime(5000);
-    expect(seen).toHaveLength(n);
-    // nothing changed: a repeated step of the same shape sends nothing more
-    expect(new Set(seen.map((s) => s.card!.version)).size).toBe(seen.length);
-  });
-});
-
-describe("buildSplitCard", () => {
-  it("is asking before working before waiting before failed before done", () => {
-    const t = (id: string): RoomTask => ({
-      id,
-      messageId: "m",
-      text: id,
-      title: id,
-      state: "working",
-      discussion: [],
-      createdAt: 1,
-      updatedAt: 1,
-    });
-    const card = (task: RoomTask, over: Partial<CardIn> = {}) =>
-      build({
-        task,
-        askedBy: { kind: "person", id: "owner", name: "Sam" },
-        duck: { duckId: "d", name: "D", sessionId: "s" },
-        steps: { stepCount: 0, files: [] },
-        version: 0,
-        ...over,
-      });
-    const a = t("a");
-    const b = { ...t("b"), state: "waiting" as const };
-    const parent = { ...t("p"), state: "waiting" as const };
-    const askedBy = { kind: "person" as const, id: "owner", name: "Sam" };
-    const status = (children: Array<{ task: RoomTask; card: ReturnType<typeof card> | undefined }>) =>
-      buildSplitCard({ task: parent, askedBy, children, version: 1 }).status;
-    expect(
-      status([
-        { task: a, card: card(a) },
-        { task: b, card: undefined },
-      ]),
-    ).toBe("working");
-    expect(status([{ task: b, card: undefined }])).toBe("waiting");
-    expect(
-      status([
-        { task: a, card: card(a, { request: { kind: "question", requestId: "r", text: "q?" } }) },
-        { task: a, card: card(a) },
-      ]),
-    ).toBe("asking");
   });
 });

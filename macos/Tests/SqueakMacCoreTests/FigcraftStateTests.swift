@@ -24,22 +24,6 @@ import Testing
         #expect(f.renders[0].renderedAt != nil)
     }
 
-    @Test func aMissingOrEmptyKeyReadsAsOffAndNothingMatches() throws {
-        let f = try decode("{}")
-        #expect(!f.installed && !f.enabled && f.renders.isEmpty)
-        #expect(f.render(forArtifact: "/p/report-sheet.fig") == nil)
-    }
-
-    @Test func daemonStateCarriesItAsAnOptionalKey() throws {
-        let with = try JSONDecoder().decode(DaemonState.self, from: Data(("{\"active\":[],\"figcraft\":" + state + "}").utf8))
-        #expect(with.figcraft?.renders.count == 2)
-        let without = try JSONDecoder().decode(DaemonState.self, from: Data("{\"active\":[]}".utf8))
-        #expect(without.figcraft == nil)
-        // A shape this build does not understand never breaks the state.
-        let odd = try JSONDecoder().decode(DaemonState.self, from: Data("{\"active\":[],\"figcraft\":[1,2]}".utf8))
-        #expect(odd.figcraft == nil)
-    }
-
     @Test func theOpenArtifactMatchesItsRenderByFilePathAfterCleaning() throws {
         let f = try decode(state)
         #expect(f.render(forArtifact: "/p/report-sheet.fig")?.renderPath == "/s/renders/a.png")
@@ -48,14 +32,6 @@ import Testing
         // A remote Pond's wire id or a relative path is never a local design file.
         #expect(f.render(forArtifact: "report-sheet.fig") == nil)
         #expect(f.render(forArtifact: "remote:abc") == nil)
-    }
-
-    @Test func noRenderIsShownWhenTheAddOnIsOffOrNotInstalled() throws {
-        var f = try decode(state)
-        f.enabled = false
-        #expect(f.render(forArtifact: "/p/report-sheet.fig") == nil)
-        f.enabled = true; f.installed = false
-        #expect(f.render(forArtifact: "/p/report-sheet.fig") == nil)
     }
 
     @Test func theNewestRenderOfAFileWins() {

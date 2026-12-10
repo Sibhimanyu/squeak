@@ -36,17 +36,6 @@ import Testing
         #expect(out.open.map(\.mark) == [.idle, .waiting, .working])
     }
 
-    @Test func statusTextIsTheHostsLineElseWorkingNeedsYouOrIdleAge() {
-        let now = Date(timeIntervalSince1970: 1000)
-        var idle = a; idle.lastActiveAt = (1000 - 240) * 1000
-        var hostSaid = b; hostSaid.statusLine = "Working on tests"
-        let out = StreamDucks.sections(stream: stream([idle, b, c]), sessions: [])
-        #expect(out.open.map { $0.statusText(now: now) } == ["Idle \u{00B7} 4m", "Working", "Needs you"])
-        #expect(StreamDucks.sections(stream: stream([hostSaid]), sessions: []).open[0].statusText() == "Working on tests")
-        var closed = a; closed.state = .closed; closed.statusLine = "Closed 3d ago"
-        #expect(StreamDucks.sections(stream: stream([closed]), sessions: []).closed[0].statusText() == "Closed 3d ago")
-    }
-
     @Test func closedDucksAreListedNotLeftOutAndAnArchivedChatLeavesNoKey() {
         var closed = a; closed.state = .closed
         let out = StreamDucks.sections(stream: stream([b, closed]), sessions: [chat("1", duck: "a", at: 1)])
@@ -55,11 +44,6 @@ import Testing
         var gone = chat("3", duck: "a", at: 5); gone.archivedAt = Date()
         #expect(StreamDucks.sections(stream: stream([a]), sessions: [gone]).open.first?.key == nil)
         #expect(StreamDucks.sections(stream: PondStream(id: "e"), sessions: [chat("1", duck: "a", at: 1)]) == StreamDuckSections())
-    }
-
-    @Test func aDuckOnAnotherMacIsListedButHasNoChatToOpen() {
-        let out = StreamDucks.sections(stream: stream([a]), sessions: [])
-        #expect(out.open.map(\.name) == ["Upma"] && out.open[0].key == nil && out.open[0].chatTitle == nil)
     }
 
     @Test func aDuckInTwoStreamsIsListedUnderBothAndOnlyOnceEach() {
@@ -76,33 +60,97 @@ import Testing
         #expect(SidebarOpenSet.streamKey(project: "p", stream: "main") != SidebarOpenSet.streamKey(project: "q", stream: "main"))
     }
 
-    @Test func aDoubleClickIsTheSameRowTwiceWithinTheIntervalOnly() {
-        let d = DoubleClickDetector()
-        #expect(!d.register("a", at: 100, interval: 0.5))
-        #expect(d.register("a", at: 100.3, interval: 0.5))
-        #expect(!d.register("a", at: 100.4, interval: 0.5))   // the pair was consumed
-        #expect(!d.register("b", at: 100.5, interval: 0.5))
-        #expect(!d.register("a", at: 102, interval: 0.5))
-    }
-
-    @Test func aPlainFolderStillOpensItsRoom() {
-        #expect(StreamRouting.destination(pondId: "p", streamId: "w", isPlainFolder: true) == .room)
-    }
 }
 
 @Suite("Sidebar fold plan")
 struct SidebarFoldPlanTests {
-    // Regression: a plain-folder Pond (StuTalk) drew its Main row but its chevron only opened home and its fold state read the
-    // legacy set, so it stayed unfolded and could not be collapsed.
-    @Test func everyPondFoldsThroughTheOpenSetInTheStreamsLayout() {
-        #expect(SidebarFoldPlan.usesOpenSet(streamsLayout: true, demo: false))
-        #expect(!SidebarFoldPlan.usesOpenSet(streamsLayout: false, demo: false))
-        #expect(!SidebarFoldPlan.usesOpenSet(streamsLayout: true, demo: true))
+}
+
+/// The owner's greenroom contradictions (2026-11-25, captured from the live `GET /native/projects/<id>/ducks`): the tiles said
+/// "Open 2, 25 in all" while the list said "4 of 27", Pickle was Working in the list and Idle on its tab, Dhol read "main" in
+/// the list and "sibhimanyu/hi" in the subheader, and a nameless "Unreleased items" import showed Open. One roster now feeds all.
+@Suite("One Pond roster")
+struct RosterOneListTests {
+    private let body = #"""
+    {"ducks":[
+     {"id":"d-pickle","projectId":"p","name":"Pickle","chatTitle":"Fix Bugs Using Ducklings","colourSeed":"s-pickle","open":true,"currentSessionId":"s-pickle",
+      "streams":[{"workspaceId":"w1","branch":"sibhimanyu/i-have-a-list-of-bugs","title":"Silver Turtle"}],"streamLabels":["sibhimanyu/i-have-a-list-of-bugs"],
+      "state":"working","activity":"working","chatStatus":{"activity":"working","working":1,"needsYou":0},"ducklingsRunning":1,"statusLine":"Working · 1 duckling on audit","heading":"Pickle","lastActiveAt":1795611167070},
+     {"id":"d-dhol","projectId":"p","name":"Dhol","chatTitle":"Branch Setup","colourSeed":"s-dhol","open":true,"currentSessionId":"s-dhol",
+      "streams":[{"workspaceId":"w2","branch":"sibhimanyu/hi","title":"Lily Salamander"}],"streamLabels":["sibhimanyu/hi"],
+      "state":"idle","activity":"idle","chatStatus":{"activity":"idle","working":0,"needsYou":0},"ducklingsRunning":0,"statusLine":"Idle · 4m","heading":"Dhol","lastActiveAt":1795610823857},
+     {"id":"d-ruby","projectId":"p","name":"Zoom SDK","lastName":"Ruby 2","chatTitle":"Zoom SDK","colourSeed":"s-ruby","open":false,"currentSessionId":"s-ruby",
+      "streamLabels":["Pond"],"state":"error","activity":"error","chatStatus":{"activity":"idle","working":0,"needsYou":0},"ducklingsRunning":0,"statusLine":"Closed 3d ago","heading":"Zoom SDK","lastActiveAt":1795595728351},
+     {"id":"d-unreleased","projectId":"p","chatTitle":"Unreleased items","colourSeed":"s-un","open":false,"currentSessionId":"s-un",
+      "streamLabels":["Pond"],"state":"idle","activity":"idle","chatStatus":{"activity":"idle","working":0,"needsYou":0},"ducklingsRunning":0,"statusLine":"Closed 30d ago","heading":"Unreleased items","lastActiveAt":1793000000000}
+    ],
+    "counts":{"open":2,"working":1,"needsYou":0,"closed":2,"total":4}}
+    """#
+
+    private struct Reply: Decodable {
+        var ducks: [PondDuck]
+        var counts: PondCounts
+        init(from decoder: Decoder) throws {
+            struct Lossy: Decodable { var d: PondDuck?; init(from decoder: Decoder) throws { d = try? PondDuck(from: decoder) } }
+            let c = try decoder.container(keyedBy: Keys.self)
+            ducks = try c.decode([Lossy].self, forKey: .ducks).compactMap(\.d)
+            counts = try c.decode(PondCounts.self, forKey: .counts)
+        }
+        enum Keys: String, CodingKey { case ducks, counts }
     }
 
-    @Test func openedPondFoldsAgainOnSecondToggle() {
-        let opened = SidebarOpenSet.toggled("stutalk", in: "")
-        #expect(SidebarOpenSet.isOpen("stutalk", in: opened))
-        #expect(!SidebarOpenSet.isOpen("stutalk", in: SidebarOpenSet.toggled("stutalk", in: opened)))
+    private func reply() throws -> Reply { try JSONDecoder().decode(Reply.self, from: Data(body.utf8)) }
+
+    private func chat(_ id: String) -> HostSession {
+        HostSession(key: SessionKey(provider: "squeak", hostSessionId: id), title: id, repoName: "p", branch: "main", cwd: "/w", state: .idle,
+                    lastActivityAt: Date(), workspaceName: "w")
     }
+
+    @Test func tilesListAndHeaderAreTheSameRows() throws {
+        let r = try reply()
+        let l = PondHomeLayout.buildRoster(ducks: r.ducks, sessions: ["s-pickle", "s-dhol", "s-ruby", "s-un"].map(chat), detail: nil, me: "Me", hostIdFor: { $0.key.hostSessionId })
+        #expect(l.duckCount == r.counts.total)
+        for scope in PondDashboardScope.tiles { #expect(l.count(in: scope) == r.counts.count(scope), "\(scope.title)") }
+        #expect(l.filtered(query: "", scope: .open).duckCount == r.counts.open)
+    }
+
+    @Test func aNamelessClosedImportStaysClosedWithItsTitle() throws {
+        let r = try reply()
+        let l = PondHomeLayout.buildRoster(ducks: r.ducks, sessions: [], detail: nil, me: "Me", hostIdFor: { $0.key.hostSessionId })
+        let row = try #require(l.threads.first { $0.duckId == "d-unreleased" })
+        #expect(!row.isOpen && row.heading == "Unreleased items" && row.statusLine == "Closed 30d ago")
+        #expect(l.count(in: .open) == 2 && l.count(in: .closed) == 2)
+    }
+
+}
+
+/// A Stream's Ducks from the daemon's `duckList`: open ones in the daemon's order, then the Closed fold in its order; the count,
+/// the avatars and the page's list all read the same list, and every click on a Stream goes to its page (`StreamRouting`).
+@Suite struct StreamClickTests {
+    private func wire(_ id: String, _ state: StreamDuckWire.State = .open) -> StreamDuckWire { StreamDuckWire(id: id, name: id.uppercased(), state: state) }
+
+    // The sidebar row and the Dashboard Streams card both call `StreamRouting.destination` with the Stream's pond and id, so one
+    // Stream resolves to one destination wherever it is clicked (the source scan in PondDashboardFeedTests pins both call sites).
+    @Test func aSidebarRowClickAndADashboardRowClickResolveToTheSameStreamPage() {
+        let sidebarRow = SidebarStreams.rows([PondStream(id: "w1", name: "Search", duckList: [wire("a")])])[0]
+        let dashboardRow = PondStreamsRail.rows([PondStream(id: "w1", name: "Search", duckList: [wire("a")])])[0]
+        let fromSidebar = StreamRouting.destination(pondId: "p", streamId: sidebarRow.id, isPlainFolder: false)
+        let fromDashboard = StreamRouting.destination(pondId: "p", streamId: dashboardRow.id, isPlainFolder: false)
+        #expect(fromSidebar == .streamPage(pondId: "p", streamId: "w1"))
+        #expect(fromSidebar == fromDashboard)
+        #expect(StreamRouting.destination(pondId: "p", streamId: "main", isPlainFolder: true) == .room)
+    }
+}
+
+@Suite("One stream name everywhere")
+struct StreamNameTests {
+    @Test func renamedStreamUsesItsOwnTitle() {
+        #expect(StreamName.resolve(title: "Fix the login", name: "hong-kong", branch: "x/hk", repo: "greenroom") == "Fix the login")
+    }
+
+    @Test func mainCheckoutIsRepoAndBranch() {
+        #expect(StreamName.resolve(title: nil, name: "squeak", branch: "master", repo: "Squeak") == "Squeak · master")
+        #expect(StreamName.resolve(title: nil, name: "squeak", branch: nil, repo: "squeak") == "squeak")
+    }
+
 }

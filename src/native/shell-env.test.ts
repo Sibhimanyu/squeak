@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { adoptLoginShellPath, mergePath, readLoginShellPath } from "./shell-env.js";
+import { mergePath, readLoginShellPath } from "./shell-env.js";
 
 describe("shell PATH", () => {
   it("puts the shell's entries first, keeps the old ones and adds the usual places once", () => {
@@ -22,13 +22,5 @@ describe("shell PATH", () => {
       mode: 0o755,
     });
     expect(readLoginShellPath(shell)).toBe("/from/rc:/usr/bin");
-  });
-
-  it("falls back when the shell fails or hangs", () => {
-    expect(readLoginShellPath("/nonexistent/shell")).toBeNull();
-    const env: NodeJS.ProcessEnv = { SHELL: "/nonexistent/shell", PATH: "/usr/bin:/bin" };
-    expect(adoptLoginShellPath(env)).toBe("fallback");
-    expect(env.PATH!.startsWith("/usr/bin:/bin:")).toBe(true);
-    expect(env.PATH).toContain("/opt/homebrew/bin");
   });
 });

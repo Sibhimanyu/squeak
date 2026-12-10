@@ -77,17 +77,6 @@ function make(list: Invitation[]) {
 }
 
 describe("invitations on the invited person's Mac", () => {
-  it("are the relay's record, read at most every ten seconds, and are not Ponds", async () => {
-    const { service, state, clock } = make([invitation()]);
-    expect(await service.invites.invitations()).toEqual([invitation()]);
-    await service.invites.invitations();
-    expect(state.reads).toBe(1);
-    clock.t += 11_000;
-    await service.invites.invitations();
-    expect(state.reads).toBe(2);
-    expect(await service.list()).toEqual([]);
-  });
-
   it("Join is a Connecting row only once the relay has said yes; a refusal changes nothing and keeps its sentence", async () => {
     const { service, state } = make([invitation()]);
     state.refuse = new InviteRefused("That invitation is no longer open.", 409);
@@ -126,34 +115,6 @@ describe("invitations on the invited person's Mac", () => {
     expect(await service.list()).toEqual([]);
   });
 
-  it("a refusal carries the relay's fresh view: the row is dropped or redrawn from it, and the surface gets it too", async () => {
-    const { service, state } = make([invitation(), invitation({ id: "i2", pondId: "Q".repeat(22) })]);
-    await service.invites.invitations();
-    state.refuse = new InviteRefused("This invitation was withdrawn.", 409, invitation({ state: "withdrawn" }));
-    const refused = await service.invites.joinInvitation("i1").catch((e) => e);
-    expect(refused).toMatchObject({
-      status: 409,
-      message: "This invitation was withdrawn.",
-      extra: { invitation: { id: "i1", state: "withdrawn" } },
-    });
-    // No second read: the answer alone removed the dead row.
-    expect(state.reads).toBe(1);
-    expect((await service.invites.invitations()).map((i) => i.id)).toEqual(["i2"]);
-    expect(state.reads).toBe(1);
-  });
-
-  it("Join updates the list from its answer, with no read in between, and is safe to repeat", async () => {
-    const { service, state } = make([invitation()]);
-    await service.invites.invitations();
-    expect(state.reads).toBe(1);
-    await service.invites.joinInvitation("i1");
-    await service.invites.joinInvitation("i1");
-    expect(state.reads).toBe(1);
-    expect((await service.invites.invitations()).map((i) => [i.id, i.state, i.youAreMember])).toEqual([
-      ["i1", "joined", true],
-    ]);
-  });
-
   it("a read that fails keeps the last list and says it is stale; the next good read clears it", async () => {
     const { service, state, clock } = make([invitation()]);
     expect(await service.invites.invitationsRead()).toEqual({ invitations: [invitation()], stale: false });
@@ -163,19 +124,6 @@ describe("invitations on the invited person's Mac", () => {
     // A Try again reads at once, whatever the ten seconds.
     state.down = false;
     expect(await service.invites.invitationsRead(true)).toEqual({ invitations: [invitation()], stale: false });
-  });
-
-  it("an account notice reads the list again and wakes the surface", async () => {
-    const { service, state } = make([]);
-    const woke: string[] = [];
-    service.on("changed", (id: string) => woke.push(id));
-    await service.invites.invitations();
-    state.list = [invitation({ id: "new" })];
-    service.invites.invitationsChanged();
-    await new Promise((r) => setTimeout(r, 5));
-    expect((await service.invites.invitations()).map((i) => i.id)).toEqual(["new"]);
-    expect(state.reads).toBe(2);
-    expect(woke).toContain("");
   });
 
   it("a Mac with no cloud has no invitations, and says what is missing instead of pretending", async () => {

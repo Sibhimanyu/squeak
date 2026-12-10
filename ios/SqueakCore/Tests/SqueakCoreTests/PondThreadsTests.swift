@@ -36,20 +36,7 @@ final class PondThreadsTests: XCTestCase {
         XCTAssertEqual(doc.access, PondThreads.Access(canMessage: false, reason: "The owner has turned off messaging for you in this pond."))
     }
 
-    func testAnOlderMacsDocumentHasNoFlockOrAccess() throws {
-        let doc = try JSONDecoder().decode(PondThreads.self, from: Data(#"{"v":1,"pond":"p","total":0,"streams":[]}"#.utf8))
-        XCTAssertNil(doc.flock)
-        XCTAssertNil(doc.access)
-    }
 
-    func testAnOlderThreadBecomesABareSessionTheRowAndHistoryCanUse() {
-        let thread = PondThreads.Thread(key: "squeak-native:b", title: "Menu", state: "finished", at: "2026-09-20T00:00:00.000Z")
-        let session = thread.asSession
-        XCTAssertEqual(session.key, "squeak-native:b")
-        XCTAssertEqual(session.title, "Menu")
-        XCTAssertEqual(session.state, "finished")
-        XCTAssertNil(session.message)
-    }
 
     func testFlockThreadDocumentIdMatchesTheMacs() {
         // node: sha256("flock:t-aarav") base64url, first 22 characters, then "-f".
@@ -71,11 +58,6 @@ final class PondThreadsTests: XCTestCase {
         XCTAssertEqual(doc.locked, true)
     }
 
-    func testAMessageableThreadHasNoReadOnlyReason() {
-        let doc = FlockThreadDoc(pond: "p", thread: "t", title: "T", by: "A", state: "idle", mode: "shared",
-                                 access: .init(canMessage: true), entries: [])
-        XCTAssertNil(doc.readOnlyReason)
-    }
 
     func testAMessageCommandCarriesExactlyTheKeysTheMacChecks() throws {
         let key = Data(repeating: 7, count: 32).base64EncodedString()

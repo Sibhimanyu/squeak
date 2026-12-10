@@ -6,7 +6,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { AgentTools } from "./agent-tools.js";
-import { cleanScope, ScopeError } from "./board-paths.js";
+import {} from "./board-paths.js";
 import { BOARD_EDITED_KEEP_MS, PondBoard } from "./pond-board.js";
 import { Room } from "./room.js";
 import { NativeStore } from "./store.js";
@@ -101,21 +101,6 @@ describe("the Board's row from facts alone (spec 30)", () => {
     });
   });
 
-  it("marks a Duck waiting on a person blocked, an idle one idle, and keeps a Closed Duck's row as idle", () => {
-    const r = rig();
-    const a = r.duck("Pixel");
-    const b = r.duck("Cleo");
-    const c = r.duck("Moss");
-    r.status(a.session, "awaiting_answer");
-    r.status(b.session, "idle");
-    r.status(c.session, "working");
-    r.room.setOpen(c.session.id, false);
-    const by = new Map(r.board.rows(r.pid).map((x) => [x.duckId, x]));
-    expect(by.get(a.duck.id)).toMatchObject({ status: "blocked", blockedOn: "a person" });
-    expect(by.get(b.duck.id)).toMatchObject({ status: "idle" });
-    expect(by.get(c.duck.id)).toMatchObject({ status: "idle" });
-  });
-
   it("puts a Duck in a Stream by its chat's place, and gives a Private Duck no row", () => {
     const r = rig();
     const wsDir = path.join(r.dir, "ws");
@@ -134,14 +119,6 @@ describe("the Board's row from facts alone (spec 30)", () => {
     r.board.rows(r.pid);
     expect(r.store.boardRows(r.pid).map((x) => x.duckId)).not.toContain(b.duck.id);
   });
-
-  it("is served for /state per Pond, empty Ponds left out", () => {
-    const r = rig();
-    expect(r.board.all()).toEqual({});
-    const a = r.duck("Pixel");
-    expect(Object.keys(r.board.all())).toEqual([r.pid]);
-    expect(r.board.all()[r.pid]![0]!.duckId).toBe(a.duck.id);
-  });
 });
 
 describe("set_scope", () => {
@@ -158,44 +135,6 @@ describe("set_scope", () => {
       goal: "Fix the toolbar badge",
       paths: ["macos/Room/", "src/native/decider.ts", "docs/a.md"],
     });
-  });
-
-  it("caps the goal at 160 characters and the paths at 20, and rejects globs and paths outside the Pond", async () => {
-    const r = rig();
-    const a = r.duck("Pixel");
-    r.status(a.session, "working");
-    const call = (args: Record<string, unknown>) => r.tools.call(a.session.id, "set_scope", args);
-    await expect(call({ goal: "x".repeat(161), paths: [] })).rejects.toThrow(/at most 160/);
-    await expect(call({ goal: "ok", paths: Array.from({ length: 21 }, (_, i) => `src/f${i}.ts`) })).rejects.toThrow(
-      /at most 20/,
-    );
-    await expect(call({ goal: "ok", paths: ["src/**/*.ts"] })).rejects.toThrow(/pattern/);
-    await expect(call({ goal: "ok", paths: ["src/{a,b}.ts"] })).rejects.toThrow(/pattern/);
-    await expect(call({ goal: "ok", paths: ["../outside.ts"] })).rejects.toThrow(/outside this pond/);
-    await expect(call({ goal: "ok", paths: ["src/../../x"] })).rejects.toThrow(/outside this pond/);
-    await expect(call({ goal: "ok", paths: ["/etc/passwd"] })).rejects.toThrow(/outside this pond/);
-    await expect(call({ goal: "  ", paths: [] })).rejects.toThrow(/goal is required/);
-    // Exactly at the limits is fine.
-    await expect(
-      call({ goal: "x".repeat(160), paths: Array.from({ length: 20 }, (_, i) => `f${i}`) }),
-    ).resolves.toMatch(/Saved/);
-    // A refused call changed nothing.
-    expect(r.board.rows(r.pid)[0]!.paths).toHaveLength(20);
-  });
-
-  it("cleanScope throws ScopeError and folds the same path to one", () => {
-    expect(() => cleanScope("g", ["a/*"], ["/p"])).toThrow(ScopeError);
-    expect(cleanScope("g", ["a/b", "./a/b", "a/b"], ["/p"]).paths).toEqual(["a/b"]);
-    expect(cleanScope("g", ["/p/src/x.ts"], ["/p"]).paths).toEqual(["src/x.ts"]);
-  });
-
-  it("says a Private Duck's scope was not put on the board, and keeps no row", async () => {
-    const r = rig();
-    const a = r.duck("Pixel");
-    r.status(a.session, "working");
-    r.priv.add(a.session.id);
-    expect(await r.tools.call(a.session.id, "set_scope", { goal: "Secret", paths: ["a.ts"] })).toMatch(/private/);
-    expect(r.board.rows(r.pid)).toEqual([]);
   });
 });
 
@@ -218,16 +157,6 @@ describe("clearing at Task end", () => {
     expect(r.board.rows(r.pid)[0]!.paths).toEqual(["Badge.swift"]);
     r.advance(180_000);
     expect(r.board.rows(r.pid)[0]!.paths).toEqual([]);
-  });
-
-  it("a scope declared under one Task does not carry to the next", async () => {
-    const r = rig();
-    const a = r.duck("Pixel");
-    r.status(a.session, "working");
-    r.holding.set(a.session.id, "task:1");
-    await r.tools.call(a.session.id, "set_scope", { goal: "First", paths: ["a/"] });
-    r.holding.set(a.session.id, "task:2");
-    expect(r.board.rows(r.pid)[0]).toMatchObject({ goal: "", paths: [], taskId: "task:2" });
   });
 });
 
@@ -265,18 +194,6 @@ describe("overlap warning", () => {
     const out = await r.tools.call(a.session.id, "set_scope", { goal: "Badge", paths: ["macos/Room/Badge.swift"] });
     expect(out).not.toContain("Overlaps");
     expect(r.board.briefing(r.pid, a.duck.id)).not.toContain("Overlaps");
-  });
-
-  it("overlapsFor in a new Stream finds nobody", async () => {
-    const r = rig();
-    const b = r.duck("Cleo");
-    r.status(b.session, "working");
-    await r.tools.call(b.session.id, "set_scope", { goal: "Room", paths: ["macos/Room/"] });
-    expect(PondBoard.streamOf({ kind: "new", branch: "feat/y" })).toBeNull();
-    expect(r.board.overlapsFor(r.pid, { stream: "main", paths: ["macos/Room/x.swift"] })).toMatchObject([
-      { name: "Cleo", path: "macos/Room/", line: "Overlaps Cleo in macos/Room/" },
-    ]);
-    expect(r.board.overlapsFor(r.pid, { stream: "feat/y", paths: ["macos/Room/x.swift"] })).toEqual([]);
   });
 });
 

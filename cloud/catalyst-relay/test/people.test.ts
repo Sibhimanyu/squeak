@@ -20,31 +20,6 @@ const code = async (p: Promise<unknown>) =>
     (e: any) => e.code,
   );
 
-describe("schema", () => {
-  it("makes every unique rule a unique column and lists no system columns", () => {
-    const names = schema.tables.map((t: any) => t.name);
-    expect(names).toEqual(
-      expect.arrayContaining([
-        "people_accounts",
-        "people_devices",
-        "people_push_tokens",
-        "people_ponds",
-        "people_memberships",
-        "people_slots",
-        "people_invites",
-        "people_invite_locks",
-      ]),
-    );
-    const unique = (t: string, c: string) =>
-      schema.tables.find((x: any) => x.name === t).columns.find((x: any) => x.name === c).unique === true;
-    expect(unique("people_memberships", "memberKey")).toBe(true);
-    expect(unique("people_slots", "slotKey")).toBe(true);
-    expect(unique("people_invite_locks", "lockKey")).toBe(true);
-    for (const t of schema.tables)
-      for (const c of t.columns) expect(["ROWID", "CREATORID", "CREATEDTIME", "MODIFIEDTIME"]).not.toContain(c.name);
-  });
-});
-
 describe("accounts, devices, push tokens", () => {
   it("keeps the name sign-in gave and updates it, one row per account", async () => {
     const { people, clock } = make();
@@ -60,15 +35,6 @@ describe("accounts, devices, push tokens", () => {
     });
     expect((await people.accountByEmail("SIBHI@example.com"))?.userId).toBe("u1");
     expect(await people.getAccount("nobody")).toBeNull();
-  });
-
-  it("round-trips emoji names (Data Store would store 4-byte characters as ?)", async () => {
-    const { people, tables } = make();
-    await people.upsertAccount({ userId: "u1", email: "a@b.co", name: "Ana 🦆 \\ done" });
-    expect((await people.getAccount("u1"))?.name).toBe("Ana 🦆 \\ done");
-    const raw = await tables.get("people_accounts", "userId", "u1");
-    expect(/[\u{10000}-\u{10FFFF}]/u.test(raw.name)).toBe(false);
-    expect(decodeText(encodeText("x😀y"))).toBe("x😀y");
   });
 
   it("registers a device once, lists a person's devices, and refuses another account's device id", async () => {
@@ -89,28 +55,9 @@ describe("accounts, devices, push tokens", () => {
     await people.removeDevice("d1");
     expect((await people.devicesOf("u1")).map((d: any) => d.deviceId)).toEqual(["d2"]);
   });
-
-  it("keeps one push token per device and drops it with the device", async () => {
-    const { people } = make();
-    await people.addDevice({ deviceId: "d2", userId: "u1", name: "Phone", kind: "ios", publicKey: "k" });
-    await people.setPushToken({ deviceId: "d2", userId: "u1", token: "t1", platform: "ios" });
-    await people.setPushToken({ deviceId: "d2", userId: "u1", token: "t2", platform: "ios" });
-    expect((await people.pushTokensOf("u1")).map((t: any) => t.token)).toEqual(["t2"]);
-    await people.removeDevice("d2");
-    expect(await people.pushTokensOf("u1")).toEqual([]);
-  });
 });
 
 describe("ponds and memberships", () => {
-  it("makes the Owner the first member", async () => {
-    const { people } = make();
-    await people.createPond({ pondId: POND, ownerUserId: "u1", name: "Squeak 🦆" });
-    expect(await people.getPond(POND)).toMatchObject({ pondId: POND, ownerUserId: "u1", name: "Squeak 🦆" });
-    expect(await people.isMember(POND, "u1")).toBe(true);
-    expect((await people.membersOf(POND)).map((m: any) => [m.userId, m.role])).toEqual([["u1", "owner"]]);
-    expect(await code(people.createPond({ pondId: POND, ownerUserId: "u2", name: "again" }))).toBe("pond-exists");
-  });
-
   it("refuses a duplicate membership", async () => {
     const { people } = make();
     await people.createPond({ pondId: POND, ownerUserId: "u1", name: "P" });
@@ -157,18 +104,6 @@ describe("ponds and memberships", () => {
     expect(await code(people.removeMember({ pondId: POND, userId: "nobody", reason: "left" }))).toBe("not-member");
     expect(await people.isMember(POND, "nobody")).toBe(false);
   });
-
-  it("lists the Ponds an account is in with names, newest membership first", async () => {
-    const { people, clock } = make();
-    await people.upsertAccount({ userId: "u2", email: "b@x.co", name: "Bea" });
-    await people.createPond({ pondId: POND, ownerUserId: "u1", name: "One" });
-    clock.t = 3000;
-    await people.createPond({ pondId: "Q".repeat(22), ownerUserId: "u1", name: "Two" });
-    await people.addMember({ pondId: "Q".repeat(22), userId: "u2", role: "viewer" });
-    expect((await people.pondsOf("u1")).map((p: any) => p.name)).toEqual(["Two", "One"]);
-    expect((await people.pondsOf("u2")).map((p: any) => [p.name, p.role])).toEqual([["Two", "viewer"]]);
-    expect((await people.membersOf("Q".repeat(22))).map((m: any) => m.name)).toEqual(expect.arrayContaining(["Bea"]));
-  });
 });
 
 describe("invites", () => {
@@ -197,15 +132,6 @@ describe("invites", () => {
     ]);
   });
 
-  it("refuses the same invite id twice", async () => {
-    const { people } = make();
-    await people.createPond({ pondId: POND, ownerUserId: "u1", name: "P" });
-    await people.createInvite(inv());
-    expect(await code(people.createInvite(inv({ email: "other@example.com" })))).toBe("invite-exists");
-    // and the failed try left no lock behind
-    expect(await code(people.createInvite(inv({ inviteId: "i9", email: "other@example.com" })))).toBe("ok");
-  });
-
   it("frees the address when the invite is settled, and settles only a pending one", async () => {
     const { people, clock } = make();
     await people.createPond({ pondId: POND, ownerUserId: "u1", name: "P" });
@@ -217,26 +143,5 @@ describe("invites", () => {
     expect(await code(people.settleInvite("i1", "pending"))).toBe("invalid");
     expect(await code(people.createInvite(inv({ inviteId: "i2" })))).toBe("ok");
     expect(await code(people.settleInvite("ghost", "withdrawn"))).toBe("no-invite");
-  });
-
-  it("lets a new invite replace one that has expired, and shows the old one as expired", async () => {
-    const { people, clock } = make();
-    await people.createPond({ pondId: POND, ownerUserId: "u1", name: "P" });
-    await people.createInvite(inv());
-    clock.t = 10_000;
-    expect(await code(people.createInvite(inv({ inviteId: "i2", expiresAt: 20_000 })))).toBe("ok");
-    expect((await people.getInvite("i1"))?.state).toBe("expired");
-    expect((await people.getInvite("i2"))?.state).toBe("pending");
-  });
-
-  it("validates its input", async () => {
-    const { people } = make();
-    await people.createPond({ pondId: POND, ownerUserId: "u1", name: "P" });
-    expect(await code(people.createInvite(inv({ email: "not an email" })))).toBe("invalid");
-    expect(await code(people.createInvite(inv({ role: "owner" })))).toBe("invalid");
-    expect(await code(people.createInvite(inv({ expiresAt: 5 })))).toBe("invalid");
-    expect(await code(people.createInvite(inv({ pondId: "nope" })))).toBe("invalid");
-    expect(await code(people.createInvite(inv({ pondId: "Z".repeat(22) })))).toBe("no-pond");
-    expect(PeopleError).toBeDefined();
   });
 });

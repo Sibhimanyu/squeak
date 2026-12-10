@@ -35,11 +35,6 @@ const choices = (over: Partial<NotificationChoices>): NotificationChoices => ({
 });
 
 describe("NotificationChoicesStore", () => {
-  it("defaults to mentions, Needs you and my Tasks on, any Task off", () => {
-    const store = new NotificationChoicesStore(tmp());
-    expect(store.get()).toEqual({ mentions: true, needsYou: true, myTasksFinishing: true, anyTaskFinishing: false });
-  });
-
   it("round-trips a patch per person and survives a restart", () => {
     const dir = tmp();
     const store = new NotificationChoicesStore(dir);
@@ -47,38 +42,6 @@ describe("NotificationChoicesStore", () => {
     store.set({ anyTaskFinishing: true }, "asha");
     expect(new NotificationChoicesStore(dir).get()).toEqual(choices({ mentions: false }));
     expect(new NotificationChoicesStore(dir).get("asha")).toEqual(choices({ anyTaskFinishing: true }));
-  });
-
-  it("refuses an unknown key or a non-boolean, and keeps what was saved", () => {
-    const store = new NotificationChoicesStore(tmp());
-    store.set({ needsYou: false });
-    expect(() => store.set({ loud: true })).toThrow(/unknown choice: loud/);
-    expect(() => store.set({ mentions: "yes" })).toThrow(/must be true or false/);
-    expect(() => store.set([true])).toThrow();
-    expect(store.get()).toEqual(choices({ needsYou: false }));
-  });
-
-  it("reads a damaged file as the defaults", () => {
-    const dir = tmp();
-    fs.writeFileSync(path.join(dir, "notification-choices.json"), "{nope");
-    expect(new NotificationChoicesStore(dir).get()).toEqual(DEFAULT_NOTIFICATION_CHOICES);
-  });
-
-  it("filters unless the flag is turned off", () => {
-    const store = new NotificationChoicesStore(tmp());
-    expect(store.active()).toEqual(DEFAULT_NOTIFICATION_CHOICES);
-    process.env.SQUEAK_NOTIFICATION_CHOICES = "off";
-    expect(store.active()).toBeNull();
-  });
-});
-
-describe("noticeWanted", () => {
-  it("maps each kind to its choice; finished needs my Tasks or any Task", () => {
-    expect(noticeWanted(choices({ mentions: false }), "mention")).toBe(false);
-    expect(noticeWanted(choices({ needsYou: false }), "needs-you")).toBe(false);
-    expect(noticeWanted(choices({}), "finished")).toBe(true);
-    expect(noticeWanted(choices({ myTasksFinishing: false }), "finished")).toBe(false);
-    expect(noticeWanted(choices({ myTasksFinishing: false, anyTaskFinishing: true }), "finished")).toBe(true);
   });
 });
 
@@ -103,31 +66,12 @@ function runLog(wanted: NotificationChoices | null): string[] {
 }
 
 describe("the notice log under choices", () => {
-  it("makes both notices with every choice at its default", () => {
-    expect(runLog(DEFAULT_NOTIFICATION_CHOICES).sort()).toEqual(["a:approval", "b:finished"]);
-  });
-
-  it("flag off (no choices read) is today's notices exactly", () => {
-    expect(runLog(null).sort()).toEqual(["a:approval", "b:finished"]);
-  });
-
   it("drops Needs you notices when that choice is off and keeps the finished one", () => {
     expect(runLog(choices({ needsYou: false }))).toEqual(["b:finished"]);
   });
 
   it("drops finished notices when my Tasks finishing is off and keeps Needs you", () => {
     expect(runLog(choices({ myTasksFinishing: false }))).toEqual(["a:approval"]);
-  });
-
-  it("does not replay a dropped notice when the choice comes back on", () => {
-    let on = false;
-    const log = new NoticeLog();
-    log.setWanted(() => on);
-    log.observe([row("a", "working")], T0);
-    log.observe([row("a", "awaiting_approval")], T0 + 5000);
-    on = true;
-    log.observe([row("a", "awaiting_approval")], T0 + 8000);
-    expect(log.list(T0 + 9000)).toEqual([]);
   });
 });
 

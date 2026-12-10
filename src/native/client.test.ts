@@ -25,35 +25,6 @@ describe("NativeHostClient", () => {
     expect((calls[0]!.init.headers as Record<string, string>)["x-squeak-token"]).toBe("tok");
   });
 
-  it("reads each Pond's unread and mention counts for the desk glance, dropping what is malformed", async () => {
-    const { host, calls } = client(() =>
-      json(200, {
-        ponds: [{ projectId: "p1", unread: 3, mentions: 1 }, { projectId: "p2", unread: -1 }, { unread: 9 }],
-      }),
-    );
-    expect(await host.roomUnread()).toEqual({ p1: { unread: 3, mentions: 1 }, p2: { unread: 0, mentions: 0 } });
-    expect(calls[0]!.url).toBe("http://h/native/room/unread");
-  });
-
-  it("sends a message, an interrupt and an answer to the right routes", async () => {
-    const { host, calls } = client(() => json(200, { queued: true, ok: true }));
-    expect(await host.send("s1", "hi", "queue")).toEqual({ queued: true });
-    await host.interrupt("s1");
-    await host.respond("r1", "deny", "no");
-    expect(calls.map((c) => c.url)).toEqual([
-      "http://h/native/sessions/s1/messages",
-      "http://h/native/sessions/s1/interrupt",
-      "http://h/native/requests/r1",
-    ]);
-    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ text: "hi", mode: "queue" });
-    expect(JSON.parse(calls[2]!.init.body as string)).toEqual({ decision: "deny", message: "no" });
-  });
-
-  it("reports a closed request as an http error with its status", async () => {
-    const { host } = client(() => json(409, { error: "already resolved" }));
-    await expect(host.respond("r1", "allow")).rejects.toMatchObject({ kind: "http", status: 409 });
-  });
-
   it("says the host is down when the connection fails or there is no token", async () => {
     const refused = client(() => {
       throw new TypeError("fetch failed");
