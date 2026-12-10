@@ -347,7 +347,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
       pond: { id: core.meta.id, name: core.meta.name, remote: core.meta.remote },
     };
     await docs.save(ik, "i", waiting);
-    const pasteLine = `Use Squeak to join ${me.name} on ${core.meta.remote}. Run \`npx -y squeak-cli join ${core.meta.remote}\``;
+    const pasteLine = `Use Squeak to join ${me.name} on ${core.meta.remote}. Run \`npx -y squeak-cli@latest join ${core.meta.remote}\``;
     let mailed = false;
     if (mail && mail.send) {
       const m = buildInviteMail({

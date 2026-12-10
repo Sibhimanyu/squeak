@@ -272,4 +272,4 @@ export const ago = (at: number, now: number): string => {
 };
 
 /** What a person with no Ponds pastes to their agent; `<teammate>` is theirs to fill in. */
-export const PASTE_LINE = "Use Squeak to work on this with <teammate>. Run `npx -y squeak-cli`";
+export const PASTE_LINE = "Use Squeak to work on this with <teammate>. Run `npx -y squeak-cli@latest`";

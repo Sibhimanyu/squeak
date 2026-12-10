@@ -180,17 +180,19 @@ export async function invite(a: Args, c: Ctx): Promise<Out> {
     throw new CliError("Give the email address to invite.", "Run `squeak invite priya@acme.com`.", "bad_request");
   }
   const s = await openSession(c, a);
-  const r = await s.call<{ invite: { email: string; expiresAt: number | string }; pasteLine: string }>(
-    "POST",
-    `/cli/ponds/${s.pond().id}/invites`,
-    { email },
-  );
+  const r = await s.call<{
+    invite: { email: string; expiresAt: number | string };
+    pasteLine: string;
+    mailed?: boolean;
+  }>("POST", `/cli/ponds/${s.pond().id}/invites`, { email });
   return {
-    data: { invite: r.invite, pasteLine: r.pasteLine },
+    data: { invite: r.invite, pasteLine: r.pasteLine, mailed: r.mailed === true },
     lines: [
-      `${s.login.name} invited ${r.invite.email}. The invite lasts 7 days.`,
-      "Paste into their coding agent, or send it by Slack or Cliq:",
+      r.mailed
+        ? `Invite emailed to ${r.invite.email}. You can also send them this line:`
+        : "The invite is saved, but the email couldn't be sent. Send them this line yourself:",
       r.pasteLine,
+      "The invite lasts 7 days.",
     ],
     next: "squeak invites",
   };

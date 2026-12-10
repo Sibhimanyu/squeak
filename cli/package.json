@@ -9,6 +9,7 @@
   },
   "files": [
     "dist",
+    "CHANGES.md",
     "README.md"
   ],
   "scripts": {

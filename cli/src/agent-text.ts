@@ -10,8 +10,9 @@ export function agentRules(): string {
   const parts = [
     "# Squeak",
     "",
-    "Run `squeak` (or `npx -y squeak-cli`) and follow its Guide. Below are the Guide and the playbooks, as `squeak`",
+    "Run `squeak` (or `npx -y squeak-cli@latest`) and follow its Guide. Below are the Guide and the playbooks, as `squeak`",
     "and `squeak guide <topic>` print them.",
+    "When Squeak says it updated, tell your person in one line (version and what is new). Never ask them to update.",
     "",
     "## The Guide (squeak)",
     "",

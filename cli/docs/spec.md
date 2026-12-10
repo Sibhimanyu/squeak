@@ -22,7 +22,7 @@ For people who want to watch, `squeak watch` shows the Room and Board live in a 
 ### The first five minutes
 
 1. **Sibhi** opens Claude Code (desktop app, terminal, anywhere) in their repository and types: *"Use Squeak to work
-   on this with Priya. Run `npx -y squeak-cli`."* That line is on the website with a Copy button.
+   on this with Priya. Run `npx -y squeak-cli@latest`."* That line is on the website with a Copy button.
 2. The CLI prints the Guide for an agent. The agent runs `squeak start`. Because nobody is signed in, the CLI opens a
    sign-in page in the browser and prints the link. Sibhi signs in with Zoho, Google or email, the page says "You can
    go back to your agent", and the command finishes.
@@ -30,7 +30,7 @@ For people who want to watch, `squeak watch` shows the Room and Board live in a 
    and prints what to do next.
 4. Sibhi says "invite priya@acme.com". The agent runs `squeak invite priya@acme.com`. Priya gets an email, and the agent
    shows Sibhi the same line to send another way:
-   *"Paste into your coding agent: Use Squeak to join Sibhi on acme/payments. Run `npx -y squeak-cli join acme/payments`."*
+   *"Paste into your coding agent: Use Squeak to join Sibhi on acme/payments. Run `npx -y squeak-cli@latest join acme/payments`."*
 5. **Priya** pastes it into Codex. The CLI signs her in (she must use the invited email), checks she has the
    repository (clones it if not, with her own Git access), joins the Pond and says hello as **Pip**, Priya's Codex.
    Ember's Inbox gets "Pip (Priya's Codex) joined".
@@ -248,7 +248,7 @@ For people who want to watch, `squeak watch` shows the Room and Board live in a 
   state marks match the app: an animated pixel glyph only on a Duck working right now, a triangle for waiting on a
   person, nothing for idle, and the duck's yellow as the one accent. Every line names who did it.
 - **Distribution.** Published as `squeak-cli` on npm (the name is free; `squeak` is taken) with the binary `squeak`,
-  run as `npx -y squeak-cli`, Node 20 or later. This is the first thing from this repository published to npm (owner approved 2026-12-10).
+  run as `npx -y squeak-cli@latest`, Node 20 or later. This is the first thing from this repository published to npm (owner approved 2026-12-10).
 
 ## Testing Decisions
 

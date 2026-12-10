@@ -18,6 +18,14 @@ export interface Ctx {
   columns: number;
   tty: boolean;
   signal?: AbortSignal;
+  /** True only for the real bin: check for a newer version and keep Squeak current. Tests leave it off. */
+  selfUpdate?: boolean;
+  /** Installed with `npm i -g`? Default: looks at where this file runs from. */
+  isGlobalInstall?: () => boolean;
+  /** Start `npm i -g squeak-cli@latest` in the background. */
+  spawnInstall?: (c: Ctx) => Promise<void>;
+  /** Run the global install and wait (`squeak update`). */
+  installNow?: () => Promise<{ ok: boolean; text: string }>;
 }
 
 /** The CLI backend API (Catalyst AppSail); `cli/cloud/target.json` is the one place it is set (set-target.mjs). */

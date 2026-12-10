@@ -11,6 +11,7 @@ import { bye, hello, who } from "./commands/duck.js";
 import { invite, invites, join, leave, remove, start, uninvite } from "./commands/pond.js";
 import { answer, ask, inbox, inboxHook, milestone, room, say } from "./commands/room.js";
 import { task } from "./commands/tasks.js";
+import { housekeeping, update } from "./update.js";
 import { setup } from "./setup.js";
 import { VERSION } from "./version.js";
 import { watch } from "./watch.js";
@@ -50,10 +51,18 @@ const COMMANDS: Record<string, (a: Args, c: Ctx) => Promise<Out>> = {
   watch,
   setup,
   guide,
+  update,
 };
 
 function guideOut(): Out {
   return { data: { guide: GUIDE_LINES.join("\n") }, lines: GUIDE_LINES, next: GUIDE_NEXT };
+}
+
+async function finish(out: Out, a: Args, c: Ctx): Promise<Result> {
+  const h = await housekeeping(c);
+  if (h.updated) out = { ...out, data: { ...out.data, updated: h.updated } };
+  if (!a.json && h.lines.length) out = { ...out, lines: [...out.lines, ...h.lines] };
+  return renderOut(out, a.json);
 }
 
 function renderOut(out: Out, json: boolean): Result {
@@ -87,14 +96,14 @@ export async function run(argv: string[], ctx: Partial<Ctx> = {}): Promise<Resul
     }
     if (a.flags["help"] === true) return { stdout: render(guideOut(), a.json), exitCode: 0 };
     try {
-      return renderOut(await command({ ...a, pos: rest }, c), a.json);
+      return finish(await command({ ...a, pos: rest }, c), a, c);
     } catch (err) {
       if (!(err instanceof ExpiredSignIn) || name === "login") throw err;
       // The relay no longer accepts the stored sign-in: sign in again, then redo what was asked.
       await clearLogin(c);
       const again = await login({ ...a, pos: [], flags: { ...a.flags } }, c);
       if ((again.data as { state?: string }).state === "waiting_for_signin") return renderOut(again, a.json);
-      return renderOut(await command({ ...a, pos: rest }, c), a.json);
+      return finish(await command({ ...a, pos: rest }, c), a, c);
     }
   } catch (err) {
     if (name === "inbox" && a.flags["hook"] === true) return { stdout: "", exitCode: 0 };

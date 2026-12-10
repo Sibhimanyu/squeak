@@ -55,7 +55,7 @@ relay: lower-case host and path, no scheme, no user, no `.git`, `git@host:a/b` w
 
 - `POST /cli/ponds/<id>/invites {email}` (owner) → `201 {invite:{email, expiresAt}, pasteLine, mailed}` (`mailed` false when the email could not be sent). Sends the email through
   the existing Catalyst Mail path. `pasteLine` is:
-  `Use Squeak to join <ownerName> on <remote>. Run \`npx -y squeak-cli join <remote>\``.
+  `Use Squeak to join <ownerName> on <remote>. Run \`npx -y squeak-cli@latest join <remote>\``.
   Invites last 7 days; inviting the same email again renews it.
 - `GET /cli/ponds/<id>/invites` (owner) → `{invites:[{email, expiresAt}]}`.
 - `DELETE /cli/ponds/<id>/invites/<email>` (owner) → `204`.

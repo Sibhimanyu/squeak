@@ -138,7 +138,7 @@ describe("inviting and joining", () => {
     const inv = await call(sibhi, "POST", `${p}/invites`, { email: "Priya@Acme.com" });
     expect(inv.status).toBe(201);
     expect(inv.json.pasteLine).toBe(
-      `Use Squeak to join Sibhi Raj on ${REMOTE}. Run \`npx -y squeak-cli join ${REMOTE}\``,
+      `Use Squeak to join Sibhi Raj on ${REMOTE}. Run \`npx -y squeak-cli@latest join ${REMOTE}\``,
     );
     expect(relay.mails).toHaveLength(1);
     expect(relay.mails[0]).toMatchObject({ to: "priya@acme.com" });

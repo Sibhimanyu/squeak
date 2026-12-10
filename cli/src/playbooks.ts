@@ -27,6 +27,8 @@ export const PLAYBOOKS: Playbook[] = [
       '  5. squeak goal "..." tells teammates what you are about to do.',
       "  6. Alone in the Pond? squeak invite <email> brings a teammate in.",
       "  7. Asked about the account, Pond or Duck you are in? Run squeak whoami; it prints the name, email, Pond and Duck.",
+      "  8. Squeak says it updated (Squeak updated to ...)? Tell your person in one line: the version and what's new.",
+      "     Never ask them to update it; it keeps itself current.",
       "Done when squeak board shows you with a goal. Tell your person which Pond you are in and who else is there.",
     ],
   },

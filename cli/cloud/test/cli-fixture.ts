@@ -48,6 +48,8 @@ export interface CliRelay {
   browserSession(user: { email: string; name: string } | null): void;
   /** What a person does with the terminal's link, signed in: opens it, reads the confirm, presses Approve. Returns the final page's text. */
   approveInBrowser(link: string): Promise<string>;
+  /** Set true to make the next emails fail, as when the mail service is down. */
+  failMail: boolean;
   mails: Array<{ to: string; subject: string; text: string; html: string }>;
   advance(ms: number): void;
   now(): number;
@@ -101,6 +103,7 @@ export async function startCliRelay(): Promise<CliRelay> {
   };
   const session: { user: { userId: string; email: string; name: string } | null } = { user: null };
   const mails: CliRelay["mails"] = [];
+  const mailState = { fail: false };
   let apiUrl = "";
   let signInUrl = "";
   const makeApi = () =>
@@ -108,7 +111,12 @@ export async function startCliRelay(): Promise<CliRelay> {
       key: RELAY_KEY,
       store,
       now: () => clock.t,
-      mail: { send: async (m: CliRelay["mails"][number]) => void mails.push(m) },
+      mail: {
+        send: async (m: CliRelay["mails"][number]) => {
+          if (mailState.fail) throw new Error("mail service down");
+          mails.push(m);
+        },
+      },
       approveBase: () => signInUrl,
       webOrigins: [WEB_ORIGIN],
       cors: true,
@@ -141,6 +149,12 @@ export async function startCliRelay(): Promise<CliRelay> {
     url: apiUrl,
     signInUrl,
     mails,
+    get failMail() {
+      return mailState.fail;
+    },
+    set failMail(v: boolean) {
+      mailState.fail = v;
+    },
     now: () => clock.t,
     advance: (ms) => void (clock.t += ms),
     breakStore: (e) => void (broken = e),

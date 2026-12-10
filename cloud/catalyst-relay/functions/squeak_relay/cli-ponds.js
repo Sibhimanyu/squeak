@@ -250,7 +250,7 @@ function createCliPonds({ store, feed, now, mail, log = () => {}, random = Math.
     const doc = { email, from: { userId: user.userId, name: me.name }, expiresAt: t + INVITE_TTL_MS, at: t };
     await store.put(pk(pondId), `inv:${h}`, JSON.stringify(doc));
     await store.put(`cli-invite/${h}`, pondId, JSON.stringify({ expiresAt: doc.expiresAt }));
-    const pasteLine = `Use Squeak to join ${me.name} on ${rows.meta.remote}. Run \`npx -y squeak-cli join ${rows.meta.remote}\``;
+    const pasteLine = `Use Squeak to join ${me.name} on ${rows.meta.remote}. Run \`npx -y squeak-cli@latest join ${rows.meta.remote}\``;
     let mailed = false;
     if (mail && mail.send) {
       const m = buildCliInviteMail({
