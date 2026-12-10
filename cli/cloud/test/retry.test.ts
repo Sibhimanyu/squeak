@@ -1,11 +1,11 @@
-// Catalyst's 429 "Concurrency limit reached for the feature COMPONENT" (seen live 2026-12-04): retried in one place (retry.js),
-// then answered 503 busy with Retry-After, never 500 and never "signed out".
+// The login function's hosted-login lookup rides out a Catalyst 429 ("Concurrency limit reached for the feature COMPONENT")
+// with short, jittered retries; the API server never retries inside a request (it answers 503 busy, see usage.test.ts).
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
 const fn = new URL("../functions/squeak_cli/", import.meta.url).pathname;
-const { isTransient, withRetry, createGate, failureLine } = require(`${fn}retry.js`);
+const { withRetry } = require(`${fn}retry.js`);
 
 const limit = () =>
   Object.assign(new Error("Concurrency limit reached for the feature COMPONENT"), { statusCode: 429 });
@@ -47,24 +47,5 @@ describe("withRetry", () => {
       }, fast),
     ).rejects.toThrow("DUPLICATE_VALUE");
     expect(calls).toBe(1);
-  });
-});
-
-describe("createGate", () => {
-  it("never runs more than max calls at once and finishes them all", async () => {
-    const gate = createGate({ max: 2, ...fast });
-    let running = 0;
-    let peak = 0;
-    const work = async () => {
-      running++;
-      peak = Math.max(peak, running);
-      await new Promise((r) => setTimeout(r, 5));
-      running--;
-      return 1;
-    };
-    const all = await Promise.all(Array.from({ length: 7 }, () => gate.run(work)));
-    expect(all).toHaveLength(7);
-    expect(peak).toBe(2);
-    expect(gate.inFlight).toBe(0);
   });
 });

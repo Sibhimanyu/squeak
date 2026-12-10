@@ -1,20 +1,15 @@
-// The Squeak CLI backend's request handler (cli/cloud). Pure behaviour, wired to Catalyst only in index.js, so tests run it over a
-// real local HTTP server with in-memory stores. Routes: the CLI contract (cli/docs/api.md, routes.js), the approve page, the
-// browser person's /me and sign-in handoff, and CORS for the configured web origin on exactly the browser routes.
-const { createFeed } = require("./feed");
-const { createCliPonds } = require("./ponds");
-const { createCliSignin } = require("./signin");
-const { prefixed } = require("./db");
-const scoped = require("./scoped");
-const { runCli, isBrowserRoute } = require("./routes");
+// The login function's handler (cli/docs/adr/0003-catalyst-usage.md): the two routes that need Catalyst's hosted login and the
+// browser's session cookie, which only exists on a function origin, so they stay here:
+//   GET|POST /approve            the CLI sign-in's confirm page (cli/docs/api.md, "Sign-in")
+//   GET      /account/handoff    the web app's sign-in: hosted login, then a 302 back with a web token in the fragment
+// Everything else is the API server's. The function holds no state and makes no storage call: what it needs from the backend
+// (a sign-in's code, approval, a web token) goes through bridge.js, signed.
 const crypto = require("node:crypto");
-const { CliError } = require("./events");
 const { confirmPage, messagePage } = require("./approve-page");
-const { isTransient, failureLine } = require("./retry");
+const { BridgeError } = require("./bridge");
+const { isTransient } = require("./retry");
 
 const NO_STORE = { "Cache-Control": "no-store" };
-const NAMES_PK = "names";
-const USER_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /** The only paths a sign-in handoff may return to on the web app's origin. */
 const HANDOFF_PATHS = ["/", "/index.html"];
 const HANDOFF_PROVIDERS = ["zoho", "google", "email"];
@@ -42,93 +37,27 @@ const readBody = (req, max) =>
     req.on("end", () => resolve(raw));
     req.on("error", reject);
   });
-const readJson = async (req, max) => {
-  const raw = await readBody(req, max);
-  try {
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    throw Object.assign(new Error("bad json"), { status: 400 });
-  }
-};
 
 /**
- * deps = {
- *   key: SQUEAK_CLI_KEY (the only secret; tokens are signed under it),
- *   store: { get, put, del, list, claim, range, ready },   // NoSQL port; every key is prefixed here (db.js)
- *   currentUser?: () -> {userId, email, name} | null,       // the signed-in Catalyst user of THIS request (hosted login cookie)
- *   mail?: { send({to, subject, text, html}) },
- *   webOrigins?: ["https://..."],                           // the web app's origin(s): CORS and the handoff return, nothing else
- *   cors?: false,                                           // the platform answers CORS itself (Catalyst's project CORS list): send none, so no header is doubled
- *   publicBase?: string, publicPath?: string, handoffPath?: string,
- *   now?, random?, log?
- * }
+ * deps = { key, bridge, currentUser: () -> {userId, email, name} | null (the hosted-login cookie of THIS request),
+ *          webOrigins: [...], publicPath?, handoffPath?, log? }
  */
-function createCliBackend(deps) {
-  if (!deps || !deps.key) throw new Error("createCliBackend needs deps.key (SQUEAK_CLI_KEY)");
+function createLoginFunction(deps) {
+  if (!deps || !deps.key) throw new Error("createLoginFunction needs deps.key (SQUEAK_CLI_KEY)");
   const log = deps.log || (() => {});
-  const now = () => (deps.now ? deps.now() : Date.now());
-  const store = prefixed(deps.store);
   const webOrigins = (deps.webOrigins || []).map((o) => String(o).replace(/\/+$/, ""));
-  const feed = createFeed(store);
-  const ponds = createCliPonds({ store, feed, now: deps.now, mail: deps.mail, log, random: deps.random });
-  const signin = createCliSignin({ store, scoped, key: deps.key, now: deps.now });
-
-  const parseOr = (json) => {
-    try {
-      return JSON.parse(json);
-    } catch {
-      return null;
-    }
-  };
-  const namesOf = async (userId) => parseOr(await store.get(NAMES_PK, userId));
-  /** The display name a signed-in browser has, kept so a token (which carries only an email) can name its person. */
-  async function rememberName(user) {
-    const name = typeof user.name === "string" ? user.name.trim().slice(0, 100) : "";
-    if (!name || !USER_ID.test(String(user.userId))) return;
-    try {
-      const had = await namesOf(user.userId);
-      if (had && had.name === name && had.email === user.email) return;
-      await store.put(NAMES_PK, user.userId, JSON.stringify({ name, email: user.email, at: now() }));
-    } catch {
-      // a name that cannot be remembered stays as it was
-    }
-  }
 
   /** The signed-in Catalyst user, null when nobody is; a transient lookup failure is thrown (busy), never read as signed out. */
   async function whoIsThis() {
     try {
       const u = deps.currentUser ? await deps.currentUser() : null;
       if (!u || typeof u.email !== "string" || !u.email || typeof u.userId !== "string" || !u.userId) return null;
-      return { userId: u.userId, email: u.email, name: typeof u.name === "string" ? u.name : "" };
+      return { userId: u.userId, email: u.email, name: typeof u.name === "string" ? u.name.trim() : "" };
     } catch (e) {
       if (isTransient(e)) throw e;
       return null;
     }
   }
-  /** A browser session (cookie) signs in the approve step; the web token (header) names a person on /me. */
-  async function accountUser(req, allowToken) {
-    const given = first(req.headers["x-squeak-account"]);
-    if (allowToken && given !== undefined) {
-      const t = typeof given === "string" ? scoped.verifyWebToken(deps.key, given, now()) : null;
-      if (!t) return null;
-      const rec = await namesOf(t.userId).catch(() => null);
-      return { userId: t.userId, email: t.email, name: (rec && rec.name) || t.email.split("@")[0] };
-    }
-    const user = await whoIsThis();
-    if (user) await rememberName(user);
-    return user;
-  }
-
-  /** This function's public URL: configured, else this request's host plus the function's path. */
-  function publicBase(req) {
-    if (deps.publicBase) return String(deps.publicBase).replace(/\/+$/, "");
-    const host = first(req.headers["x-forwarded-host"]) || first(req.headers.host) || "localhost";
-    const proto =
-      first(req.headers["x-forwarded-proto"]) || (/^(localhost|127\.0\.0\.1)(:|$)/.test(host) ? "http" : "https");
-    return `${proto}://${host}${deps.publicPath || ""}`;
-  }
-
-  const x = { send, NO_STORE, signin, ponds, scoped, key: deps.key, now, namesOf, accountUser, publicBase, readJson };
 
   const handoffReturn = (value) => {
     try {
@@ -149,7 +78,6 @@ function createCliBackend(deps) {
       .update(`squeak-cli-approve\n${request}\n${userId}`)
       .digest("base64url");
 
-  /** html(res, status, body): one plain page, never cached, never framed, no scripts. */
   const html = (res, status, body) => {
     res.writeHead(status, {
       ...NO_STORE,
@@ -161,6 +89,8 @@ function createCliBackend(deps) {
     });
     res.end(body);
   };
+  const busyPage = (res) => html(res, 503, messagePage("Squeak is busy for a moment. Reload to try again."));
+  const expiredPage = (res) => html(res, 410, messagePage("This sign-in expired. Start again from your agent."));
 
   /**
    * The link the terminal prints. Not signed in: straight to Catalyst's own hosted login and back here. Signed in: one confirm
@@ -168,19 +98,15 @@ function createCliBackend(deps) {
    * person from signing in somebody else's CLI.
    */
   async function approve(c) {
-    const { res, url, method } = c;
-    const request = method === "POST" ? "" : url.searchParams.get("request") || "";
-    let form = null;
-    if (method === "POST") {
-      form = new URLSearchParams(await readBody(c.req, 2048));
-    }
-    const id = method === "POST" ? form.get("request") || "" : request;
+    const { req, res, url, method } = c;
+    const form = method === "POST" ? new URLSearchParams(await readBody(req, 2048)) : null;
+    const id = form ? form.get("request") || "" : url.searchParams.get("request") || "";
     let code;
     try {
-      code = await signin.show(id);
+      code = await deps.bridge.signinCode(id);
     } catch (e) {
-      if (e instanceof CliError)
-        return html(res, e.status, messagePage("This sign-in expired. Start again from your agent."));
+      if (e instanceof BridgeError) return expiredPage(res);
+      if (isTransient(e)) return busyPage(res);
       throw e;
     }
     let user;
@@ -188,7 +114,7 @@ function createCliBackend(deps) {
       user = await whoIsThis();
     } catch (e) {
       if (!isTransient(e)) throw e;
-      return html(res, 503, messagePage("Squeak is busy for a moment. Reload to try again."));
+      return busyPage(res);
     }
     if (!user) {
       if (method === "POST")
@@ -202,7 +128,6 @@ function createCliBackend(deps) {
         "Referrer-Policy": "no-referrer",
       });
     }
-    await rememberName(user);
     const want = confirmToken(id, user.userId);
     if (method === "GET") return html(res, 200, confirmPage({ code, request: id, token: want }));
     const given = Buffer.from(form.get("token") || "");
@@ -210,10 +135,11 @@ function createCliBackend(deps) {
     if (given.length !== have.length || !crypto.timingSafeEqual(given, have))
       return html(res, 400, messagePage("That did not work. Open the link from your agent again."));
     try {
-      await signin.approve(id, code, user);
+      await deps.bridge.approve(id, code, user);
     } catch (e) {
-      if (e instanceof CliError)
-        return html(res, e.status, messagePage("That did not work. Start again from your agent."));
+      if (e instanceof BridgeError)
+        return html(res, 400, messagePage("That did not work. Start again from your agent."));
+      if (isTransient(e)) return busyPage(res);
       throw e;
     }
     return html(res, 200, messagePage("Signed in. You can go back to your agent."));
@@ -243,7 +169,6 @@ function createCliBackend(deps) {
       const hint = HANDOFF_PROVIDERS.includes(url.searchParams.get("provider"))
         ? `&provider=${url.searchParams.get("provider")}`
         : "";
-      // Catalyst strips the function's prefix from req.url, so the public callback path is configuration.
       const again = `${deps.handoffPath ?? url.pathname}?return=${encodeURIComponent(back)}${hint}&n=1`;
       return send(res, 302, undefined, {
         ...NO_STORE,
@@ -251,9 +176,14 @@ function createCliBackend(deps) {
         "Referrer-Policy": "no-referrer",
       });
     }
-    await rememberName(user);
-    const issued = scoped.issueWebToken(deps.key, user.userId, user.email, now());
-    if (!issued) return send(res, 400, { error: "bad_request", message: "That account can't sign in." }, NO_STORE);
+    let issued;
+    try {
+      issued = await deps.bridge.webToken(user);
+    } catch (e) {
+      if (e instanceof BridgeError) return backWith("failed");
+      if (isTransient(e)) return backWith("busy");
+      throw e;
+    }
     return send(res, 302, undefined, {
       ...NO_STORE,
       Location: `${back}#squeak-token=${issued.token}&exp=${issued.expiresAt}`,
@@ -267,47 +197,16 @@ function createCliBackend(deps) {
     const method = req.method || "GET";
     const c = { req, res, url, route, method };
     try {
-      // CORS: the web app's configured origin only, and only where a browser person may call (never `*`, never credentials).
-      const origin = first(req.headers.origin);
-      if (deps.cors !== false && typeof origin === "string" && webOrigins.includes(origin)) {
-        const asked = method === "OPTIONS" ? first(req.headers["access-control-request-method"]) : method;
-        if (route === "/me" ? asked === "GET" : typeof asked === "string" && isBrowserRoute(asked, route)) {
-          res.setHeader("Access-Control-Allow-Origin", origin);
-          res.setHeader("Vary", "Origin");
-          if (method === "OPTIONS") {
-            res.writeHead(204, {
-              "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-              "Access-Control-Allow-Headers": "x-squeak-account, content-type",
-              "Access-Control-Max-Age": "600",
-              ...NO_STORE,
-            });
-            return res.end();
-          }
-        }
-      }
       if (route === "/approve" && (method === "GET" || method === "POST")) return await approve(c);
-      if (route === "/me" && method === "GET") {
-        const user = await accountUser(req, true);
-        if (!user) return send(res, 401, { error: "not_signed_in", message: "Sign in first." }, NO_STORE);
-        return send(res, 200, { userId: user.userId, email: user.email, name: user.name.trim() }, NO_STORE);
-      }
       if (route === "/account/handoff" && method === "GET") return await handoff(c);
-      if ((await runCli(x, c)) !== null) return;
       return send(res, 404, { error: "not_found", message: "There is no such page." }, NO_STORE);
     } catch (e) {
-      if (isTransient(e)) {
-        log(failureLine(route, e));
-        return send(
-          res,
-          503,
-          { error: "busy", message: "Squeak is busy for a moment. Try again shortly." },
-          { ...NO_STORE, "Retry-After": "2" },
-        );
-      }
-      log(failureLine(route, e));
+      log(`login failed: ${route} ${(e && e.name) || "Error"} ${String((e && e.message) || "").slice(0, 120)}`);
+      if (isTransient(e))
+        return send(res, 503, { error: "busy", message: "Squeak is busy." }, { ...NO_STORE, "Retry-After": "2" });
       return send(res, 500, { error: "server", message: "Something went wrong on our side." }, NO_STORE);
     }
   };
 }
 
-module.exports = { createCliBackend };
+module.exports = { createLoginFunction };

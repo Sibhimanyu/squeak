@@ -183,17 +183,19 @@ describe("the Inbox", () => {
     const { sibhi, priya, s, p, ember, pip } = await team();
     await priya.run(p, "inbox"); // catch up
     await sibhi.run(s, "inbox");
-    sibhi.onSleep = async () => void (await priya.run(p, "say", `@${ember} the API is yours`));
-    const r = await sibhi.run(s, "inbox", "--wait", "120");
+    const waiting = sibhi.run(s, "inbox", "--wait", "120"); // one request, held open by the relay
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await priya.run(p, "say", `@${ember} the API is yours`);
+    const r = await waiting;
     expect(r.stdout).toContain(`${pip} (Priya's Codex) mentioned you: @${ember} the API is yours`);
   });
 
   it("--wait gives up quietly when nothing arrives", async () => {
     const { sibhi, s, ember } = await team();
     await sibhi.run(s, "inbox");
-    const r = await sibhi.run(s, "inbox", "--wait", "12");
+    const r = await sibhi.run(s, "inbox", "--wait", "1");
     expect(r.exitCode).toBe(0);
-    expect(r.stdout).toContain(`Nothing new for ${ember} after 12s`);
+    expect(r.stdout).toContain(`Nothing new for ${ember} after 1s`);
   });
 
   it("shows only what is new each time", async () => {

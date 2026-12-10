@@ -1,9 +1,11 @@
-// An in-memory Squeak CLI backend for the CLI's tests (cli/docs/api.md). `startCliRelay()` runs the real handler
-// (cli/cloud/functions/squeak_cli/handler.js) over a real local HTTP server on a random port, with an in-memory store and a fake
-// mailer, and nothing else: no Catalyst, no live backend, no fixed port.
+// An in-memory Squeak CLI backend for the CLI's tests (cli/docs/api.md, cli/docs/adr/0003-catalyst-usage.md). `startCliRelay()` runs
+// the real API handler (cli/cloud/appsail/handler.js) and the real login function (cli/cloud/functions/squeak_cli/handler.js) over
+// two real local HTTP servers on random ports, with an in-memory store that counts every call, and nothing else: no Catalyst,
+// no live backend, no fixed port.
 //
 //   const relay = await startCliRelay();
-//   relay.url                      "http://127.0.0.1:<port>": the backend's origin (the CLI's SQUEAK_RELAY_URL)
+//   relay.url                      "http://127.0.0.1:<port>": the API (the CLI's SQUEAK_RELAY_URL)
+//   relay.signInUrl                the login function: /approve and /account/handoff
 //   await relay.signIn(email, name)  mints a CLI token (what `squeak login` ends with) for that person, with no browser:
 //                                  the string to send as `x-squeak-cli`. The same email always gives the same account.
 //   relay.browserSession(user|null)  who the "browser" is signed in as ({email, name}), for the device sign-in's approve
@@ -11,7 +13,11 @@
 //   relay.mails                    every email the relay sent: [{to, subject, text, html}]
 //   relay.advance(ms) / relay.now()  moves the relay's clock (presence, expiry, the 24 hour goodbye) / reads it
 //   relay.breakStore(error|null)   makes every store call throw `error` (a transient one gives 503 busy); null heals it
-//   await relay.close()            stops the server
+//   relay.storeCalls() / resetStoreCalls()  every call that reached the store since the last reset: [{op, pk}]
+//   relay.stallStore()             holds every store call until the returned function is called
+//   relay.restart()                a new server process over the same stored data (memory gone)
+//   relay.flush()                  the once-a-minute presence flush, now
+//   await relay.close()            stops the servers
 //
 // Duck names are handed out in list order (Ember, Pip, Puddle, ...) so tests can name them.
 // The Pond routes are under `${url}/cli/...` exactly as documented in cli/docs/api.md.
@@ -21,18 +27,21 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
 const require = createRequire(import.meta.url);
-const fn = new URL("../functions/squeak_cli/", import.meta.url).pathname;
-const { createCliBackend } = require(`${fn}handler.js`);
-const { PREFIX } = require(`${fn}db.js`);
-const scoped = require(`${fn}scoped.js`);
+const api = new URL("../appsail/", import.meta.url).pathname;
+const login = new URL("../functions/squeak_cli/", import.meta.url).pathname;
+const { createCliBackend } = require(`${api}handler.js`);
+const scoped = require(`${api}scoped.js`);
+const { createLoginFunction } = require(`${login}handler.js`);
+const { createBridge } = require(`${login}bridge.js`);
 
-/** The secret the fixture's backend signs tokens under (the real one is the function's SQUEAK_CLI_KEY). */
+/** The secret the fixture's backend signs tokens under (the real one is SQUEAK_CLI_KEY). */
 export const RELAY_KEY = "k".repeat(43);
 /** The web app's origin the fixture's backend allows (CORS and the handoff return). */
 export const WEB_ORIGIN = "https://squeak-cli.test";
 
 export interface CliRelay {
   url: string;
+  signInUrl: string;
   signIn(email: string, name: string): Promise<string>;
   /** The account token the hosted-login handoff gives a browser (what the CLI's web app sends as x-squeak-account). */
   webToken(email: string, name: string): Promise<string>;
@@ -43,6 +52,11 @@ export interface CliRelay {
   advance(ms: number): void;
   now(): number;
   breakStore(error: Error | null): void;
+  storeCalls(): Array<{ op: string; pk: string }>;
+  resetStoreCalls(): void;
+  stallStore(): () => void;
+  restart(): void;
+  flush(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -54,9 +68,12 @@ export async function startCliRelay(): Promise<CliRelay> {
   const k = (pk: string, doc: string) => `${pk}\u0000${doc}`;
   const clock = { t: Date.now() };
   let broken: Error | null = null;
-  const guard = <T>(fnc: () => T): T => {
+  let hold: Promise<void> | null = null;
+  let calls: Array<{ op: string; pk: string }> = [];
+  const touch = async (op: string, pk: string) => {
+    calls.push({ op, pk });
+    if (hold) await hold;
     if (broken) throw broken;
-    return fnc();
   };
   const inPk = (pk: string) =>
     [...rows]
@@ -64,45 +81,84 @@ export async function startCliRelay(): Promise<CliRelay> {
       .map(([key, json]) => ({ doc: key.split("\u0000")[1]!, json }))
       .sort((a, b) => (a.doc < b.doc ? -1 : 1));
   const store = {
-    ready: async () => true,
-    get: async (pk: string, doc: string) => guard(() => rows.get(k(pk, doc)) ?? null),
-    put: async (pk: string, doc: string, json: string) => guard(() => void rows.set(k(pk, doc), json)),
-    del: async (pk: string, doc: string) => guard(() => void rows.delete(k(pk, doc))),
-    list: async (pk: string) => guard(() => inPk(pk)),
-    claim: async (pk: string, doc: string, json: string) =>
-      guard(() => {
-        if (rows.has(k(pk, doc))) return false;
-        rows.set(k(pk, doc), json);
-        return true;
-      }),
-    range: async (pk: string, after: string | null, limit: number) =>
-      guard(() =>
-        inPk(pk)
-          .filter((r) => after === null || r.doc > after)
-          .slice(0, limit),
-      ),
+    get: async (pk: string, doc: string) => (await touch("get", pk), rows.get(k(pk, doc)) ?? null),
+    put: async (pk: string, doc: string, json: string, _exists: boolean) => (
+      await touch("put", pk),
+      void rows.set(k(pk, doc), json)
+    ),
+    insert: async (pk: string, items: Array<{ doc: string; json: string }>) => (
+      await touch("insert", pk),
+      void items.forEach((i) => rows.set(k(pk, i.doc), i.json))
+    ),
+    del: async (pk: string, doc: string) => (await touch("del", pk), void rows.delete(k(pk, doc))),
+    range: async (pk: string, after: string | null, limit: number) => (
+      await touch("range", pk),
+      inPk(pk)
+        .filter((r) => after === null || r.doc > after)
+        .slice(0, limit)
+    ),
+    probe: async () => void (await touch("probe", "squeak/probe")),
   };
   const session: { user: { userId: string; email: string; name: string } | null } = { user: null };
   const mails: CliRelay["mails"] = [];
-  const handle = createCliBackend({
+  let apiUrl = "";
+  let signInUrl = "";
+  const makeApi = () =>
+    createCliBackend({
+      key: RELAY_KEY,
+      store,
+      now: () => clock.t,
+      mail: { send: async (m: CliRelay["mails"][number]) => void mails.push(m) },
+      approveBase: () => signInUrl,
+      webOrigins: [WEB_ORIGIN],
+      cors: true,
+      random: () => 0, // Duck names come off the list in order: Ember, Pip, Puddle ...
+      log: () => undefined,
+    });
+  let backend = makeApi();
+  let loginFn: (req: unknown, res: unknown) => unknown = () => undefined;
+  const apiServer = createServer((req, res) => void backend(req, res));
+  const loginServer = createServer((req, res) => void loginFn(req, res));
+  for (const s of [apiServer, loginServer]) await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+  const urlOf = (s: typeof apiServer) => `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+  apiUrl = urlOf(apiServer);
+  signInUrl = urlOf(loginServer);
+  loginFn = createLoginFunction({
     key: RELAY_KEY,
-    store,
-    now: () => clock.t,
-    mail: { send: async (m: CliRelay["mails"][number]) => void mails.push(m) },
+    bridge: createBridge({ apiUrl, key: RELAY_KEY, now: () => clock.t }),
     currentUser: async () => session.user,
     webOrigins: [WEB_ORIGIN],
-    random: () => 0, // Duck names come off the list in order: Ember, Pip, Puddle ...
     log: () => undefined,
   });
-  const server = createServer((req, res) => void handle(req, res));
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const seed = (email: string, name: string) => {
+    const userId = userIdOf(email);
+    const key = k("user/" + userId, "u");
+    const had = rows.get(key) ? JSON.parse(rows.get(key)!) : { ponds: {} };
+    rows.set(key, JSON.stringify({ ...had, name, email }));
+    return userId;
+  };
   return {
-    url,
+    url: apiUrl,
+    signInUrl,
     mails,
     now: () => clock.t,
     advance: (ms) => void (clock.t += ms),
     breakStore: (e) => void (broken = e),
+    storeCalls: () => calls,
+    resetStoreCalls: () => void (calls = []),
+    stallStore() {
+      let release = () => undefined as void;
+      hold = new Promise<void>((r) => (release = r));
+      return () => {
+        hold = null;
+        release();
+      };
+    },
+    restart() {
+      backend.close();
+      backend = makeApi();
+    },
+    flush: () => backend.flush(),
     browserSession(user) {
       session.user = user ? { userId: userIdOf(user.email), email: user.email, name: user.name } : null;
     },
@@ -117,19 +173,21 @@ export async function startCliRelay(): Promise<CliRelay> {
       return r.text();
     },
     async signIn(email, name) {
-      const userId = userIdOf(email);
-      rows.set(k(`${PREFIX}names`, userId), JSON.stringify({ name, email, at: clock.t }));
-      return scoped.issueCliToken(RELAY_KEY, userId, email, clock.t).token as string;
+      return scoped.issueCliToken(RELAY_KEY, seed(email, name), email, clock.t).token as string;
     },
     async webToken(email, name) {
-      const userId = userIdOf(email);
-      rows.set(k(`${PREFIX}names`, userId), JSON.stringify({ name, email, at: clock.t }));
-      return scoped.issueWebToken(RELAY_KEY, userId, email, clock.t).token as string;
+      return scoped.issueWebToken(RELAY_KEY, seed(email, name), email, clock.t).token as string;
     },
     close: () =>
-      new Promise<void>((r) => {
-        server.closeAllConnections?.();
-        server.close(() => r());
-      }),
+      Promise.all(
+        [apiServer, loginServer].map(
+          (s) =>
+            new Promise<void>((r) => {
+              backend.close();
+              s.closeAllConnections?.();
+              s.close(() => r());
+            }),
+        ),
+      ).then(() => undefined),
   };
 }

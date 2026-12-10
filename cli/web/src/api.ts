@@ -19,7 +19,12 @@ export interface Api {
   ponds(): Promise<Result<Pond[]>>;
   pond(id: string): Promise<Result<{ pond: Pond; members: Member[]; invites?: Invite[] }>>;
   state(id: string): Promise<Result<PondState>>;
-  events(id: string, after: number, limit?: number): Promise<Result<{ events: PondEvent[]; seq: number }>>;
+  events(
+    id: string,
+    after: number,
+    limit?: number,
+    waitSeconds?: number,
+  ): Promise<Result<{ events: PondEvent[]; seq: number }>>;
   post(id: string, body: Record<string, unknown>): Promise<Result<PondEvent>>;
   invite(id: string, email: string): Promise<Result<{ invite: Invite; pasteLine: string; mailed: boolean }>>;
   cancelInvite(id: string, email: string): Promise<Result<null>>;
@@ -57,7 +62,8 @@ export function createApi(base: string, token: string, fetchImpl: typeof fetch =
     ponds: () => call("GET", "/cli/ponds", undefined, (j) => j.ponds as Pond[]),
     pond: (id) => call("GET", p(id)),
     state: (id) => call("GET", `${p(id)}/state`),
-    events: (id, after, limit = 200) => call("GET", `${p(id)}/events?after=${after}&limit=${limit}`),
+    events: (id, after, limit = 200, waitSeconds = 0) =>
+      call("GET", `${p(id)}/events?after=${after}&limit=${limit}${waitSeconds ? `&wait=${waitSeconds}` : ""}`),
     post: (id, body) => call("POST", `${p(id)}/events`, body, (j) => j.event as PondEvent),
     invite: (id, email) => call("POST", `${p(id)}/invites`, { email }),
     cancelInvite: (id, email) => call("DELETE", `${p(id)}/invites/${encodeURIComponent(email)}`, undefined, () => null),

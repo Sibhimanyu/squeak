@@ -28,7 +28,7 @@ export interface Api {
 
 const MAX_BUSY_RETRIES = 3;
 
-/** The relay client. Retries `busy` (503) three times, waiting what Retry-After says. */
+/** The relay client. Retries `busy` (503) three times: Retry-After, doubled each time, with +-30% jitter so a crowd does not return together. */
 export function createApi(c: Ctx, token?: string): Api {
   const base = (c.env["SQUEAK_RELAY_URL"] ?? c.env["SQUEAK_RELAY"] ?? DEFAULT_RELAY).replace(/\/+$/, "");
   return {
@@ -50,7 +50,8 @@ export function createApi(c: Ctx, token?: string): Api {
         }
         if (res.status === 503 && attempt < MAX_BUSY_RETRIES) {
           const wait = Number(res.headers.get("retry-after"));
-          await c.sleep((Number.isFinite(wait) && wait > 0 ? wait : 1) * 1000);
+          const base = (Number.isFinite(wait) && wait > 0 ? wait : 1) * 1000 * 2 ** attempt;
+          await c.sleep(Math.round(base * (0.7 + (c.random ?? Math.random)() * 0.6)));
           continue;
         }
         const text = await res.text();

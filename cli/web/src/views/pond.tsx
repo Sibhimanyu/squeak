@@ -9,7 +9,10 @@ import { Board } from "./board.js";
 import { Tasks } from "./tasks.js";
 import { People } from "./people.js";
 
-const POLL_MS = 4000;
+/** The relay holds the events request open this long (seconds) until something new arrives: one request per wait, not one per 4 s. */
+const HOLD_SECONDS = 50;
+/** The pause between one held request and the next. */
+const GAP_MS = 300;
 const STATE_EVERY_MS = 20_000;
 
 export interface PondData {
@@ -39,12 +42,13 @@ export function PondPage({
   const [problem, setProblem] = useState<string | null>(null);
   const live = useRef<{ data: PondData | null; stateAt: number }>({ data: null, stateAt: 0 });
 
-  const refresh = async (full: boolean) => {
+  /** `hold`: wait on the relay for new events (the live loop); a reload after a post or the first look never waits. */
+  const refresh = async (full: boolean, hold = false) => {
     const cur = live.current.data;
     const stateDue = full || !cur || Date.now() - live.current.stateAt > STATE_EVERY_MS;
     const after = cur ? (cur.events.at(-1)?.seq ?? 0) : null;
     const [ev, st, detail] = await Promise.all([
-      after === null ? Promise.resolve(null) : api.events(id, after, 200),
+      after === null ? Promise.resolve(null) : api.events(id, after, 200, hold ? HOLD_SECONDS : 0),
       stateDue ? api.state(id) : Promise.resolve(null),
       full || !cur ? api.pond(id) : Promise.resolve(null),
     ]);
@@ -52,7 +56,8 @@ export function PondPage({
       if (r && r.status === "unauthorized") return onEnded();
       if (r && r.status === "refused") return setProblem(r.message);
     }
-    let next = cur;
+    // The held request can outlive a reload that ran meanwhile: build on what is on screen now, not on what it started with.
+    let next = live.current.data ?? cur;
     if (st && st.status === "ok") {
       live.current.stateAt = Date.now();
       if (!next) {
@@ -76,14 +81,14 @@ export function PondPage({
     }
     if (next && detail && detail.status === "ok")
       next = { ...next, pond: detail.value.pond, members: detail.value.members, invites: detail.value.invites };
-    if (next && next !== cur) {
+    if (next && next !== live.current.data) {
       live.current.data = next;
       setData(next);
     }
     setProblem(null);
   };
 
-  useEffect(() => startPolling(() => refresh(false), POLL_MS, document), [id]);
+  useEffect(() => startPolling(() => refresh(false, true), GAP_MS, document), [id]);
 
   if (problem && !data)
     return (

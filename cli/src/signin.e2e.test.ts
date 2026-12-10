@@ -26,7 +26,7 @@ function agent(relayUrl = relay.url) {
     cwd: repo,
     now: () => relay.now(),
     sleep: async (ms) => relay.advance(ms),
-    openUrl: (u) => void (url = u.replace(/^https?:\/\/[^/]+/, relay.url)),
+    openUrl: (u) => void (url = u.replace(/^https?:\/\/[^/]+/, relay.signInUrl)),
     progress: () => {},
     tty: false,
   });

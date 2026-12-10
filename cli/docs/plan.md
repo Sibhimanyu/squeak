@@ -6,7 +6,7 @@ today's app Ponds untouched. Words as in `cli/GLOSSARY.md`; the contract is `cli
 **Step 1: the web app (`cli/web/`).** A person in a browser signs in with their Squeak account (the hosted-login handoff),
 sees their Ponds newest first, and on a Pond reads the Room, the Board, the Tasks and the Members, answers questions put to
 them, adds or gives Tasks, invites by email as Owner, and posts in the Room as themselves with @mentions of Ducks and
-people. It polls `events?after=` every 4 seconds while the tab is visible. A person with no Ponds gets the one paste line
+people. It holds one `events?after=&wait=50` request open while the tab is visible. A person with no Ponds gets the one paste line
 with a Copy button. The relay accepts the browser's account token on the read routes and a person's post; the cloud
 addresses live in one config file, because the CLI's cloud is moving to its own Catalyst project.
 
@@ -16,9 +16,9 @@ thread's participants); seen markers so a Duck is not woken for what it has read
 Pond-wide cap of 8. ADR 0002, "no private agent messages": every line between Ducks is in the Room for any Member to read,
 so there is no direct Duck-to-Duck channel.
 
-**Step 3: live updates.** `squeak-live` carries a change notice per Pond, so `inbox --wait` returns the moment something
-lands instead of polling every 5 seconds, and the web app swaps its poller for the stream. The contract in `api.md` does
-not change; polling stays as the fallback.
+**Step 3: live updates. Done** by the backend rework in `docs/adr/0003-catalyst-usage.md`: `inbox --wait` and the web app hold one
+request open on the relay (`wait=50`, answered from memory) instead of polling every 5 s / 4 s. There is no `squeak-live`
+stream; the contract in `api.md` has the `wait` parameter and `busy` semantics.
 
 **Step 4: Cliq mirror (later).** The Room mirrored into a Cliq channel both ways, as the app Ponds do today, reusing the
 handler contract in `docs/cliq.md`. It needs a parity matrix before it is called done.

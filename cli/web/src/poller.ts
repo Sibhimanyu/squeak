@@ -1,6 +1,6 @@
 // Live-ish: runs `tick` every `ms` while the tab is visible, once on start, and straight away when the tab comes
-// back. Never overlaps itself: a slow tick delays the next one. Returns a stop function. (Step 3 of cli/docs/plan.md
-// replaces this with squeak-live.)
+// back. Never overlaps itself: a slow tick delays the next one. Returns a stop function. The Pond page's tick holds one
+// request open on the relay (long-poll, cli/docs/adr/0003-catalyst-usage.md), so `ms` there is only the gap between holds.
 
 export interface PollDoc {
   readonly hidden: boolean;

@@ -8,7 +8,9 @@ import { openSession, type Session } from "../session.js";
 import { readState } from "../state.js";
 import type { EventRec, InboxItem, Out, PondState, Warning } from "../types.js";
 
-const POLL_MS = 5000;
+/** The longest the relay holds one inbox request (its `wait` limit). */
+const MAX_HOLD_SECONDS = 50;
+const RETRY_PAUSE_MS = 1000;
 const text = (a: Args, from = 0): string => a.pos.slice(from).join(" ").trim();
 
 function need(value: string, what: string, example: string): string {
@@ -50,18 +52,21 @@ export async function room(a: Args, c: Ctx): Promise<Out> {
   };
 }
 
+/** The Inbox, holding one request open on the relay (long-poll, up to 50 s) instead of asking every few seconds. */
 async function fetchInbox(s: Session, waitSeconds: number): Promise<{ items: InboxItem[]; seq: number }> {
   const duck = s.duck();
   const deadline = s.c.now() + waitSeconds * 1000;
   for (;;) {
     const after = s.st.seen[duck.id] ?? 0;
+    const hold = Math.min(MAX_HOLD_SECONDS, Math.max(0, Math.ceil((deadline - s.c.now()) / 1000)));
     const r = await s.asDuck<{ items: InboxItem[]; seq: number }>(
       "GET",
-      `/cli/ponds/${s.pond().id}/inbox?duck=${encodeURIComponent(duck.id)}&after=${after}`,
+      `/cli/ponds/${s.pond().id}/inbox?duck=${encodeURIComponent(duck.id)}&after=${after}${hold ? `&wait=${hold}` : ""}`,
     );
     const items = [...r.items].sort((x, y) => Number(y.why === "question") - Number(x.why === "question"));
     if (items.length || s.c.now() >= deadline) return { items, seq: r.seq };
-    await s.c.sleep(Math.min(POLL_MS, Math.max(0, deadline - s.c.now())));
+    // The relay answered empty at the end of its hold (or does not hold): a short pause, then ask again from the same place.
+    await s.c.sleep(Math.min(RETRY_PAUSE_MS, Math.max(0, deadline - s.c.now())));
   }
 }
 

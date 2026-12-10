@@ -6,7 +6,7 @@
 //   apply(state, event)      folds one stored event (with its seq) into the state, in place
 //   emptyState()             the state of a Pond with no events
 //
-// Numbers a person reads (#n for Tasks, q<n> for questions) are allocated by the caller before the event is written and
+// Numbers a person reads (#n for Tasks, q<n> for questions) come from counters in the state (nextTask, nextQuestion), taken by the caller before the event is written and
 // are stored in the event, so folding the same log always gives the same state, whoever reads it.
 
 const WAKE_CAP = 8;
@@ -67,6 +67,8 @@ const emptyState = () => ({
   questions: {},
   streak: 0,
   paused: false,
+  nextTask: 1,
+  nextQuestion: 1,
 });
 
 class CliError extends Error {

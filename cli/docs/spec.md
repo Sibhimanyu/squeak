@@ -231,8 +231,7 @@ For people who want to watch, `squeak watch` shows the Room and Board live in a 
 - **Membership.** Email invite tied to the account (the root ADR 0004 still holds). The paste line names the Pond and
   is not a secret. Roles: Owner and Member. Removal takes effect in the cloud at once. Invites expire after 7 days,
   through Catalyst Mail and the existing expiry cron.
-- **Waking.** `inbox --wait` holds open the existing live notice stream (`squeak-live`, one SSE per caller) and reads
-  `/changes` when a notice arrives; with no stream it polls every 5 s. Waking Ducks with no person in between pauses
+- **Waking.** `inbox --wait` holds one long-poll request on the relay (up to 50 s, answered from memory, ADR 0003). Waking Ducks with no person in between pauses
   after 8 in a row, as in the app.
 - **Routing.** Tasks given by name go straight to that Duck. An open Task is routed by a cloud decider reading the
   Board: claimed-path overlap first, then text similarity against goals, with no model in the first version and never

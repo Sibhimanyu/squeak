@@ -4,7 +4,7 @@ import { defaultCtx } from "./context.js";
 import { makeWorld } from "./world.test-support.js";
 
 describe("the relay client", () => {
-  it("retries a busy answer three times, waiting what Retry-After says, then gives the answer", async () => {
+  it("retries a busy answer three times, backing off from Retry-After with jitter, then gives the answer", async () => {
     let calls = 0;
     const fetchImpl = (async () => {
       calls++;
@@ -15,10 +15,26 @@ describe("the relay client", () => {
     const w = makeWorld({}, fetchImpl);
     const c = w.ctx(w.home);
     const slept: number[] = [];
-    const api = createApi({ ...defaultCtx(), ...c, sleep: async (ms: number) => void slept.push(ms) });
+    const api = createApi({
+      ...defaultCtx(),
+      ...c,
+      random: () => 0.5,
+      sleep: async (ms: number) => void slept.push(ms),
+    });
     const r = await api.call("GET", "/cli/me");
     expect(r.body).toEqual({ ok: true });
-    expect(slept).toEqual([2000, 2000, 2000]);
+    expect(slept).toEqual([2000, 4000, 8000]);
+
+    slept.length = 0;
+    calls = 0;
+    const jittery = createApi({
+      ...defaultCtx(),
+      ...c,
+      random: () => 0,
+      sleep: async (ms: number) => void slept.push(ms),
+    });
+    await jittery.call("GET", "/cli/me").catch(() => undefined);
+    expect(slept[0]).toBe(1400); // 2 s less 30%
   });
 
   it("gives up with a plain sentence after the third retry", async () => {

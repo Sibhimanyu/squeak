@@ -58,7 +58,7 @@ export class Person {
         this.relay.advance(ms);
       },
       openUrl: (u) => {
-        this.pendingUrl = u.replace(/^https?:\/\/[^/]+/, this.relay.url);
+        this.pendingUrl = u.replace(/^https?:\/\/[^/]+/, this.relay.signInUrl);
       },
       progress: (t) => void this.progress.push(t),
       tty: false,

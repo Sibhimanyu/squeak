@@ -1,8 +1,10 @@
 # Squeak CLI: backend contract (v1)
 
-The one seam between the CLI (`cli/`) and its own backend, the Catalyst function `squeak_cli` (`cli/cloud/functions/squeak_cli/`,
-in the Catalyst project "squeak"). It is not the app relay (`squeak_relay`): its own secret (`SQUEAK_CLI_KEY`), its own NoSQL
-partitions (`sqcli/…`), its own sign-in. ("The relay" below means this backend.) Both sides build
+The one seam between the CLI (`cli/`) and its own backend: one Node server on Catalyst AppSail (`cli/cloud/appsail/`, service
+`squeak-cli-api`, one instance) in the Catalyst project "squeak-cli", plus a thin login function `squeak_cli`
+(`cli/cloud/functions/squeak_cli/`) for the two hosted-login pages (`/approve`, `/account/handoff`); why in
+`cli/docs/adr/0003-catalyst-usage.md`. It is not the app relay (`squeak_relay`): its own secret (`SQUEAK_CLI_KEY`), its own
+sign-in. ("The relay" below means this backend; routes below are the API's unless they say login.) Both sides build
 to this. Change it here first, then both sides. Words as in `cli/GLOSSARY.md`.
 
 ## Basics
@@ -13,18 +15,23 @@ to this. Change it here first, then both sides. Words as in `cli/GLOSSARY.md`.
   token, but signed under `SQUEAK_CLI_KEY` with its own MAC domain tag (`squeak-cli-token`), so no app token ever verifies here. It lasts 90 days. A missing, bad or expired token gives `401 {error:"not_signed_in"}`.
 - Errors: `{error: "<code>", message: "<one plain sentence>"}`. Codes: `not_signed_in` 401, `not_member` 403,
   `not_owner` 403, `not_found` 404, `invite_required` 403, `wrong_email` 403 (includes `invitedEmail` masked like
-  `p***@acme.com`), `duck_gone` 410, `bad_request` 400, `busy` 503 with `Retry-After` (the CLI retries those 3 times).
+  `p***@acme.com`), `duck_gone` 410, `bad_request` 400, `busy` 503 with `Retry-After: 2` (the CLI retries those 3 times, doubling the wait each time, with jitter),
+  `store_missing` 503 (the backend's table is not set up; not retried).
+- Busy: the backend allows at most 8 storage calls in flight. Past that, or when Catalyst itself answers 429, a request is
+  refused at once with `503 busy` and nothing is queued; nothing was changed, so the same call can be sent again.
 - Calls that act as a Duck send `x-squeak-duck: <duckId>`; the relay treats that as the Duck's heartbeat.
-- Storage: NoSQL only, in relay-owned partitions per CLI Pond (`cli/<pondId>/…`), with the existing feed `seq`. No new
-  Data Store tables (they need console set-up). Presence uses the store too in v1, read lazily (see Ducks).
+- Storage: NoSQL only (`squeak_docs`): per Pond an append-only event log and one current-state item, plus an item per
+  person, per invited email and per repository; reads are answered from the server's memory. No Data Store tables. Presence
+  (heartbeats, lastSeen) is memory, flushed into the Pond's state item at most once a minute. The Pond's `seq` is per Pond,
+  gapless, and given by the single writer.
 
 ## Sign-in (device flow)
 
 - `POST /cli/signin` (no auth) → `200 {request, code, url, interval, expiresAt}`. `code` is 8 characters shown as
-  `ABCD-EFGH`. `url` is `<backend>/approve?request=<request>`. Lives 10 minutes.
+  `ABCD-EFGH`. `url` is `<login function>/approve?request=<request>` (a different origin from the API). Lives 10 minutes, in the API server's memory.
 - `GET /cli/signin/<request>` (no auth) → `202 {state:"pending"}` | `200 {state:"done", token, email, name, expiresAt}`
   (handed out once, then the request is gone) | `410 {error:"expired"}`.
-- The link (`GET /approve?request=<request>`) is Catalyst's own hosted login, with no Squeak page in front of it: a browser
+- The link (`GET /approve?request=<request>`, served by the login function) is Catalyst's own hosted login, with no Squeak page in front of it: a browser
   that is not signed in is redirected straight to `/__catalyst/auth/login` and back to the link (one round trip; a second
   signed-out arrival stops with one plain sentence). A browser that is signed in goes straight to ONE plain confirm page, no
   custom styling: "Sign in the Squeak CLI with code ABCD-EFGH?" and an Approve button (a form post to `/approve`, bound to the
@@ -71,7 +78,8 @@ relay: lower-case host and path, no scheme, no user, no `.git`, `git@host:a/b` w
 - `DELETE /cli/ponds/<id>/ducks/<duckId>` → `204`. Writes a `bye` event; its Taken Tasks go back to Open and its Claim
   is cleared.
 - Presence is computed on read from `lastSeen`: away after 15 minutes. A Duck unseen for 24 hours says goodbye on its own
-  the next time anyone reads the Pond (the same effects as `DELETE`).
+  the next time anyone reads the Pond (the same effects as `DELETE`). A Duck's calls and a held inbox request all count as a
+  heartbeat; none of it touches storage.
 - `POST /cli/ponds/<id>/ducks/<duckId>/beat {branch?, changed?:[paths]}` → `204`: the CLI sends the branch and the files
   changed against the default branch from Git, so the Board stays true.
 
@@ -111,7 +119,9 @@ as on a Duck everywhere, including in `warnings`). Kinds the relay writes itself
 - Wake cap: when 8 events in a row each wake another Duck (a mention, a give, a routed Task) with no `person:true`
   event between, the relay writes `{kind:"paused"}` ("Ducks paused, waiting for a person"); events keep being accepted
   but inbox items made while paused carry `paused:true` until a `person:true` event.
-- `GET /cli/ponds/<id>/events?after=<seq>&limit=<n≤200>` → `{events, seq}`.
+- `GET /cli/ponds/<id>/events?after=<seq>&limit=<n≤200>&wait=<seconds≤50>` → `{events, seq}`. With `wait`, when there is
+  nothing after `after` the request is held until a write to the Pond or the timeout, then answered (`events: []`,
+  `seq: after` on timeout). Without `wait` (or `0`) it answers at once.
 
 ## Reading
 
@@ -120,14 +130,17 @@ as on a Duck everywhere, including in `warnings`). Kinds the relay writes itself
   by?:duck, to?, reason?, pr?, parent?}], questions:[{n, to, from:duck, text, answered:boolean}], seq}`.
   `state` of a Duck: `waiting` when it has an unanswered question, `working` when it has a Taken Task and was seen in
   the last 15 minutes, else `idle`.
-- `GET /cli/ponds/<id>/inbox?duck=<duckId>&after=<seq>` → `{items:[{why, event}], seq}`. `why`: `question` (for this
+- `GET /cli/ponds/<id>/inbox?duck=<duckId>&after=<seq>&wait=<seconds≤50>` → `{items:[{why, event}], seq}`. `wait` holds
+  the request until an item for this Duck exists or the timeout (then `items: []` and `seq` the newest event seen, so the
+  next call continues from there); the hold is answered from memory with no storage call. If the Duck is removed or the
+  caller leaves the Pond meanwhile, the held request ends with that error. `why`: `question` (for this
   Duck's person; always first), `answer` (to this Duck's question), `mention`, `task` (given or routed to it, or a
   change to its Task), `claim` (someone claimed over its paths), `joined` (a new Member or Duck), `paused`. The read
   position is the CLI's (`after`); the relay keeps none.
 - `GET /cli/ponds/<id>/check?paths=<comma-separated>` (with `x-squeak-duck`) → `{overlaps:[{path, duck, claim}]}`
   against other Ducks' Claims.
-- Waiting: in v1, `squeak inbox --wait` polls `inbox` every 5 seconds. The `squeak-live` stream comes later and doesn't
-  change this contract.
+- Waiting: `squeak inbox --wait N` is `inbox?wait=` requests of at most 50 s each (one request per 50 s while idle), asking
+  again from the same `after` until an item arrives or N seconds pass. There is no other live channel.
 
 ## A person in a browser (the CLI's web app, `cli/web/`)
 
@@ -146,5 +159,5 @@ A signed-in person in a browser reads a Pond and posts as themselves. They are n
   question to be for that person.
 - Cross-origin: the page lives on its own origin, so the backend must send a CORS header for the app's origin(s) only (never `*`),
   allow headers `x-squeak-account, content-type` and methods `GET, POST, DELETE, OPTIONS`, and only on the routes above plus `/me`.
-  The origin is the function's `SQUEAK_CLI_WEB_ORIGIN`; the handoff returns only there. The sign-in and API base URLs are in `cli/web/config/<env>.json`
-  (`relayBase`, `signInBase`, `appOrigin`), the only place the web app knows them.
+  The origin is `SQUEAK_CLI_WEB_ORIGIN` (the API's CORS list when it answers CORS itself; the login function's handoff return list); the handoff returns only there. The web app holds each events request open with `wait=50` instead of polling. The sign-in and API base URLs are in `cli/web/config/<env>.json`
+  (`relayBase` = the API on AppSail, `signInBase` = the login function, `appOrigin`), the only place the web app knows them.

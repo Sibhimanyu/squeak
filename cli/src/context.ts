@@ -6,6 +6,8 @@ export interface Ctx {
   cwd: string;
   fetch: typeof fetch;
   now: () => number;
+  /** 0..1, for retry jitter. Tests pass a fixed one. */
+  random?: () => number;
   sleep: (ms: number) => Promise<void>;
   /** Open a link in the browser. Never throws. */
   openUrl: (url: string) => void;
@@ -18,8 +20,8 @@ export interface Ctx {
   signal?: AbortSignal;
 }
 
-/** The relay's AppSail origin: `APPSAIL_RELAY_URL` in `src/cloud/location.ts`, where the daemon and Macs send device traffic. */
-export const DEFAULT_RELAY = "https://squeak-cli-60083782173.development.catalystserverless.in/server/squeak_cli";
+/** The CLI backend API (Catalyst AppSail); `cli/cloud/target.json` is the one place it is set (set-target.mjs). */
+export const DEFAULT_RELAY = "https://squeak-cli-api-60083782173.development.catalystappsail.in";
 
 export function defaultCtx(): Ctx {
   return {

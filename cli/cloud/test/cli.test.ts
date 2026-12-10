@@ -50,7 +50,7 @@ describe("signing in the CLI from a browser", () => {
   it("is pending until approved, hands out the token once, and refuses a stale or wrong request", async () => {
     const start = (await call(null, "POST", "/cli/signin")).json;
     expect(start.code).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
-    expect(start.url).toBe(`${relay.url}/approve?request=${start.request}`);
+    expect(start.url).toBe(`${relay.signInUrl}/approve?request=${start.request}`);
     expect((await call(null, "GET", `/cli/signin/${start.request}`)).status).toBe(202);
 
     // nobody signed in: straight to Catalyst's own login, and a post is refused
@@ -470,14 +470,14 @@ describe("the sign-in page and the web handoff", () => {
   });
 
   it("says an expired link is expired", async () => {
-    const r = await fetch(`${relay.url}/approve?request=${"a".repeat(30)}`);
+    const r = await fetch(`${relay.signInUrl}/approve?request=${"a".repeat(30)}`);
     expect(r.status).toBe(410);
   });
 
   it("hands a signed-in browser back to the web app with a web token in the fragment, and only to the configured origin", async () => {
     relay.browserSession({ email: "priya@acme.com", name: "Priya Nair" });
     const ok = await fetch(
-      `${relay.url}/account/handoff?return=${encodeURIComponent(`${WEB_ORIGIN}/`)}&provider=zoho`,
+      `${relay.signInUrl}/account/handoff?return=${encodeURIComponent(`${WEB_ORIGIN}/`)}&provider=zoho`,
       {
         redirect: "manual",
       },
@@ -490,18 +490,20 @@ describe("the sign-in page and the web handoff", () => {
     expect(await me.json()).toMatchObject({ email: "priya@acme.com", name: "Priya Nair" });
 
     for (const bad of ["https://evil.example/", `${WEB_ORIGIN}.evil.example/`, `${WEB_ORIGIN}/x`, "javascript:1"]) {
-      const r = await fetch(`${relay.url}/account/handoff?return=${encodeURIComponent(bad)}`, { redirect: "manual" });
+      const r = await fetch(`${relay.signInUrl}/account/handoff?return=${encodeURIComponent(bad)}`, {
+        redirect: "manual",
+      });
       expect(r.status).toBe(400);
     }
   });
 
   it("sends a signed-out browser to hosted login once, then stops", async () => {
     const back = `${WEB_ORIGIN}/`;
-    const first = await fetch(`${relay.url}/account/handoff?return=${encodeURIComponent(back)}`, {
+    const first = await fetch(`${relay.signInUrl}/account/handoff?return=${encodeURIComponent(back)}`, {
       redirect: "manual",
     });
     expect(first.headers.get("location")).toMatch(/^\/__catalyst\/auth\/login\?redirect_url=/);
-    const second = await fetch(`${relay.url}/account/handoff?return=${encodeURIComponent(back)}&n=1`, {
+    const second = await fetch(`${relay.signInUrl}/account/handoff?return=${encodeURIComponent(back)}&n=1`, {
       redirect: "manual",
     });
     expect(second.headers.get("location")).toBe(`${back}#squeak-signin=failed`);

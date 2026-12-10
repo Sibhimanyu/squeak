@@ -2,10 +2,14 @@
 // is [method, pattern, needsToken, handler(x, ctx, user, match) -> {status, body?}, web?]; `web: true` rows also take a signed-in
 // browser person (x-squeak-account, the CLI web app). handler.js owns CORS, /me, the handoff and the approve page.
 const { CliError } = require("./events");
-const { isTransient } = require("./retry");
+const { isTransient, isStoreMissing, failureLine } = require("./retry");
 
 const ID = "[A-Za-z0-9_-]{1,80}";
 const BUSY_MESSAGE = "Squeak is busy for a moment. Try again shortly.";
+const MISSING_MESSAGE =
+  "Squeak's storage is not set up yet (the squeak_docs table is missing). Tell the person who runs Squeak.";
+/** `?wait=<seconds>` on a long-poll: 0 (answer now) to 50, in milliseconds. */
+const waitMs = (q) => Math.min(50, Math.max(0, Number.parseInt(q.get("wait") || "0", 10) || 0)) * 1000;
 
 const first = (v) => (Array.isArray(v) ? v[0] : v);
 
@@ -135,7 +139,7 @@ const TABLE = [
       const q = c.url.searchParams;
       const after = Math.max(0, Number.parseInt(q.get("after") || "0", 10) || 0);
       const limit = Math.min(200, Math.max(1, Number.parseInt(q.get("limit") || "50", 10) || 50));
-      return { status: 200, body: await x.ponds.events(m[1], user, after, limit, c.duck) };
+      return { status: 200, body: await x.ponds.events(m[1], user, after, limit, c.duck, waitMs(q)) };
     },
     true,
   ],
@@ -153,7 +157,7 @@ const TABLE = [
     async (x, c, user, m) => {
       const after = Math.max(0, Number.parseInt(c.url.searchParams.get("after") || "0", 10) || 0);
       const duck = c.url.searchParams.get("duck") || c.duck;
-      return { status: 200, body: await x.ponds.inbox(m[1], user, duck, after) };
+      return { status: 200, body: await x.ponds.inbox(m[1], user, duck, after, waitMs(c.url.searchParams)) };
     },
   ],
   [
@@ -175,7 +179,7 @@ const TABLE = [
 const isBrowserRoute = (method, route) =>
   TABLE.some(([m, re, , , web]) => web === true && m === method && re.test(route));
 
-/** Runs the /cli/* route for this request, or returns null when none matches. `x` = { send, NO_STORE, signin, ponds, scoped, key, now, namesOf, accountUser, publicBase, readJson }. */
+/** Runs the /cli/* route for this request, or returns null when none matches. `x` = { send, NO_STORE, signin, ponds, scoped, key, now, namesOf, publicBase, readJson, log }. */
 async function runCli(x, c) {
   const hit = c.route.startsWith("/cli/") && TABLE.find(([method, re]) => method === c.method && re.test(c.route));
   if (!hit) return null;
@@ -186,7 +190,14 @@ async function runCli(x, c) {
     if (e instanceof CliError) return out(e.status, { error: e.code, message: e.message, ...(e.extra || {}) });
     if (e && e.status === 400) return out(400, { error: "bad_request", message: "That request could not be read." });
     if (e && e.status === 413) return out(413, { error: "bad_request", message: "That request is too large." });
-    if (isTransient(e)) return out(503, { error: "busy", message: BUSY_MESSAGE }, { "Retry-After": "2" });
+    if (isStoreMissing(e)) {
+      x.log(failureLine(c.route, e));
+      return out(503, { error: "store_missing", message: MISSING_MESSAGE });
+    }
+    if (isTransient(e)) {
+      x.log(failureLine(c.route, e));
+      return out(503, { error: "busy", message: BUSY_MESSAGE }, { "Retry-After": "2" });
+    }
     throw e;
   };
   try {
@@ -206,7 +217,7 @@ async function runCli(x, c) {
           ? x.scoped.verifyCliToken(x.key, given, x.now())
           : null;
       if (!t) return out(401, { error: "not_signed_in", message: "Sign in first: run squeak login." });
-      const rec = await x.namesOf(t.userId).catch(() => null);
+      const rec = await x.namesOf(t.userId);
       user = { userId: t.userId, email: t.email, name: (rec && rec.name) || t.email.split("@")[0] };
     }
     const duck = first(c.req.headers["x-squeak-duck"]);
