@@ -18,6 +18,6 @@ export function hookStatus(config: Pick<SqueakConfig, "supportDir" | "hookPort" 
     "",
     `Without them I poll every ${Math.round(config.pollIntervalMs / 1000)}s and **cannot see permission prompts at all**.`,
     "",
-    "Install with `squeak install-hooks` on this Mac.",
+    "Install with `squeakd install-hooks` on this Mac.",
   ].join("\n");
 }

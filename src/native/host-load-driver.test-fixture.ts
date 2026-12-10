@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { LoadFixture } from "./host-load.test-fixture.js";
 
 /**
- * Starts the real `squeak host` against a fixture store in a temp dir (never the live host, ports 8477/8479, or the
+ * Starts the real `squeakd host` against a fixture store in a temp dir (never the live host, ports 8477/8479, or the
  * real home) and drives it with the Mac's poll mix. Used by `host-load.test.ts` and `scripts/host-load.ts`.
  */
 const here = path.dirname(fileURLToPath(import.meta.url));

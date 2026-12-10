@@ -106,7 +106,7 @@ export interface CliqModule {
   controlRoutes: CliqControlRoutes;
   /** What the daemon answers the session host about the Room mirror. */
   nativeRoutes: { mirrorInbound(body: Record<string, unknown>): Promise<unknown> };
-  /** The `squeak cliq-relay` and `squeak cliq-mirror` commands. They print for the owner's terminal, never to a log. */
+  /** The `squeakd cliq-relay` and `squeakd cliq-mirror` commands. They print for the owner's terminal, never to a log. */
   cli: { relay: typeof runCliqRelay; mirror: typeof runCliqMirror };
   /** The two booleans `/state` and the channel settings show. Never a URL, id or secret. */
   state(): { oneWay: boolean; twoWay: boolean };

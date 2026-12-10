@@ -27,7 +27,7 @@ export interface ChannelsDeps {
    */
   cliqMirror?(): unknown;
   cliqMirrorCheck?(): unknown;
-  /** `squeak cliq probe`: `POST /control/cliq/probe` starts the live check, `GET /control/cliq/probe/view` reads its report so far (cliq/probe.ts). */
+  /** `squeakd cliq probe`: `POST /control/cliq/probe` starts the live check, `GET /control/cliq/probe/view` reads its report so far (cliq/probe.ts). */
   cliqProbe?(): unknown;
   cliqProbeView?(): unknown;
   cliqMirrorBind?(request: unknown): unknown;

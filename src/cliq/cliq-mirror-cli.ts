@@ -30,7 +30,7 @@ export interface CliqProbeCliDeps {
 }
 
 /**
- * `squeak cliq probe`: asks the RUNNING daemon (its token-gated control route; this process never touches Cliq or starts
+ * `squeakd cliq probe`: asks the RUNNING daemon (its token-gated control route; this process never touches Cliq or starts
  * anything) to run the live check, and prints the report as it grows. Returns true when the probe passed.
  */
 export async function runCliqProbe(deps: CliqProbeCliDeps): Promise<boolean> {
@@ -73,14 +73,14 @@ export async function runCliqProbe(deps: CliqProbeCliDeps): Promise<boolean> {
 }
 
 const USAGE = [
-  "Usage: squeak cliq-mirror <command>",
+  "Usage: squeakd cliq-mirror <command>",
   "  handlers [--relay]   Write the two handlers to paste into the bot (Incoming Webhook, Participation)",
   "  bind <pondId>        Make a private Cliq channel for a Pond and mirror its Room there",
   "  status               Show which Ponds are mirrored",
 ];
 
 /**
- * `squeak cliq-mirror`: owner-only setup for the Room mirror. The secret is never printed. Nothing here starts the
+ * `squeakd cliq-mirror`: owner-only setup for the Room mirror. The secret is never printed. Nothing here starts the
  * mirror: the session host starts it at its next start when a binding exists.
  */
 export async function runCliqMirror(

@@ -453,7 +453,7 @@ Safety checks and why they exist (each was a real failure; see
 | Telegram bot token            | User (BotFather)                        | `.env`                                                              | Telegram API                                                                                                          |
 | Remote channel key            | `generateChannel`                       | `remote.json`; QR code shown only as an image from the main process | Phone, via QR                                                                                                         |
 | Conductor device token        | `keychain-pair`                         | raw in `conductor-relay.json`, SHA-256 in Keychain                  | Inside the relay's encrypted session                                                                                  |
-| Cliq HMAC secret              | `squeak cliq-relay`                     | `.env` and the Deluge handlers                                      | Signs relay records                                                                                                   |
+| Cliq HMAC secret              | `squeakd cliq-relay`                     | `.env` and the Deluge handlers                                      | Signs relay records                                                                                                   |
 | Conductor cloud bearer tokens | Conductor                               | In Conductor                                                        | Transit Squeak's proxy in clear on loopback while the override is set (not stored by Squeak)                          |
 
 ---
@@ -542,10 +542,10 @@ What a new user must do, all in a terminal, in roughly this order:
    path baked into the plist.
 2. `npm run build` (only safe outside the live checkout), or `ship.sh`, since the
    installer refuses without `dist/squeak/cli.js`.
-3. Create a Telegram bot with BotFather, then `squeak setup` (needs a TTY) or
+3. Create a Telegram bot with BotFather, then `squeakd setup` (needs a TTY) or
    hand-edit `.env`. **Telegram is mandatory** even for someone who only wants
    the Mac app.
-4. `squeak install-hooks`, which edits `~/.claude/settings.json` and
+4. `squeakd install-hooks`, which edits `~/.claude/settings.json` and
    `~/.codex/hooks.json`. Agents already running do not pick up new hooks.
 5. `helpers/squeak-hands/build.sh ~/Library/Application\ Support/squeak`
    (needs Xcode command line tools and a codesigning identity or the grant is
@@ -564,7 +564,7 @@ What a new user must do, all in a terminal, in roughly this order:
 9. For the phone: create a Firebase project, `SQUEAK_REMOTE_PROJECT`, deploy
    `firestore.rules`, build and sideload the iOS app via SideStore.
 10. For Cliq: Deluge handlers pasted in by hand (`cliq-handlers.txt`), then
-    `squeak cliq-relay`.
+    `squeakd cliq-relay`.
 
 Structural pain points beyond the step list:
 

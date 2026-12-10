@@ -3,7 +3,7 @@
 # Move the Squeak repo itself out of Conductor's folders into Squeak's own:
 # the live checkout (~/conductor/repos/squeak -> ~/squeak/repos/squeak) and its
 # Conductor worktrees (-> ~/squeak/workspaces/squeak/<name>), through
-# `squeak move-from-conductor --repo squeak`, then re-point the launch agents.
+# `squeakd move-from-conductor --repo squeak`, then re-point the launch agents.
 #
 #   scripts/move-squeak-from-conductor.sh [--dry-run] [--help]
 #
@@ -27,7 +27,7 @@ Usage: scripts/move-squeak-from-conductor.sh [--dry-run] [--help]
 Moves the Squeak repo (the live checkout) and its Conductor worktrees into
 ~/squeak: ~/squeak/repos/squeak and ~/squeak/workspaces/squeak/<name>.
 
-  --dry-run   run `squeak move-from-conductor --repo squeak --dry-run` and show
+  --dry-run   run `squeakd move-from-conductor --repo squeak --dry-run` and show
               what the script would also do; changes nothing, stops nothing
   --help      this text
 

@@ -4,7 +4,7 @@ import type { AddonCommand, AddonConfig } from "../../src/addons.js";
 import { formatImportReport, importConductor } from "./import-conductor.js";
 import { MoveRefused, formatMoveReport, moveFromConductor } from "./move-from-conductor.js";
 
-/** `squeak import-conductor` and `squeak move-from-conductor`: read-only on Conductor, written into Squeak's own store. */
+/** `squeakd import-conductor` and `squeakd move-from-conductor`: read-only on Conductor, written into Squeak's own store. */
 export function conductorCliCommands(deps: () => { dbPath: string; config: AddonConfig }): AddonCommand[] {
   return [
     {
@@ -51,7 +51,7 @@ export function conductorCliCommands(deps: () => { dbPath: string; config: Addon
           if (v) repos.push(v.trim());
         }
         if (repos.length !== 1 || !repos[0]) {
-          console.error("Usage: squeak move-from-conductor --repo <name> [--dry-run] (exactly one --repo)");
+          console.error("Usage: squeakd move-from-conductor --repo <name> [--dry-run] (exactly one --repo)");
           return 2;
         }
         try {

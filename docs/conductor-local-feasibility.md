@@ -278,7 +278,7 @@ session_id IN ('<sidA>','<sidB>') GROUP BY session_id;` Expected: A gained
 ### 7.3 Squeak restart
 
 1. `launchctl kickstart -k gui/$UID/com.squeak.daemon` (this restarts Squeak
-   only; it is the supported restart, not a second `squeak start`).
+   only; it is the supported restart, not a second `squeakd start`).
 2. While it is down, open a Conductor feature that uses the cloud (for example
    the PR or git sync view) and note that it fails; this is the cost of the
    global override.

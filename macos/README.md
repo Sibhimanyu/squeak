@@ -488,7 +488,7 @@ Node 22 arm64 (cached in `macos/build/cache`; offline with no cache fails the bu
 `Contents/Resources/daemon`, signs `node` (JIT entitlements) and the `.node` addon, writes `VERSION`
 (`<package version>+<git sha>`) and smoke-tests the bundled node against the CLI and better-sqlite3, then starts the bundled daemon in a temp HOME on a spare
 port (`FLEET_HOOK_PORT`) and waits for `/state`. Why a bundle: endpoint-security software scans every file a first run
-opens, and ~6,300 files made a managed Mac's first start take minutes. While starting, `squeak start` logs
+opens, and ~6,300 files made a managed Mac's first start take minutes. While starting, `squeakd start` logs
 `squeak <version> starting, pid N, node vX` and keeps `<support dir>/startup.json` =
 `{"pid","version","phase","at","error"?}` (phase `loading`, `config`, `database`, `fleet`, `listening`, `ready`, or
 `failed` with a short `error`), written atomically (`src/squeak/startup.ts`).

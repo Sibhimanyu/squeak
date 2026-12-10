@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { writeJsonAtomic } from "../utils/json-file.js";
 
 /**
- * What `squeak start` says about itself while it comes up, in `<support dir>/startup.json`, so the Mac app can show
+ * What `squeakd start` says about itself while it comes up, in `<support dir>/startup.json`, so the Mac app can show
  * progress (and the reason) when the daemon is slow or dies before it answers. Imports only node built-ins: it runs
  * before anything heavy is loaded.
  */
@@ -75,7 +75,7 @@ export class StartupReporter {
 
 let current: StartupReporter | null = null;
 
-/** The first thing `squeak start` does: one log line and phase "loading". */
+/** The first thing `squeakd start` does: one log line and phase "loading". */
 export function beginStartup(supportDir: string, log: (line: string) => void = console.log): StartupReporter {
   const version = readDaemonVersion();
   log(`squeak ${version} starting, pid ${process.pid}, node ${process.version}`);

@@ -1,6 +1,6 @@
 import Foundation
 
-/// One step of the uninstall plan (`plan` line of `squeak uninstall --json`).
+/// One step of the uninstall plan (`plan` line of `squeakd uninstall --json`).
 public struct UninstallPlanStep: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public let title: String
@@ -93,7 +93,7 @@ public enum UninstallRunnerError: Error, Equatable, Sendable {
     case cliNotFound
 }
 
-/// Finds and runs `squeak uninstall --json`, turning stdout JSON lines into typed events.
+/// Finds and runs `squeakd uninstall --json`, turning stdout JSON lines into typed events.
 public struct UninstallRunner: Sendable {
     public static let fallbackNote = "Squeak could not finish. Run it again, or use the Terminal command in docs/uninstall.md."
 

@@ -189,7 +189,7 @@ public enum DaemonInstaller {
 }
 
 
-/// What the session host (com.squeak.host, `squeak host`) needs next, beside the daemon.
+/// What the session host (com.squeak.host, `squeakd host`) needs next, beside the daemon.
 public enum HostPlan: Equatable, Sendable {
     /// Not ours (a plist that runs a git checkout, the dev loop): never written, loaded or restarted.
     case leaveAlone

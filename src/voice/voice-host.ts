@@ -618,7 +618,7 @@ export class VoiceHost {
       chatModels: this.callChatModels(),
       favorites: this.voiceFavorites.list(),
       workspaces: this.fleetViews.voiceWorkspaces(),
-      // The realistic voice this Mac makes for calls (`squeak voice-tts-setup` installs it).
+      // The realistic voice this Mac makes for calls (`squeakd voice-tts-setup` installs it).
       natural: { ...naturalView(this.naturalSettings, this.config.supportDir), ...this.readinessView() },
       ...(mode === "gateway" ? { gateway: this.gateway.gatewayView() } : {}),
       // Absent until a test has been asked for.

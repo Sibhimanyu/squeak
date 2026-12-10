@@ -6,7 +6,7 @@ import { writeJsonAtomic } from "../utils/json-file.js";
 
 /**
  * The watchdog for an app-managed daemon whose Squeak.app was dragged to the Trash: when the app is
- * provably gone for about ten minutes, run `squeak uninstall --orphan --yes` once, detached.
+ * provably gone for about ten minutes, run `squeakd uninstall --orphan --yes` once, detached.
  * Contract: `.context/orphan-uninstall-contract.md`. Every outside effect is injected, so tests touch no
  * disk, Spotlight, launchd or process. A daemon with no claim file (`app-install.json`) never watches.
  */

@@ -355,7 +355,7 @@ export const callbackGreeting = (label: string, ended: string, terse: boolean): 
 export const CALLBACK_KEYPAD = `${FOLLOW_UP_OFFER} ${callEnd}`;
 export const CALLBACK_REPLY = `Open Squeak to reply. ${callEnd}`;
 
-/** The made-up question a test call asks (`squeak voice-test`, and the Test call button in the apps). */
+/** The made-up question a test call asks (`squeakd voice-test`, and the Test call button in the apps). */
 export const TEST_CALL = {
   greeting: `${GREETING} This is a test call.`,
   question: `Pick a colour. Press 1 for blue, or press 2 for green. ${callEnd}`,

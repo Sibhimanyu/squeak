@@ -11,7 +11,7 @@ import { MacSpeaker } from "./tts.js";
 import { naturalPaths, NaturalSettingsStore, NaturalVoice, renderCallClips } from "./natural-voice.js";
 
 /**
- * `squeak voice-test`: rings your phone with a made-up question and prints the key you pressed.
+ * `squeakd voice-test`: rings your phone with a made-up question and prints the key you pressed.
  * It touches no chat, so it is safe to run any time: use it to check the PBX details, the audio
  * and the PIN before relying on real calls.
  */

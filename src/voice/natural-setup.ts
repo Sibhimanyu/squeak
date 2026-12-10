@@ -55,7 +55,7 @@ export const NATURAL_SETUP_SENTENCES: Record<NaturalSetupCode, string> = {
     "Squeak couldn't download the voice. Check your internet connection and try again: it picks up where it left off.",
   "no-space": "There isn't enough free disk space. The voice needs about 1 GB free while it installs.",
   failed:
-    "The voice could not be installed. Try again; if it keeps failing, run squeak voice-tts-setup in Terminal to see why.",
+    "The voice could not be installed. Try again; if it keeps failing, run squeakd voice-tts-setup in Terminal to see why.",
 };
 
 /** The sentence for a failure of `engine`'s setup: the MLX engines need a newer, Apple-silicon Python and far more room. */
@@ -69,7 +69,7 @@ export function setupSentence(code: NaturalSetupCode, engine: EngineId = DEFAULT
     return `There isn't enough free disk space. ${label} needs about ${VOICE_ENGINES[engine].size.replace("about ", "")} plus 2 GB free while it installs.`;
   }
   if (code === "failed") {
-    return `${label} could not be installed. Try again; if it keeps failing, run squeak voice-tts-setup --engine ${engine} in Terminal to see why.`;
+    return `${label} could not be installed. Try again; if it keeps failing, run squeakd voice-tts-setup --engine ${engine} in Terminal to see why.`;
   }
   return NATURAL_SETUP_SENTENCES[code];
 }
@@ -577,7 +577,7 @@ function dirBytes(dir: string): number {
 }
 
 /**
- * `squeak voice-tts-setup [--engine <id>]`: the same install in a terminal. Returns the exit code. Progress prints at
+ * `squeakd voice-tts-setup [--engine <id>]`: the same install in a terminal. Returns the exit code. Progress prints at
  * each step and every 10% of a download; the detail of a failure is printed here (it is the person's own terminal).
  */
 /**

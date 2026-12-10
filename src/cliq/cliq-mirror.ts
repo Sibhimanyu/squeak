@@ -663,7 +663,7 @@ export function pondOfInbound(running: RunningCliqMirror, body: Record<string, u
 
 /**
  * Starts the Cliq mirror when Cliq's two-way settings are present (the caller checks). A Pond is mirrored only once it
- * is bound (`squeak cliq-mirror bind`, or Room in Cliq in the Mac app); the mirror reads bindings per post, so linking a
+ * is bound (`squeakd cliq-mirror bind`, or Room in Cliq in the Mac app); the mirror reads bindings per post, so linking a
  * Pond needs no host restart. An install with no Cliq settings never gets here.
  */
 export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | null {
@@ -825,7 +825,7 @@ export function startCliqMirror(d: StartCliqMirrorDeps): RunningCliqMirror | nul
 }
 
 /**
- * `squeak cliq-mirror bind <pondId>`: makes the Pond's private channel through the bridge and records the binding.
+ * `squeakd cliq-mirror bind <pondId>`: makes the Pond's private channel through the bridge and records the binding.
 
  */
 export async function bindCliqMirror(

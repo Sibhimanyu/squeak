@@ -173,7 +173,7 @@ public struct SetupFlow: Sendable, Equatable {
         switch facts.setup.service {
         case .running: state = .done
         case .failed(let why): state = .failed(why.isEmpty ? "The service didn't start. Try again." : why)
-        case .unavailable: state = .failed("This build carries no background service. Start one with squeak start.")
+        case .unavailable: state = .failed("This build carries no background service. Start one with squeakd start.")
         case .installing: state = .working
         case .needsApproval: state = .pending
         case .checking, .notInstalled: state = facts.connectBusy ? .working : .pending

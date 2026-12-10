@@ -53,7 +53,7 @@ export type RelayStore = Pick<CloudStore, "get" | "set" | "delete" | "watch">;
 export interface RelayLineOptions {
   store: RelayStore;
   channel: string;
-  /** The base64 key shared with the gateway (`squeak voice-relay` writes it). */
+  /** The base64 key shared with the gateway (`squeakd voice-relay` writes it). */
   key: string;
   /** The extension to ring now (the Mac's voice settings); null leaves it to the gateway's default. */
   callee?: () => string | null;

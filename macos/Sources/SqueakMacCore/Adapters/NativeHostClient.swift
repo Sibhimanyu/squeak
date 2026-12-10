@@ -1,7 +1,7 @@
 import Foundation
 
 // The session host client's core: the transport, the token and the one request path (`call`, `exchange`). Squeak's own session
-// host (`squeak host`, 127.0.0.1:8479, src/native/server.ts) takes the same token file and header as the daemon's control
+// host (`squeakd host`, 127.0.0.1:8479, src/native/server.ts) takes the same token file and header as the daemon's control
 // routes, with no CORS. Transport and token are injected so tests never touch the network or the real token file. The routes
 // are listed in `NativeHostRoutes.swift` and called from `NativeHostClient+<family>.swift`; this file adds no route of its own.
 

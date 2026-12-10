@@ -5,7 +5,7 @@
   "description": "A pager for your coding agents: a native Mac app, an iPhone app and Telegram cards that tell you what needs you and let you answer.",
   "type": "module",
   "bin": {
-    "squeak": "dist/squeak/cli.js"
+    "squeakd": "dist/squeak/cli.js"
   },
   "files": [
     "dist"

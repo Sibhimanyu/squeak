@@ -82,7 +82,7 @@ fixed wording (`src/cliq/mac-logs.test.ts` reads the Swift sources). Analytics: 
 4. The relay's failure line echoed up to 120 characters of an error message, which could include a stored row key such
    as a Connect nonce. It now masks them. Test in `retry.test.ts`. Relay version 1.10.1.
 
-Not changed on purpose: the `squeak cliq-relay` command prints the key and handler paths to the owner's terminal; that is
+Not changed on purpose: the `squeakd cliq-relay` command prints the key and handler paths to the owner's terminal; that is
 its job and it is not a log.
 
 ## The canary

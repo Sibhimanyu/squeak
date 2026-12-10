@@ -12,7 +12,7 @@ import { cliqHandlerBlocks, setEnvValues, writeCliqRelay, type RelaySettings } f
 
 /**
  * The Mac app's in-app Cliq setup (Extensions > Zoho Cliq): the three handlers to paste, built from the same
- * generator `squeak cliq-relay --rotate` uses, and the moment the first signed tap arrived. The code holds the
+ * generator `squeakd cliq-relay --rotate` uses, and the moment the first signed tap arrived. The code holds the
  * signing secret, so it only ever travels on the token-gated control routes and is never logged.
  */
 export interface HandlerBlock {

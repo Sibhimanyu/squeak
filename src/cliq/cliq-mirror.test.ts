@@ -403,7 +403,7 @@ describe("bind", () => {
   });
 });
 
-describe("squeak cliq-mirror (CLI)", () => {
+describe("squeakd cliq-mirror (CLI)", () => {
   function home(): { dir: string; envPath: string; pondId: string } {
     const dir = tmp();
     const store = new NativeStore(path.join(dir, "native.db"));

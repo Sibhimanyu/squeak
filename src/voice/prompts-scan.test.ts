@@ -48,7 +48,7 @@ const NOT_SPOKEN: Record<string, string> = {
   "voice-host.ts":
     "refusals to a test call or a pin change that the Mac app and phone show (moved from SqueakApp, 05.12)",
   "voice-readiness.ts": "a status line shown in the Settings sheet",
-  "voice-test.ts": "console output of `squeak voice-test`",
+  "voice-test.ts": "console output of `squeakd voice-test`",
   "fixtures.ts": "test fixtures",
   "relay-setup.ts": "setup messages shown in the Settings sheet",
   "relay-protocol.ts": "protocol error text, never spoken",

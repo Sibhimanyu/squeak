@@ -121,7 +121,7 @@ export class SqueakApp {
   private readonly addons: AddonHost;
   /** Host app chats through their add-on's replier, terminal agents typed into; what every Mac-side surface uses. */
   private readonly router: FleetReplyRouter;
-  /** Talks to `squeak host`; calls fail with "not running" when it is down, which never breaks the daemon. */
+  /** Talks to `squeakd host`; calls fail with "not running" when it is down, which never breaks the daemon. */
   private readonly nativeHost: NativeHostClient;
   /** The host's Pond Streams as `/state.pondStreams` carries them; a plain read that refreshes in the background. */
   private readonly pondStreamsFeed = new PondStreamsFeed({ fetch: () => this.nativeHost.pondStreams() });

@@ -26,7 +26,7 @@ import {
 import { HookIngressServer } from "./hook-ingress.js";
 
 /**
- * Agent hooks from the Mac app: the same install, uninstall and a read-only status that `squeak install-hooks` uses,
+ * Agent hooks from the Mac app: the same install, uninstall and a read-only status that `squeakd install-hooks` uses,
  * behind injectable paths so tests never touch the real `~/.claude`, `~/.codex` or support directory.
  *
  * Every property of the CLI install holds here: entries are merged (never replaced), only entries naming
@@ -57,7 +57,7 @@ export interface HooksSetupOptions {
   port: number;
   homeDir?: string;
   env?: NodeJS.ProcessEnv;
-  /** Which agents the enabled add-ons want hooks for, now. Absent: both (the `squeak install-hooks` behaviour). */
+  /** Which agents the enabled add-ons want hooks for, now. Absent: both (the `squeakd install-hooks` behaviour). */
   agents?: () => HookAgents;
 }
 

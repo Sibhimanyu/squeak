@@ -29,7 +29,7 @@ FLEET_CODEX_QUOTA_WARN_PERCENT=85
 `;
 
 async function printUsage(): Promise<void> {
-  console.log(`Usage: squeak [start|host|setup|init|config-path|install-hooks|uninstall-hooks|hooks-status|uninstall|cliq-relay|cliq-mirror|cliq|voice-test|voice-tts-setup|voice-relay|voice-gateway|help]
+  console.log(`Usage: squeakd [start|host|setup|init|config-path|install-hooks|uninstall-hooks|hooks-status|uninstall|cliq-relay|cliq-mirror|cliq|voice-test|voice-tts-setup|voice-relay|voice-gateway|help]
 
 Commands:
   start            Start squeaking (default)
@@ -54,7 +54,7 @@ Commands:
   }
 }
 
-/** Commands add-ons supply (`squeak import-conductor`...), loaded on demand: a plain command never pays for them. */
+/** Commands add-ons supply (`squeakd import-conductor`...), loaded on demand: a plain command never pays for them. */
 async function addonCommands(): Promise<AddonCommand[]> {
   try {
     const { AddonHost } = await import("../addon-host.js");
@@ -68,7 +68,7 @@ async function addonCommands(): Promise<AddonCommand[]> {
   }
 }
 
-// The heavy modules load on demand, so `squeak start` can say it is starting before any of them is read.
+// The heavy modules load on demand, so `squeakd start` can say it is starting before any of them is read.
 async function hookPaths() {
   const { defaultHookInstallPaths } = await import("../fleet/hook-install.js");
   return defaultHookInstallPaths(path.dirname(resolveSqueakEnvPath()));
@@ -120,7 +120,7 @@ function writeValues(envPath: string, values: Record<string, string>): void {
 
 async function setupConfig(): Promise<void> {
   if (!process.stdin.isTTY) {
-    throw new Error("`squeak setup` needs a terminal. Use `squeak init` and edit the file instead.");
+    throw new Error("`squeakd setup` needs a terminal. Use `squeakd init` and edit the file instead.");
   }
   const envPath = initConfig();
   const existing = readValues(envPath);
@@ -145,7 +145,7 @@ async function setupConfig(): Promise<void> {
   }
 
   console.log(`\nSaved ${envPath}`);
-  console.log("Next: `squeak install-hooks` for live signal, then `squeak`.");
+  console.log("Next: `squeakd install-hooks` for live signal, then `squeakd`.");
 }
 
 async function startSqueak(): Promise<void> {
@@ -309,7 +309,7 @@ export async function main(argv: string[]): Promise<void> {
     }
     case "cliq": {
       if (argv[1] !== "probe") {
-        console.log("Usage: squeak cliq probe   (checks the pasted Cliq handlers, a batch, a button and a tap, live)");
+        console.log("Usage: squeakd cliq probe   (checks the pasted Cliq handlers, a batch, a button and a tap, live)");
         return;
       }
       const { runCliqProbe } = await import("../cliq/cliq-mirror-cli.js");
@@ -355,7 +355,7 @@ export async function main(argv: string[]): Promise<void> {
       const at = argv.indexOf("--engine");
       const engine = at === -1 ? "kokoro" : argv[at + 1];
       if (!isEngineId(engine)) {
-        console.log("Usage: squeak voice-tts-setup [--engine kokoro|qwen3|ming|chatterbox]");
+        console.log("Usage: squeakd voice-tts-setup [--engine kokoro|qwen3|ming|chatterbox]");
         process.exitCode = 1;
         return;
       }
