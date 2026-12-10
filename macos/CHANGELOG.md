@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.56.0
+
+**Squeak for Mac now runs without the cloud.**
+
+- **Off for now:** sign-in, sharing Ponds with Members, the phone and web channel, history uploads and Cliq are switched off.
+- **Works as before:** local Ducks, chats, the Room, Tasks and Telegram.
+
 ## 2.55.0
 
 **Cliq never drops a message, and it mirrors the Room both ways.**
