@@ -9,7 +9,10 @@ const BUSY_MESSAGE = "Squeak is busy for a moment. Try again shortly.";
 
 const first = (v) => (Array.isArray(v) ? v[0] : v);
 
-/** [method, pattern, auth, handler(x, c, user, m) -> {status, body?}]; the handler sees the parsed body lazily via c.body(). */
+/**
+ * [method, pattern, auth, handler(x, c, user, m) -> {status, body?}, web?]; the handler sees the parsed body lazily via
+ * c.body(). `web: true` routes also take a signed-in browser person (x-squeak-account, see WEB below).
+ */
 const TABLE = [
   [
     "POST",
@@ -41,24 +44,28 @@ const TABLE = [
       status: 200,
       body: { ponds: await x.cliPonds.listPonds(user, c.url.searchParams.get("remote") || "") },
     }),
+    true,
   ],
   [
     "GET",
     new RegExp(`^/cli/ponds/(${ID})$`),
     true,
     async (x, _c, user, m) => ({ status: 200, body: await x.cliPonds.detail(m[1], user) }),
+    true,
   ],
   [
     "POST",
     new RegExp(`^/cli/ponds/(${ID})/invites$`),
     true,
     async (x, c, user, m) => ({ status: 201, body: await x.cliPonds.invite(m[1], user, await c.body()) }),
+    true,
   ],
   [
     "GET",
     new RegExp(`^/cli/ponds/(${ID})/invites$`),
     true,
     async (x, _c, user, m) => ({ status: 200, body: await x.cliPonds.listPondInvites(m[1], user) }),
+    true,
   ],
   [
     "DELETE",
@@ -68,6 +75,7 @@ const TABLE = [
       await x.cliPonds.cancelInvite(m[1], user, decodeURIComponent(m[2]));
       return { status: 204 };
     },
+    true,
   ],
   [
     "GET",
@@ -130,7 +138,11 @@ const TABLE = [
     "POST",
     new RegExp(`^/cli/ponds/(${ID})/events$`),
     true,
-    async (x, c, user, m) => ({ status: 201, body: await x.cliPonds.postEvent(m[1], user, c.duck, await c.body()) }),
+    async (x, c, user, m) => ({
+      status: 201,
+      body: await x.cliPonds.postEvent(m[1], user, c.duck, await c.body(), c.viaWeb === true),
+    }),
+    true,
   ],
   [
     "GET",
@@ -142,12 +154,14 @@ const TABLE = [
       const limit = Math.min(200, Math.max(1, Number.parseInt(q.get("limit") || "50", 10) || 50));
       return { status: 200, body: await x.cliPonds.events(m[1], user, after, limit, c.duck) };
     },
+    true,
   ],
   [
     "GET",
     new RegExp(`^/cli/ponds/(${ID})/state$`),
     true,
     async (x, c, user, m) => ({ status: 200, body: await x.cliPonds.stateOf(m[1], user, c.duck) }),
+    true,
   ],
   [
     "GET",
@@ -196,7 +210,7 @@ const ROUTES = [
     async run(x, c) {
       const { send, NO_STORE } = x;
       const hit = c.m;
-      const [, re, needsToken, handler] = hit;
+      const [, re, needsToken, handler, web] = hit;
       const out = (status, body, headers) => send(c.res, status, body, { ...NO_STORE, ...headers });
       const fail = (e) => {
         if (e instanceof CliError) return out(e.status, { error: e.code, message: e.message, ...(e.extra || {}) });
@@ -207,9 +221,20 @@ const ROUTES = [
       };
       try {
         let user = null;
+        let viaWeb = false;
         if (needsToken) {
+          // A person in a browser (web routes only): the account token the hosted-login handoff gave the web app. It wins
+          // over x-squeak-cli when present, and a bad one is a 401, never a fall back; it never acts as a Duck.
+          const account = first(c.req.headers["x-squeak-account"]);
           const given = first(c.req.headers["x-squeak-cli"]);
-          const t = typeof given === "string" ? x.scoped.verifyCliToken(x.deps.key, given, x.now()) : null;
+          viaWeb = web === true && account !== undefined;
+          const t = viaWeb
+            ? typeof account === "string"
+              ? x.scoped.verifyAppToken(x.deps.key, account, x.now())
+              : null
+            : typeof given === "string"
+              ? x.scoped.verifyCliToken(x.deps.key, given, x.now())
+              : null;
           if (!t) return out(401, { error: "not_signed_in", message: "Sign in first: run squeak login." });
           const rec = await x.namesOf(t.userId).catch(() => null);
           user = { userId: t.userId, email: t.email, name: (rec && rec.name) || t.email.split("@")[0] };
@@ -218,7 +243,8 @@ const ROUTES = [
         let parsed;
         const ctx = {
           ...c,
-          duck: typeof duck === "string" && duck ? duck : undefined,
+          duck: !viaWeb && typeof duck === "string" && duck ? duck : undefined,
+          viaWeb,
           body: async () => (parsed ??= await x.readJson(c.req, 64 * 1024)),
         };
         const m = re.exec(c.route);

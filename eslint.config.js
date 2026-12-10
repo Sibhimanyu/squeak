@@ -13,7 +13,7 @@ export default tseslint.config(
   },
   // webapp/ is TypeScript (tsc checks it); its build script is plain Node.
   {
-    files: ["webapp/scripts/**/*.mjs"],
+    files: ["webapp/scripts/**/*.mjs", "cli/web/scripts/**/*.mjs"],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: "module",
@@ -22,6 +22,6 @@ export default tseslint.config(
     rules: { "no-undef": "error", "no-unused-vars": "error" },
   },
   {
-    ignores: ["dist/", "webapp/dist/", "cli/dist/", "node_modules/"],
+    ignores: ["dist/", "webapp/dist/", "cli/dist/", "cli/web/dist/", "node_modules/"],
   },
 );

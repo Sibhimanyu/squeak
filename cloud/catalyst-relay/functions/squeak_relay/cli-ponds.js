@@ -446,12 +446,16 @@ function createCliPonds({ store, feed, now, mail, log = () => {}, random = Math.
 
   // ---- events and reading ----------------------------------------------------------------------------------------
 
-  async function postEvent(pondId, user, duckId, body) {
-    if (!duckId) throw err(400, "bad_request", "Say hello first: this call has to come from a Duck.");
+  /** `asPerson`: the browser's own post (no Duck): written as the person, `person:true`, a few kinds only. */
+  async function postEvent(pondId, user, duckId, body, asPerson = false) {
+    if (!duckId && !asPerson) throw err(400, "bad_request", "Say hello first: this call has to come from a Duck.");
     const { rows, state, duck } = await open(pondId, user, { duckId });
     const members = rows.members;
     const t = clock();
-    const { event, warnings, alloc } = plan(state, { now: t, members, seen: rows.seen, duck }, body);
+    const person = duck
+      ? undefined
+      : { userId: user.userId, name: (rows.members[user.userId] || {}).name || displayName(user) };
+    const { event, warnings, alloc } = plan(state, { now: t, members, seen: rows.seen, duck, person }, body);
     if (alloc === "task") event.task = await feed.append(`${pondId}-tasks`, { kind: "n", id: "t", doc: null });
     if (alloc === "question") event.question = await feed.append(`${pondId}-q`, { kind: "n", id: "q", doc: null });
     const wasPaused = state.paused;
@@ -468,7 +472,7 @@ function createCliPonds({ store, feed, now, mail, log = () => {}, random = Math.
       if (!wasPaused) warnings.push({ kind: "paused" });
     }
     // An overlapping claim also says so in the Room, so everyone sees it, not only the two Ducks.
-    if (event.kind === "claim" && warnings.some((w) => w.kind === "overlap")) {
+    if (duck && event.kind === "claim" && warnings.some((w) => w.kind === "overlap")) {
       const lines = [
         ...new Set(warnings.filter((w) => w.kind === "overlap").map((w) => `${w.duck.name} (${w.claim})`)),
       ];

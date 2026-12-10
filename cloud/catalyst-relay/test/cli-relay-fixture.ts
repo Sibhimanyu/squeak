@@ -33,6 +33,8 @@ export const RELAY_KEY = "k".repeat(43);
 export interface CliRelay {
   url: string;
   signIn(email: string, name: string): Promise<string>;
+  /** The account token the hosted-login handoff gives a browser (what the CLI's web app sends as x-squeak-account). */
+  webToken(email: string, name: string): Promise<string>;
   browserSession(user: { email: string; name: string } | null): void;
   mails: Array<{ to: string; subject: string; text: string; html: string }>;
   advance(ms: number): void;
@@ -106,6 +108,11 @@ export async function startCliRelay(): Promise<CliRelay> {
       const userId = userIdOf(email);
       rows.set(k("names", userId), JSON.stringify({ name, email, at: clock.t }));
       return scoped.issueCliToken(RELAY_KEY, userId, email, clock.t).token as string;
+    },
+    async webToken(email, name) {
+      const userId = userIdOf(email);
+      rows.set(k("names", userId), JSON.stringify({ name, email, at: clock.t }));
+      return scoped.issueAppToken(RELAY_KEY, userId, email, clock.t, 30 * 24 * 60 * 60 * 1000).token as string;
     },
     close: () =>
       new Promise<void>((r) => {

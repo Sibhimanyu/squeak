@@ -57,6 +57,9 @@ const DUCK_NAMES = [
   "Willow",
 ];
 
+/** What a person in a browser may post (cli/docs/api.md, "A person in a browser"). */
+const PERSON_KINDS = ["say", "answer", "task.add", "task.give"];
+
 const emptyState = () => ({
   seq: 0,
   ducks: {},
@@ -244,18 +247,21 @@ const toRefOf = (r) => ({ kind: r.kind, id: r.id, name: r.name });
  * ctx = { now, members, seen, duck }.
  */
 function plan(state, ctx, input) {
-  const duck = ctx.duck;
+  // A person in a browser has no Duck: they post as themselves (ctx.person = {userId, name}), with `person:true`, only these kinds.
+  const duck = ctx.duck || { id: "", owner: ctx.person };
   if (!input || typeof input.kind !== "string") throw bad("An event needs a kind.");
+  if (!ctx.duck && !PERSON_KINDS.includes(input.kind)) throw bad("A person can say, answer, add a Task or give one.");
   const base = {
     at: ctx.now,
     kind: input.kind,
-    duck: duckRef(duck),
-    person: input.person === true,
+    ...(ctx.duck
+      ? { duck: duckRef(ctx.duck), person: input.person === true }
+      : { member: { userId: ctx.person.userId, name: ctx.person.name }, person: true }),
   };
   const warnings = [];
   const inbox = [];
   const notify = (entry) => {
-    if (entry.duck === duck.id) return;
+    if (ctx.duck && entry.duck === duck.id) return;
     inbox.push(entry);
   };
   let wakes = false;
@@ -290,7 +296,7 @@ function plan(state, ctx, input) {
         else notify({ user: r.userId, why: "task" });
         wakes = true;
       } else {
-        const routed = routeTask(state, ctx, { title: ev.title, detail, paths }, duck.id);
+        const routed = routeTask(state, ctx, { title: ev.title, detail, paths }, duck.id || null);
         if (routed) {
           ev.routed = routed;
           ev.to = { kind: "duck", id: routed.to.id, name: routed.to.name };
@@ -568,6 +574,7 @@ function inboxItems(events, duck) {
 module.exports = {
   CliError,
   WAKE_CAP,
+  PERSON_KINDS,
   AWAY_MS,
   GOODBYE_MS,
   emptyState,

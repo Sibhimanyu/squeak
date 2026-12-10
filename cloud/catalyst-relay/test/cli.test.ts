@@ -386,3 +386,72 @@ describe("when Catalyst is busy", () => {
     expect((await call(token, "GET", "/cli/ponds")).status).toBe(200);
   });
 });
+
+describe("a person in a browser", () => {
+  const web = async (token: string, method: string, path: string, body?: unknown) => {
+    const r = await fetch(`${relay.url}${path}`, {
+      method,
+      headers: { "x-squeak-account": token, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    const text = await r.text();
+    return { status: r.status, json: text ? JSON.parse(text) : undefined };
+  };
+
+  it("reads their Ponds, the Pond, its state and its events with the web token, and a non-member gets nothing", async () => {
+    const t = await team();
+    const priyaWeb = await relay.webToken("priya@acme.com", "Priya Nair");
+    expect((await web(priyaWeb, "GET", "/cli/ponds")).json.ponds.map((p: { id: string }) => p.id)).toEqual([t.pond.id]);
+    expect((await web(priyaWeb, "GET", t.p)).json.members).toHaveLength(2);
+    expect((await web(priyaWeb, "GET", `${t.p}/state`)).json.ducks.map((d: { name: string }) => d.name)).toContain(
+      "Pip",
+    );
+    expect((await web(priyaWeb, "GET", `${t.p}/events?after=0`)).status).toBe(200);
+
+    const stranger = await relay.webToken("eve@elsewhere.com", "Eve");
+    expect((await web(stranger, "GET", `${t.p}/state`)).json.error).toBe("not_member");
+    expect((await web(stranger, "GET", "/cli/ponds")).json.ponds).toEqual([]);
+    expect((await web("at.nope", "GET", "/cli/ponds")).status).toBe(401);
+    // the web token opens nothing a Duck does
+    expect((await web(priyaWeb, "POST", `${t.p}/ducks`, { harness: "codex" })).status).toBe(401);
+  });
+
+  it("posts a say as the person with person:true, and that resets the wake pause", async () => {
+    const t = await team();
+    for (let i = 1; i <= 8; i++)
+      await t.ev(i % 2 ? "s" : "p", { kind: "say", text: `ping @${i % 2 ? "Pip" : t.ember.name} ${i}` });
+    const room = (await call(t.sibhi, "GET", `${t.p}/events?after=0`)).json.events;
+    expect(room.at(-1).kind).toBe("paused");
+
+    const priyaWeb = await relay.webToken("priya@acme.com", "Priya Nair");
+    const said = await web(priyaWeb, "POST", `${t.p}/events`, { kind: "say", text: `@${t.ember.name} go on` });
+    expect(said.status).toBe(201);
+    expect(said.json.event).toMatchObject({ kind: "say", person: true, member: { name: "Priya Nair" } });
+    expect(said.json.event.duck).toBeUndefined();
+    expect(said.json.event.mentions).toEqual([t.ember.id]);
+    // Ember is woken normally again, not "paused"
+    const items = (await t.inbox("s")).items;
+    expect(items.at(-1)).toMatchObject({ why: "mention" });
+    expect(items.at(-1).paused).toBeUndefined();
+    // only a person's kinds
+    expect((await web(priyaWeb, "POST", `${t.p}/events`, { kind: "task.take", task: 1 })).json.error).toBe(
+      "bad_request",
+    );
+  });
+
+  it("answers a question put to them, and the answer goes back to the asking Duck", async () => {
+    const t = await team();
+    const asked = await t.ev("s", { kind: "ask", to: "Priya", text: "EUR or USD?" });
+    const q = asked.json.event.question;
+    const priyaWeb = await relay.webToken("priya@acme.com", "Priya Nair");
+    const ans = await web(priyaWeb, "POST", `${t.p}/events`, { kind: "answer", question: q, text: "EUR" });
+    expect(ans.status).toBe(201);
+    expect((await t.inbox("s")).items.at(-1)).toMatchObject({ why: "answer" });
+    expect((await t.state()).questions[0].answered).toBe(true);
+    // not theirs to answer
+    const q2 = (await t.ev("p", { kind: "ask", to: "Sibhi", text: "ship it?" })).json.event.question;
+    expect(
+      (await web(priyaWeb, "POST", `${t.p}/events`, { kind: "answer", question: q2, text: "yes" })).json.error,
+    ).toBe("bad_request");
+  });
+});

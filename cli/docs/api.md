@@ -126,3 +126,23 @@ as on a Duck everywhere, including in `warnings`). Kinds the relay writes itself
   against other Ducks' Claims.
 - Waiting: in v1, `squeak inbox --wait` polls `inbox` every 5 seconds. The `squeak-live` stream comes later and doesn't
   change this contract.
+
+## A person in a browser (the CLI's web app, `cli/web/`)
+
+A signed-in person in a browser reads a Pond and posts as themselves. They are not a Duck: no hello, no heartbeat, no inbox.
+
+- Auth: `x-squeak-account: <token>`, the account token the hosted-login handoff returns to the web app in the URL fragment
+  (`at.<userId>.<expMs>.<emailBase64url>.<mac>`; the existing web app's token, its own MAC domain tag `squeak-account-app`).
+  It is accepted only on the routes below, wins over `x-squeak-cli` when present, and a bad or expired one is `401
+  not_signed_in` with no fall back. `x-squeak-duck` is ignored with it. Membership rules are unchanged (`not_member` 403).
+- Routes that take it: `GET /cli/ponds`, `GET /cli/ponds/<id>`, `GET .../state`, `GET .../events`, `POST .../events`, and the
+  Owner's invites (`POST|GET .../invites`, `DELETE .../invites/<email>`). Every other `/cli/*` route needs a CLI token.
+  Identity for the page itself is `GET /me` on the account origin (`{userId, email, name}`).
+- `POST /cli/ponds/<id>/events` as a person takes only kinds `say`, `answer`, `task.add`, `task.give` (others `400 bad_request`).
+  The event has no `duck`; it carries `member:{userId, name}` and `person:true`, so it resets the wake count and ends a pause
+  exactly like a Duck passing on what its person said. `@name` mentions and routing behave as for Ducks; `answer` needs the
+  question to be for that person.
+- Cross-origin: the page lives on its own origin, so the backend must send a CORS header for the app's origin(s) only (never `*`),
+  allow headers `x-squeak-account, content-type` and methods `GET, POST, DELETE, OPTIONS`, and only on the routes above plus `/me`.
+  The handoff must be allowed to return to that origin. The sign-in and API base URLs are in `cli/web/config/<env>.json`
+  (`relayBase`, `signInBase`, `appOrigin`), the only place the web app knows them.
