@@ -1067,7 +1067,7 @@ describe("history reconcile", () => {
     parentMessageId: "",
     ...over,
   });
-  function rig(history: HistoryMessage[]) {
+  function rig(history: HistoryMessage[], ready?: () => boolean) {
     const t = setup();
     const run = vi.fn(async (_: string, fields: Record<string, string>) =>
       fields.discover ? { ok: true, historyThreads: [] } : { ok: true, history },
@@ -1079,6 +1079,7 @@ describe("history reconcile", () => {
       service: t.running!.service,
       echoes,
       ownerId: OWNER,
+      ...(ready ? { ready } : {}),
     });
     return { t, run, reconciler, echoes };
   }
@@ -1097,6 +1098,16 @@ describe("history reconcile", () => {
     expect(run).toHaveBeenCalledWith("history", expect.objectContaining({ chat: "CT_1", limit: "100" }));
     const again = await reconciler.trigger("manual");
     expect(again.imported).toBe(0);
+    expect(t.posted).toHaveLength(1);
+  });
+
+  it("reads no history while the pasted handler is stale, and imports once it is current", async () => {
+    let current = false;
+    const { t, run, reconciler } = rig([row()], () => current);
+    expect(await reconciler.trigger("start")).toMatchObject({ imported: 0, failed: 0 });
+    expect(run).not.toHaveBeenCalled();
+    current = true;
+    expect(await reconciler.trigger("version")).toMatchObject({ imported: 1 });
     expect(t.posted).toHaveLength(1);
   });
 
