@@ -1,0 +1,104 @@
+// @vitest-environment jsdom
+// What a person sees on Home and on a Pond, through the views and a fake relay: a Question for them can be answered from
+// Home, and the Board appears only when two Ducks' claims meet.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act } from "preact/test-utils";
+import { render } from "preact";
+import type { Api } from "../src/api";
+import { PondsList } from "../src/views/ponds";
+import { PondPage } from "../src/views/pond";
+import type { BoardDuck, PondState } from "../src/types";
+
+const priya = { userId: "u-p", name: "Priya Nair" };
+const sibhi = { userId: "u-s", name: "Sibhi Raj" };
+const me = { ...priya, email: "p@x.com" };
+const pond = { id: "pd1", name: "payments", remote: "github.com/acme/payments", role: "owner" as const, createdAt: 1 };
+const ember = { id: "d1", name: "Ember", harness: "claude-code", owner: sibhi };
+const pip = { id: "d2", name: "Pip", harness: "codex", owner: priya };
+const duck = (d: typeof ember, claim: string[]): BoardDuck => ({
+  ...d,
+  presence: "active",
+  lastSeen: 1,
+  claim,
+  changed: [],
+  state: "idle",
+});
+const stateOf = (claims: [string[], string[]], asked = true): PondState => ({
+  pond,
+  members: [
+    { ...sibhi, email: "s@x.com", role: "owner" },
+    { ...priya, email: "p@x.com", role: "member" },
+  ],
+  ducks: [duck(ember, claims[0]), duck(pip, claims[1])],
+  tasks: [],
+  questions: asked ? [{ n: 1, to: priya, from: ember, text: "Refunds in EUR or USD?", answered: false }] : [],
+  seq: 5,
+});
+
+const fakeApi = (state: PondState, post = vi.fn(async () => ({ status: "ok" as const, value: {} }))): Api =>
+  ({
+    ponds: async () => ({ status: "ok", value: [pond] }),
+    state: async () => ({ status: "ok", value: state }),
+    events: async () => ({ status: "ok", value: { events: [], seq: 5 } }),
+    pond: async () => ({ status: "ok", value: { pond, members: state.members, invites: [] } }),
+    post,
+  }) as unknown as Api;
+
+let host: HTMLElement | null = null;
+afterEach(() => {
+  if (host) render(null, host);
+  host?.remove();
+  host = null;
+});
+const mount = async (ui: preact.VNode) => {
+  host = document.createElement("div");
+  document.body.append(host);
+  await act(() => render(ui, host!));
+  await act(() => new Promise((r) => setTimeout(r, 20)));
+  return host;
+};
+
+describe("Home", () => {
+  it("shows a Question for you with its Pond and lets you answer it right there", async () => {
+    const post = vi.fn(async () => ({ status: "ok" as const, value: {} }));
+    const el = await mount(<PondsList api={fakeApi(stateOf([["a/**"], ["b/**"]]), post)} me={me} onEnded={() => {}} />);
+    expect(el.querySelector(".needs")?.textContent).toContain("Refunds in EUR or USD?");
+    expect(el.querySelector(".needs")?.textContent).toContain("payments");
+    const input = el.querySelector<HTMLInputElement>(".needs input")!;
+    await act(() => {
+      input.value = "USD";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(() => {
+      el.querySelector<HTMLFormElement>(".needs form")!.dispatchEvent(
+        new Event("submit", { cancelable: true, bubbles: true }),
+      );
+    });
+    expect(post).toHaveBeenCalledWith("pd1", { kind: "answer", question: 1, text: "USD" });
+  });
+
+  it("shows nothing for Needs you when nothing waits", async () => {
+    const el = await mount(
+      <PondsList api={fakeApi(stateOf([["a/**"], ["b/**"]], false))} me={me} onEnded={() => {}} />,
+    );
+    expect(el.querySelector(".needs")).toBeNull();
+    expect(el.textContent).toContain("payments");
+  });
+});
+
+describe("a Pond's Board", () => {
+  const page = (state: PondState) =>
+    mount(<PondPage api={fakeApi(state)} me={me} id="pd1" tab="board" onEnded={() => {}} />);
+  it("is not on the page when no two Ducks claim the same ground", async () => {
+    const el = await page(stateOf([["src/refunds/**"], ["src/invoices/**"]]));
+    expect(el.querySelector('[aria-label="Board"]')).toBeNull();
+    expect(el.textContent).toContain("src/refunds/**");
+  });
+  it("appears with both claims when two Ducks' paths meet", async () => {
+    const el = await page(stateOf([["src/refunds/**"], ["src/refunds/shared/**"]]));
+    const board = el.querySelector('[aria-label="Board"]')!;
+    expect(board.textContent).toContain("Ember");
+    expect(board.textContent).toContain("Pip");
+    expect(board.textContent).toContain("src/refunds/shared/**");
+  });
+});

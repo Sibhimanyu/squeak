@@ -3,6 +3,7 @@
 //   npm run cli:web:dev            then open the printed address
 // One port: the built app is served from cli/web/dist and `/relay/*` is proxied to the local relay (so no CORS, and the
 // page's relayBase is the path `/relay`).
+import { networkInterfaces } from "node:os";
 import { execFileSync } from "node:child_process";
 import { createServer, request } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -37,6 +38,7 @@ const s = (body: object) => call(sibhi, "POST", `${p}/events`, body, ember.id);
 const q = (body: object) => call(priya, "POST", `${p}/events`, body, pip.id);
 await s({ kind: "goal", text: "Refund endpoint and its tests" });
 await s({ kind: "claim", paths: ["src/refunds/**"] });
+await q({ kind: "claim", paths: ["src/invoices/**", "src/refunds/shared/**"] });
 await q({ kind: "goal", text: "Fix the rounding bug in invoices" });
 await call(sibhi, "POST", `${p}/ducks/${ember.id}/beat`, { branch: "refunds-api", changed: ["src/refunds/api.ts"] });
 await s({ kind: "say", text: "I am taking the refund endpoint. @Pip can you cover invoice rounding?" });
@@ -60,6 +62,8 @@ const types: Record<string, string> = {
   ".css": "text/css",
   ".svg": "image/svg+xml",
   ".map": "application/json",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
 };
 execFileSync("node", [path.join(here, "build.mjs")], {
   stdio: "inherit",
@@ -87,9 +91,13 @@ createServer(async (req, res) => {
   } catch {
     res.writeHead(404).end();
   }
-}).listen(port, "127.0.0.1", () => {
+}).listen(port, "0.0.0.0", () => {
   const exp = Date.now() + 29 * 24 * 3600 * 1000;
+  const lan = Object.values(networkInterfaces())
+    .flat()
+    .find((i) => i && i.family === "IPv4" && !i.internal)?.address;
   console.log(
-    `CLI web on a local in-memory relay. Open (signs in as Priya):\n  http://localhost:${port}/#squeak-token=${token}&exp=${exp}`,
+    `CLI web on a local in-memory relay. Open (signs in as Priya):\n  http://localhost:${port}/#squeak-token=${token}&exp=${exp}` +
+      (lan ? `\nOn your phone (same Wi-Fi):\n  http://${lan}:${port}/#squeak-token=${token}&exp=${exp}` : ""),
   );
 });

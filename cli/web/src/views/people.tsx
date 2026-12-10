@@ -1,10 +1,10 @@
 import { useState } from "preact/hooks";
 import type { Api } from "../api.js";
-import { Avatar } from "../marks.js";
 import type { PondData } from "./pond.js";
 import { CopyLine } from "./copy.js";
 
-export function People({
+/** The pond header's "Invite a teammate": opens an inline panel with the email field, the result and who is still waiting. */
+export function InviteButton({
   api,
   data,
   onChanged,
@@ -15,11 +15,12 @@ export function People({
   onChanged: () => Promise<void>;
   onEnded: () => void;
 }) {
+  const [open, setOpen] = useState(false);
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [sent, setSent] = useState<{ pasteLine: string; mailed: boolean; email: string } | null>(null);
-  const owner = data.pond.role === "owner";
+  if (data.pond.role !== "owner") return null;
   const fail = (r: { status: string; message?: string }) => {
     if (r.status === "unauthorized") return onEnded();
     setErr(
@@ -44,19 +45,12 @@ export function People({
     await onChanged();
   };
   return (
-    <div class="people">
-      <ul class="members">
-        {data.members.map((m) => (
-          <li key={m.userId}>
-            <Avatar name={m.name} />
-            <span>{m.name}</span>
-            <span class="muted">{m.role === "owner" ? "Owner" : "Member"}</span>
-          </li>
-        ))}
-      </ul>
-      {owner && (
-        <>
-          <h3>Invite</h3>
+    <div class="invite-wrap">
+      <button class="btn onpond" aria-expanded={open} onClick={() => setOpen(!open)}>
+        Invite a teammate
+      </button>
+      {open && (
+        <div class="invite-panel">
           <form class="invite" onSubmit={invite}>
             <input
               type="email"
@@ -64,8 +58,9 @@ export function People({
               onInput={(e) => setEmail((e.currentTarget as HTMLInputElement).value)}
               placeholder="teammate@company.com"
               aria-label="Email to invite"
+              autoFocus
             />
-            <button class="primary" disabled={busy || !email.trim()}>
+            <button class="btn" disabled={busy || !email.trim()}>
               Invite
             </button>
           </form>
@@ -85,25 +80,18 @@ export function People({
             </div>
           )}
           {data.invites && data.invites.length > 0 && (
-            <>
-              <h3>Waiting to join</h3>
-              <ul class="members">
-                {data.invites.map((i) => (
-                  <li key={i.email}>
-                    <span>{i.email}</span>
-                    <button
-                      class="link"
-                      onClick={() => void cancel(i.email)}
-                      aria-label={`Cancel invite for ${i.email}`}
-                    >
-                      Cancel
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
+            <ul class="waiting-list">
+              {data.invites.map((i) => (
+                <li key={i.email}>
+                  <span>{i.email} is waiting to join</span>
+                  <button class="link" onClick={() => void cancel(i.email)} aria-label={`Cancel invite for ${i.email}`}>
+                    Cancel
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
-        </>
+        </div>
       )}
     </div>
   );

@@ -2,9 +2,10 @@ import { useEffect, useState } from "preact/hooks";
 import { createApi, type Api } from "./api.js";
 import type { AppConfig } from "./config.js";
 import { clearToken, handoffUrl, readSigninNote, readToken, type KeyValueStore, type Provider } from "./session.js";
-import { parseRoute, routeHash, type Route } from "./router.js";
+import { parseRoute, type Route } from "./router.js";
 import type { Me } from "./types.js";
 import { PondsList } from "./views/ponds.js";
+import { Avatar } from "./marks.js";
 import { PondPage } from "./views/pond.js";
 
 type Auth =
@@ -93,14 +94,22 @@ export function App({ config, storage }: { config: AppConfig; storage: KeyValueS
 
   const { me, api } = auth;
   return (
-    <div class="shell">
+    <div class={`shell${route.name === "pond" ? " on-pond" : ""}`}>
       <header class="top">
         <a class="brand" href="#/ponds" aria-label="Squeak Ponds">
-          <img src="brand/squeak-duck-full-color.svg" alt="" width="30" height="27" />
-          <span>Squeak</span>
+          <img
+            src={
+              route.name === "pond"
+                ? "brand/squeak-lockup-horizontal-paper.svg"
+                : "brand/squeak-lockup-horizontal-ink.svg"
+            }
+            alt="Squeak"
+            height="24"
+          />
         </a>
         <span class="who">
-          {me.name || me.email}
+          <span class="who-name">{me.name || me.email}</span>
+          <Avatar name={me.name || me.email} uid={me.userId} />
           <button class="link" onClick={signOut}>
             Sign out
           </button>
@@ -109,15 +118,7 @@ export function App({ config, storage }: { config: AppConfig; storage: KeyValueS
       {route.name === "ponds" ? (
         <PondsList api={api} me={me} onEnded={sessionEnded} />
       ) : (
-        <PondPage
-          key={route.id}
-          api={api}
-          me={me}
-          id={route.id}
-          tab={route.tab}
-          onEnded={sessionEnded}
-          go={(r) => (window.location.hash = routeHash(r))}
-        />
+        <PondPage key={route.id} api={api} me={me} id={route.id} tab={route.tab} onEnded={sessionEnded} />
       )}
     </div>
   );

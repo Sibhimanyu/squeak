@@ -56,6 +56,8 @@ export type RoomItem =
       who: string;
       mine: boolean;
       person: boolean;
+      /** The person it belongs to (the Duck's owner, or the poster): their colour. */
+      uid: string;
       text: string;
       mentions: string[];
     }
@@ -73,10 +75,16 @@ export type RoomItem =
       forMe: boolean;
     };
 
-const who = (e: PondEvent, me: Pick<Me, "userId">): { label: string; mine: boolean; person: boolean } => {
-  if (e.duck) return { label: duckLabel(e.duck, me), mine: e.duck.owner.userId === me.userId, person: false };
+const who = (e: PondEvent, me: Pick<Me, "userId">): { label: string; mine: boolean; person: boolean; uid: string } => {
+  if (e.duck)
+    return {
+      label: duckLabel(e.duck, me),
+      mine: e.duck.owner.userId === me.userId,
+      person: false,
+      uid: e.duck.owner.userId,
+    };
   const m = e.member;
-  return { label: m ? m.name : "Someone", mine: !!m && m.userId === me.userId, person: true };
+  return { label: m ? m.name : "Someone", mine: !!m && m.userId === me.userId, person: true, uid: m?.userId ?? "" };
 };
 
 /**
@@ -99,6 +107,7 @@ export function roomItems(events: PondEvent[], me: Pick<Me, "userId">, questions
             who: w.label,
             mine: w.mine,
             person: w.person,
+            uid: w.uid,
             text: e.text ?? "",
             mentions: e.mentions ?? [],
           });
@@ -122,6 +131,7 @@ export function roomItems(events: PondEvent[], me: Pick<Me, "userId">, questions
           who: w.label,
           mine: w.mine,
           person: true,
+          uid: w.uid,
           text: `Answered q${e.question}: ${e.text ?? ""}`,
           mentions: [],
         });
@@ -185,6 +195,36 @@ export const mergeEvents = (have: PondEvent[], fresh: PondEvent[]): PondEvent[] 
   const add = fresh.filter((e) => !seen.has(e.seq));
   return add.length ? [...have, ...add].sort((a, b) => a.seq - b.seq) : have;
 };
+
+// ---- the crew's page ----------------------------------------------------------------------------------------------
+
+/** The Questions waiting on this person: the Home's "Needs you" and the Room's pinned card. */
+export const askedOf = (state: Pick<PondState, "questions">, me: Pick<Me, "userId">): Question[] =>
+  state.questions.filter((q) => !q.answered && q.to.userId === me.userId);
+
+export interface Overlap {
+  a: BoardDuck;
+  b: BoardDuck;
+  /** The claimed path of each Duck that meets the other's. */
+  pathA: string;
+  pathB: string;
+}
+const stem = (glob: string): string => glob.replace(/\/?\*+$/, "").replace(/\/+$/, "");
+const meets = (x: string, y: string): boolean => {
+  const a = stem(x);
+  const b = stem(y);
+  return a === b || a === "" || b === "" || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+};
+/** Where two Ducks' claimed paths meet (the same path, or one inside the other's folder), once per pair of claims. */
+export function claimOverlaps(ducks: BoardDuck[]): Overlap[] {
+  const out: Overlap[] = [];
+  ducks.forEach((a, i) => {
+    for (const b of ducks.slice(i + 1))
+      for (const pathA of a.claim)
+        for (const pathB of b.claim) if (meets(pathA, pathB)) out.push({ a, b, pathA, pathB });
+  });
+  return out;
+}
 
 // ---- Tasks ---------------------------------------------------------------------------------------------------------
 

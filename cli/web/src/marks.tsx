@@ -53,16 +53,40 @@ export function StateMark({ mark }: { mark: Mark }) {
   return mark === "tide" ? <Tide /> : mark === "triangle" ? <Triangle /> : null;
 }
 
-const hueOf = (key: string): number => {
+/** The crew's colours: one per person, outside the duck's yellow band. Chosen by user id, so a person keeps theirs everywhere. */
+const CREW: { c: string; soft: string }[] = [
+  { c: "#C8366B", soft: "#FBE6EE" },
+  { c: "#13877B", soft: "#DDF1EE" },
+  { c: "#6B5BD6", soft: "#E8E5FA" },
+  { c: "#2A6FB8", soft: "#DFEAF7" },
+  { c: "#C8532B", soft: "#FBE7DE" },
+  { c: "#3F8F3F", soft: "#E1F1DE" },
+];
+const hash = (key: string): number => {
   let h = 0;
   for (const c of key) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  // the duck's yellow band (about 35 to 65 degrees) is left alone
-  return 70 + (h % 290);
+  return h;
 };
-export function Avatar({ name }: { name: string }) {
+export const crewStyle = (key: string): Record<string, string> => {
+  const p = CREW[hash(key) % CREW.length]!;
+  return { "--c": p.c, "--soft": p.soft };
+};
+/** Deep colours for a Pond's card, by Pond id. */
+const POND_COLOURS = ["#2B3A67", "#13877B", "#B03A5E", "#5B4BC4", "#2A6FB8", "#A24E1E"];
+export const pondColour = (id: string): string => POND_COLOURS[hash(id) % POND_COLOURS.length]!;
+
+export const initials = (name: string): string => {
+  const w = name.trim().split(/\s+/).filter(Boolean);
+  return ((w[0]?.[0] ?? "?") + (w.length > 1 ? (w.at(-1)?.[0] ?? "") : "")).toUpperCase();
+};
+export function Avatar({ name, uid, big }: { name: string; uid: string; big?: boolean }) {
   return (
-    <span class="avatar" style={{ "--h": String(hueOf(name)) }} aria-hidden="true">
-      {(name.trim()[0] ?? "?").toUpperCase()}
+    <span class={`avatar${big ? " big" : ""}`} style={crewStyle(uid)} aria-hidden="true">
+      {initials(name)}
     </span>
   );
+}
+/** The brand duck silhouette, tinted by its person's colour (never redrawn: the mask is brand/logo/svg). */
+export function DuckGlyph({ uid, small }: { uid: string; small?: boolean }) {
+  return <span class={`duckglyph${small ? " small" : ""}`} style={crewStyle(uid)} aria-hidden="true" />;
 }

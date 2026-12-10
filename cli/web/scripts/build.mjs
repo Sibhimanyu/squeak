@@ -39,4 +39,22 @@ await cp(
   path.join(root, "..", "..", "brand/logo/svg/squeak-duck-full-color.svg"),
   path.join(out, "brand", "squeak-duck-full-color.svg"),
 );
+const brand = path.join(root, "..", "..", "brand");
+for (const f of [
+  "squeak-lockup-horizontal-ink.svg",
+  "squeak-lockup-horizontal-paper.svg",
+  "squeak-duck-silhouette.svg",
+])
+  await cp(path.join(brand, "logo/svg", f), path.join(out, "brand", f));
+await mkdir(path.join(out, "fonts"), { recursive: true });
+for (const f of [
+  "Figtree/Figtree-400.ttf",
+  "Figtree/Figtree-600.ttf",
+  "Figtree/Figtree-700.ttf",
+  "Inter/Inter-Regular.otf",
+  "Inter/Inter-Medium.otf",
+  "Inter/Inter-SemiBold.otf",
+  "JetBrainsMono/JetBrainsMono-Regular.ttf",
+])
+  await cp(path.join(brand, "fonts", f), path.join(out, "fonts", path.basename(f)));
 console.log(`built ${out} (${env}, relay ${config.relayBase})`);

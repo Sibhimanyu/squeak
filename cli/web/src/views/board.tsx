@@ -1,46 +1,32 @@
-import { boardOrder, duckLabel, harnessLabel, markOf, ago } from "../model.js";
-import type { Me } from "../types.js";
-import { StateMark } from "../marks.js";
+import { claimOverlaps } from "../model.js";
+import { DuckGlyph, crewStyle } from "../marks.js";
 import type { PondData } from "./pond.js";
 
-const STATE_WORDS = { working: "Working", waiting: "Waiting for a person", idle: "Idle" } as const;
-
-export function Board({ data, me }: { data: PondData; me: Me }) {
-  const ducks = boardOrder(data.state.ducks);
-  const now = Date.now();
-  if (!ducks.length)
-    return <p class="muted pad">No Ducks here right now. When someone's agent says hello it shows up here.</p>;
+/** The Board: only when two Ducks' claimed paths meet. Claims otherwise live on the Duck cards. */
+export function Board({ data }: { data: PondData }) {
+  const overlaps = claimOverlaps(data.state.ducks);
+  if (!overlaps.length) return null;
   return (
-    <ul class="board">
-      {ducks.map((d) => (
-        <li key={d.id} class={`duck ${d.state}`}>
-          <div class="duck-head">
-            <strong>{d.name}</strong>
-            <span class="muted">
-              {d.owner.userId === me.userId ? "yours" : d.owner.name} · {harnessLabel(d.harness)}
-            </span>
-            <span class="slot" title={STATE_WORDS[d.state]}>
-              <StateMark mark={markOf(d.state)} />
-            </span>
-          </div>
-          <p class="sr">
-            {duckLabel(d, me)}: {STATE_WORDS[d.state]}
-          </p>
-          {d.goal ? <p class="goal">{d.goal}</p> : d.intent ? <p class="goal muted">{d.intent}</p> : null}
-          <div class="chips">
-            {d.branch && <span class="chip mono">{d.branch}</span>}
-            {d.claim.map((c) => (
-              <span class="chip mono claim" key={c} title="Claimed path">
-                {c}
+    <section class="lanes" aria-label="Board">
+      <h2>Board: paths in both hands</h2>
+      <ul>
+        {overlaps.map((o) => (
+          <li key={`${o.a.id}${o.pathA}${o.b.id}${o.pathB}`} class="lane">
+            {[
+              { d: o.a, p: o.pathA },
+              { d: o.b, p: o.pathB },
+            ].map(({ d, p }) => (
+              <span class="side" key={d.id}>
+                <DuckGlyph uid={d.owner.userId} small />
+                <b>{d.name}</b>
+                <span class="claim" style={crewStyle(d.owner.userId)}>
+                  {p}
+                </span>
               </span>
             ))}
-            {d.task !== undefined && <span class="chip">Task #{d.task}</span>}
-          </div>
-          <p class="muted small">
-            {d.presence === "away" ? "Away · " : ""}seen {ago(d.lastSeen, now)}
-          </p>
-        </li>
-      ))}
-    </ul>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

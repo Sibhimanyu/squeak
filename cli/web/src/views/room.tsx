@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import type { Api } from "../api.js";
-import { ago, insertMention, mentionAt, mentionOptions, roomItems, type RoomItem } from "../model.js";
+import { askedOf, ago, insertMention, mentionAt, mentionOptions, roomItems, type RoomItem } from "../model.js";
 import type { Me } from "../types.js";
-import { Avatar } from "../marks.js";
-import { Triangle } from "../marks.js";
+import { DuckGlyph, Avatar, Triangle } from "../marks.js";
 import type { PondData } from "./pond.js";
+import { PinnedQuestion } from "./answer.js";
 
 export function Room({
   api,
@@ -12,62 +12,50 @@ export function Room({
   data,
   onPosted,
   onEnded,
+  pinQuestions,
 }: {
   api: Api;
   me: Me;
   data: PondData;
   onPosted: () => Promise<void>;
   onEnded: () => void;
+  /** Show the Questions waiting on this person at the top of the panel (on a phone the page shows them above everything). */
+  pinQuestions: boolean;
 }) {
-  const items = roomItems(data.events, me, data.state.questions);
-  const end = useRef<HTMLDivElement>(null);
-  const last = items.at(-1)?.key;
-  // Follow the end of the Room when a new line arrives, unless the person has scrolled up to read.
-  const pinned = useRef(true);
-  useEffect(() => {
-    if (pinned.current) end.current?.scrollIntoView({ block: "end" });
-  }, [last]);
+  const asked = askedOf(data.state, me);
+  const waiting = new Set(asked.map((q) => q.n));
+  // Newest first, with the Questions pinned on top shown there only.
+  const items = roomItems(data.events, me, data.state.questions)
+    .filter((it) => !(it.type === "question" && waiting.has(it.n)))
+    .reverse();
   const now = Date.now();
   return (
-    <>
-      <div
-        class="room"
-        onScroll={(e) => {
-          const el = e.currentTarget as HTMLDivElement;
-          pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-        }}
-      >
-        {items.length === 0 && <p class="muted pad">Nothing has been said yet. Say something below.</p>}
-        {items.map((it) => (
-          <Item key={it.key} it={it} now={now} api={api} pondId={data.pond.id} onPosted={onPosted} onEnded={onEnded} />
+    <aside class="room-panel" aria-label="Room">
+      <div class="room-head">
+        <h2>Room</h2>
+        <span class="muted">Newest first</span>
+      </div>
+      {pinQuestions &&
+        asked.map((q) => (
+          <PinnedQuestion key={q.n} api={api} pondId={data.pond.id} q={q} onPosted={onPosted} onEnded={onEnded} />
         ))}
-        <div ref={end} />
+      <div class="room">
+        {items.length === 0 && <p class="muted">Nothing has been said yet. Say something below.</p>}
+        {items.map((it) => (
+          <Item key={it.key} it={it} now={now} />
+        ))}
       </div>
       <Composer api={api} me={me} data={data} onPosted={onPosted} onEnded={onEnded} />
-    </>
+    </aside>
   );
 }
 
-function Item({
-  it,
-  now,
-  api,
-  pondId,
-  onPosted,
-  onEnded,
-}: {
-  it: RoomItem;
-  now: number;
-  api: Api;
-  pondId: string;
-  onPosted: () => Promise<void>;
-  onEnded: () => void;
-}) {
+function Item({ it, now }: { it: RoomItem; now: number }) {
   if (it.type === "note") return <p class="note">{it.text}</p>;
   if (it.type === "line")
     return (
       <div class={`line${it.mine ? " mine" : ""}`}>
-        <Avatar name={it.who} />
+        {it.person ? <Avatar name={it.who} uid={it.uid} /> : <DuckGlyph uid={it.uid} />}
         <div>
           <div class="by">
             <strong>{it.who}</strong> <span class="muted">{ago(it.at, now)}</span>
@@ -78,94 +66,44 @@ function Item({
     );
   if (it.type === "milestone")
     return (
-      <div class="card milestone">
-        <div class="by">
-          <strong>{it.title}</strong>{" "}
-          <span class="muted">
-            {it.who} · {ago(it.at, now)}
-          </span>
+      <div class="line">
+        <span class="spacer" />
+        <div>
+          <div class="by">
+            <strong>{it.title}</strong>
+            <span class="muted">
+              {it.who} · {ago(it.at, now)}
+            </span>
+          </div>
+          {it.text && <p class="text">{it.text}</p>}
+          {it.pr && (
+            <a class="pr" href={safeHref(it.pr)} rel="noreferrer noopener" target="_blank">
+              {it.pr.replace(/^https?:\/\/(www\.)?/, "")}
+            </a>
+          )}
         </div>
-        {it.text && <p class="text">{it.text}</p>}
-        {it.pr && (
-          <a href={safeHref(it.pr)} rel="noreferrer noopener" target="_blank">
-            {it.pr}
-          </a>
-        )}
       </div>
     );
-  return <Question it={it} now={now} api={api} pondId={pondId} onPosted={onPosted} onEnded={onEnded} />;
-}
-
-const safeHref = (u: string): string => (/^https?:\/\//.test(u) ? u : "#");
-
-function Question({
-  it,
-  now,
-  api,
-  pondId,
-  onPosted,
-  onEnded,
-}: {
-  it: Extract<RoomItem, { type: "question" }>;
-  now: number;
-  api: Api;
-  pondId: string;
-  onPosted: () => Promise<void>;
-  onEnded: () => void;
-}) {
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const answer = async (e: Event) => {
-    e.preventDefault();
-    if (!text.trim() || busy) return;
-    setBusy(true);
-    const r = await api.post(pondId, { kind: "answer", question: it.n, text: text.trim() });
-    setBusy(false);
-    if (r.status === "unauthorized") return onEnded();
-    if (r.status !== "ok")
-      return setErr(r.status === "refused" ? r.message : "Squeak can't be reached right now. Try again.");
-    setText("");
-    await onPosted();
-  };
   return (
-    <div class={`card question${it.forMe && !it.answered ? " forme" : ""}`}>
-      <div class="by">
-        {!it.answered && <Triangle />}
-        <strong>
-          {it.who} asks {it.to}
-        </strong>{" "}
-        <span class="muted">
-          q{it.n} · {ago(it.at, now)}
-        </span>
+    <div class="line">
+      <span class="spacer">{!it.answered && <Triangle />}</span>
+      <div>
+        <div class="by">
+          <strong>
+            {it.who} asks {it.to}
+          </strong>
+          <span class="muted">
+            q{it.n} · {ago(it.at, now)}
+          </span>
+        </div>
+        <p class="text">{it.text}</p>
+        <p class="muted">{it.answered ? "Answered" : `Waiting for ${it.to}`}</p>
       </div>
-      <p class="text">{it.text}</p>
-      {it.answered ? (
-        <p class="muted">Answered</p>
-      ) : it.forMe ? (
-        <form class="answer" onSubmit={answer}>
-          <input
-            value={text}
-            onInput={(e) => setText((e.currentTarget as HTMLInputElement).value)}
-            placeholder="Your answer"
-            aria-label={`Answer q${it.n}`}
-            maxLength={4000}
-          />
-          <button class="primary" disabled={busy || !text.trim()}>
-            Answer
-          </button>
-          {err && (
-            <p class="error" role="alert">
-              {err}
-            </p>
-          )}
-        </form>
-      ) : (
-        <p class="muted">Waiting for {it.to}</p>
-      )}
     </div>
   );
 }
+
+const safeHref = (u: string): string => (/^https?:\/\//.test(u) ? u : "#");
 
 function Composer({
   api,
@@ -247,7 +185,7 @@ function Composer({
         value={text}
         rows={2}
         maxLength={4000}
-        placeholder={`Say something to the Room as ${me.name || "yourself"}. @ picks a Duck or a person.`}
+        placeholder="Say something. @ to mention"
         aria-label="Say something to the Room"
         onInput={(e) => {
           const t = e.currentTarget as HTMLTextAreaElement;
@@ -276,10 +214,10 @@ function Composer({
             {err}
           </span>
         ) : (
-          <span class="muted">Posts as you. Ducks are woken only when you @ them.</span>
+          <span class="muted">Ducks wake only when you @ them.</span>
         )}
-        <button class="primary" disabled={busy || !text.trim()}>
-          Send
+        <button class="btn outline" disabled={busy || !text.trim()}>
+          Say
         </button>
       </div>
     </form>

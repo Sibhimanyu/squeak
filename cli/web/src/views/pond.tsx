@@ -1,13 +1,29 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import { askedOf, ago, boardOrder, harnessLabel, markOf } from "../model.js";
 import type { Api } from "../api.js";
 import { mergeEvents } from "../model.js";
 import { startPolling } from "../poller.js";
-import { routeHash, type Route, type Tab } from "../router.js";
-import type { Invite, Me, Member, Pond, PondEvent, PondState } from "../types.js";
+import { routeHash, type Tab } from "../router.js";
+
+/** True on a phone-width screen: the Room goes below the People and the Questions for you go to the top. */
+export function useNarrow(): boolean {
+  const q = typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(max-width: 1000px)") : null;
+  const [narrow, set] = useState(q?.matches ?? false);
+  useEffect(() => {
+    if (!q) return;
+    const on = () => set(q.matches);
+    q.addEventListener("change", on);
+    return () => q.removeEventListener("change", on);
+  }, []);
+  return narrow;
+}
+import type { BoardDuck, Invite, Me, Member, Pond, PondEvent, PondState } from "../types.js";
 import { Room } from "./room.js";
 import { Board } from "./board.js";
 import { Tasks } from "./tasks.js";
-import { People } from "./people.js";
+import { InviteButton } from "./people.js";
+import { PinnedQuestion } from "./answer.js";
+import { Avatar, DuckGlyph, StateMark, crewStyle } from "../marks.js";
 
 /** The relay holds the events request open this long (seconds) until something new arrives: one request per wait, not one per 4 s. */
 const HOLD_SECONDS = 50;
@@ -29,14 +45,12 @@ export function PondPage({
   id,
   tab,
   onEnded,
-  go,
 }: {
   api: Api;
   me: Me;
   id: string;
   tab: Tab;
   onEnded: () => void;
-  go: (r: Route) => void;
 }) {
   const [data, setData] = useState<PondData | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -104,43 +118,126 @@ export function PondPage({
       </main>
     );
 
-  const tabs: { id: Tab; label: string }[] = [
-    { id: "board", label: "Board" },
-    { id: "tasks", label: "Tasks" },
-    { id: "people", label: "People" },
-  ];
   const reload = () => refresh(true);
+  return <Crew api={api} me={me} data={data} id={id} tab={tab} reload={reload} onEnded={onEnded} />;
+}
+
+function Crew({
+  api,
+  me,
+  data,
+  id,
+  tab,
+  reload,
+  onEnded,
+}: {
+  api: Api;
+  me: Me;
+  data: PondData;
+  id: string;
+  tab: Tab;
+  reload: () => Promise<void>;
+  onEnded: () => void;
+}) {
+  const narrow = useNarrow();
+  const asked = askedOf(data.state, me);
+  const ducks = boardOrder(data.state.ducks);
+  const now = Date.now();
+  // Everyone with a seat in the Pond, then anyone who only owns a Duck here.
+  const people = [...data.members.map((m) => ({ userId: m.userId, name: m.name, role: m.role as string }))];
+  for (const d of ducks)
+    if (!people.some((p) => p.userId === d.owner.userId))
+      people.push({ userId: d.owner.userId, name: d.owner.name, role: "" });
+  const taskOf = (d: BoardDuck) => (d.task === undefined ? undefined : data.state.tasks.find((t) => t.n === d.task));
   return (
     <main class="pond">
-      <div class="pond-head">
-        <a class="back" href="#/ponds">
-          Ponds
-        </a>
-        <h1>{data.pond.name}</h1>
-        <span class="muted remote">{data.pond.remote}</span>
-      </div>
-      <section class="room-col" aria-label="Room">
-        <Room api={api} me={me} data={data} onPosted={reload} onEnded={onEnded} />
-      </section>
-      <aside class="side">
-        <nav class="tabs" role="tablist">
-          {tabs.map((t) => (
-            <a
-              key={t.id}
-              role="tab"
-              aria-selected={t.id === tab}
-              class={t.id === tab ? "on" : ""}
-              href={routeHash({ name: "pond", id, tab: t.id })}
-              onClick={() => go({ name: "pond", id, tab: t.id })}
-            >
-              {t.label}
+      <div class="phero">
+        <div class="in">
+          <div class="id">
+            <a class="back" href="#/ponds">
+              &larr; Your Ponds
             </a>
-          ))}
-        </nav>
-        {tab === "board" && <Board data={data} me={me} />}
-        {tab === "tasks" && <Tasks api={api} me={me} data={data} onPosted={reload} onEnded={onEnded} />}
-        {tab === "people" && <People api={api} data={data} onChanged={reload} onEnded={onEnded} />}
-      </aside>
+            <h1>{data.pond.name}</h1>
+            <div class="mono remote">{data.pond.remote}</div>
+          </div>
+          <InviteButton api={api} data={data} onChanged={reload} onEnded={onEnded} />
+        </div>
+      </div>
+      <div class="layout">
+        <div class="crew-col">
+          {narrow &&
+            asked.map((q) => (
+              <PinnedQuestion key={q.n} api={api} pondId={id} q={q} onPosted={reload} onEnded={onEnded} />
+            ))}
+          <h2>People and their Ducks</h2>
+          <div class="crew">
+            {people.map((p) => {
+              const mine = ducks.filter((d) => d.owner.userId === p.userId);
+              return (
+                <section class="person" style={crewStyle(p.userId)} key={p.userId}>
+                  <div class="ph">
+                    <Avatar name={p.name} uid={p.userId} big />
+                    <div>
+                      <b>{p.name}</b>
+                      <span class="muted">
+                        {[p.role === "owner" ? "Owner" : p.role ? "Member" : "", p.userId === me.userId ? "you" : ""]
+                          .filter(Boolean)
+                          .join(", ")}
+                      </span>
+                    </div>
+                  </div>
+                  {mine.length === 0 && <p class="muted none">No Ducks right now.</p>}
+                  {mine.map((d) => {
+                    const t = taskOf(d);
+                    return (
+                      <article class="duckcard" key={d.id}>
+                        <div class="t">
+                          <DuckGlyph uid={p.userId} />
+                          <b>{d.name}</b>
+                          <span class="muted">{harnessLabel(d.harness)}</span>
+                          <span class="slot">
+                            <StateMark mark={markOf(d.state)} />
+                          </span>
+                        </div>
+                        {d.goal ? <p class="g">{d.goal}</p> : d.intent ? <p class="g muted">{d.intent}</p> : null}
+                        {(d.branch || d.claim.length > 0) && (
+                          <div class="chips">
+                            {d.branch && <span class="chip">{d.branch}</span>}
+                            {d.claim.map((c) => (
+                              <span class="chip" key={c} title="Claimed path">
+                                {c}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {d.task !== undefined && (
+                          <a class="task-chip" href={routeHash({ name: "pond", id, tab: "tasks" })}>
+                            <span class={`tag ${t?.state ?? ""}`}>{t ? t.state : "Task"}</span>
+                            Task #{d.task}
+                            {t ? `: ${t.title}` : ""}
+                          </a>
+                        )}
+                        {d.state === "idle" && <p class="muted small">Seen {ago(d.lastSeen, now)}</p>}
+                      </article>
+                    );
+                  })}
+                </section>
+              );
+            })}
+          </div>
+          <Board data={data} />
+          {tab === "tasks" && (
+            <section class="tasks-sec" aria-label="Tasks">
+              <div class="sect">
+                <h2>Tasks</h2>
+                <a href={routeHash({ name: "pond", id, tab: "board" })}>Close</a>
+              </div>
+              <Tasks api={api} me={me} data={data} onPosted={reload} onEnded={onEnded} />
+            </section>
+          )}
+        </div>
+        <Room api={api} me={me} data={data} onPosted={reload} onEnded={onEnded} pinQuestions={!narrow} />
+      </div>
     </main>
   );
 }

@@ -1,31 +1,39 @@
 import { useEffect, useState } from "preact/hooks";
 import type { Api } from "../api.js";
-import { PASTE_LINE, ago, pondOrder, summarise, type PondSummary } from "../model.js";
-import type { Me, Pond } from "../types.js";
-import { Triangle } from "../marks.js";
+import { PASTE_LINE, ago, askedOf, pondOrder, summarise, type PondSummary } from "../model.js";
+import type { Me, Pond, PondState, Question } from "../types.js";
+import { Avatar, DuckGlyph, StateMark, Triangle, pondColour } from "../marks.js";
+import { AnswerBox } from "./answer.js";
 import { CopyLine } from "./copy.js";
 
 /** Reads each Pond's state and its newest event (two calls, a few at a time) so the list can say what is going on. */
-async function summaries(api: Api, ponds: Pond[], me: Me): Promise<PondSummary[] | "unauthorized" | "unreachable"> {
-  const out: PondSummary[] = [];
+interface Row {
+  s: PondSummary;
+  state: PondState | null;
+}
+async function summaries(api: Api, ponds: Pond[], me: Me): Promise<Row[] | "unauthorized" | "unreachable"> {
+  const out: Row[] = [];
   for (let i = 0; i < ponds.length; i += 4) {
     const batch = await Promise.all(
-      ponds.slice(i, i + 4).map(async (p): Promise<PondSummary | "unauthorized" | "unreachable"> => {
+      ponds.slice(i, i + 4).map(async (p): Promise<Row | "unauthorized" | "unreachable"> => {
         const st = await api.state(p.id);
         if (st.status === "unauthorized") return "unauthorized";
         if (st.status !== "ok")
           return {
-            id: p.id,
-            name: p.name,
-            remote: p.remote,
-            role: p.role,
-            activityAt: p.createdAt,
-            working: 0,
-            forMe: 0,
+            state: null,
+            s: {
+              id: p.id,
+              name: p.name,
+              remote: p.remote,
+              role: p.role,
+              activityAt: p.createdAt,
+              working: 0,
+              forMe: 0,
+            },
           };
         const last = await api.events(p.id, Math.max(0, st.value.seq - 1), 1);
         const at = last.status === "ok" ? (last.value.events.at(-1)?.at ?? 0) : 0;
-        return summarise(st.value, at, me);
+        return { s: summarise(st.value, at, me), state: st.value };
       }),
     );
     for (const b of batch) {
@@ -33,11 +41,12 @@ async function summaries(api: Api, ponds: Pond[], me: Me): Promise<PondSummary[]
       out.push(b);
     }
   }
-  return pondOrder(out);
+  const order = pondOrder(out.map((r) => r.s));
+  return order.map((s) => out.find((r) => r.s.id === s.id)!);
 }
 
 export function PondsList({ api, me, onEnded }: { api: Api; me: Me; onEnded: () => void }) {
-  const [list, setList] = useState<PondSummary[] | null>(null);
+  const [list, setList] = useState<Row[] | null>(null);
   const [failed, setFailed] = useState(false);
   const load = async () => {
     setFailed(false);
@@ -77,28 +86,62 @@ export function PondsList({ api, me, onEnded }: { api: Api; me: Me; onEnded: () 
       </main>
     );
   const now = Date.now();
+  const needs: { pond: Pond | PondSummary; q: Question }[] = list.flatMap((r) =>
+    r.state ? askedOf(r.state, me).map((q) => ({ pond: r.s, q })) : [],
+  );
+  const reload = async () => void (await load());
   return (
-    <main class="page">
-      <h1>Ponds</h1>
-      <ul class="ponds">
-        {list.map((p) => (
-          <li key={p.id}>
-            <a href={`#/ponds/${p.id}/board`}>
-              <span class="pname">{p.name}</span>
-              <span class="muted remote">{p.remote}</span>
-              <span class="pmeta">
-                {p.forMe > 0 && (
-                  <span class="forme" title={`${p.forMe} for you`}>
-                    <Triangle />
-                    {p.forMe} for you
-                  </span>
-                )}
-                {p.working > 0 && <span class="muted">{p.working} working</span>}
-                <span class="muted">{ago(p.activityAt, now)}</span>
-              </span>
-            </a>
-          </li>
-        ))}
+    <main class="page home">
+      {needs.length > 0 && (
+        <section class="needs" aria-label="Needs you">
+          <h1>Needs you</h1>
+          {needs.map(({ pond, q }) => (
+            <div class="ask" key={`${pond.id}-${q.n}`}>
+              <div class="who">
+                <Triangle />
+                <DuckGlyph uid={q.from.owner.userId} small />
+                <span>
+                  <b>{q.from.name}</b> in <a href={`#/ponds/${pond.id}/board`}>{pond.name}</a> is waiting for you
+                </span>
+              </div>
+              <p class="q">{q.text}</p>
+              <AnswerBox api={api} pondId={pond.id} q={q} onPosted={reload} onEnded={onEnded} button="Send answer" />
+            </div>
+          ))}
+        </section>
+      )}
+      <h1>Your Ponds</h1>
+      <ul class="pcards">
+        {list.map(({ s: p, state }) => {
+          const working = state ? state.ducks.filter((d) => d.state === "working") : [];
+          return (
+            <li key={p.id}>
+              <a class="pc" href={`#/ponds/${p.id}/board`} style={{ "--pc": pondColour(p.id) }}>
+                <div class="top">
+                  <h3>{p.name}</h3>
+                  <div class="mono remote">{p.remote}</div>
+                </div>
+                <div class="crewrow">
+                  {(state?.members ?? []).map((m) => (
+                    <Avatar key={m.userId} name={m.name} uid={m.userId} big />
+                  ))}
+                </div>
+                <div class="body">
+                  {working.map((d) => (
+                    <div class="wrow" key={d.id}>
+                      <DuckGlyph uid={d.owner.userId} small />
+                      <span>
+                        <b>{d.name}</b> {d.goal ?? d.intent ?? ""}
+                      </span>
+                      <StateMark mark="tide" />
+                    </div>
+                  ))}
+                  {working.length === 0 && <span class="muted">Quiet. Last said {ago(p.activityAt, now)}.</span>}
+                </div>
+              </a>
+            </li>
+          );
+        })}
       </ul>
     </main>
   );
