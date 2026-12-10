@@ -3,7 +3,7 @@ import { loadLogin } from "../config.js";
 import type { Ctx } from "../context.js";
 import { CliError } from "../errors.js";
 import { findRepo } from "../git.js";
-import { clock, eventLine, inboxLine, warningLine } from "../render.js";
+import { clock, eventLine, inboxLine, OVERLAP_NEXT, warningLine } from "../render.js";
 import { openSession, type Session } from "../session.js";
 import { readState } from "../state.js";
 import type { EventRec, InboxItem, Out, PondState, Warning } from "../types.js";
@@ -67,9 +67,12 @@ async function fetchInbox(s: Session, waitSeconds: number): Promise<{ items: Inb
 
 function nextAfterInbox(items: InboxItem[]): string {
   const q = items.find((i) => i.why === "question");
-  if (q) return `squeak answer q${String(q.event["question"] ?? q.event["n"] ?? "N")} "<their answer>"`;
+  if (q)
+    return `squeak answer q${String(q.event["question"] ?? q.event["n"] ?? "N")} "<their answer>"; more: squeak guide person`;
   const t = items.find((i) => i.why === "task");
-  if (t) return `squeak task take ${String(t.event["task"] ?? t.event["n"] ?? "N")}`;
+  if (t) return `squeak task take ${String(t.event["task"] ?? t.event["n"] ?? "N")}; more: squeak guide task`;
+  if (items.some((i) => i.why === "paused" || i.paused)) return "squeak guide waiting";
+  if (items.some((i) => i.why === "claim")) return OVERLAP_NEXT;
   return "squeak inbox --wait 60";
 }
 

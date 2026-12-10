@@ -51,6 +51,30 @@ describe("the Guide", () => {
     expect(r.stdout).toContain("The loop:");
   });
 
+  it("keeps the top-level Guide short and points at the playbooks", async () => {
+    const w = makeWorld();
+    const r = await run([], w.ctx(w.home));
+    expect(r.stdout.trimEnd().split("\n").length).toBeLessThan(25);
+    expect(r.stdout).toContain("squeak guide");
+  });
+
+  it("prints one playbook for a topic", async () => {
+    const w = makeWorld();
+    const r = await run(["guide", "waiting"], w.ctx(w.home));
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toContain("squeak inbox --wait 60");
+    expect(r.stdout).toContain("8 Ducks");
+  });
+
+  it("lists the topics when none is named, and when the name is unknown", async () => {
+    const w = makeWorld();
+    for (const argv of [["guide"], ["guide", "nonsense"]]) {
+      const r = await run(argv, w.ctx(w.home));
+      for (const t of ["start", "split", "task", "overlap", "person", "waiting", "end"]) expect(r.stdout).toContain(t);
+    }
+    expect((await run(["guide", "nonsense"], w.ctx(w.home))).exitCode).toBe(1);
+  });
+
   it("answers an unknown command with a sentence and the way out", async () => {
     const w = makeWorld();
     const r = await run(["frobnicate"], w.ctx(w.home));

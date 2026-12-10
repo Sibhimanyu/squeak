@@ -138,6 +138,13 @@ describe("Tasks", () => {
 });
 
 describe("the Board and claims", () => {
+  it("points an overlap warning at the overlap playbook", async () => {
+    const { sibhi, priya, s, p } = await team();
+    await sibhi.run(s, "claim", "src/api/**");
+    const over = await priya.run(p, "claim", "src/api/refunds/**");
+    expect(over.stdout).toMatch(/Next: .*squeak guide overlap\n$/);
+  });
+
   it("warns both ways, by name, when a claim lands on another Duck's paths", async () => {
     const { sibhi, priya, s, p, ember, pip } = await team();
     await sibhi.run(s, "claim", "src/api/**", "--goal", "Add refunds");

@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { run } from "./run.js";
-import { cleanupWorlds, makeWorld } from "./world.test-support.js";
+import { cleanupWorlds, makeRepo, makeWorld } from "./world.test-support.js";
 
 afterEach(cleanupWorlds);
 
@@ -60,4 +60,29 @@ describe("setup for Codex", () => {
     await run(["setup", "codex", "--undo"], w.ctx(w.home));
     expect(existsSync(join(w.home, ".codex", "AGENTS.md"))).toBe(false);
   });
+});
+
+describe("setup for each harness", () => {
+  const cases: { harness: string; file: (home: string, repo: string) => string }[] = [
+    { harness: "claude-code", file: (h) => join(h, ".claude", "skills", "squeak", "SKILL.md") },
+    { harness: "codex", file: (h) => join(h, ".codex", "AGENTS.md") },
+    { harness: "gemini-cli", file: (h) => join(h, ".gemini", "GEMINI.md") },
+    { harness: "cursor", file: (_h, r) => join(r, ".cursor", "rules", "squeak.mdc") },
+    { harness: "agents", file: (_h, r) => join(r, "AGENTS.md") },
+  ];
+  for (const { harness, file } of cases) {
+    it(`${harness}: writes the playbooks where that agent reads them, and undo removes exactly that`, async () => {
+      const w = makeWorld();
+      const repo = makeRepo();
+      const before = readdirSync(repo).sort();
+      await run(["setup", harness], w.ctx(repo));
+      const text = readFileSync(file(w.home, repo), "utf8");
+      expect(text).toContain("squeak guide overlap");
+      expect(text).toContain("squeak inbox --wait");
+
+      await run(["setup", harness, "--undo"], w.ctx(repo));
+      expect(existsSync(file(w.home, repo))).toBe(false);
+      expect(readdirSync(repo).sort()).toEqual(before);
+    });
+  }
 });

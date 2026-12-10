@@ -2,6 +2,7 @@ import { parseArgs, type Args } from "./args.js";
 import { defaultCtx, type Ctx } from "./context.js";
 import { CliError } from "./errors.js";
 import { GUIDE_LINES, GUIDE_NEXT } from "./guide.js";
+import { guide } from "./commands/guide.js";
 import type { Out } from "./types.js";
 import { login, logout, whoami } from "./commands/account.js";
 import { check, claim, board, goal, status, unclaim } from "./commands/board.js";
@@ -47,6 +48,7 @@ const COMMANDS: Record<string, (a: Args, c: Ctx) => Promise<Out>> = {
   status,
   watch,
   setup,
+  guide,
 };
 
 function guideOut(): Out {
@@ -56,7 +58,11 @@ function guideOut(): Out {
 function render(out: Out, json: boolean): string {
   if (json) return JSON.stringify({ ...out.data, ...(out.next ? { next: out.next } : {}) }) + "\n";
   if (!out.lines.length && !out.next) return "";
-  return [...out.lines, ...(out.next ? [`Next: ${out.next}`] : [])].join("\n") + "\n";
+  return (
+    [...out.lines, ...(out.next ? [`Next: ${out.next}`] : []), ...(out.more ?? []).map((m) => `Next: ${m}`)].join(
+      "\n",
+    ) + "\n"
+  );
 }
 
 /** Run one command. Tests drive this in process; `bin.ts` calls it with the real world. */

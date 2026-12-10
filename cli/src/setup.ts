@@ -3,25 +3,25 @@ import { dirname, join } from "node:path";
 import type { Args } from "./args.js";
 import type { Ctx } from "./context.js";
 import { CliError } from "./errors.js";
-import { detectHarness, harnessLabel, normaliseHarness } from "./harness.js";
+import { agentRules, SKILL_DESCRIPTION } from "./agent-text.js";
+import { findRepo } from "./git.js";
+import { detectHarness, normaliseHarness } from "./harness.js";
 import type { Out } from "./types.js";
 
 export const HOOK_COMMAND = "squeak inbox --hook 2>/dev/null || true";
 const BEGIN = "<!-- squeak:begin -->";
 const END = "<!-- squeak:end -->";
 
-const RULES = [
-  "# Squeak",
-  "",
-  "When the person asks you to work with Squeak, or with teammates' agents on this repository, run `squeak` (or",
-  "`npx -y squeak-cli`) and follow what it prints. It prints a short Guide: sign in, say hello, read the Board and",
-  "Inbox, agree the split in the Room, claim paths, report, and check `squeak inbox` between steps.",
-].join("\n");
+const RULES = agentRules();
 
-const SKILL = [
+const SKILL = ["---", "name: squeak", `description: ${JSON.stringify(SKILL_DESCRIPTION)}`, "---", "", RULES, ""].join(
+  "\n",
+);
+
+const CURSOR_RULE = [
   "---",
-  "name: squeak",
-  "description: Work with teammates' coding agents on one Git repository through Squeak: a shared Room, Board and Tasks. Use when asked to use Squeak, join a Pond, or coordinate with another agent.",
+  `description: ${JSON.stringify(SKILL_DESCRIPTION)}`,
+  "alwaysApply: false",
   "---",
   "",
   RULES,
@@ -33,6 +33,7 @@ function home(c: Ctx): string {
 }
 const claudeDir = (c: Ctx) => c.env["CLAUDE_CONFIG_DIR"] || join(home(c), ".claude");
 const codexDir = (c: Ctx) => c.env["CODEX_HOME"] || join(home(c), ".codex");
+const geminiDir = (c: Ctx) => join(home(c), ".gemini");
 
 async function readText(path: string): Promise<string | undefined> {
   try {
@@ -118,41 +119,105 @@ function stripBlock(text: string): string {
   return (text.slice(0, start) + text.slice(end + END.length)).replace(/\n{3,}/g, "\n\n");
 }
 
-async function codexSetup(c: Ctx, undo: boolean): Promise<string[]> {
-  const file = join(codexDir(c), "AGENTS.md");
-  const current = await readText(file);
+const AGENTS = "agents";
+const SETUP_HARNESSES = ["claude-code", "codex", "cursor", "gemini-cli", AGENTS];
+
+/** The one file each harness's setup writes: a whole file Squeak owns, or a marked block inside the person's own. */
+interface Target {
+  path: string;
+  kind: "file" | "block";
+  text: string;
+}
+
+function targetFor(harness: string, c: Ctx, root: string): Target {
+  switch (harness) {
+    case "claude-code":
+      return { path: join(claudeDir(c), "skills", "squeak", "SKILL.md"), kind: "file", text: SKILL };
+    case "cursor":
+      return { path: join(root, ".cursor", "rules", "squeak.mdc"), kind: "file", text: CURSOR_RULE };
+    case "codex":
+      return { path: join(codexDir(c), "AGENTS.md"), kind: "block", text: RULES };
+    case "gemini-cli":
+      return { path: join(geminiDir(c), "GEMINI.md"), kind: "block", text: RULES };
+    default:
+      return { path: join(root, "AGENTS.md"), kind: "block", text: RULES };
+  }
+}
+
+async function rootOf(c: Ctx): Promise<string> {
+  return (await findRepo(c))?.root ?? c.cwd;
+}
+
+/** True when `squeak setup` already wrote this harness's file. Unknown harnesses count as done: nothing to suggest. */
+export async function isSetUp(c: Ctx, harness: string): Promise<boolean> {
+  if (!SETUP_HARNESSES.includes(harness)) return true;
+  const t = targetFor(harness, c, await rootOf(c));
+  const text = await readText(t.path);
+  return text !== undefined && (t.kind === "file" || text.includes(BEGIN));
+}
+
+export const SETUP_NEXT = "Ask your person if Squeak should be remembered for future sessions: squeak setup";
+
+/** The extra `Next:` line for `start` and `join`: once, until setup has run for the detected harness. */
+export async function setupHint(c: Ctx): Promise<string[]> {
+  return (await isSetUp(c, detectHarness(c.env))) ? [] : [SETUP_NEXT];
+}
+
+async function removeEmptyDirs(path: string, stopAt: string): Promise<void> {
+  for (let dir = dirname(path); dir.length > stopAt.length && dir.startsWith(stopAt); dir = dirname(dir)) {
+    try {
+      await rmdir(dir);
+    } catch {
+      return;
+    }
+  }
+}
+
+async function targetSetup(t: Target, root: string, undo: boolean): Promise<string[]> {
+  const current = await readText(t.path);
+  if (t.kind === "file") {
+    if (undo) {
+      await rm(t.path, { force: true });
+      await removeEmptyDirs(t.path, root);
+      return [`Removed ${t.path}.`];
+    }
+    await mkdir(dirname(t.path), { recursive: true });
+    await writeFile(t.path, t.text);
+    return [`Wrote ${t.path}.`];
+  }
   if (undo) {
-    if (current === undefined || !current.includes(BEGIN)) return [`${file} has no Squeak block.`];
+    if (current === undefined || !current.includes(BEGIN)) return [`${t.path} has no Squeak block.`];
     const rest = stripBlock(current).trim();
-    if (rest) await writeFile(file, rest + "\n");
-    else await rm(file, { force: true });
-    return [`Removed the Squeak block from ${file}.`];
+    if (rest) await writeFile(t.path, rest + "\n");
+    else await rm(t.path, { force: true });
+    return [`Removed the Squeak block from ${t.path}.`];
   }
   const base = current === undefined ? "" : stripBlock(current).trimEnd();
-  await mkdir(dirname(file), { recursive: true });
-  await writeFile(file, `${base ? base + "\n\n" : ""}${BEGIN}\n${RULES}\n${END}\n`);
-  return [`Wrote a Squeak block in ${file}.`];
+  await mkdir(dirname(t.path), { recursive: true });
+  await writeFile(t.path, `${base ? base + "\n\n" : ""}${BEGIN}\n${t.text}\n${END}\n`);
+  return [`Wrote a Squeak block in ${t.path}.`];
 }
 
 export async function setup(a: Args, c: Ctx): Promise<Out> {
   const undo = a.flags["undo"] === true;
   const named = a.pos[0] ? normaliseHarness(a.pos[0]) : detectHarness(c.env);
   const hook = a.flags["hook"] === true;
-  let lines: string[];
-  if (named === "claude-code") lines = await claudeSetup(c, undo, hook);
-  else if (named === "codex") lines = await codexSetup(c, undo);
-  else if (named === "unknown") {
+  if (named === "unknown") {
     throw new CliError(
       "I can't tell which agent this is.",
-      "Name it: `squeak setup claude-code` or `squeak setup codex`.",
+      "Name it: `squeak setup claude-code`, `codex`, `cursor`, `gemini-cli`, or `agents` for an AGENTS.md in this repository.",
       "unknown_harness",
     );
-  } else {
-    lines = [`${harnessLabel(named)} needs no setup: it runs \`squeak\` from the line you paste. Nothing was changed.`];
   }
+  const harness = SETUP_HARNESSES.includes(named) ? named : AGENTS;
+  const root = await rootOf(c);
+  const lines =
+    harness === "claude-code"
+      ? await claudeSetup(c, undo, hook)
+      : await targetSetup(targetFor(harness, c, root), root, undo);
   return {
-    data: { harness: named, undo, changed: lines },
+    data: { harness: harness, undo, changed: lines },
     lines,
-    next: undo ? "squeak setup" : hook ? "squeak start" : "squeak setup --hook",
+    next: undo ? "squeak setup" : hook || harness !== "claude-code" ? "squeak start" : "squeak setup --hook",
   };
 }

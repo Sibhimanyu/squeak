@@ -1,7 +1,7 @@
 import { flag, type Args } from "../args.js";
 import type { Ctx } from "../context.js";
 import { CliError } from "../errors.js";
-import { duckLabel, warningLine } from "../render.js";
+import { duckLabel, OVERLAP_NEXT, warningLine } from "../render.js";
 import { openSession } from "../session.js";
 import type { Duck, Out, PondState } from "../types.js";
 
@@ -81,7 +81,7 @@ export async function claim(a: Args, c: Ctx): Promise<Out> {
   return {
     data: { claim: paths, warnings: r.warnings ?? [] },
     lines: [`${duck.name} claimed ${paths.join(", ")}.`, ...(r.warnings ?? []).map(warningLine)],
-    next: (r.warnings ?? []).length ? 'squeak say "..."' : "squeak check <paths>",
+    next: (r.warnings ?? []).some((w) => w.kind === "overlap") ? OVERLAP_NEXT : "squeak check <paths>",
   };
 }
 
@@ -119,6 +119,6 @@ export async function check(a: Args, c: Ctx): Promise<Out> {
   return {
     data: { overlaps: r.overlaps },
     lines,
-    next: r.overlaps.length ? 'squeak say "..."' : "squeak claim <paths>",
+    next: r.overlaps.length ? OVERLAP_NEXT : "squeak claim <paths>",
   };
 }

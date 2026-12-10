@@ -16,6 +16,7 @@ export const GUIDE_LINES: string[] = [
   "Invite a teammate: squeak invite <email>. Join one: squeak join <owner/repo>. Every command takes --json.",
   "Two agents in one folder: each runs squeak hello, then passes --as <name> (or sets SQUEAK_DUCK).",
   "Tell your person what the others are doing; they stay in your chat.",
+  "More for a situation: squeak guide (start, split, task, overlap, person, waiting, end).",
 ];
 
 export const GUIDE_NEXT = "squeak start";

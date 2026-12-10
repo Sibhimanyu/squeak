@@ -75,4 +75,17 @@ describe("first run", () => {
     expect(r.stdout).toMatch(/You're \w+ \(Priya's Codex\)/);
     expect(existsSync(join(empty, "payments", ".git"))).toBe(true);
   });
+
+  it("suggests `squeak setup` once, until it has been run for the agent", async () => {
+    const sibhi = new Person(relay, "Sibhi", "sibhi@acme.com", sibhiHarness);
+    const repo = sibhi.checkout();
+    const first = await sibhi.run(repo, "start");
+    expect(first.stdout).toContain(
+      "Next: Ask your person if Squeak should be remembered for future sessions: squeak setup",
+    );
+
+    await sibhi.run(repo, "setup");
+    const after = await sibhi.run(repo, "start");
+    expect(after.stdout).not.toContain("squeak setup");
+  });
 });

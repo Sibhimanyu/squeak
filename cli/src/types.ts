@@ -81,4 +81,6 @@ export interface Out {
   data: Record<string, unknown>;
   lines: string[];
   next?: string;
+  /** More `Next:` lines after the first, e.g. the one-time setup suggestion. */
+  more?: string[];
 }

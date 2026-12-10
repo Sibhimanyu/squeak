@@ -1,7 +1,7 @@
 import { flag, type Args } from "../args.js";
 import type { Ctx } from "../context.js";
 import { CliError } from "../errors.js";
-import { duckLabel, eventLine, taskNumber, warningLine, who } from "../render.js";
+import { duckLabel, eventLine, OVERLAP_NEXT, taskNumber, warningLine, who } from "../render.js";
 import { openSession } from "../session.js";
 import type { Out, PondState, TaskRec } from "../types.js";
 
@@ -63,7 +63,7 @@ export async function task(a: Args, c: Ctx): Promise<Out> {
           : []),
         ...(r.warnings ?? []).map(warningLine),
       ],
-      next,
+      next: (r.warnings ?? []).some((w) => w.kind === "overlap") ? OVERLAP_NEXT : next,
     };
   };
   switch (sub) {
@@ -93,7 +93,7 @@ export async function task(a: Args, c: Ctx): Promise<Out> {
       );
     }
     case "take":
-      return done("task.take", { task: taskNumber(rest[0]) }, "squeak claim <paths>");
+      return done("task.take", { task: taskNumber(rest[0]) }, "squeak claim <paths>; more: squeak guide task");
     case "release":
       return done("task.release", { task: taskNumber(rest[0]) }, "squeak task list --state open");
     case "block": {
@@ -107,7 +107,7 @@ export async function task(a: Args, c: Ctx): Promise<Out> {
       return done(
         "task.done",
         { task: taskNumber(rest[0]), ...(summary ? { summary } : {}), ...(pr ? { pr } : {}) },
-        "squeak inbox",
+        "squeak inbox; before you stop: squeak guide end",
       );
     }
     case "split": {

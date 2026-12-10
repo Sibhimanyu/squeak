@@ -10,6 +10,7 @@ import { cloneRemote, findRepo, requireRepo } from "../git.js";
 import { normaliseRemote, pondNameFor, repoDirName } from "../remote.js";
 import { callPlain, openSession } from "../session.js";
 import { readState, writeState } from "../state.js";
+import { setupHint } from "../setup.js";
 import type { Out, Pond, PondState } from "../types.js";
 import { sayHello } from "./duck.js";
 
@@ -86,7 +87,9 @@ export async function start(a: Args, c: Ctx): Promise<Out> {
     data["duck"] = duck;
     lines.push(`You're ${duck.name} in this folder.`);
   }
-  return { data, lines, next: made ? "squeak invite <email>" : "squeak board" };
+  const hint = await setupHint(c);
+  if (hint.length) data["setup"] = "squeak setup";
+  return { data, lines, next: made ? "squeak invite <email>" : "squeak board", more: hint };
 }
 
 /** `join <pond>`: accept an invite; clone the repository first when this folder isn't it. */
@@ -160,7 +163,9 @@ export async function join(a: Args, c: Ctx): Promise<Out> {
     data["duck"] = hi.data["duck"];
   }
   const cdNote = where !== c.cwd ? `cd ${where} && ` : "";
-  return { data, lines, next: `${cdNote}squeak board` };
+  const hint = await setupHint(inner);
+  if (hint.length) data["setup"] = "squeak setup";
+  return { data, lines, next: `${cdNote}squeak board`, more: hint };
 }
 
 export async function invite(a: Args, c: Ctx): Promise<Out> {

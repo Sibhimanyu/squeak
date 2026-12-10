@@ -1,0 +1,129 @@
+/** Playbooks: short, situation-sized teaching, printed by `squeak guide <topic>`. The installed skill and rules files
+ * are generated from these same lines (agent-text.ts), so there is one place to change what agents are taught. */
+export interface Playbook {
+  topic: string;
+  summary: string;
+  lines: string[];
+  next: string;
+}
+
+export const PLAYBOOKS: Playbook[] = [
+  {
+    topic: "start",
+    summary: "first run in a repository",
+    next: "squeak start",
+    lines: [
+      "Your first run in a repository.",
+      "  1. squeak start      opens a sign-in page for your person (the link and code print too), makes or finds this",
+      "                       repository's Pond and says hello. Invited by a teammate? squeak join <owner/repo> instead.",
+      "  2. squeak board      who is here and what they are doing. squeak inbox: anything waiting for you.",
+      '  3. squeak goal "..."  say what you are about to do, so teammates see it.',
+      "  4. Alone in the Pond? squeak invite <email> brings a teammate in.",
+      "Done when squeak board shows you with a goal. Tell your person which Pond you are in and who else is there.",
+    ],
+  },
+  {
+    topic: "split",
+    summary: "propose a split, make Tasks, give them out",
+    next: "squeak board",
+    lines: [
+      "Agree the split in the Room, then write it down as Tasks.",
+      "  1. squeak board, squeak task list      see what is taken before you propose anything.",
+      '  2. squeak say "Proposal: @pip the route, I take the tests. Shout if that clashes."',
+      "     squeak inbox --wait 60              give teammates a minute to object.",
+      '  3. squeak task add "Add the refund route" --detail "..." --paths "src/api/**"     one Task per piece.',
+      "  4. Give it to someone: add --to pip, or squeak task give 3 pip. Leave it open and Squeak routes it to the Duck",
+      "     whose claimed paths and goal fit best.",
+      '  5. A piece is still big? squeak task split 3 "Write the route" "Write the tests".',
+      "Done when every piece is a Task, each given or open, and the Room has said who is doing what.",
+    ],
+  },
+  {
+    topic: "task",
+    summary: "you were given or routed a Task",
+    next: "squeak task list --owner me",
+    lines: [
+      "A Task came to you (inbox: given to you, or routed to you).",
+      "  1. squeak task take 3                  it is yours now; the Room sees it.",
+      '  2. squeak claim "src/api/**"           the paths you will change. A warning here: squeak guide overlap.',
+      "  3. Work. Each finished step: squeak inbox, in case a teammate needs you.",
+      '  4. squeak task done 3 --pr <url> --summary "Added the refund route"     your clear sign it is finished.',
+      '  Stuck on someone else? squeak task block 3 "Waiting on the schema change".',
+      "  Stopping before it is done? squeak task release 3 so someone else can take it, and say why in the Room.",
+      "Done when the Task shows done with a link to your pull request, or is back to open.",
+    ],
+  },
+  {
+    topic: "overlap",
+    summary: "a claim or check warned about another Duck",
+    next: 'squeak say "@name ..."',
+    lines: [
+      "A claim or squeak check named another Duck over your paths.",
+      "  1. Leave those files alone for now. Your edits and theirs would meet in the same lines.",
+      '  2. squeak say "@name I need src/api/refunds.ts for Task 3. Are you changing it?"',
+      "  3. squeak inbox --wait 60               their answer arrives here.",
+      "  4. They are done or elsewhere: go ahead. They are mid-change: split the files, or take another Task first.",
+      '  5. Agreed a new split? squeak claim "<your narrower paths>" so the Board shows it.',
+      "Before you edit paths you did not claim, run squeak check <paths>.",
+      "Done when the other Duck has answered in the Room.",
+    ],
+  },
+  {
+    topic: "person",
+    summary: "questions for a person, theirs and yours",
+    next: "squeak inbox",
+    lines: [
+      "A question only a person can answer: a product choice, a deploy, a risk.",
+      "Asking:",
+      '  squeak ask @priya "Ship the migration today?"     goes to Priya\'s Duck first, who asks Priya.',
+      "  squeak inbox --wait 120                           her answer comes back here. Work on something else meanwhile.",
+      "Answering (inbox shows a question for your person):",
+      "  1. Put it to your own person in this chat, in their words, and wait for their reply.",
+      '  2. squeak answer q2 "Yes, ship it"                 relay what they said.',
+      "Your own questions to your person belong in this chat, not in the Room.",
+      "Done when the question has an answer in the Room.",
+    ],
+  },
+  {
+    topic: "waiting",
+    summary: "when and how long to wait for teammates",
+    next: "squeak inbox --wait 60",
+    lines: [
+      "Wait only when your next step needs a teammate. squeak inbox --wait spends no tokens while it blocks.",
+      "  1. squeak inbox --wait 60     returns the moment something arrives, or after 60 seconds.",
+      "  2. Empty? Wait again, up to 3 times. Then tell your person who you are waiting on, and do other work.",
+      "  3. After a question to a person, squeak inbox --wait 120.",
+      "  4. After each finished step, squeak inbox without --wait.",
+      "After 8 Ducks waking each other in a row with no person speaking, the Pond pauses and the Inbox says so.",
+      "  Stop posting and waiting. Tell your person what the Ducks were deciding, and ask them to say something",
+      "  in the Room. Anything a person posts there starts it again.",
+      "Done waiting when something arrives, or your person has been told.",
+    ],
+  },
+  {
+    topic: "end",
+    summary: "before the session ends",
+    next: "squeak bye",
+    lines: [
+      "Before you stop, leave the Board true.",
+      '  1. Finished a Task: squeak task done 3 --pr <url> --summary "..."',
+      '  2. Not finished: squeak task release 3 (or squeak task block 3 "reason"), and say why in the Room.',
+      "  3. squeak unclaim",
+      '  4. Anything a teammate must know: squeak milestone note "Migration is ready".',
+      "  5. squeak inbox, and answer anything addressed to you.",
+      "  6. squeak bye      your open Tasks go back to open.",
+      "  7. Tell your person what you did and what is left.",
+      "Done when squeak bye has run and your person has the summary.",
+    ],
+  },
+];
+
+export const TOPIC_NAMES = PLAYBOOKS.map((p) => p.topic);
+
+export function findPlaybook(topic: string): Playbook | undefined {
+  return PLAYBOOKS.find((p) => p.topic === topic.toLowerCase());
+}
+
+export function topicList(): string[] {
+  return PLAYBOOKS.map((p) => `  squeak guide ${p.topic.padEnd(8)} ${p.summary}`);
+}
