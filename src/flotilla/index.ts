@@ -6,6 +6,7 @@ import { defaultGit } from "../utils/git.js";
 const NEW_THREAD_MODE = "bypassPermissions";
 import { CatalystStore } from "../cloud/catalyst-store.js";
 import { updateGate } from "../cloud/client-version.js";
+import { CLOUD_OFF_LINE, cloudEnabled } from "../cloud/enabled.js";
 import { activeLocation, createCloudStore, liveOptionsFor, readCloudConfig } from "../cloud/config.js";
 import type { CloudLocation } from "../cloud/location.js";
 import { Artifacts } from "../native/artifacts.js";
@@ -217,6 +218,7 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
         }
       : {}),
     storeFor: (loc, pondToken) => {
+      if (!cloudEnabled()) throw new Error(CLOUD_OFF_LINE);
       const at = loc as CloudLocation | { provider: "catalyst"; relayUrl: string };
       if (at.provider === "catalyst" && pondToken) {
         // A hosted Mac's member store takes its notices from squeak-live, signed in with this Mac's key.

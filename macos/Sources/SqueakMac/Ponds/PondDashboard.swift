@@ -21,7 +21,7 @@ extension PondsModel {
             connection: PondConnection.resolve(pond?.connection, freshness: freshness, owner: chrome.ownsPond), connectionLine: pond?.connection?.line, start: chrome.start, canWrite: freshness.canWrite,
             can: can, startReason: chrome.startReason, checkWorkLine: entry(key)?.checkWork?.line,
             requests: detail(key: key)?.requests ?? [], connectionInfo: pond?.connection, endOffer: pond?.endOffer, hidden: entry(key)?.hidden,
-            audience: pond?.audience, signedIn: signedIn, name: name(key: key)))
+            audience: pond?.audience, signedIn: signedIn, name: name(key: key), cloud: AppModel.shared.cloudOn))
     }
 }
 

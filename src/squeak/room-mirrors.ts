@@ -12,6 +12,7 @@ import {
 } from "../cliq/cliq-mirror.js";
 import { parseCliqTarget } from "../cliq/cliq-mirror-adapter.js";
 import { CliqLinks, dcOfCliqHost, type LinkedPondMember } from "../cliq/cliq-links.js";
+import { cloudEnabled } from "../cloud/enabled.js";
 import { activeLocation, readCloudConfig } from "../cloud/config.js";
 import { CliqStore } from "../cliq/cliq-store.js";
 import { CLIQ_HANDLER_CONTRACT_FILE, HandlerContract } from "../cliq/handler-contract.js";
@@ -211,6 +212,8 @@ export function startRoomMirrors(d: {
   /** Tests pass settings; the host reads the env file's. */
   settings?: CliqSettings;
 }): RunningCliqMirror | null {
+  // The Room-to-Cliq mirror rides the cloud's Cliq inbox; with the `cloud` switch off it does not start.
+  if (!cloudEnabled()) return null;
   try {
     const config = d.settings ?? currentCliqSettings();
     if (!config.cliqWebhookUrl || !config.cliqTwoWay) return null;

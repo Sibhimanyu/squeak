@@ -50,7 +50,7 @@ public enum ExtensionList {
 
     /// Daemon add-ons first, then the built-ins. A nil channel answer reads as not added, never as an error.
     public static func items(
-        addons: [AddonInfo], telegram: ChannelsStatus.Telegram?, cliq: ChannelsStatus.Cliq?, voice: VoiceSettings?
+        addons: [AddonInfo], telegram: ChannelsStatus.Telegram?, cliq: ChannelsStatus.Cliq?, voice: VoiceSettings?, cloud: Bool = true
     ) -> [ExtensionItem] {
         var out = addons.map { info -> ExtensionItem in
             let status: ExtensionStatus = info.enabled ? (info.available ? .added : .needsAttention) : .notAdded
@@ -65,9 +65,12 @@ public enum ExtensionList {
             id: "telegram", name: "Telegram", blurb: "Cards and replies in a private Telegram chat.", kind: .telegram, status: tgStatus,
             section: .telegram, canAdd: true, note: tgStatus == .needsAttention ? telegram?.lastError : nil))
         let cliqOn = cliq.map { $0.oneWay || $0.twoWay } ?? false
-        out.append(ExtensionItem(
-            id: "cliq", name: "Zoho Cliq", blurb: "Updates and replies through your Cliq bot.", kind: .cliq, status: cliqOn ? .added : .notAdded,
-            section: .cliq, canAdd: true, note: nil))
+        // Cliq's channel rides the hosted cloud: with it off there is nothing to add, so it is not listed.
+        if cloud {
+            out.append(ExtensionItem(
+                id: "cliq", name: "Zoho Cliq", blurb: "Updates and replies through your Cliq bot.", kind: .cliq, status: cliqOn ? .added : .notAdded,
+                section: .cliq, canAdd: true, note: nil))
+        }
         out.append(ExtensionItem(
             id: "calls", name: "Phone calls", blurb: "A phone call when an agent is waiting for you.", kind: .calls,
             status: voice?.callsOn == true ? .added : .notAdded, section: .voice, canAdd: true, note: nil,

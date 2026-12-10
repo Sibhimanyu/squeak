@@ -46,6 +46,9 @@ public enum SetupStage: String, CaseIterable, Sendable, Identifiable {
     public var isRequired: Bool { self == .service || self == .agents }
 
     public var canSkip: Bool { self == .account || self == .phone }
+
+    /// Account and phone only exist with the hosted cloud.
+    public var needsCloud: Bool { self == .account || self == .phone }
 }
 
 public enum SetupStageState: Sendable, Equatable { case done, skipped, todo }
@@ -106,10 +109,13 @@ public struct SetupFlowFacts: Sendable, Equatable {
     public var ownPonds: Int
     /// Ponds of other people this account is a Member or Viewer of.
     public var joinedPonds: Int
+    /// The daemon's hosted cloud is on (`/state.cloud`). Off, there is no account and no phone to set up.
+    public var cloud: Bool
 
     public init(setup: SetupFacts = SetupFacts(), detection: AgentDetection = AgentDetection(), hasActiveSession: Bool = false,
                 signedIn: Bool = false, phonePaired: Bool = false, connectBusy: Bool = false,
-                pendingInvitations: Int = 0, ownPonds: Int = 0, joinedPonds: Int = 0) {
+                pendingInvitations: Int = 0, ownPonds: Int = 0, joinedPonds: Int = 0, cloud: Bool = true) {
+        self.cloud = cloud
         self.setup = setup; self.detection = detection; self.hasActiveSession = hasActiveSession
         self.signedIn = signedIn; self.phonePaired = phonePaired; self.connectBusy = connectBusy
         self.pendingInvitations = pendingInvitations; self.ownPonds = ownPonds; self.joinedPonds = joinedPonds
@@ -137,7 +143,10 @@ public struct SetupFlow: Sendable, Equatable {
         self.facts = facts; self.progress = progress
     }
 
-    public var stages: [SetupStage] { SetupStage.allCases }
+    public var stages: [SetupStage] { SetupStage.allCases.filter { facts.cloud || !$0.needsCloud } }
+
+    /// The steps Settings' "Finish setting up" card counts: without the cloud there is no account or phone step.
+    public var listedStages: [SetupStage] { SetupStage.listed.filter { facts.cloud || !$0.needsCloud } }
 
     // MARK: Service and agents
 
@@ -269,7 +278,7 @@ public struct SetupFlow: Sendable, Equatable {
     public func canDismiss(_ s: SetupStage) -> Bool { !(s.isRequired && !canContinue(s)) }
 
     /// What the Settings sidebar's "Finish setting up" card (`SetupCard`) offers: neither done nor skipped-and-left.
-    public var openStages: [SetupStage] { setupWaits ? [] : SetupStage.listed.filter { state($0) != .done } }
+    public var openStages: [SetupStage] { setupWaits ? [] : listedStages.filter { state($0) != .done } }
 
     // MARK: Invited first
 
@@ -280,7 +289,7 @@ public struct SetupFlow: Sendable, Equatable {
     /// Signed out: sign in first. Signed in with an invitation waiting, or in a Pond someone shared, and no Pond of their own:
     /// the Invitations come before any other setup, which waits until they make a Pond of their own. Otherwise the ordinary flow.
     public var entry: SetupEntry {
-        guard isFirstLaunch else { return .setup }
+        guard isFirstLaunch, facts.cloud else { return .setup }
         guard facts.signedIn else { return .signIn }
         let invited = facts.pendingInvitations > 0 || facts.joinedPonds > 0
         return invited && facts.ownPonds == 0 ? .invitations : .setup
@@ -299,7 +308,7 @@ public struct SetupFlow: Sendable, Equatable {
 
     /// Stages the facts show finished right now and `progress` does not yet remember.
     public var newlyCompleted: Set<String> {
-        Set(SetupStage.listed.filter(factsDone).map(\.rawValue)).subtracting(progress.completed)
+        Set(listedStages.filter(factsDone).map(\.rawValue)).subtracting(progress.completed)
     }
 }
 

@@ -24,11 +24,12 @@ public enum SettingsDefaults {
 public enum SettingsSearch {
     /// `shown` is the extensions whose pages the sidebar lists (the Extensions group shows only those). Every typed word
     /// must appear in a section's title, subtitle or aliases.
-    public static func groups(shown: [SettingsSection], query: String) -> [(group: SettingsSection.Group, sections: [SettingsSection])] {
+    /// `cloud` is the daemon's `/state.cloud`: false hides the pages that need the hosted cloud (`SettingsSection.needsCloud`).
+    public static func groups(shown: [SettingsSection], query: String, cloud: Bool = true) -> [(group: SettingsSection.Group, sections: [SettingsSection])] {
         let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
         let groups = SettingsSection.titledGroups.map { group in
-            (group, group == .extensions ? group.sections.filter { shown.contains($0) } : group.sections)
-        }
+            (group, (group == .extensions ? group.sections.filter { shown.contains($0) } : group.sections).filter { cloud || !$0.needsCloud })
+        }.filter { !$0.1.isEmpty }
         guard !terms.isEmpty else { return groups.filter { !$0.1.isEmpty } }
         return groups.compactMap { group, sections in
             let matches = sections.filter { section in

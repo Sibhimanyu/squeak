@@ -12,6 +12,7 @@ import { CatalystStore, type CatalystStoreOptions } from "./catalyst-store.js";
 import { pinnedRelayBase, relayBaseUrl, validRelayKey, type CloudLocation } from "./location.js";
 import type { CloudStore } from "./store.js";
 import { writeJsonAtomic } from "../utils/json-file.js";
+import { cloudEnabled } from "./enabled.js";
 
 export interface CatalystConfig {
   projectId: string | null;
@@ -148,6 +149,8 @@ export function firebaseLocation(databaseUrl: string | null | undefined): CloudL
  * than leaving the phone channel off.
  */
 export function activeLocation(config: CloudConfig | null, envDatabaseUrl: string | null): CloudLocation | null {
+  // The one seam: with the `cloud` flag off no part of the daemon learns where a cloud is, so none can call it.
+  if (!cloudEnabled()) return null;
   if (config?.active === "hosted") {
     const hosted = hostedLocation(config.hosted);
     if (hosted) return hosted;

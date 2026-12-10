@@ -275,4 +275,14 @@ describe("state-characterisation", () => {
     r.runtime.setAwake(() => awakeView as never);
     await pin("full", r);
   });
+
+  it("carries cloud: false when the cloud switch is off, and the hosted view when it is on", async () => {
+    const read = async (r: Rig) => ((await (await fetch(r.url)).json()) as { cloud?: unknown }).cloud;
+    expect(await read(await rig({ cloudHosted: () => ({ state: "ready" }) }, "empty"))).toEqual({
+      hosted: { state: "ready" },
+    });
+    vi.stubEnv("SQUEAK_CLOUD", "");
+    expect(await read(await rig({ cloudHosted: () => ({ state: "ready" }) }, "empty"))).toBe(false);
+    vi.unstubAllEnvs();
+  });
 });

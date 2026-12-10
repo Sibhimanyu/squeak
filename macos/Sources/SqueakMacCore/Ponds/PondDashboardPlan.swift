@@ -91,14 +91,17 @@ public struct PondDashboardHeader: Sendable, Equatable {
         public var audience: PondAudience?
         /// This Mac is signed in to Squeak: "On my devices" needs the account.
         public var signedIn: Bool
+        /// The daemon's hosted cloud is on (`/state.cloud`). Off, a Pond cannot be shared, so there is no Invite and no sharing menu.
+        public var cloud: Bool
 
         public init(
             role: PondRole, owns: Bool = false, hasPond: Bool = true, isLocal: Bool = false, plainFolder: Bool = false, isRemote: Bool = false,
             ownerName: String? = nil, people: Int = 1, connection: PondConnection = .live, connectionLine: String? = nil, start: PondChrome.Start = .own,
             canWrite: Bool = true, can: PondCan? = nil, startReason: String? = nil, checkWorkLine: String? = nil,
             requests: [AccessRequestRow] = [], connectionInfo: PondConnectionInfo? = nil, endOffer: PondEndOffer? = nil, hidden: Bool? = nil,
-            audience: PondAudience? = nil, signedIn: Bool = true, name: String = "this Pond"
+            audience: PondAudience? = nil, signedIn: Bool = true, name: String = "this Pond", cloud: Bool = true
         ) {
+            self.cloud = cloud
             self.audience = audience; self.signedIn = signedIn; self.name = name
             self.endOffer = endOffer; self.hidden = hidden
             self.requests = requests; self.connectionInfo = connectionInfo
@@ -217,13 +220,14 @@ public struct PondDashboardHeader: Sendable, Equatable {
         } else {
             chip = f.can.allows(.postRoom) ? "Member of \(owner)\u{2019}s Pond" : "Viewing \(owner)\u{2019}s Pond"
         }
-        let placement = PondPlacement.make(audience: f.audience, owns: owns, hasPond: f.hasPond, signedIn: f.signedIn, canWrite: f.canWrite,
-                                           canInvite: f.can.allows(.invite), name: f.name)
+        let mayInvite = f.cloud && f.can.allows(.invite)
+        let placement = f.cloud ? PondPlacement.make(audience: f.audience, owns: owns, hasPond: f.hasPond, signedIn: f.signedIn, canWrite: f.canWrite,
+                                           canInvite: mayInvite, name: f.name) : nil
 
         return PondDashboardHeader(
             chip: chip, placement: placement, showsLive: shared && f.connection == .live, connectionNote: shared && f.connection != .live ? connection : nil,
             stateLine: line, start: start,
-            showsInvite: owns && f.hasPond && f.can.allows(.invite),
+            showsInvite: owns && f.hasPond && mayInvite,
             inviteDisabledReason: f.canWrite ? nil : "Squeak can\u{2019}t reach the Pond right now. Invite works again when it\u{2019}s back.",
             showsPutOnGitHub: owns && f.plainFolder,
             closedLine: closedLine,
@@ -241,7 +245,7 @@ public struct PondDashboardHeader: Sendable, Equatable {
         if owns, f.hasPond {
             if f.can.allows(.renamePond) { out.append(entry(.rename, "Rename\u{2026}")) }
             out.append(entry(.changeIcon, "Change icon\u{2026}"))
-            if f.can.allows(.invite) { out.append(entry(.invite, FirstPondJourney.inviteItem, closed: f.canWrite ? nil : inviteClosed)) }
+            if f.cloud, f.can.allows(.invite) { out.append(entry(.invite, FirstPondJourney.inviteItem, closed: f.canWrite ? nil : inviteClosed)) }
             if f.plainFolder { out.append(entry(.putOnGitHub, FirstPondJourney.putOnGitHubItem)) }
         }
         out.append(entry(.settings, "Pond settings\u{2026}"))

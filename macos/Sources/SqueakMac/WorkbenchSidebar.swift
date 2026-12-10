@@ -261,7 +261,7 @@ struct WorkbenchSidebar: View {
     private var daemonHealthy: Bool { !model.homeLoaded || model.isConnected }
 
     private var macMenuItems: [MacSwitcherMenu.Item] {
-        MacSwitcherMenu.items(signedInEmail: model.account.email, cloudAvailable: model.account.canSignIn, daemonHealthy: daemonHealthy)
+        MacSwitcherMenu.items(signedInEmail: model.account.email, cloudAvailable: model.account.canSignIn, daemonHealthy: daemonHealthy, cloudOn: model.cloudOn)
     }
 
     @ViewBuilder private func macMenuItem(_ item: MacSwitcherMenu.Item) -> some View {

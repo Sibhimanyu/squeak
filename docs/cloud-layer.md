@@ -1,5 +1,7 @@
 # Squeak's hosted cloud
 
+> Off by default since 2026-12-10: the `cloud` flag (docs/flags.md). Everything below applies only with `SQUEAK_CLOUD=on`.
+
 Sign in on the Mac in **Settings › You › Account**. The daemon provisions that Mac on Squeak's hosted Catalyst
 relay and saves its key in `cloud.json` in the support directory. The Account page shows the connection state and
 offers **Retry** after a connection error. See [Feature flags](flags.md) for the relay URL override.

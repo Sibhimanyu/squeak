@@ -7,6 +7,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { CLOUD_OFF_LINE, cloudEnabled } from "./enabled.js";
+
 export const CLIENT_HEADER = "x-squeak-client";
 /** The relay's sentence for an old Mac, and the one line the Mac shows; made here so no surface words it. */
 export const UPDATE_LINE = "Update Squeak to keep using shared Ponds";
@@ -61,6 +63,8 @@ export const updateGate = new UpdateGate();
 
 /** `fetch` for a relay call that notes a 426 (the default of every relay client here; tests pass their own). */
 export const relayFetch = async (url: string, init?: RequestInit): Promise<Response> => {
+  // The last door: every relay client's default fetch. Off, nothing leaves this Mac for the relay.
+  if (!cloudEnabled()) throw new Error(CLOUD_OFF_LINE);
   const response = await fetch(url, init);
   updateGate.see(response);
   return response;

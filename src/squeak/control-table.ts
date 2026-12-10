@@ -4,6 +4,7 @@
 import os from "node:os";
 import type { AddonHost } from "../addon-host.js";
 import type { CliqControlRoutes } from "../cliq/index.js";
+import { CLOUD_OFF_LINE, cloudEnabled } from "../cloud/enabled.js";
 import type { CloudControl } from "../cloud/control.js";
 import type { HostedCloud } from "../cloud/hosted.js";
 import type { SwitchableStore } from "../cloud/switchable-store.js";
@@ -95,8 +96,17 @@ export function controlTable(d: ControlTableInput): IngressDeps {
   // the loopback ingress, gated by the hook token.
   return {
     ...answerControl(d.answers),
-    cloud: { handle: (method, route, body) => d.cloudControl.handle(method, route, body) },
+    // Cloud off: the routes are as good as absent (404 is how the Mac already reads "no cloud": it hides the block).
+    cloud: {
+      handle: async (method, route, body) =>
+        cloudEnabled() ? d.cloudControl.handle(method, route, body) : { status: 404, body: { error: CLOUD_OFF_LINE } },
+    },
     remote: async (action, deviceId, body) => {
+      if (!cloudEnabled()) {
+        return action === "account-link"
+          ? { ok: false as const, reason: CLOUD_OFF_LINE }
+          : { configured: false, available: false };
+      }
       // The Mac app's sign-in on Squeak's hosted cloud: `{ token }` (an account token) sets this Mac up, with or
       // without a phone channel yet. A ticket (`{ ticket }`) links the account on a channel that already exists.
       if (action === "account-link" && body && typeof body === "object" && "token" in body) {
@@ -172,8 +182,8 @@ export function controlTable(d: ControlTableInput): IngressDeps {
     workspaceAction: async (body) =>
       d.addons.workspaceActions()?.control.workspaceAction(body) ?? { ok: false, reason: d.hostOff },
     ...channelsControl(d.telegramStatus, () => ({
-      cliqOneWay: Boolean(d.config.cliqWebhookUrl),
-      cliqTwoWay: Boolean(d.config.cliqTwoWay),
+      cliqOneWay: cloudEnabled() && Boolean(d.config.cliqWebhookUrl),
+      cliqTwoWay: cloudEnabled() && Boolean(d.config.cliqTwoWay),
       phone: d.remote !== null,
     })),
     sessionMessage: (target) => {

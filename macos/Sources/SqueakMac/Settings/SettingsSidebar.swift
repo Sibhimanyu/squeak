@@ -9,7 +9,7 @@ struct SettingsSidebar: View {
     @State private var query = ""
 
     private var filteredGroups: [(group: SettingsSection.Group, sections: [SettingsSection])] {
-        SettingsSearch.groups(shown: model.extensionSections, query: query)
+        SettingsSearch.groups(shown: model.extensionSections, query: query, cloud: model.cloudOn)
     }
 
     var body: some View {

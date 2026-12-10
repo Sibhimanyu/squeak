@@ -40,6 +40,7 @@ import { AddonHost } from "../addon-host.js";
 import { addonConfigFor, type AddonConfigSource } from "./addon-config.js";
 import { lastAgentMessage } from "../fleet/last-agent-message.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
+import { cloudEnabled } from "../cloud/enabled.js";
 import { CloudControl } from "../cloud/control.js";
 import { HostedCloud, deferMoveRequested, hostedRelayUrl } from "../cloud/hosted.js";
 import { activeLocation, createCloudStore, readCloudConfig } from "../cloud/config.js";
@@ -726,7 +727,10 @@ export class SqueakApp {
   private notifyView() {
     return {
       ...this.notifySettings.snapshot(),
-      channels: { telegram: Boolean(this.config.botToken), cliq: Boolean(this.config.cliqWebhookUrl) },
+      channels: {
+        telegram: Boolean(this.config.botToken),
+        cliq: cloudEnabled() && Boolean(this.config.cliqWebhookUrl),
+      },
       pushedToday: this.pushCounter.today(),
     };
   }

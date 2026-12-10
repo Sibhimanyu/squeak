@@ -12,6 +12,7 @@
  */
 
 import { macClientHeaders, relayFetch } from "./client-version.js";
+import { CLOUD_OFF_LINE, cloudEnabled } from "./enabled.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -197,6 +198,7 @@ export class HostedCloud {
   /** At daemon start: pick up what an earlier run left (a token to provision with, a key whose move did not finish). */
   start(): void {
     this.stopped = false;
+    if (!cloudEnabled()) return;
     if (this.onHosted()) return;
     if (this.held() || this.readAccount()) this.kick();
   }
@@ -212,6 +214,7 @@ export class HostedCloud {
    * until the Mac holds its key, and provisioning starts.
    */
   async signIn(token: unknown): Promise<{ ok: true; email: string } | { ok: false; reason: string }> {
+    if (!cloudEnabled()) return { ok: false, reason: CLOUD_OFF_LINE };
     if (typeof token !== "string" || !TOKEN_SHAPE.test(token)) {
       return { ok: false, reason: "That sign-in could not be read. Sign in again." };
     }
@@ -276,6 +279,7 @@ export class HostedCloud {
 
   /** `POST /control/cloud/hosted/connect`: (re)start with what is linked; false when there is no account at all. */
   connect(): boolean {
+    if (!cloudEnabled()) return false;
     if (!this.readAccount() && !this.held()) return false;
     this.error = null;
     this.attempt = 0;
@@ -285,6 +289,7 @@ export class HostedCloud {
 
   /** `POST /control/cloud/move-now`: runs a held move. False when this Mac has no account and no key. */
   moveNow(): boolean {
+    if (!cloudEnabled()) return false;
     if (!this.readAccount() && !this.held()) return false;
     this.forceMove = true;
     this.deferred = false;
@@ -301,6 +306,7 @@ export class HostedCloud {
    * saved unless the move held. Sign-in and provisioning never leave `deps.url`.
    */
   async setRelay(relay: string | null): Promise<{ ok: boolean; error?: string }> {
+    if (!cloudEnabled()) return { ok: false, error: CLOUD_OFF_LINE };
     const target = relay === null ? null : pinnedRelayBase(relay);
     if (relay !== null && !target) return { ok: false, error: "That relay is not one Squeak uses." };
     const file = readCloudConfig(this.deps.supportDir);
@@ -358,6 +364,7 @@ export class HostedCloud {
   }
 
   private async run(): Promise<void> {
+    if (!cloudEnabled()) return;
     try {
       let held = this.held();
       if (!held) {
