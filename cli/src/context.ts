@@ -49,6 +49,8 @@ export interface Ctx {
   /** The program the LaunchAgent runs: node and the squeak script. */
   selfPaths?: () => { node: string; script: string };
   platform?: string;
+  /** What `squeak github setup` runs to install gh. Tests pass fakes; absent means the real brew and download. */
+  ghInstall?: import("./gh-install.js").InstallDeps;
 }
 
 /** The CLI backend API (Catalyst AppSail); `cli/cloud/target.json` is the one place it is set (set-target.mjs). */

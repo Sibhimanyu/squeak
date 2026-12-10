@@ -3,6 +3,7 @@ import type { Ctx } from "../context.js";
 import { accountOf, linkGithub, signedInLine } from "./account.js";
 import { loadDevice, sessionIdOf } from "../device.js";
 import { detectHarness, normaliseHarness } from "../harness.js";
+import { autoSetup } from "../setup.js";
 import { duckLabel, ownerName } from "../render.js";
 import { openSession, type Session } from "../session.js";
 import type { Duck, Out, PondState } from "../types.js";
@@ -43,7 +44,7 @@ export async function hello(a: Args, c: Ctx): Promise<Out> {
   s.pond();
   const as = flag(a, "as");
   const account = accountOf(s.login);
-  const linked = await linkGithub(s.c, s.api, s.login);
+  const linked = [...(await linkGithub(s.c, s.api, s.login)), ...(await autoSetup(c)).lines];
   const existing = as ? s.st.ducks.find((d) => d.name.toLowerCase() === as.replace(/^@/, "").toLowerCase()) : undefined;
   const given = flag(a, "goal") ?? flag(a, "intent");
   if (!existing) {

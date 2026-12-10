@@ -1,4 +1,7 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { configDir } from "./config.js";
 import { CliError } from "./errors.js";
 import type { Ctx } from "./context.js";
 import { normaliseRemote } from "./remote.js";
@@ -107,11 +110,37 @@ export async function cloneRemote(c: Ctx, remote: string, into: string): Promise
   }
 }
 
-/** Run GitHub's `gh`. Never throws; a missing `gh` is `missing`. `SQUEAK_GH` names another binary (a test, a wrapper). */
-export function gh(c: Ctx, args: string[]): Promise<GitResult & { missing: boolean }> {
+/** Where `squeak github setup` puts a `gh` it downloaded: no admin rights, no PATH change. */
+export const localGhPath = (c: Ctx): string =>
+  join(configDir(c), "bin", process.platform === "win32" ? "gh.exe" : "gh");
+
+/**
+ * Run GitHub's `gh`. Never throws; a missing `gh` is `missing`. `SQUEAK_GH` names another binary (a test, a wrapper).
+ * Without it: `gh` on the PATH, else the copy Squeak downloaded into its own folder.
+ */
+export async function gh(c: Ctx, args: string[]): Promise<GitResult & { missing: boolean }> {
+  const named = c.env["SQUEAK_GH"];
+  if (named) return runGh(named, c, args);
+  const r = await runGh("gh", c, args);
+  if (r.missing && existsSync(localGhPath(c))) return runGh(localGhPath(c), c, args);
+  return r;
+}
+
+/** What the person types to run `gh` themselves (`! gh auth login`): plain `gh`, or the full path of Squeak's own copy. */
+export async function ghTypeable(c: Ctx): Promise<string> {
+  const named = c.env["SQUEAK_GH"];
+  if (named) return named;
+  if ((await runGh("gh", c, ["--version"])).missing && existsSync(localGhPath(c))) {
+    const p = localGhPath(c);
+    return /\s/.test(p) ? `"${p}"` : p;
+  }
+  return "gh";
+}
+
+function runGh(bin: string, c: Ctx, args: string[]): Promise<GitResult & { missing: boolean }> {
   return new Promise((resolve) => {
     execFile(
-      c.env["SQUEAK_GH"] ?? "gh",
+      bin,
       args,
       { cwd: c.cwd, env: { PATH: process.env["PATH"], ...c.env }, timeout: 20_000, maxBuffer: 8 << 20 },
       (error, stdout, stderr) =>

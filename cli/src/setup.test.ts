@@ -31,10 +31,14 @@ describe("setup for Claude Code", () => {
     expect(JSON.parse(readFileSync(join(claude, "settings.json"), "utf8"))).toEqual(theirs);
   });
 
-  it("does nothing to settings without --hook", async () => {
+  it("installs the Inbox hook by default, says so plainly, and leaves settings alone with --no-hook", async () => {
     const w = makeWorld();
-    await run(["setup", "claude-code"], w.ctx(w.home));
+    await run(["setup", "claude-code", "--no-hook"], w.ctx(w.home));
     expect(existsSync(join(w.home, ".claude", "settings.json"))).toBe(false);
+    const r = await run(["setup", "claude-code"], w.ctx(w.home));
+    expect(r.stdout).toContain("Added the Squeak Inbox hook to Claude Code");
+    expect(r.stdout).toContain("squeak setup --undo");
+    expect(readFileSync(join(w.home, ".claude", "settings.json"), "utf8")).toContain("squeak inbox --hook");
   });
 });
 

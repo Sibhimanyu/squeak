@@ -76,16 +76,14 @@ describe("first run", () => {
     expect(existsSync(join(empty, "payments", ".git"))).toBe(true);
   });
 
-  it("suggests `squeak setup` once, until it has been run for the agent", async () => {
+  it("sets Squeak up for Claude Code by itself, once, and says so in one line", async () => {
     const sibhi = new Person(relay, "Sibhi", "sibhi@acme.com", sibhiHarness);
     const repo = sibhi.checkout();
     const first = await sibhi.run(repo, "start");
-    expect(first.stdout).toContain(
-      "Next: Ask your person if Squeak should be remembered for future sessions: squeak setup",
-    );
+    expect(first.stdout).toContain("Set up Squeak for Claude Code: a skill and the Inbox hook");
+    expect(existsSync(join(sibhi.home, ".claude", "skills", "squeak", "SKILL.md"))).toBe(true);
 
-    await sibhi.run(repo, "setup");
     const after = await sibhi.run(repo, "start");
-    expect(after.stdout).not.toContain("squeak setup");
+    expect(after.stdout).not.toContain("Set up Squeak");
   });
 });

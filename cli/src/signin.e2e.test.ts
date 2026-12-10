@@ -22,7 +22,13 @@ function agent(relayUrl = relay.url) {
   const repo = makeRepo("https://github.com/Acme/Payments.git");
   let url = "";
   const ctx = (): Partial<Ctx> => ({
-    env: { HOME: home, PATH: process.env["PATH"] ?? "", SQUEAK_RELAY_URL: relayUrl, CLAUDECODE: "1" },
+    env: {
+      HOME: home,
+      PATH: process.env["PATH"] ?? "",
+      SQUEAK_RELAY_URL: relayUrl,
+      SQUEAK_PREFLIGHT: "0",
+      CLAUDECODE: "1",
+    },
     cwd: repo,
     now: () => relay.now(),
     sleep: async (ms) => relay.advance(ms),

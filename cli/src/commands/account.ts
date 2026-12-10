@@ -35,7 +35,7 @@ function waitingOut(p: PendingSignin): Out {
   return {
     data: { state: "waiting_for_signin", url: p.url, code: p.code, expiresAt: p.expiresAt },
     lines: [
-      "Sign-in needs your person. First show them this link and code in chat, then run `squeak login --wait`:",
+      "Sign-in needs your person. Show them this link and code in chat, then run `squeak login --wait` right away, without waiting for a reply (it keeps checking until they approve):",
       p.url,
       `Code: ${p.code}`,
     ],
@@ -48,7 +48,7 @@ function waitingOut(p: PendingSignin): Out {
  * block: create (or resume) the request, open the browser and return the link and code at once. Only
  * `squeak login --wait` polls, for about 90 seconds, and keeps the request on disk if the person hasn't approved.
  */
-export async function signIn(c: Ctx, a: Args): Promise<SignIn> {
+export async function signIn(c: Ctx, a: Args, then?: string): Promise<SignIn> {
   const api = createApi(c);
   const wait = has(a, "wait");
   for (let round = 0; round < 2; round++) {
@@ -60,6 +60,7 @@ export async function signIn(c: Ctx, a: Args): Promise<SignIn> {
       } catch (err) {
         throw explain(err);
       }
+      if (then) p.then = then;
       await savePending(c, p);
       if (wait) c.progress(`${waitingOut(p).lines.join("\n")}\n`);
       if (!has(a, "no-open")) c.openUrl(p.url);
@@ -131,19 +132,21 @@ export async function linkGithub(c: Ctx, api: Api, stored: Stored): Promise<stri
   return [`Linked GitHub @${name}.`];
 }
 
-export async function ensureLogin(c: Ctx, a: Args): Promise<SignIn> {
+export async function ensureLogin(c: Ctx, a: Args, then?: string): Promise<SignIn> {
   const stored = await loadLogin(c);
-  return stored ? { login: stored } : signIn(c, a);
+  return stored ? { login: stored } : signIn(c, a, then);
 }
 
 export async function login(a: Args, c: Ctx): Promise<Out> {
   const existing = await loadLogin(c);
+  // The command that needed this sign-in (start or join, with its flags), so the person is sent back to it.
+  const then = (await loadPending(c))?.then ?? "squeak start";
   if (existing && !has(a, "force")) {
     const account = accountOf(existing);
     return {
       data: { signedIn: true, name: account.name, email: account.email, account },
       lines: [signedInLine(account), ...(await linkGithub(c, createApi(c, existing.token), existing))],
-      next: "squeak start",
+      next: then,
     };
   }
   const r = await signIn(c, a);
@@ -152,12 +155,13 @@ export async function login(a: Args, c: Ctx): Promise<Out> {
   return {
     data: { signedIn: true, name: account.name, email: account.email, account },
     lines: [signedInLine(account), ...(await linkGithub(c, createApi(c, r.login.token), r.login))],
-    next: "squeak start",
+    next: then,
   };
 }
 
 /** `github`: show the linked GitHub login; `github <login>` sets it; `github --unlink` clears it and stops auto-linking. */
 export async function github(a: Args, c: Ctx): Promise<Out> {
+  if (a.pos[0] === "setup") return (await import("../preflight.js")).githubSetup(a, c);
   const stored = await requireLogin(c);
   const api = createApi(c, stored.token);
   const set = (a.pos[0] ?? "").replace(/^@/, "");

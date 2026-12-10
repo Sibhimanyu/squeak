@@ -55,6 +55,8 @@ export interface PendingSignin {
   url: string;
   interval: number;
   expiresAt: number;
+  /** The command that needed this sign-in: `login` ends by pointing back at it. */
+  then?: string;
 }
 
 const pendingFile = (c: Ctx) => join(configDir(c), "cli-pending.json");

@@ -19,6 +19,9 @@ const BOOLEAN = new Set([
   "headless",
   "install",
   "uninstall",
+  "create",
+  "yes",
+  "no-hook",
 ]);
 
 export function parseArgs(argv: string[]): Args {

@@ -12,6 +12,7 @@ export function agentRules(): string {
     "",
     "Run `squeak` (or `npx -y squeak-cli@latest`) and follow its Guide. Below are the Guide and the playbooks, as `squeak`",
     "and `squeak guide <topic>` print them.",
+    'Always run the Next: line Squeak prints; ask your person only where it says "Ask your person:". Never guess remotes, usernames or repo names.',
     "When Squeak says it updated, tell your person in one line (version and what is new). Never ask them to update.",
     "",
     "## The Guide (squeak)",

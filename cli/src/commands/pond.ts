@@ -20,9 +20,10 @@ import {
 import { normaliseRemote, pondNameFor, repoDirName } from "../remote.js";
 import { callPlain, openSession } from "../session.js";
 import { readState, writeState } from "../state.js";
-import { setupHint } from "../setup.js";
+import { autoSetup } from "../setup.js";
 import type { Out, Pond, PondState } from "../types.js";
 import { sayHello } from "./duck.js";
+import { preflight, rerunLine } from "../preflight.js";
 
 const roleName = (r: string): string => (r === "owner" ? "Owner" : "Member");
 
@@ -34,8 +35,10 @@ interface Invite {
 
 /** `start`: sign in if needed, find or make this repository's Pond, say hello. */
 export async function start(a: Args, c: Ctx): Promise<Out> {
-  const signed = await ensureLogin(c, a);
-  if ("waiting" in signed) return signed.waiting;
+  const gate = await preflight(c, a, "start");
+  if ("out" in gate) return gate.out;
+  const signed = await ensureLogin(c, a, rerunLine("start", a));
+  if ("waiting" in signed) return { ...signed.waiting, lines: [...gate.lines, ...signed.waiting.lines] };
   const login = signed.login;
   const repo = await requireRepo(c);
   if (!repo.remote) {
@@ -83,7 +86,7 @@ export async function start(a: Args, c: Ctx): Promise<Out> {
   await writeState(repo.gitDir, st);
   const s = await openSession(c, a, login);
   const account = accountOf(login);
-  const lines: string[] = [signedInLine(account), ...(await linkGithub(c, api, login))];
+  const lines: string[] = [...gate.lines, signedInLine(account), ...(await linkGithub(c, api, login))];
   const data: Record<string, unknown> = { account, pond: st.pond, made, joined };
   lines.push(
     made
@@ -102,7 +105,9 @@ export async function start(a: Args, c: Ctx): Promise<Out> {
     data["duck"] = duck;
     lines.push(`You're ${duck.name} in this folder.`);
   }
-  const hint = await setupHint(c);
+  const auto = await autoSetup(c);
+  lines.push(...auto.lines);
+  const hint = auto.more;
   if (hint.length) data["setup"] = "squeak setup";
   return { data, lines, next: made ? "squeak invite <email>" : "squeak board", more: hint };
 }
@@ -167,8 +172,10 @@ export async function join(a: Args, c: Ctx): Promise<Out> {
       "bad_request",
     );
   }
-  const signed = await ensureLogin(c, a);
-  if ("waiting" in signed) return signed.waiting;
+  const gate = await preflight(c, a, "join");
+  if ("out" in gate) return gate.out;
+  const signed = await ensureLogin(c, a, rerunLine("join", a));
+  if ("waiting" in signed) return { ...signed.waiting, lines: [...gate.lines, ...signed.waiting.lines] };
   const login = signed.login;
   const api = createApi(c, login.token);
   const looksLikeRemote = target.includes("/");
@@ -176,7 +183,7 @@ export async function join(a: Args, c: Ctx): Promise<Out> {
   let pond: Pond | undefined;
   let waiting: Out | undefined;
   const account = accountOf(login);
-  const lines: string[] = [signedInLine(account), ...(await linkGithub(c, api, login))];
+  const lines: string[] = [...gate.lines, signedInLine(account), ...(await linkGithub(c, api, login))];
   if (remote) {
     const found = await callPlain<{ ponds: Pond[] }>(api, "GET", `/cli/ponds?remote=${encodeURIComponent(remote)}`);
     pond = found.ponds[0];
@@ -248,7 +255,9 @@ export async function join(a: Args, c: Ctx): Promise<Out> {
     data["duck"] = hi.data["duck"];
   }
   const cdNote = where !== c.cwd ? `cd ${where} && ` : "";
-  const hint = await setupHint(inner);
+  const auto = await autoSetup(inner);
+  lines.push(...auto.lines);
+  const hint = auto.more;
   if (hint.length) data["setup"] = "squeak setup";
   return { data, lines, next: `${cdNote}squeak board`, more: hint };
 }

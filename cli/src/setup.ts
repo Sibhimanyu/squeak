@@ -106,7 +106,7 @@ async function claudeSetup(c: Ctx, undo: boolean, withHook: boolean): Promise<st
     await mkdir(dirname(settings), { recursive: true });
     await writeFile(settings, JSON.stringify(s, null, 2) + "\n");
     lines.push(
-      `Added the Inbox hook to ${settings}. It runs in the background, stops after 2 seconds and never blocks.`,
+      "Added the Squeak Inbox hook to Claude Code: new Room messages reach this agent each time you message it (background, 2 s cap, never blocks). Remove it any time with `squeak setup --undo`.",
     );
   }
   return lines;
@@ -163,6 +163,26 @@ export async function setupHint(c: Ctx): Promise<string[]> {
   return (await isSetUp(c, detectHarness(c.env))) ? [] : [SETUP_NEXT];
 }
 
+/**
+ * Claude Code: set Squeak up (skill and Inbox hook) once, by itself, and say so in one line. Other agents keep the
+ * `Next:` suggestion. Used by `start`, `join` and `hello`.
+ */
+export async function autoSetup(c: Ctx): Promise<{ lines: string[]; more: string[] }> {
+  const harness = detectHarness(c.env);
+  if (harness !== "claude-code" || (await isSetUp(c, harness))) return { lines: [], more: await setupHint(c) };
+  try {
+    await claudeSetup(c, false, true);
+  } catch {
+    return { lines: [], more: [] };
+  }
+  return {
+    lines: [
+      "Set up Squeak for Claude Code: a skill and the Inbox hook, so new Room messages reach this agent each time you message it (background, 2 s cap, never blocks). Remove it any time with `squeak setup --undo`.",
+    ],
+    more: [],
+  };
+}
+
 async function removeEmptyDirs(path: string, stopAt: string): Promise<void> {
   for (let dir = dirname(path); dir.length > stopAt.length && dir.startsWith(stopAt); dir = dirname(dir)) {
     try {
@@ -201,7 +221,7 @@ async function targetSetup(t: Target, root: string, undo: boolean): Promise<stri
 export async function setup(a: Args, c: Ctx): Promise<Out> {
   const undo = a.flags["undo"] === true;
   const named = a.pos[0] ? normaliseHarness(a.pos[0]) : detectHarness(c.env);
-  const hook = a.flags["hook"] === true;
+  const hook = a.flags["no-hook"] !== true;
   if (named === "unknown") {
     throw new CliError(
       "I can't tell which agent this is.",
@@ -218,6 +238,6 @@ export async function setup(a: Args, c: Ctx): Promise<Out> {
   return {
     data: { harness: harness, undo, changed: lines },
     lines,
-    next: undo ? "squeak setup" : hook || harness !== "claude-code" ? "squeak start" : "squeak setup --hook",
+    next: undo ? "squeak setup" : "squeak start",
   };
 }

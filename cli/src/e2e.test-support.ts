@@ -54,6 +54,7 @@ export class Person {
       PATH: process.env["PATH"] ?? "",
       SQUEAK_RELAY_URL: relay.url,
       SQUEAK_GH: "/nonexistent/gh",
+      SQUEAK_PREFLIGHT: "0",
       ...harnessEnv,
     };
   }
@@ -71,7 +72,7 @@ export class Person {
     return statSync(this.tokenFile()).mode & 0o777;
   }
 
-  private ctx(cwd: string): Partial<Ctx> {
+  ctx(cwd: string): Partial<Ctx> {
     return {
       env: this.env,
       cwd,
