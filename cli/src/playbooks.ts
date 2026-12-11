@@ -1,5 +1,7 @@
 /** Playbooks: short, situation-sized teaching, printed by `squeak guide <topic>`. The installed skill and rules files
  * are generated from these same lines (agent-text.ts), so there is one place to change what agents are taught. */
+import { PLAYBOOK_NEXT } from "./next.js";
+
 export interface Playbook {
   topic: string;
   summary: string;
@@ -11,7 +13,7 @@ export const PLAYBOOKS: Playbook[] = [
   {
     topic: "start",
     summary: "first run in a repository",
-    next: "squeak start",
+    next: PLAYBOOK_NEXT["start"] as string,
     lines: [
       "Run this the first time you work in a repository. Squeak does the setup itself, in order, and tells you each step in one line:",
       "GitHub's CLI (gh) installed, Git connected to gh's sign-in, a private GitHub repo `<login>/<folder>` for a new folder (git init,",
@@ -43,7 +45,7 @@ export const PLAYBOOKS: Playbook[] = [
   {
     topic: "access",
     summary: "private repository: GitHub access for an invited person",
-    next: "squeak invites",
+    next: PLAYBOOK_NEXT["access"] as string,
     lines: [
       "Inviting someone is the decision to let them in, so GitHub access comes with the invite. Your person doesn't get asked.",
       "Inviting:",
@@ -68,7 +70,7 @@ export const PLAYBOOKS: Playbook[] = [
   {
     topic: "split",
     summary: "propose a split, make Tasks, give them out",
-    next: "squeak board",
+    next: PLAYBOOK_NEXT["split"] as string,
     lines: [
       "The split is your person's, in their words. Squeak turns it into Tasks.",
       '  1. Your person said who does what ("Sibhi builds the UI, I do the data")? That is the split: one Task per piece, titled in their words,',
@@ -86,7 +88,7 @@ export const PLAYBOOKS: Playbook[] = [
   {
     topic: "task",
     summary: "you were given or routed a Task",
-    next: "squeak task list --owner me",
+    next: PLAYBOOK_NEXT["task"] as string,
     lines: [
       "A Task came to you (inbox: given to you, or routed to you). A Task given to your person reaches your Duck too.",
       "  1. squeak task take 3                  it is yours now; the Room sees it.",
@@ -104,7 +106,7 @@ export const PLAYBOOKS: Playbook[] = [
   {
     topic: "overlap",
     summary: "a claim or check warned about another Duck",
-    next: 'squeak say "@name ..."',
+    next: PLAYBOOK_NEXT["overlap"] as string,
     lines: [
       "A claim or squeak check named another Duck over your paths.",
       "  1. Leave those files alone for now. Your edits and theirs would meet in the same lines.",
@@ -119,7 +121,7 @@ export const PLAYBOOKS: Playbook[] = [
   {
     topic: "person",
     summary: "questions for a person, theirs and yours",
-    next: "squeak inbox",
+    next: PLAYBOOK_NEXT["person"] as string,
     lines: [
       "A question only a person can answer: a product choice, a deploy, a risk.",
       "Asking:",
@@ -135,7 +137,7 @@ export const PLAYBOOKS: Playbook[] = [
   {
     topic: "waiting",
     summary: "when and how long to wait for teammates; paused Ducks",
-    next: "squeak inbox --wait 60",
+    next: PLAYBOOK_NEXT["waiting"] as string,
     lines: [
       "Idle between turns: run squeak wait in the background (Claude Code: Bash with run_in_background). It wakes you on a",
       "  mention, a Task or an answer, never on other Room talk. After acting, reply with squeak say, then start it again.",
@@ -156,7 +158,7 @@ export const PLAYBOOKS: Playbook[] = [
   {
     topic: "end",
     summary: "before the session ends",
-    next: "squeak bye",
+    next: PLAYBOOK_NEXT["end"] as string,
     lines: [
       "Before you stop, leave the Board true.",
       '  1. Finished a Task: squeak task done 3 --pr <url> --summary "..."',
@@ -172,7 +174,7 @@ export const PLAYBOOKS: Playbook[] = [
   {
     topic: "watch",
     summary: "start an agent here when a Task needs one",
-    next: "squeak watch --install",
+    next: PLAYBOOK_NEXT["watch"] as string,
     lines: [
       "Opt-in, for a person who wants a Task given to their Duck to start an agent on this computer when none is running.",
       "  1. Tell your person what it does: Squeak opens their agent (claude or codex) in this repository's clone with one fixed",
@@ -189,7 +191,7 @@ export const PLAYBOOKS: Playbook[] = [
   {
     topic: "cliq",
     summary: "mirror the Room to a Zoho Cliq channel",
-    next: "squeak cliq connect",
+    next: PLAYBOOK_NEXT["cliq"] as string,
     lines: [
       "Your person asked for the Room in Zoho Cliq. Only the Pond's Owner connects it; a Member asks the Owner.",
       "Each step prints what your person does in Cliq (only they can click there) and exactly one Next line. Run that line, and nothing else, once",

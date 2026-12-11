@@ -1,7 +1,8 @@
 import { flag, type Args } from "../args.js";
 import type { Ctx } from "../context.js";
 import { CliError } from "../errors.js";
-import { duckLabel, eventLine, OVERLAP_NEXT, taskNumber, warningLine, who } from "../render.js";
+import { nextLine } from "../next.js";
+import { duckLabel, eventLine, taskNumber, warningLine, who } from "../render.js";
 import { openSession } from "../session.js";
 import { workState } from "../git.js";
 import type { Out, PondState, TaskRec } from "../types.js";
@@ -26,6 +27,15 @@ function taskLine(t: TaskRec): string {
       : `${t.branch ? ` [branch ${t.branch}]` : ""}${t.pr ? ` ${t.pr}` : ""}`;
   return `#${t.n} ${t.state}${holder}: ${t.title}${extra}`;
 }
+
+type TaskOutcome =
+  | "task_added"
+  | "task_given"
+  | "task_taken"
+  | "task_released"
+  | "task_blocked"
+  | "task_edited"
+  | "task_done";
 
 export async function task(a: Args, c: Ctx): Promise<Out> {
   const [sub, ...rest] = a.pos;
@@ -52,11 +62,11 @@ export async function task(a: Args, c: Ctx): Promise<Out> {
     return {
       data: { tasks },
       lines: tasks.length ? tasks.map(taskLine) : ["No Tasks match."],
-      next: tasks.some((t) => t.state === "open") ? "squeak task take <n>" : "squeak task add <title>",
+      next: nextLine("tasks_listed", { anyOpen: tasks.some((t) => t.state === "open") }),
     };
   }
   await s.beat();
-  const done = async (kind: string, fields: Record<string, unknown>, next: string): Promise<Out> => {
+  const done = async (kind: string, fields: Record<string, unknown>, outcome: TaskOutcome): Promise<Out> => {
     const r = await s.post(kind, fields);
     return {
       data: { event: r.event, warnings: r.warnings ?? [], ...(r.routed ? { routed: r.routed } : {}) },
@@ -67,7 +77,7 @@ export async function task(a: Args, c: Ctx): Promise<Out> {
           : []),
         ...(r.warnings ?? []).map(warningLine),
       ],
-      next: (r.warnings ?? []).some((w) => w.kind === "overlap") ? OVERLAP_NEXT : next,
+      next: nextLine(outcome, {}, { overlap: (r.warnings ?? []).some((w) => w.kind === "overlap") }),
     };
   };
   switch (sub) {
@@ -85,36 +95,28 @@ export async function task(a: Args, c: Ctx): Promise<Out> {
           ...(paths(a) ? { paths: paths(a) } : {}),
           ...(parent ? { parent: taskNumber(parent) } : {}),
         },
-        "squeak task list",
+        "task_added",
       );
     }
     case "give": {
       if (rest.length < 2) return usage("squeak task give 3 pip");
-      return done(
-        "task.give",
-        { task: taskNumber(rest[0]), to: (rest[1] as string).replace(/^@/, "") },
-        "squeak inbox --wait 60",
-      );
+      return done("task.give", { task: taskNumber(rest[0]), to: (rest[1] as string).replace(/^@/, "") }, "task_given");
     }
     case "take":
-      return done("task.take", { task: taskNumber(rest[0]) }, "squeak claim <paths>; more: squeak guide task");
+      return done("task.take", { task: taskNumber(rest[0]) }, "task_taken");
     case "release":
-      return done("task.release", { task: taskNumber(rest[0]) }, "squeak task list --state open");
+      return done("task.release", { task: taskNumber(rest[0]) }, "task_released");
     case "block": {
       const reason = flag(a, "reason") ?? rest.slice(1).join(" ").trim();
       if (!reason) return usage('squeak task block 3 "Waiting on the schema change"');
-      return done("task.block", { task: taskNumber(rest[0]), reason }, "squeak inbox --wait 60");
+      return done("task.block", { task: taskNumber(rest[0]), reason }, "task_blocked");
     }
     case "edit": {
       const n = taskNumber(rest[0]);
       const title = rest.slice(1).join(" ").trim();
       const detail = flag(a, "detail");
       if (!title && !detail) return usage('squeak task edit 3 "The new title" --detail "The new detail"');
-      return done(
-        "task.edit",
-        { task: n, ...(title ? { title } : {}), ...(detail ? { detail } : {}) },
-        "squeak task list",
-      );
+      return done("task.edit", { task: n, ...(title ? { title } : {}), ...(detail ? { detail } : {}) }, "task_edited");
     }
     case "done": {
       const n = taskNumber(rest[0]);
@@ -146,7 +148,7 @@ export async function task(a: Args, c: Ctx): Promise<Out> {
       return done(
         "task.done",
         { task: n, ...(summary ? { summary } : {}), ...(pr ? { pr } : {}), ...(w.branch ? { branch: w.branch } : {}) },
-        "squeak inbox; before you stop: squeak guide end",
+        "task_done",
       );
     }
     case "split": {
@@ -160,7 +162,7 @@ export async function task(a: Args, c: Ctx): Promise<Out> {
         events.push(r.event);
         lines.push(eventLine(r.event));
       }
-      return { data: { events }, lines, next: "squeak task list" };
+      return { data: { events }, lines, next: nextLine("tasks_split", {}) };
     }
     default:
       throw new CliError(`There's no \`task ${sub}\`.`, `Subcommands: ${SUBCOMMANDS}.`, "bad_request");

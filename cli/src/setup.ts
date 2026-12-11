@@ -6,6 +6,7 @@ import { CliError } from "./errors.js";
 import { agentRules, SKILL_DESCRIPTION } from "./agent-text.js";
 import { findRepo } from "./git.js";
 import { detectHarness, normaliseHarness } from "./harness.js";
+import { nextFor, stepOut } from "./next.js";
 import type { Out } from "./types.js";
 
 export const HOOK_COMMAND = "squeak inbox --hook 2>/dev/null || true";
@@ -181,31 +182,25 @@ export async function isSetUp(c: Ctx, harness: string): Promise<boolean> {
   return text !== undefined && (t.kind === "file" || text.includes(BEGIN));
 }
 
-export const SETUP_NEXT = "Ask your person if Squeak should be remembered for future sessions: squeak setup";
-
-/** The extra `Next:` line for `start` and `join`: once, until setup has run for the detected harness. */
-export async function setupHint(c: Ctx): Promise<string[]> {
-  return (await isSetUp(c, detectHarness(c.env))) ? [] : [SETUP_NEXT];
-}
-
 /**
  * Claude Code: set Squeak up (skill and Inbox hook) once, by itself, and say so in one line. Other agents keep the
  * `Next:` suggestion. Used by `start`, `join` and `hello`.
  */
-export async function autoSetup(c: Ctx): Promise<{ lines: string[]; more: string[] }> {
+export async function autoSetup(c: Ctx): Promise<{ lines: string[]; setupPending: boolean }> {
   const harness = detectHarness(c.env);
-  if (harness !== "claude-code" || (await isSetUp(c, harness))) return { lines: [], more: await setupHint(c) };
+  if (harness !== "claude-code" || (await isSetUp(c, harness)))
+    return { lines: [], setupPending: !(await isSetUp(c, harness)) };
   try {
     await claudeSetup(c, false, true);
   } catch {
-    return { lines: [], more: [] };
+    return { lines: [], setupPending: false };
   }
   return {
     lines: [
       "Set up Squeak for Claude Code: a skill and the Inbox hook, so new Room messages reach this agent each time you message it (background, 2 s cap, never blocks). Remove it any time with `squeak setup --undo`.",
       SESSION_NOTICE,
     ],
-    more: [],
+    setupPending: false,
   };
 }
 
@@ -285,6 +280,6 @@ export async function setup(a: Args, c: Ctx): Promise<Out> {
   return {
     data: { harness: harness, undo, changed: lines },
     lines,
-    next: undo ? "squeak setup" : "squeak start",
+    ...stepOut(nextFor("setup_done", { undo })),
   };
 }

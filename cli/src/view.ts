@@ -1,4 +1,5 @@
 import type { Args } from "./args.js";
+import { nextLine } from "./next.js";
 import type { Ctx } from "./context.js";
 import { duckBoardLines } from "./commands/board.js";
 import { clock, duckLabel, eventLine } from "./render.js";
@@ -83,7 +84,11 @@ export async function view(a: Args, c: Ctx): Promise<Out> {
   let { state, events } = await load(s);
   const paint = (frame: number) => renderWatch(state, events, { color, width: c.columns, frame });
   if (!live) {
-    return { data: { ducks: state.ducks, tasks: state.tasks, events }, lines: paint(0), next: "squeak inbox" };
+    return {
+      data: { ducks: state.ducks, tasks: state.tasks, events },
+      lines: paint(0),
+      next: nextLine("board_shown", {}),
+    };
   }
   c.write("\x1b[?25l");
   try {

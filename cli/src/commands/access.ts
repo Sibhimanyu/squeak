@@ -1,4 +1,5 @@
 import type { Args } from "../args.js";
+import { nextLine } from "../next.js";
 import { flag } from "../args.js";
 import type { Ctx } from "../context.js";
 import { CliError } from "../errors.js";
@@ -81,7 +82,7 @@ export async function access(a: Args, c: Ctx): Promise<Out> {
   return {
     data: { given: true, member: m.name, githubLogin: login, repo, permission },
     lines: [`Gave @${login} ${permission} access to ${repo}. ${m.name}'s Ducks are told in the Room.`],
-    next: "squeak wait",
+    next: nextLine("access_given", {}),
   };
 }
 
@@ -118,6 +119,6 @@ async function removeAccess(login: string, c: Ctx): Promise<Out> {
   return {
     data: { removed: true, githubLogin: login, repo },
     lines: [`Removed @${login} from ${repo} on GitHub.`],
-    next: "squeak who",
+    next: nextLine("access_removed", {}),
   };
 }

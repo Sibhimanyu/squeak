@@ -120,6 +120,3 @@ export function taskNumber(text: string | undefined): number {
   }
   return n;
 }
-
-/** The `Next:` for any warning that another Duck holds paths you are about to change. */
-export const OVERLAP_NEXT = 'squeak say "@name ..."; more: squeak guide overlap';

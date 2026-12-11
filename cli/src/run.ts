@@ -25,7 +25,7 @@ export interface Result {
   exitCode: number;
 }
 
-const COMMANDS: Record<string, (a: Args, c: Ctx) => Promise<Out>> = {
+export const COMMANDS: Record<string, (a: Args, c: Ctx) => Promise<Out>> = {
   start,
   login,
   logout,

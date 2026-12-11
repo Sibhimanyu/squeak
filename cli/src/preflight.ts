@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { nextLine, rerunLine } from "./next.js";
 import { flag, has, type Args } from "./args.js";
 import { loadLogin } from "./config.js";
 import type { Ctx } from "./context.js";
@@ -21,13 +22,7 @@ async function ghState(c: Ctx): Promise<GhState> {
   return login ? { state: "ok", login } : { state: "signed_out" };
 }
 
-/** The command that redoes what the agent ran, so every waiting state ends on one `Next:` the agent can rerun. */
-export function rerunLine(name: string, a: Args): string {
-  const flags = Object.entries(a.flags)
-    .filter(([k]) => k !== "json")
-    .map(([k, v]) => (v === true ? `--${k}` : `--${k} ${v}`));
-  return ["squeak", name, ...a.pos, ...flags].join(" ");
-}
+export { rerunLine };
 
 const waiting = (state: string, lines: string[], next: string, data: Record<string, unknown> = {}): Out => ({
   data: { state, ...data },
@@ -86,7 +81,7 @@ export async function githubSetup(_a: Args, c: Ctx): Promise<Out> {
   return {
     data: { state: "ready", github: r.login },
     lines: [...r.lines, `GitHub's CLI is installed and signed in as @${r.login}.`, ...linked],
-    next: "squeak start",
+    next: nextLine("github_linked", {}),
   };
 }
 

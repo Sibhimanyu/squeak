@@ -9,7 +9,8 @@ import { requireLogin } from "../config.js";
 import type { Ctx } from "../context.js";
 import { CliError, RemovedFromPond } from "../errors.js";
 import { findRepo } from "../git.js";
-import { clock, eventLine, inboxLine, OVERLAP_NEXT, warningLine } from "../render.js";
+import { nextLine } from "../next.js";
+import { clock, eventLine, inboxLine, warningLine } from "../render.js";
 import { openSession, type Session } from "../session.js";
 import { readState } from "../state.js";
 import type { PendingAccess } from "../config.js";
@@ -35,7 +36,7 @@ export async function say(a: Args, c: Ctx): Promise<Out> {
   return {
     data: { event: r.event, warnings: r.warnings ?? [] },
     lines: [eventLine(r.event), ...(r.warnings ?? []).map(warningLine)],
-    next: "squeak inbox --wait 60",
+    next: nextLine("said", {}),
   };
 }
 
@@ -57,7 +58,7 @@ export async function room(a: Args, c: Ctx): Promise<Out> {
   return {
     data: { events: r.events, seq: r.seq },
     lines: lines.length ? lines : ["The Room is quiet."],
-    next: 'squeak say "..."',
+    next: nextLine("room_read", {}),
   };
 }
 
@@ -77,22 +78,6 @@ async function fetchInbox(s: Session, waitSeconds: number): Promise<{ items: Inb
     // The relay answered empty at the end of its hold (or does not hold): a short pause, then ask again from the same place.
     await s.c.sleep(Math.min(RETRY_PAUSE_MS, Math.max(0, deadline - s.c.now())));
   }
-}
-
-const loginOf = (item: InboxItem): string =>
-  String(((item.event["access"] ?? {}) as { login?: string }).login ?? "<login>");
-
-function nextAfterInbox(items: InboxItem[]): string {
-  const q = items.find((i) => i.why === "question");
-  if (q)
-    return `squeak answer q${String(q.event["question"] ?? q.event["n"] ?? "N")} "<their answer>"; more: squeak guide person`;
-  const t = items.find((i) => i.why === "task");
-  if (t) return `squeak task take ${String(t.event["task"] ?? t.event["n"] ?? "N")}; more: squeak guide task`;
-  if (items.some((i) => i.why === "paused" || i.paused)) return "squeak guide waiting";
-  if (items.some((i) => i.why === "claim")) return OVERLAP_NEXT;
-  const acc = items.find((i) => i.why === "access");
-  if (acc) return `squeak access give @${loginOf(acc)}; your invite already says yes, so don't ask your person`;
-  return "squeak inbox --wait 60";
 }
 
 export async function inbox(a: Args, c: Ctx): Promise<Out> {
@@ -116,26 +101,12 @@ export async function inbox(a: Args, c: Ctx): Promise<Out> {
       : granted.length
         ? granted
         : [wait ? `Nothing new for ${duck.name} after ${wait}s.` : `Nothing new for ${duck.name}.`],
-    next: items.length ? nextAfterInbox(items) : "squeak inbox --wait 60",
+    next: nextLine("inbox_read", { items }),
   };
 }
 
 /** What wakes an idle agent: something addressed to this Duck. Joins, claims and the like wait for its next Inbox. */
 const WAKES = new Set(["mention", "task", "answer", "question", "access_given"]);
-
-function nextAfterWake(items: InboxItem[]): string {
-  const t = items.find((i) => i.why === "task");
-  if (t) return `squeak task take ${String(t.event["task"] ?? t.event["n"] ?? "N")}, do it, then run squeak wait again`;
-  const given = items.find((i) => i.why === "access_given");
-  if (given) {
-    const info = (given.event["access"] ?? {}) as { remote?: string };
-    return `squeak join ${info.remote ?? "<owner/repo>"} to clone, then run squeak wait`;
-  }
-  const q = items.find((i) => i.why === "question");
-  if (q)
-    return `ask your person, squeak answer q${String(q.event["question"] ?? q.event["n"] ?? "N")} "...", then run squeak wait again`;
-  return 'reply in the Room with squeak say "...", then run squeak wait again';
-}
 
 const alive = (pid: number): boolean => {
   try {
@@ -166,7 +137,7 @@ export async function wait(a: Args, c: Ctx): Promise<Out> {
     return {
       data: { running: true, duck: duck.name },
       lines: [`A wait for ${duck.name} is already running (pid ${other}). Nothing to do; end your turn.`],
-      next: "squeak inbox",
+      next: nextLine("wait_running", {}),
     };
   }
   await writeFile(lock, String(process.pid));
@@ -193,7 +164,7 @@ export async function wait(a: Args, c: Ctx): Promise<Out> {
           return {
             data: { duck: duck.name, items: [], unreachable: true },
             lines: [`Squeak's service has not answered for a few minutes. ${duck.name} is not listening right now.`],
-            next: "squeak wait",
+            next: nextLine("wait_unreachable", {}),
           };
         }
         await s.c.sleep(Math.min(30_000, 1000 * 2 ** failures));
@@ -206,7 +177,7 @@ export async function wait(a: Args, c: Ctx): Promise<Out> {
         if (failed.length) {
           s.st.seen[duck.id] = Math.max(s.st.seen[duck.id] ?? 0, r.seq);
           await s.save();
-          return { data: { duck: duck.name, items: [], seq: r.seq }, lines: failed, next: "squeak wait" };
+          return { data: { duck: duck.name, items: [], seq: r.seq }, lines: failed, next: nextLine("listening", {}) };
         }
       }
       const hits = r.items.filter((i) => WAKES.has(i.why));
@@ -216,7 +187,7 @@ export async function wait(a: Args, c: Ctx): Promise<Out> {
         return {
           data: { duck: duck.name, items: hits, seq: r.seq },
           lines: [`New for ${duck.name}:`, ...hits.map(inboxLine)],
-          next: nextAfterWake(hits),
+          next: nextLine("woke", { items: hits }),
         };
       }
       after = Math.max(after, r.seq);
@@ -224,7 +195,7 @@ export async function wait(a: Args, c: Ctx): Promise<Out> {
         return {
           data: { duck: duck.name, items: [] },
           lines: [`Nothing for ${duck.name} after ${limit}s.`],
-          next: "squeak inbox",
+          next: nextLine("wait_timeout", {}),
         };
       }
       await s.c.sleep(RETRY_PAUSE_MS);
@@ -251,11 +222,11 @@ async function waitForAccess(a: Args, c: Ctx, pending: PendingAccess): Promise<O
       return {
         data: { items: r.items, seq: r.seq, repo: pending.repo },
         lines: ["New for you:", ...r.items.map(inboxLine)],
-        next: `squeak join ${pending.remote}`,
+        next: nextLine("access_arrived", { remote: pending.remote }),
       };
     }
     if (c.now() >= deadline) {
-      return { data: { items: [] }, lines: [`Nothing yet after ${limit}s.`], next: "squeak wait" };
+      return { data: { items: [] }, lines: [`Nothing yet after ${limit}s.`], next: nextLine("listening", {}) };
     }
     await c.sleep(RETRY_PAUSE_MS);
   }
@@ -282,7 +253,7 @@ export async function inboxHook(a: Args, c: Ctx): Promise<string> {
         `Squeak: ${items.length} new for ${duck.name}.`,
         ...items.map(inboxLine),
         ...granted,
-        ...(items.length ? [`Next: ${nextAfterInbox(items)}`] : []),
+        ...(items.length ? [`Next: ${nextLine("inbox_read", { items })}`] : []),
       ].join("\n") + "\n"
     );
   };
@@ -309,7 +280,7 @@ export async function ask(a: Args, c: Ctx): Promise<Out> {
   return {
     data: { event: r.event, warnings: r.warnings ?? [] },
     lines: [eventLine(r.event)],
-    next: "squeak inbox --wait 120",
+    next: nextLine("asked", {}),
   };
 }
 
@@ -325,7 +296,7 @@ export async function answer(a: Args, c: Ctx): Promise<Out> {
   return {
     data: { event: r.event },
     lines: [eventLine(r.event)],
-    next: "squeak inbox --wait 60",
+    next: nextLine("answered", {}),
   };
 }
 
@@ -353,7 +324,7 @@ export async function milestone(a: Args, c: Ctx): Promise<Out> {
   const s = await openSession(c, a);
   await s.beat();
   const r = await s.post("milestone", { what: kind, text: body, ...(pr ? { pr } : {}) });
-  return { data: { event: r.event }, lines: [eventLine(r.event)], next: "squeak inbox --wait 60" };
+  return { data: { event: r.event }, lines: [eventLine(r.event)], next: nextLine("milestone_posted", {}) };
 }
 
 export type { Warning };

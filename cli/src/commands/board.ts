@@ -1,7 +1,8 @@
 import { flag, type Args } from "../args.js";
 import type { Ctx } from "../context.js";
 import { CliError } from "../errors.js";
-import { duckLabel, OVERLAP_NEXT, warningLine } from "../render.js";
+import { nextLine } from "../next.js";
+import { duckLabel, warningLine } from "../render.js";
 import { openSession } from "../session.js";
 import type { Duck, Out, PondState } from "../types.js";
 
@@ -34,7 +35,7 @@ export async function board(a: Args, c: Ctx): Promise<Out> {
   const lines = [`Pond ${state.pond.name}`];
   for (const d of state.ducks) lines.push(...duckBoardLines(d));
   if (!state.ducks.length) lines.push("Nobody has said hello yet.");
-  return { data: { ducks: state.ducks, tasks: state.tasks, seq: state.seq }, lines, next: "squeak inbox" };
+  return { data: { ducks: state.ducks, tasks: state.tasks, seq: state.seq }, lines, next: nextLine("board_shown", {}) };
 }
 
 export async function status(a: Args, c: Ctx): Promise<Out> {
@@ -57,7 +58,7 @@ export async function status(a: Args, c: Ctx): Promise<Out> {
       questionsOpen: open,
     },
     lines,
-    next: "squeak board",
+    next: nextLine("status_shown", {}),
   };
 }
 
@@ -81,7 +82,7 @@ export async function claim(a: Args, c: Ctx): Promise<Out> {
   return {
     data: { claim: paths, warnings: r.warnings ?? [] },
     lines: [`${duck.name} claimed ${paths.join(", ")}.`, ...(r.warnings ?? []).map(warningLine)],
-    next: (r.warnings ?? []).some((w) => w.kind === "overlap") ? OVERLAP_NEXT : "squeak check <paths>",
+    next: nextLine("claimed", {}, { overlap: (r.warnings ?? []).some((w) => w.kind === "overlap") }),
   };
 }
 
@@ -89,7 +90,7 @@ export async function unclaim(a: Args, c: Ctx): Promise<Out> {
   const s = await openSession(c, a);
   await s.beat();
   await s.post("unclaim");
-  return { data: { claim: [] }, lines: [`${s.duck().name} cleared their claim.`], next: "squeak board" };
+  return { data: { claim: [] }, lines: [`${s.duck().name} cleared their claim.`], next: nextLine("claim_cleared", {}) };
 }
 
 export async function goal(a: Args, c: Ctx): Promise<Out> {
@@ -99,7 +100,7 @@ export async function goal(a: Args, c: Ctx): Promise<Out> {
   const s = await openSession(c, a);
   await s.beat();
   await s.post("goal", { text });
-  return { data: { goal: text }, lines: [`${s.duck().name} is working on: ${text}`], next: "squeak claim <paths>" };
+  return { data: { goal: text }, lines: [`${s.duck().name} is working on: ${text}`], next: nextLine("goal_set", {}) };
 }
 
 export async function check(a: Args, c: Ctx): Promise<Out> {
@@ -119,6 +120,6 @@ export async function check(a: Args, c: Ctx): Promise<Out> {
   return {
     data: { overlaps: r.overlaps },
     lines,
-    next: r.overlaps.length ? OVERLAP_NEXT : "squeak claim <paths>",
+    next: nextLine("paths_checked", {}, { overlap: r.overlaps.length > 0 }),
   };
 }

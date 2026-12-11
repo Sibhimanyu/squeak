@@ -1,4 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
+import { nextFor, nextLine, stepOut, type Step } from "../next.js";
 import { join } from "node:path";
 import { flag, type Args } from "../args.js";
 import { configDir } from "../config.js";
@@ -104,7 +105,7 @@ async function resume(c: Ctx, s: Session, base: string, v: CliqView): Promise<Ou
   if (v.step === "bot") return botStep(s);
   if (v.step === "handlers") {
     return v.keySet
-      ? { data: { ...v }, lines: handlersWaiting(v), next: "squeak cliq connect --test" }
+      ? { data: { ...v }, lines: handlersWaiting(v), next: nextLine("cliq", { to: "test" }) }
       : handlerStep(c, s, await s.call<CliqView>("GET", `${base}/handlers`), "incoming");
   }
   if (v.step === "channel") return keyOk(s, v);
@@ -125,7 +126,7 @@ function botStep(s: Session): Out {
       "Ask your person for the bot's unique name (Edit Bot shows it).",
       "Their Cliq address is cliq.zoho.com, .eu, .com.au or another? Add `--host cliq.zoho.<their ending>` to the Next line.",
     ],
-    next: "squeak cliq connect --bot <unique-name>",
+    next: nextLine("cliq", { to: "bot" }),
   };
 }
 
@@ -153,7 +154,7 @@ async function handlerStep(c: Ctx, s: Session, v: CliqView, piece: Piece): Promi
             "Generate New Token). Squeak keeps it sealed and never prints it back; it also accepts the whole webhook URL.",
           ]),
     ],
-    next: first ? "squeak cliq connect --handler participation" : "squeak cliq connect --key <token>",
+    next: first ? nextLine("cliq", { to: "handler_participation" }) : nextLine("cliq", { to: "key" }),
   };
 }
 
@@ -173,7 +174,7 @@ function keyStep(s: Session, v: CliqView): Out {
           `Cliq did not accept that token for bot ${v.bot ?? ""}. ${RUN_THE_NEXT_LINE}`,
           "Ask your person to check the bot's unique name and make a new token (Integrations, Webhook Tokens, Generate New Token).",
         ],
-        next: "squeak cliq connect --key <token>",
+        next: nextLine("cliq", { to: "key" }),
       };
     case "stale":
       return {
@@ -182,8 +183,7 @@ function keyStep(s: Session, v: CliqView): Out {
           `The Incoming Webhook handler in Cliq answered but is out of date. ${RUN_THE_NEXT_LINE}`,
           "Ask your person to paste it again.",
         ],
-        next: "squeak cliq connect --handler incoming",
-        more: ["squeak cliq connect --test"],
+        ...stepOut(nextFor("cliq", { to: "handler_incoming", then: "test" })),
       };
     case "unreachable":
       return {
@@ -192,7 +192,7 @@ function keyStep(s: Session, v: CliqView): Out {
           "Squeak could not reach Cliq just now. Nothing was lost.",
           `Cliq's address is ${v.host ?? "cliq.zoho.in"}.`,
         ],
-        next: "squeak cliq connect --test",
+        next: nextLine("cliq", { to: "test" }),
       };
     default:
       return {
@@ -201,8 +201,7 @@ function keyStep(s: Session, v: CliqView): Out {
           `Cliq took the token, but the Incoming Webhook handler did not answer. ${RUN_THE_NEXT_LINE}`,
           "That means it is not saved in the bot, or it was pasted from another Pond. Ask your person to paste it again and Save.",
         ],
-        next: "squeak cliq connect --handler incoming",
-        more: ["squeak cliq connect --test"],
+        ...stepOut(nextFor("cliq", { to: "handler_incoming", then: "test" })),
       };
   }
 }
@@ -218,7 +217,7 @@ function keyOk(s: Session, v: CliqView): Out {
       "  3. Open the channel's info, Connectors: copy its Unique Name.",
       "Ask your person for the channel's unique name.",
     ],
-    next: "squeak cliq connect --channel <unique-name>",
+    next: nextLine("cliq", { to: "channel" }),
   };
 }
 
@@ -230,7 +229,7 @@ function channelStep(c: Ctx, pondName: string, v: CliqView): Out {
       `Ask your person to say "hi" in #${v.channel} in Cliq, then run the Next line (it waits up to ${waitSeconds(c)} seconds).`,
       `The Room of ${pondName} before now is not copied; from now on it is mirrored.`,
     ],
-    next: "squeak cliq connect --check",
+    next: nextLine("cliq", { to: "check" }),
   };
 }
 
@@ -244,14 +243,13 @@ function checkStep(s: Session, v: CliqView): Out {
         `PASS: both directions work. Squeak posted in ${ch} as the bot${t?.who ? `, and heard "hi" from ${t.who}` : ""}.`,
         `The Room of ${s.pond().name} is now mirrored to Cliq ${ch}: messages both ways with each Duck's own name and picture, @mentions, Questions for a person (answer with "q1 <answer>") and Task cards.`,
       ],
-      next: "squeak cliq status",
+      next: nextLine("cliq", { to: "status" }),
     };
   }
-  const fail = (what: string, why: string, next: string, more: string[] = []): Out => ({
+  const fail = (what: string, why: string, step: Step): Out => ({
     data: { step: v.step, result: "fail", test: t },
     lines: [`FAIL (${what}): ${why}`],
-    next,
-    ...(more.length ? { more } : {}),
+    ...stepOut(step),
     exitCode: 1,
   });
   if (v.reason === "stale_incoming" || v.reason === "stale_participation") {
@@ -259,31 +257,30 @@ function checkStep(s: Session, v: CliqView): Out {
     return fail(
       "handler out of date",
       `${REASON[v.reason]} Ask your person to paste it again in Cliq (Edit Handlers, ${PIECE_NAME[piece]}).`,
-      `squeak cliq connect --handler ${piece}`,
-      ["squeak cliq connect --check"],
+      nextFor("cliq", { to: `handler_${piece}`, then: "check" }),
     );
   }
   if (v.reason === "key_refused") {
-    return fail("webhook token", REASON.key_refused, "squeak cliq connect --key <token>");
+    return fail("webhook token", REASON.key_refused, nextFor("cliq", { to: "key" }));
   }
   if (t?.out === "fail" || (t?.out === "pending" && t.error)) {
     return fail(
       "Squeak to Cliq",
       `Cliq did not take the test post${t.error ? ` (${t.error})` : ""}. Is the bot in ${ch}? Ask your person to add it (Integrations, Bots, the bot, Add to channel) and check the channel's unique name.`,
-      `squeak cliq connect --channel ${v.channel ?? "<unique-name>"}`,
+      nextFor("cliq", { to: "channel", ...(v.channel ? { channel: v.channel } : {}) }),
     );
   }
   if (t?.out === "pending") {
     return fail(
       "Squeak to Cliq",
       `the test post is not confirmed yet. Run the Next line again in a moment.`,
-      "squeak cliq connect --check",
+      nextFor("cliq", { to: "check" }),
     );
   }
   return fail(
     "Cliq to Squeak",
     `Squeak has not heard "hi" in ${ch}. Ask your person to check: the Participation handler is saved; the bot has "Listen to messages" ticked; the bot is in the channel; "Use only threads" is off. Then ask them to say hi again.`,
-    "squeak cliq connect --check",
+    nextFor("cliq", { to: "check" }),
   );
 }
 
@@ -294,14 +291,14 @@ function status(s: Session, v: CliqView): Out {
     return {
       data: { ...v },
       lines: [`Cliq: not connected. The Room of ${s.pond().name} is not mirrored.`],
-      next: "squeak cliq connect",
+      next: nextLine("cliq", { to: "connect" }),
     };
   }
   if (v.state === "setting_up") {
     return {
       data: { ...v },
       lines: [`Cliq: setting up (step ${stepNumber(v.step)} of 5).`],
-      next: "squeak cliq connect",
+      next: nextLine("cliq", { to: "connect" }),
     };
   }
   const n = v.counts;
@@ -315,17 +312,13 @@ function status(s: Session, v: CliqView): Out {
         ]
       : []),
   ];
-  let next = "squeak cliq status";
-  if (v.reason === "key_refused") next = "squeak cliq connect --key <token>";
-  else if (v.reason === "stale_incoming") next = "squeak cliq connect --handler incoming";
-  else if (v.reason === "stale_participation") next = "squeak cliq connect --handler participation";
   return {
     data: { ...v },
     lines:
       v.state === "paused"
         ? [...lines, "Ask your person to paste the handler or token again in Cliq; Squeak notices on its own."]
         : lines,
-    next,
+    next: nextLine("cliq_status", v.reason ? { reason: v.reason } : {}),
   };
 }
 
@@ -338,6 +331,6 @@ function disconnect(s: Session, v: CliqView): Out {
       `Disconnected. ${s.pond().name} is no longer mirrored to Cliq, and Squeak forgot the bot's token and signing key.`,
       "Squeak never changes Cliq itself: your person may delete the bot, its handlers or the channel there.",
     ],
-    next: "squeak cliq status",
+    next: nextLine("cliq", { to: "status" }),
   };
 }

@@ -23,8 +23,9 @@ import { readState, writeState } from "../state.js";
 import { autoSetup } from "../setup.js";
 import type { Out, Pond, PondState } from "../types.js";
 import { sayHello } from "./duck.js";
-import { preflight, rerunLine } from "../preflight.js";
-import { listen } from "../listen.js";
+import { preflight } from "../preflight.js";
+import { canWaitInBackground, listenLines } from "../listen.js";
+import { nextFor, nextLine, rerunLine, stepOut } from "../next.js";
 
 const roleName = (r: string): string => (r === "owner" ? "Owner" : "Member");
 
@@ -108,10 +109,13 @@ export async function start(a: Args, c: Ctx): Promise<Out> {
   }
   const auto = await autoSetup(c);
   lines.push(...auto.lines);
-  const hint = auto.more;
-  if (hint.length) data["setup"] = "squeak setup";
-  const l = listen(c, made ? "squeak invite <email>" : "squeak board");
-  return { data, lines: [...lines, ...l.lines], next: l.next, more: [...l.more, ...hint] };
+  if (auto.setupPending) data["setup"] = "squeak setup";
+  const step = nextFor(
+    "in_pond",
+    { after: made ? "invite" : "board" },
+    { background: canWaitInBackground(c), setupPending: auto.setupPending },
+  );
+  return { data, lines: [...lines, ...listenLines(c)], ...stepOut(step) };
 }
 
 /**
@@ -178,7 +182,7 @@ async function waitForRepoAccess(
   return {
     data: { state: "waiting_for_repo_access", githubLogin: access.login, repo, pond, ...(inviter ? { inviter } : {}) },
     lines,
-    next: inviter ? "squeak wait" : again,
+    ...stepOut(nextFor("access_pending", { inviter: Boolean(inviter), again })),
   };
 }
 
@@ -281,10 +285,13 @@ export async function join(a: Args, c: Ctx): Promise<Out> {
   const cdNote = where !== c.cwd ? `cd ${where} && ` : "";
   const auto = await autoSetup(inner);
   lines.push(...auto.lines);
-  const hint = auto.more;
-  if (hint.length) data["setup"] = "squeak setup";
-  const l = listen(inner, `${cdNote}squeak board`, cdNote);
-  return { data, lines: [...lines, ...l.lines], next: l.next, more: [...l.more, ...hint] };
+  if (auto.setupPending) data["setup"] = "squeak setup";
+  const step = nextFor(
+    "in_pond",
+    { after: "board", cd: cdNote },
+    { background: canWaitInBackground(inner), setupPending: auto.setupPending },
+  );
+  return { data, lines: [...lines, ...listenLines(inner)], ...stepOut(step) };
 }
 
 export async function invite(a: Args, c: Ctx): Promise<Out> {
@@ -299,7 +306,7 @@ export async function invite(a: Args, c: Ctx): Promise<Out> {
     return {
       data: { alreadyMember: true, member: already.name },
       lines: [`${already.name} is already a Member of ${roster.pond.name}. No invite was sent.`],
-      next: "squeak who",
+      ...stepOut(nextFor("already_member", {})),
     };
   }
   const remote = s.pond().remote;
@@ -370,7 +377,7 @@ export async function invite(a: Args, c: Ctx): Promise<Out> {
       "The invite lasts 7 days.",
       ...extra,
     ],
-    next: "squeak invites",
+    next: nextLine("invited", {}),
   };
 }
 
@@ -395,7 +402,7 @@ export async function invites(a: Args, c: Ctx): Promise<Out> {
           : [`No invites waiting for ${st.pond.name}.`]),
         `Members: ${members}.`,
       ],
-      next: "squeak invite <email>",
+      next: nextLine("pond_invites", {}),
     };
   }
   const r = await callPlain<{ invites: Invite[] }>(api, "GET", "/cli/invites");
@@ -404,7 +411,7 @@ export async function invites(a: Args, c: Ctx): Promise<Out> {
     lines: r.invites.length
       ? r.invites.map((i) => `${i.from.name} invited you to ${i.pond.name}: squeak join ${i.pond.remote}`)
       : ["No invites are waiting for you."],
-    next: r.invites[0] ? `squeak join ${r.invites[0].pond.remote}` : "squeak start",
+    next: nextLine("my_invites", { first: r.invites[0]?.pond.remote }),
   };
 }
 
@@ -417,7 +424,7 @@ export async function uninvite(a: Args, c: Ctx): Promise<Out> {
   return {
     data: { cancelled: email },
     lines: [`${s.login.name} cancelled the invite to ${email}.`],
-    next: "squeak invites",
+    next: nextLine("uninvited", {}),
   };
 }
 
@@ -451,7 +458,7 @@ export async function remove(a: Args, c: Ctx): Promise<Out> {
       `${s.login.name} removed ${m.name}. Their Ducks left, and their Tasks are open again.`,
       ...(ask ? [ask] : []),
     ],
-    next: ask && login ? `ask your person: ${ask}` : "squeak who",
+    next: nextLine("member_removed", { ask, login }),
   };
 }
 
@@ -466,6 +473,6 @@ export async function leave(a: Args, c: Ctx): Promise<Out> {
   return {
     data: { left: pond.name },
     lines: [`${s.login.name} left Pond ${pond.name}.`],
-    next: "squeak start",
+    next: nextLine("left", {}),
   };
 }

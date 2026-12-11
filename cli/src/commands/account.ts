@@ -1,4 +1,5 @@
 import { type Api, ApiError, createApi, explain } from "../api.js";
+import { nextLine } from "../next.js";
 import type { Args } from "../args.js";
 import { has } from "../args.js";
 import {
@@ -39,7 +40,7 @@ function waitingOut(p: PendingSignin): Out {
       p.url,
       `Code: ${p.code}`,
     ],
-    next: "squeak login --wait",
+    next: nextLine("signin_pending", {}),
   };
 }
 
@@ -146,7 +147,7 @@ export async function login(a: Args, c: Ctx): Promise<Out> {
     return {
       data: { signedIn: true, name: account.name, email: account.email, account },
       lines: [signedInLine(account), ...(await linkGithub(c, createApi(c, existing.token), existing))],
-      next: then,
+      next: nextLine("signed_in", { then }),
     };
   }
   const r = await signIn(c, a);
@@ -155,7 +156,7 @@ export async function login(a: Args, c: Ctx): Promise<Out> {
   return {
     data: { signedIn: true, name: account.name, email: account.email, account },
     lines: [signedInLine(account), ...(await linkGithub(c, createApi(c, r.login.token), r.login))],
-    next: then,
+    next: nextLine("signed_in", { then }),
   };
 }
 
@@ -172,13 +173,13 @@ export async function github(a: Args, c: Ctx): Promise<Out> {
       return {
         data: { github: "" },
         lines: ["Unlinked GitHub from your Squeak account."],
-        next: "squeak github <login>",
+        next: nextLine("github_unlinked", {}),
       };
     }
     if (set) {
       await api.call("PUT", "/cli/me/github", { body: { login: set } });
       await saveLogin(c, { ...stored, github: set, githubOff: undefined });
-      return { data: { github: set }, lines: [`Linked GitHub @${set}.`], next: "squeak start" };
+      return { data: { github: set }, lines: [`Linked GitHub @${set}.`], next: nextLine("github_linked", {}) };
     }
     const me = (await api.call<{ github?: string }>("GET", "/cli/me")).body;
     const linked = me.github ?? "";
@@ -189,7 +190,7 @@ export async function github(a: Args, c: Ctx): Promise<Out> {
           ? `GitHub @${linked} is linked to your Squeak account.`
           : "No GitHub account is linked to your Squeak account.",
       ],
-      next: linked ? "squeak github --unlink" : "squeak github <login>",
+      next: nextLine("github_shown", { linked: Boolean(linked) }),
     };
   } catch (err) {
     throw explain(err);
@@ -201,7 +202,7 @@ export async function logout(_a: Args, c: Ctx): Promise<Out> {
   return {
     data: { signedIn: false, wasSignedIn: had },
     lines: [had ? "You signed out of Squeak on this machine." : "You weren't signed in."],
-    next: "squeak login",
+    next: nextLine("signed_out", {}),
   };
 }
 
@@ -228,5 +229,5 @@ export async function whoami(_a: Args, c: Ctx): Promise<Out> {
       );
     }
   }
-  return { data, lines, next: "squeak start" };
+  return { data, lines, next: nextLine("whoami", {}) };
 }

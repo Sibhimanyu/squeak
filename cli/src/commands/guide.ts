@@ -1,5 +1,6 @@
 import type { Args } from "../args.js";
 import { CliError } from "../errors.js";
+import { nextLine } from "../next.js";
 import { findPlaybook, topicList, TOPIC_NAMES } from "../playbooks.js";
 import type { Out } from "../types.js";
 
@@ -10,7 +11,7 @@ export async function guide(a: Args): Promise<Out> {
     return {
       data: { topics: TOPIC_NAMES },
       lines: ["Playbooks, one per situation:", ...topicList()],
-      next: "squeak guide start",
+      next: nextLine("guide_topics", {}),
     };
   }
   const p = findPlaybook(topic);

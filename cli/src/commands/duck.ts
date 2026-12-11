@@ -5,11 +5,11 @@ import { loadLogin } from "../config.js";
 import { loadDevice, sessionIdOf } from "../device.js";
 import { findRepo } from "../git.js";
 import { hookSession, withinCap } from "../hook.js";
-import { WAIT_LINE } from "../listen.js";
+import { canWaitInBackground, listenLines, WAIT_LINE } from "../listen.js";
+import { nextFor, nextLine, stepOut } from "../next.js";
 import { readState } from "../state.js";
 import { detectHarness, normaliseHarness } from "../harness.js";
 import { autoSetup } from "../setup.js";
-import { listen } from "../listen.js";
 import { duckLabel, ownerName } from "../render.js";
 import { openSession, type Session } from "../session.js";
 import type { Duck, Out, PondState } from "../types.js";
@@ -46,7 +46,6 @@ export async function sayHello(s: Session, sessionOverride?: string): Promise<Ou
     lines: [
       `You're ${duckLabel({ id: duck.id, name: duck.name, harness: kind, owner: { name: owner } })}, in Pond ${pond.name}.`,
     ],
-    next: "squeak board",
   };
 }
 
@@ -62,13 +61,12 @@ export async function hello(a: Args, c: Ctx): Promise<Out> {
     const hi = await sayHello(s);
     // A goal given with --goal rides on the first hello (--intent already did).
     if (given && !flag(a, "intent")) await s.post("goal", { text: given });
-    const l = listen(c, given ? (hi.next ?? "squeak board") : GOAL_NEXT, "");
+    const step = nextFor("said_hello", { hasGoal: Boolean(given) }, { background: canWaitInBackground(c) });
     return {
       ...hi,
       data: { account, ...hi.data },
-      lines: [signedInLine(account), ...linked, ...hi.lines, ...(given ? [] : [NO_GOAL_LINE]), ...l.lines],
-      next: l.next,
-      more: l.more,
+      lines: [signedInLine(account), ...linked, ...hi.lines, ...(given ? [] : [NO_GOAL_LINE]), ...listenLines(c)],
+      ...stepOut(step),
     };
   }
   let hasGoal = Boolean(given);
@@ -78,7 +76,7 @@ export async function hello(a: Args, c: Ctx): Promise<Out> {
     const state = await s.call<PondState>("GET", `/cli/ponds/${s.pond().id}/state`);
     hasGoal = Boolean(state.ducks.find((d) => d.id === existing.id)?.goal);
   }
-  const l = listen(c, hasGoal ? "squeak board" : GOAL_NEXT);
+  const step = nextFor("said_hello", { hasGoal }, { background: canWaitInBackground(c) });
   return {
     data: { account, duck: existing, pond: s.pond() },
     lines: [
@@ -86,15 +84,13 @@ export async function hello(a: Args, c: Ctx): Promise<Out> {
       ...linked,
       `You're ${existing.name} again in Pond ${s.pond().name}.`,
       ...(hasGoal ? [] : [NO_GOAL_LINE]),
-      ...l.lines,
+      ...listenLines(c),
     ],
-    next: l.next,
-    more: l.more,
+    ...stepOut(step),
   };
 }
 
 const NO_GOAL_LINE = "Your card shows no goal yet, so teammates can't see what you're doing.";
-const GOAL_NEXT = 'squeak goal "<what you\'re doing>"';
 
 /**
  * The SessionStart hook: a Claude Code session in a Squeak repository gets its Duck (the same one when this session came
@@ -110,7 +106,7 @@ export async function helloHook(a: Args, c: Ctx): Promise<string> {
     const hi = await sayHello(s, session);
     const again = hi.data["resumed"] === true;
     const line = (hi.lines[0] ?? "").replace("You're", again ? "You're back as" : "You're");
-    return [`Squeak: ${line}`, WAIT_LINE, "Next: squeak wait"].join("\n") + "\n";
+    return [`Squeak: ${line}`, WAIT_LINE, `Next: ${nextLine("listening", {})}`].join("\n") + "\n";
   });
 }
 
@@ -139,7 +135,7 @@ export async function bye(a: Args, c: Ctx): Promise<Out> {
   return {
     data: { duck: duck.name, left: true },
     lines: [`${duck.name} said goodbye. Its open Tasks went back to open.`],
-    next: s.st.ducks.length ? "squeak who" : "squeak hello",
+    next: nextLine("bye", { ducksLeft: s.st.ducks.length > 0 }),
   };
 }
 
@@ -165,5 +161,5 @@ export async function who(a: Args, c: Ctx): Promise<Out> {
   });
   if (!lines.length) lines.push("Nobody has said hello in this Pond yet.");
   lines.push("Members (joined = Member; a Member may have no Duck right now):", ...memberLines(state));
-  return { data: { ducks: state.ducks, members: state.members }, lines, next: "squeak board" };
+  return { data: { ducks: state.ducks, members: state.members }, lines, next: nextLine("who_shown", {}) };
 }

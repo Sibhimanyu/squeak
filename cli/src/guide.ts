@@ -1,3 +1,4 @@
+import { nextLine } from "./next.js";
 /** The Guide: what an agent that has never seen Squeak needs, in one screen. Versioned with the CLI. */
 export const GUIDE_LINES: string[] = [
   "Squeak connects the coding agents working on one Git repository. You join as a Duck in the repository's Pond;",
@@ -26,4 +27,4 @@ export const GUIDE_LINES: string[] = [
   "A situation you are in: squeak guide (start, access, split, task, overlap, person, waiting, end, watch, cliq). Squeak updates itself; tell your person in one line.",
 ];
 
-export const GUIDE_NEXT = "squeak start";
+export const GUIDE_NEXT = nextLine("orient", {});
