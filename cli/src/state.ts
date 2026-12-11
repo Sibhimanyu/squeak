@@ -7,6 +7,8 @@ export interface LocalDuck {
   name: string;
   harness: string;
   owner: string;
+  /** The harness session this Duck was made for: a resumed session finds its Duck again. */
+  session?: string;
 }
 
 export interface LocalState {
@@ -38,7 +40,7 @@ export async function writeState(gitDir: string, st: LocalState): Promise<void> 
 }
 
 /** Which Duck this command acts as: `--as`, `$SQUEAK_DUCK`, or the folder's only Duck. */
-export function pickDuck(st: LocalState, as: string | undefined): LocalDuck {
+export function pickDuck(st: LocalState, as: string | undefined, session?: string): LocalDuck {
   if (st.ducks.length === 0) {
     throw new CliError("You haven't said hello in this folder yet.", "Run `squeak hello`.", "no_hello", true);
   }
@@ -54,6 +56,8 @@ export function pickDuck(st: LocalState, as: string | undefined): LocalDuck {
     }
     return hit;
   }
+  const mine = session ? st.ducks.filter((d) => d.session === session) : [];
+  if (mine.length === 1) return mine[0] as LocalDuck;
   if (st.ducks.length > 1) {
     throw new CliError(
       `This folder has more than one Duck: ${st.ducks.map((d) => d.name).join(", ")}.`,

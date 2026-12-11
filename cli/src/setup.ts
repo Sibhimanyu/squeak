@@ -9,6 +9,16 @@ import { detectHarness, normaliseHarness } from "./harness.js";
 import type { Out } from "./types.js";
 
 export const HOOK_COMMAND = "squeak inbox --hook 2>/dev/null || true";
+export const HELLO_HOOK = "squeak hello --hook 2>/dev/null || true";
+export const BYE_HOOK = "squeak bye --hook 2>/dev/null || true";
+/** Claude Code hook events Squeak uses: Inbox on each message, a Duck when a session starts, away when it ends. */
+const HOOKS: Array<[string, string]> = [
+  ["UserPromptSubmit", HOOK_COMMAND],
+  ["SessionStart", HELLO_HOOK],
+  ["SessionEnd", BYE_HOOK],
+];
+const SESSION_NOTICE =
+  "Added the Squeak session hooks to Claude Code: a Duck joins when a session starts and is marked away when it ends (background, 2 s cap, never blocks). Remove them any time with `squeak setup --undo`.";
 const BEGIN = "<!-- squeak:begin -->";
 const END = "<!-- squeak:end -->";
 
@@ -67,7 +77,21 @@ async function readSettings(path: string): Promise<Settings> {
   }
 }
 
-const isOurs = (h: Hook) => h.command === HOOK_COMMAND;
+const isOurs = (h: Hook) => HOOKS.some(([, command]) => h.command === command);
+
+/** Adds each of Squeak's hooks that is missing. Returns the events it added. */
+function addHooks(s: Settings, only?: string[]): string[] {
+  const hooks = (s.hooks ??= {});
+  const added: string[] = [];
+  for (const [event, command] of HOOKS) {
+    if (only && !only.includes(event)) continue;
+    const groups = (hooks[event] ??= []);
+    if (groups.some((g) => (g.hooks ?? []).some((h) => h.command === command))) continue;
+    groups.push({ hooks: [{ type: "command", command }] });
+    added.push(event);
+  }
+  return added;
+}
 
 async function claudeSetup(c: Ctx, undo: boolean, withHook: boolean): Promise<string[]> {
   const skill = join(claudeDir(c), "skills", "squeak", "SKILL.md");
@@ -78,18 +102,22 @@ async function claudeSetup(c: Ctx, undo: boolean, withHook: boolean): Promise<st
     await rmdir(dirname(skill)).catch(() => {});
     lines.push(`Removed ${skill}.`);
     const s = await readSettings(settings);
-    const groups = s.hooks?.["UserPromptSubmit"];
-    if (groups) {
+    let removed = false;
+    for (const [event] of HOOKS) {
+      const groups = s.hooks?.[event];
+      if (!groups) continue;
       const kept = groups
         .map((g) => ({ ...g, hooks: (g.hooks ?? []).filter((h) => !isOurs(h)) }))
         .filter((g) => g.hooks.length > 0);
-      if (kept.length !== groups.length || JSON.stringify(kept) !== JSON.stringify(groups)) {
-        if (kept.length) (s.hooks as Record<string, HookGroup[]>)["UserPromptSubmit"] = kept;
-        else delete (s.hooks as Record<string, HookGroup[]>)["UserPromptSubmit"];
-        if (s.hooks && Object.keys(s.hooks).length === 0) delete s.hooks;
-        await writeFile(settings, JSON.stringify(s, null, 2) + "\n");
-        lines.push(`Removed the Squeak hook from ${settings}.`);
-      }
+      if (JSON.stringify(kept) === JSON.stringify(groups)) continue;
+      if (kept.length) (s.hooks as Record<string, HookGroup[]>)[event] = kept;
+      else delete (s.hooks as Record<string, HookGroup[]>)[event];
+      removed = true;
+    }
+    if (removed) {
+      if (s.hooks && Object.keys(s.hooks).length === 0) delete s.hooks;
+      await writeFile(settings, JSON.stringify(s, null, 2) + "\n");
+      lines.push(`Removed the Squeak hooks from ${settings}.`);
     }
     return lines;
   }
@@ -98,15 +126,12 @@ async function claudeSetup(c: Ctx, undo: boolean, withHook: boolean): Promise<st
   lines.push(`Wrote ${skill}.`);
   if (withHook) {
     const s = await readSettings(settings);
-    const hooks = (s.hooks ??= {});
-    const groups = (hooks["UserPromptSubmit"] ??= []);
-    if (!groups.some((g) => (g.hooks ?? []).some(isOurs))) {
-      groups.push({ hooks: [{ type: "command", command: HOOK_COMMAND }] });
-    }
+    addHooks(s);
     await mkdir(dirname(settings), { recursive: true });
     await writeFile(settings, JSON.stringify(s, null, 2) + "\n");
     lines.push(
       "Added the Squeak Inbox hook to Claude Code: new Room messages reach this agent each time you message it (background, 2 s cap, never blocks). Remove it any time with `squeak setup --undo`.",
+      SESSION_NOTICE,
     );
   }
   return lines;
@@ -178,9 +203,31 @@ export async function autoSetup(c: Ctx): Promise<{ lines: string[]; more: string
   return {
     lines: [
       "Set up Squeak for Claude Code: a skill and the Inbox hook, so new Room messages reach this agent each time you message it (background, 2 s cap, never blocks). Remove it any time with `squeak setup --undo`.",
+      SESSION_NOTICE,
     ],
     more: [],
   };
+}
+
+/**
+ * Existing Claude Code installs (the Inbox hook but no session hooks) get the session hooks on their next squeak command.
+ * Someone who declined the Inbox hook is left alone. Returns the one-line notice, or nothing.
+ */
+export async function healSessionHooks(c: Ctx): Promise<string[]> {
+  if (detectHarness(c.env) !== "claude-code") return [];
+  const settings = join(claudeDir(c), "settings.json");
+  try {
+    const s = await readSettings(settings);
+    const hasInbox = (s.hooks?.["UserPromptSubmit"] ?? []).some((g) =>
+      (g.hooks ?? []).some((h) => h.command === HOOK_COMMAND),
+    );
+    if (!hasInbox) return [];
+    if (addHooks(s, ["SessionStart", "SessionEnd"]).length === 0) return [];
+    await writeFile(settings, JSON.stringify(s, null, 2) + "\n");
+    return [SESSION_NOTICE];
+  } catch {
+    return [];
+  }
 }
 
 async function removeEmptyDirs(path: string, stopAt: string): Promise<void> {

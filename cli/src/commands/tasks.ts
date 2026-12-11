@@ -19,7 +19,7 @@ function paths(a: Args): string[] | undefined {
 }
 
 function taskLine(t: TaskRec): string {
-  const holder = t.by ? ` (${duckLabel(t.by)})` : t.to ? ` (given to ${who(t.to)})` : "";
+  const holder = t.by ? ` (${duckLabel(t.by)}${t.away ? ", away" : ""})` : t.to ? ` (given to ${who(t.to)})` : "";
   const extra =
     t.state === "blocked" && t.reason
       ? ` - ${t.reason}`

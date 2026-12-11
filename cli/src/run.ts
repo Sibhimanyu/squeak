@@ -8,12 +8,12 @@ import { github, login, logout, whoami } from "./commands/account.js";
 import { access } from "./commands/access.js";
 import { clearLogin } from "./config.js";
 import { check, claim, board, goal, status, unclaim } from "./commands/board.js";
-import { bye, hello, who } from "./commands/duck.js";
+import { bye, byeHook, hello, helloHook, who } from "./commands/duck.js";
 import { invite, invites, join, leave, remove, start, uninvite } from "./commands/pond.js";
 import { answer, ask, inbox, inboxHook, milestone, room, say, wait } from "./commands/room.js";
 import { task } from "./commands/tasks.js";
 import { housekeeping, update } from "./update.js";
-import { setup } from "./setup.js";
+import { healSessionHooks, setup } from "./setup.js";
 import { autoGrantAccess } from "./auto-access.js";
 import { VERSION } from "./version.js";
 import { view } from "./view.js";
@@ -90,6 +90,9 @@ async function finish(out: Out, a: Args, c: Ctx, name = ""): Promise<Result> {
       lines: a.json ? out.lines : [...out.lines, ...granted],
     };
   }
+  const healed = name === "setup" ? [] : await healSessionHooks(c);
+  if (healed.length)
+    out = { ...out, data: { ...out.data, hooksAdded: true }, lines: a.json ? out.lines : [...out.lines, ...healed] };
   const h = await housekeeping(c);
   if (h.updated) out = { ...out, data: { ...out.data, updated: h.updated } };
   if (!a.json && h.lines.length) out = { ...out, lines: [...out.lines, ...h.lines] };
@@ -121,6 +124,8 @@ export async function run(argv: string[], ctx: Partial<Ctx> = {}): Promise<Resul
       return { stdout: render(guideOut(), a.json), exitCode: 0 };
     if (name === "inbox" && a.flags["hook"] === true)
       return { stdout: await inboxHook({ ...a, pos: rest }, c), exitCode: 0 };
+    if ((name === "hello" || name === "bye") && a.flags["hook"] === true)
+      return { stdout: await (name === "hello" ? helloHook : byeHook)({ ...a, pos: rest }, c), exitCode: 0 };
     const command = COMMANDS[name];
     if (!command) {
       throw new CliError(`There's no command called ${name}.`, "Run `squeak` for the Guide.", "unknown_command");

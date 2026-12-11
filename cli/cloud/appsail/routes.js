@@ -162,6 +162,15 @@ const TABLE = [
   ],
   [
     "POST",
+    new RegExp(`^/cli/ponds/(${ID})/ducks/(${ID})/away$`),
+    true,
+    async (x, _c, user, m) => {
+      await x.ponds.away(m[1], user, m[2]);
+      return { status: 204 };
+    },
+  ],
+  [
+    "POST",
     new RegExp(`^/cli/ponds/(${ID})/ducks/(${ID})/beat$`),
     true,
     async (x, c, user, m) => {

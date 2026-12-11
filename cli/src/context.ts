@@ -27,6 +27,8 @@ export interface Ctx {
   /** 0..1, for retry jitter. Tests pass a fixed one. */
   random?: () => number;
   sleep: (ms: number) => Promise<void>;
+  /** What the harness piped to a hook (JSON with `session_id`), read within half a second. Absent: nothing piped. */
+  stdin?: () => Promise<string>;
   /** Open a link in the browser. Never throws. */
   openUrl: (url: string) => void;
   /** Lines shown while a command is still working (the sign-in link). The bin sends them to stderr. */
@@ -64,12 +66,25 @@ export function defaultCtx(): Ctx {
     now: () => Date.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     openUrl: openInBrowser,
+    stdin: readStdin,
     progress: (text) => void process.stderr.write(text),
     write: (text) => void process.stdout.write(text),
     columns: process.stdout.columns || 80,
     tty: Boolean(process.stdout.isTTY),
     launcher: realLauncher(),
   };
+}
+
+function readStdin(): Promise<string> {
+  return new Promise((resolve) => {
+    if (process.stdin.isTTY) return resolve("");
+    let text = "";
+    const timer = setTimeout(() => resolve(text), 500);
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk) => void (text += chunk));
+    process.stdin.on("end", () => (clearTimeout(timer), resolve(text)));
+    process.stdin.on("error", () => (clearTimeout(timer), resolve("")));
+  });
 }
 
 function openInBrowser(url: string): void {

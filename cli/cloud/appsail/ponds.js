@@ -204,20 +204,43 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
   }
 
   const touch = (P, duckId, extra) => {
-    P.seen[duckId] = { ...(P.seen[duckId] || {}), ...(extra || {}), at: clock() };
+    // Any activity ends "away" (a session that said goodbye and came back).
+    const { away: _away, ...before } = P.seen[duckId] || {};
+    P.seen[duckId] = { ...before, ...(extra || {}), at: clock() };
     P.dirty = true;
   };
 
   const sayBye = (write, duck, reason) =>
     write({ at: clock(), kind: "bye", duck: duckRef(duck), person: false, reason, wakes: false, inbox: [] });
 
-  /** A Duck unseen for 24 hours says goodbye when anyone next reads the Pond: its Tasks reopen, its Claim goes. No cron. */
+  /**
+   * A Duck unseen for 24 hours says goodbye when anyone next reads the Pond: its Tasks reopen, its Claim goes. One unseen
+   * for 2 hours loses its Claim (with a notice in the Room); a resume before then keeps it. No cron.
+   */
   async function sweep(P) {
     const t = clock();
-    if (!Object.values(P.core.state.ducks).some((d) => t - lastSeenOf(d, P.seen) >= ev.GOODBYE_MS)) return;
+    const gone = (d) => t - lastSeenOf(d, P.seen) >= ev.GOODBYE_MS;
+    const stale = (d) => (d.claim || []).length > 0 && t - lastSeenOf(d, P.seen) >= ev.CLAIM_HOLD_MS;
+    if (!Object.values(P.core.state.ducks).some((d) => gone(d) || stale(d))) return;
     await mutate(P, (draft, write) => {
-      for (const d of Object.values(draft.state.ducks))
-        if (clock() - lastSeenOf(d, P.seen) >= ev.GOODBYE_MS) sayBye(write, d, "unseen");
+      for (const d of Object.values(draft.state.ducks)) {
+        if (gone(d)) sayBye(write, d, "unseen");
+        else if (stale(d)) {
+          const paths = d.claim.join(", ");
+          write({ at: clock(), kind: "unclaim", duck: duckRef(d), person: false, wakes: false, inbox: [] });
+          write({
+            at: clock(),
+            kind: "say",
+            auto: true,
+            duck: duckRef(d),
+            person: false,
+            text: `${d.name} has been away for 2 hours, so its claim on ${paths} was released.`,
+            mentions: [],
+            wakes: false,
+            inbox: [],
+          });
+        }
+      }
     });
   }
 
@@ -833,6 +856,10 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
 
   // ---- Ducks -----------------------------------------------------------------------------------------------------------
 
+  /** Active: not said away, and either holding a `squeak wait` or seen in the last 2 minutes. */
+  const activeOf = (P, d, t) =>
+    isActive(d, P.seen, t) || (!(P.seen[d.id] || {}).away && (listening.get(`${P.id}/${d.id}`) || 0) > 0);
+
   function duckView(P, d, t) {
     return {
       id: d.id,
@@ -841,7 +868,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
       ...(d.model ? { model: d.model } : {}),
       ...(d.intent ? { intent: d.intent } : {}),
       owner: d.owner,
-      presence: isActive(d, P.seen, t) ? "active" : "away",
+      presence: activeOf(P, d, t) ? "active" : "away",
       lastSeen: lastSeenOf(d, P.seen),
     };
   }
@@ -862,6 +889,16 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     const model = str(body.model, 80);
     const intent = str(body.intent, 300);
     const where = sessionExtra(body);
+    // The same harness session coming back (a resumed chat, a hook firing again) is the same Duck, with its Claims and Tasks.
+    const again = where.session
+      ? Object.values(P.core.state.ducks).find(
+          (d) => d.owner.userId === user.userId && (P.seen[d.id] || {}).session === where.session,
+        )
+      : undefined;
+    if (again) {
+      touch(P, again.id, where);
+      return { duck: duckView(P, again, clock()), resumed: true };
+    }
     const id = await mutate(P, (draft, write) => {
       const duck = {
         id: newDuckId(),
@@ -900,6 +937,16 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
       const live = draft.state.ducks[duckId];
       if (live) sayBye(write, live, "goodbye");
     });
+  }
+
+  /** The Duck's session ended (a SessionEnd hook): away at once, everything kept for a resume. Memory only. */
+  async function away(pondId, user, duckId) {
+    const { P, me, core } = await open(pondId, user);
+    const d = core.state.ducks[duckId];
+    if (!d) return;
+    if (d.owner.userId !== user.userId && me.role !== "owner") throw notOwner();
+    P.seen[duckId] = { ...(P.seen[duckId] || {}), away: true };
+    P.dirty = true;
   }
 
   /** A heartbeat: memory only. The branch and changed files ride along on the next write or the minute's flush. */
@@ -976,7 +1023,8 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
   // ---- launches: a Task for a Duck with no live session ----------------------------------------------------------------
 
   const isLive = (P, duck, t) =>
-    (listening.get(`${P.id}/${duck.id}`) || 0) > 0 || t - lastSeenOf(duck, P.seen) < LIVE_MS;
+    !(P.seen[duck.id] || {}).away &&
+    ((listening.get(`${P.id}/${duck.id}`) || 0) > 0 || t - lastSeenOf(duck, P.seen) < LIVE_MS);
 
   /**
    * A Task given to a Duck (or a person) with no live session queues ONE launch request on a device of that person that is
@@ -1125,9 +1173,10 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
       .map((d) => {
         const seen = P.seen[d.id] || {};
         const taken = Object.values(core.state.tasks).find((x) => x.state === "taken" && x.by && x.by.id === d.id);
-        const live = (listening.get(`${P.id}/${d.id}`) || 0) > 0;
-        const active = isActive(d, P.seen, t);
-        const busy = t - lastSeenOf(d, P.seen) < LIVE_MS;
+        const left = Boolean(seen.away);
+        const live = !left && (listening.get(`${P.id}/${d.id}`) || 0) > 0;
+        const active = activeOf(P, d, t);
+        const busy = active && t - lastSeenOf(d, P.seen) < LIVE_MS;
         // needs_you: an open Question for a person; paused: the Pond stopped the Ducks until a person speaks; waiting: a
         // live `squeak wait`; working: real activity in the last 5 minutes (a Task taken is not activity); idle: here but
         // quiet; away: session closed or not seen.
@@ -1163,7 +1212,11 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
       .sort((a, b) => b.lastSeen - a.lastSeen);
     const tasks = Object.values(core.state.tasks)
       .sort((a, b) => a.n - b.n)
-      .map(({ createdBy: _c, paths: _p, ...task }) => task);
+      .map(({ createdBy: _c, paths: _p, ...task }) => {
+        // A Task its holder has left shows "<Duck> is away": it stays Taken until the Duck is back or it is reassigned.
+        const holder = task.state === "taken" && task.by ? ducks.find((d) => d.id === task.by.id) : undefined;
+        return holder && holder.status === "away" ? { ...task, away: true } : task;
+      });
     const counts = { ducks: ducks.length, working: 0, waiting: 0, needs_you: 0, paused: 0, idle: 0, away: 0 };
     for (const d of ducks) counts[d.status] += 1;
     return {
@@ -1244,6 +1297,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     leave,
     hello,
     goodbye,
+    away,
     beat,
     postEvent,
     events,

@@ -37,3 +37,5 @@ direction there is nothing to reconcile: a launched agent and one a person start
   web People view shows "Watching on <device>" beside a person, status only.
 - **Catalyst usage (ADR 0003).** A watching device holds one request of at most 50 s. Devices and launch requests live in
   memory with no storage call; after a restart the device registers again and a lost request waits in the Inbox.
+
+`squeak watch` is the only resident piece of the CLI (ADR 0005): everything else runs when an agent or a hook calls it.

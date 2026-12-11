@@ -32,6 +32,8 @@ export interface TaskRec {
   detail?: string;
   state: "open" | "taken" | "blocked" | "done";
   by?: DuckRef;
+  /** The Duck holding this Task is away (computed by the backend). */
+  away?: boolean;
   to?: DuckRef | string;
   reason?: string;
   pr?: string;

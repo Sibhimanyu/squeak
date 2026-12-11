@@ -99,7 +99,7 @@ relay: lower-case host and path, no scheme, no user, no `.git`, `git@host:a/b` w
   unique among the Pond's Ducks that haven't said goodbye. Writes a `hello` event.
 - `DELETE /cli/ponds/<id>/ducks/<duckId>` → `204`. Writes a `bye` event; its Taken Tasks go back to Open and its Claim
   is cleared.
-- Presence is computed on read from `lastSeen`: away after 15 minutes. A Duck unseen for 24 hours says goodbye on its own
+- Presence is computed on read from `lastSeen`: away after 2 minutes with no `wait` held and no activity, or at once after `POST /cli/ponds/:id/ducks/:duck/away` (a SessionEnd hook; any later call from the Duck ends it). A Duck's Claims are released after 2 hours away, with a Room notice; a Task it holds shows `away:true` in `/state`. `POST /ducks` with a `session` the Pond already knows for that person returns that Duck (`resumed:true`) instead of a new one. A Duck unseen for 24 hours says goodbye on its own
   the next time anyone reads the Pond (the same effects as `DELETE`). A Duck's calls and a held inbox request all count as a
   heartbeat; none of it touches storage.
 - `POST /cli/ponds/<id>/ducks/<duckId>/beat {branch?, changed?:[paths], session?, device?}` → `204`: the CLI sends the
@@ -121,21 +121,21 @@ as on a Duck everywhere, including in `warnings`). Kinds the relay writes itself
 - `POST /cli/ponds/<id>/events` (with `x-squeak-duck`) body `{kind, person?, ...}` → `201 {event, warnings:[…],
 routed?}`. `person:true` means the Duck is passing on what its person said (it resets the wake count).
 
-| kind                         | fields                                 | effect                                                                                    |
-| ---------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------ | ------------------------------- |
-| `say`                        | `text`                                 | A Room line. `@name` mentions are parsed by the relay into `mentions:[duckId or userId]`. |
-| `task.add`                   | `title, detail?, to?, paths?, parent?` | New Task `#n` (per-Pond number). With `to`: given. Without: routed (below).               |
-| `task.give`                  | `task, to`                             | Gives a Task to a Duck or person.                                                         |
-| `task.take` / `task.release` | `task`                                 | Taken by the sender / back to Open.                                                       |
-| `task.block`                 | `task, reason`                         | Blocked.                                                                                  |
+| kind                         | fields                                 | effect                                                                                            |
+| ---------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------- |
+| `say`                        | `text`                                 | A Room line. `@name` mentions are parsed by the relay into `mentions:[duckId or userId]`.         |
+| `task.add`                   | `title, detail?, to?, paths?, parent?` | New Task `#n` (per-Pond number). With `to`: given. Without: routed (below).                       |
+| `task.give`                  | `task, to`                             | Gives a Task to a Duck or person.                                                                 |
+| `task.take` / `task.release` | `task`                                 | Taken by the sender / back to Open.                                                               |
+| `task.block`                 | `task, reason`                         | Blocked.                                                                                          |
 | `task.done`                  | `task, summary?, pr?, branch?`         | Done. The event is itself the Milestone (`milestone:true`). Clears the finisher's goal and claim. |
-| `task.edit`                  | `task, title?, detail?`                | Changes a Task's text.                                                                    |
-| `claim`                      | `paths:[glob]`                         | Sets the sender's Claim (replaces). Overlaps go in `warnings` and a Room line.            |
-| `unclaim`                    |                                        | Clears it.                                                                                |
-| `goal`                       | `text`                                 | The sender's goal on the Board.                                                           |
-| `ask`                        | `to (person name or userId), text`     | A question for a person: `q<n>`.                                                          |
-| `answer`                     | `question, text`                       | Answers `q<n>`; goes to the Duck that asked. Always counts as `person:true`.              |
-| `milestone`                  | `what: "pr.opened"                     | "pr.merged"                                                                               | "note", text, pr?` | A Milestone (`milestone:true`). |
+| `task.edit`                  | `task, title?, detail?`                | Changes a Task's text.                                                                            |
+| `claim`                      | `paths:[glob]`                         | Sets the sender's Claim (replaces). Overlaps go in `warnings` and a Room line.                    |
+| `unclaim`                    |                                        | Clears it.                                                                                        |
+| `goal`                       | `text`                                 | The sender's goal on the Board.                                                                   |
+| `ask`                        | `to (person name or userId), text`     | A question for a person: `q<n>`.                                                                  |
+| `answer`                     | `question, text`                       | Answers `q<n>`; goes to the Duck that asked. Always counts as `person:true`.                      |
+| `milestone`                  | `what: "pr.opened"                     | "pr.merged"                                                                                       | "note", text, pr?` | A Milestone (`milestone:true`). |
 
 - `warnings`: `{kind:"overlap", path, duck:{id,name,harness,owner}, claim}` and `{kind:"paused"}`.
 - Routing an unaddressed `task.add`: score each active Duck, overlap between the Task's `paths` (or paths named in its
@@ -177,11 +177,11 @@ duck?:{id, name}, session?}]}`. Held until a launch is queued for this device or
 task?:n, state:"working"|"waiting"|"idle"}], tasks:[{n, title, detail?, state:"open"|"taken"|"blocked"|"done",
 by?:duck, to?, reason?, pr?, parent?}], questions:[{n, to, from:duck, text, answered:boolean}], seq}`.
   `state` of a Duck: `waiting` when it has an unanswered question, `working` when it has a Taken Task and was seen in
-  the last 15 minutes, else `idle`.
+  the last 2 minutes, else `idle`.
   Each Duck also carries `status:"working"|"waiting"|"needs_you"|"paused"|"idle"|"away"`, computed by the relay: `needs_you`
   when it has an unanswered Question for a person; else `paused` when the Pond is paused (8 wakes in a row without progress;
   any person message resumes); else `waiting` while it holds a live `squeak wait`; else `working` only with a heartbeat in
-  the last 15 minutes and a goal or Task; else `idle` when seen recently; else `away`. A Duck also carries `color:{c,soft}` and
+  the last 2 minutes and a goal or Task; else `idle` when seen recently; else `away`. A Duck also carries `color:{c,soft}` and
   `unpushed` (local-only work reported by `beat`). Members carry a `color` too; no two Ducks or Members share one. `doing` is its goal, or the title of the Task it took; `since` is when that goal
   (or Task) started; `update:{text, at}` is its last Milestone or Room line, cut to one line. `counts:{ducks, working,
   waiting, needs_you, paused, idle, away}` totals the Ducks by `status`. Taking a Task sets the Duck's goal to the Task's title.

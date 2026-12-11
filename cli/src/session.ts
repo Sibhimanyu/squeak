@@ -75,7 +75,7 @@ export async function openSession(c: Ctx, a: Args, login?: Stored): Promise<Sess
       }
       return st.pond;
     },
-    duck: () => pickDuck(st, flag(a, "as") ?? c.env["SQUEAK_DUCK"]),
+    duck: () => pickDuck(st, flag(a, "as") ?? c.env["SQUEAK_DUCK"], sessionIdOf(c.env)),
     async asDuck<T>(method: string, path: string, body?: unknown) {
       const duck = s.duck();
       try {

@@ -10,7 +10,10 @@
 // are stored in the event, so folding the same log always gives the same state, whoever reads it.
 
 const WAKE_CAP = 8;
-const AWAY_MS = 15 * 60 * 1000;
+/** A Duck with no live `squeak wait` and no activity for this long is away (ADR 0005). `squeak wait` reconnects every 50 s. */
+const AWAY_MS = 2 * 60 * 1000;
+/** An away Duck keeps its Claims this long, for a resume; then they are released with a notice in the Room. */
+const CLAIM_HOLD_MS = 2 * 60 * 60 * 1000;
 const GOODBYE_MS = 24 * 60 * 60 * 1000;
 
 /** Duck names Squeak hands out: short, friendly, easy to @mention. */
@@ -250,9 +253,9 @@ const words = (text) =>
       .filter((w) => w.length >= 4 && !STOP.has(w)),
   );
 
-/** The live Ducks, with whether each is active (seen in the last 15 minutes). `seen` maps duck id to a last-seen time. */
+/** Whether a Duck is active: seen in the last 2 minutes and not said away (its session ended). `seen` maps duck id to presence. */
 const lastSeenOf = (duck, seen) => Math.max(duck.helloAt || 0, (seen[duck.id] && seen[duck.id].at) || 0);
-const isActive = (duck, seen, now) => now - lastSeenOf(duck, seen) < AWAY_MS;
+const isActive = (duck, seen, now) => !(seen[duck.id] && seen[duck.id].away) && now - lastSeenOf(duck, seen) < AWAY_MS;
 
 /**
  * Where an unaddressed Task goes: the active Duck (not the sender) whose Claim overlaps the Task's paths, else the one whose
@@ -751,6 +754,7 @@ module.exports = {
   WAKE_CAP,
   PERSON_KINDS,
   AWAY_MS,
+  CLAIM_HOLD_MS,
   GOODBYE_MS,
   emptyState,
   plan,

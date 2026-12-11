@@ -86,6 +86,8 @@ export interface Task {
   detail?: string;
   state: TaskState;
   by?: DuckRef;
+  /** The Duck holding this Task is away (computed by the backend). */
+  away?: boolean;
   to?: TaskRef;
   reason?: string;
   pr?: string;

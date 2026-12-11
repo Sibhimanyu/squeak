@@ -133,6 +133,7 @@ function TaskMeta({ t, me }: { t: Task; me: Me }) {
   return (
     <p class="muted small">
       {who}
+      {t.away && t.by ? ` · ${t.by.name} is away` : ""}
       {t.reason ? ` · ${t.reason}` : ""}
       {t.pr ? (
         <>

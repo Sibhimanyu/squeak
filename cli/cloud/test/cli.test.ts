@@ -507,6 +507,78 @@ describe("Ducks that go quiet", () => {
   });
 });
 
+describe("presence: away, and coming back", () => {
+  const hello = (t: Awaited<ReturnType<typeof team>>, session: string) =>
+    call(t.priya, "POST", `${t.p}/ducks`, { harness: "claude-code", session });
+  const look = async (t: Awaited<ReturnType<typeof team>>) => (await call(t.sibhi, "GET", `${t.p}/state`)).json;
+  const named = (s: any, id: string) => s.ducks.find((d: any) => d.id === id);
+
+  it("gives a returning harness session its own Duck back, and a new session a new one", async () => {
+    const t = await team();
+    const first = (await hello(t, "sess-1")).json;
+    const again = (await hello(t, "sess-1")).json;
+    const other = (await hello(t, "sess-2")).json;
+    expect(first.resumed).toBeUndefined();
+    expect(again).toMatchObject({ resumed: true, duck: { id: first.duck.id } });
+    expect(other.duck.id).not.toBe(first.duck.id);
+    expect((await look(t)).ducks.filter((d: any) => d.harness === "claude-code")).toHaveLength(3);
+  });
+
+  it("marks a Duck away the moment its session ends, and active again on its next word", async () => {
+    const t = await team();
+    const duck = (await hello(t, "sess-1")).json.duck;
+    expect(named(await look(t), duck.id).status).toBe("working");
+    expect((await call(t.priya, "POST", `${t.p}/ducks/${duck.id}/away`)).status).toBe(204);
+    expect(named(await look(t), duck.id)).toMatchObject({ status: "away", presence: "away" });
+    await call(t.priya, "POST", `${t.p}/events`, { kind: "say", text: "back" }, duck.id);
+    expect(named(await look(t), duck.id).presence).toBe("active");
+  });
+
+  it("is away after 2 quiet minutes without a squeak wait, and not while one is held", async () => {
+    const t = await team();
+    relay.advance(100 * 1000);
+    expect(named(await look(t), t.pip.id).presence).toBe("active");
+    relay.advance(30 * 1000);
+    expect(named(await look(t), t.pip.id).presence).toBe("away");
+
+    const held = call(t.priya, "GET", `${t.p}/inbox?duck=${t.pip.id}&after=${(await look(t)).seq}&wait=20`);
+    await new Promise((r) => setTimeout(r, 150));
+    relay.advance(10 * 60 * 1000);
+    expect(named(await look(t), t.pip.id)).toMatchObject({ presence: "active", status: "waiting" });
+    await t.ev("s", { kind: "say", text: "hello @Pip" });
+    await held;
+  });
+
+  it("keeps an away Duck's Claim and Task for 2 hours, then frees the Claim and says so in the Room", async () => {
+    const t = await team();
+    const duck = (await hello(t, "sess-1")).json.duck;
+    const as = (body: object) => call(t.priya, "POST", `${t.p}/events`, body, duck.id);
+    await t.ev("s", { kind: "task.add", title: "Docs" });
+    await as({ kind: "task.take", task: 1 });
+    await as({ kind: "claim", paths: ["docs/**"] });
+    await call(t.priya, "POST", `${t.p}/ducks/${duck.id}/away`);
+
+    relay.advance(110 * 60 * 1000);
+    let s = await look(t);
+    expect(named(s, duck.id).claim).toEqual(["docs/**"]);
+    expect(s.tasks[0]).toMatchObject({ state: "taken", away: true });
+
+    // the same session coming back finds everything as it left it
+    expect((await hello(t, "sess-1")).json).toMatchObject({ resumed: true, duck: { id: duck.id } });
+    s = await look(t);
+    expect(named(s, duck.id)).toMatchObject({ presence: "active", claim: ["docs/**"] });
+    expect(s.tasks[0].away).toBeUndefined();
+
+    await call(t.priya, "POST", `${t.p}/ducks/${duck.id}/away`);
+    relay.advance(2 * HOUR + 1000);
+    s = await look(t);
+    expect(named(s, duck.id).claim).toEqual([]);
+    expect(s.tasks[0]).toMatchObject({ state: "taken", away: true });
+    const room = (await call(t.sibhi, "GET", `${t.p}/events?after=0`)).json.events;
+    expect(room.some((e: any) => e.kind === "say" && /away for 2 hours.*docs\/\*\*/.test(e.text))).toBe(true);
+  });
+});
+
 describe("when Catalyst is busy", () => {
   it("answers 503 busy with a Retry-After, never a server error", async () => {
     const token = await relay.signIn("sibhi@acme.com", "Sibhi Raj");
@@ -739,14 +811,14 @@ describe("what the Board says is true", () => {
     expect((await t.state()).paused).toBe(false);
   });
 
-  it("is idle, not working, when a Duck took a Task but nothing has been heard from it for a while", async () => {
+  it("is away, not working, when a Duck took a Task but nothing has been heard from it for a while", async () => {
     const t = await team();
     const added = await t.ev("s", { kind: "task.add", title: "Build it" });
     await t.ev("s", { kind: "task.take", task: added.json.event.task });
     const look = async () => (await call(t.sibhi, "GET", `${t.p}/state`)).json;
     expect(duckOf(await look(), t.ember.name).status).toBe("working");
     relay.advance(10 * 60 * 1000);
-    expect(duckOf(await look(), t.ember.name)).toMatchObject({ status: "idle", state: "idle" });
+    expect(duckOf(await look(), t.ember.name)).toMatchObject({ status: "away", state: "idle" });
   });
 
   it("clears a Duck's claim and goal when its Task is done, so a finished Task leaves no overlap behind", async () => {

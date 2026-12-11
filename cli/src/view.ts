@@ -52,7 +52,7 @@ export function renderWatch(state: PondState, events: EventRec[], p: Paint, rows
     .filter((t) => t.state !== "done")
     .concat(state.tasks.filter((t) => t.state === "done").slice(-3));
   for (const t of tasks) {
-    const who = t.by ? duckLabel(t.by) : "";
+    const who = t.by ? `${duckLabel(t.by)}${t.away ? " (away)" : ""}` : "";
     out.push(`  ${fit(`#${t.n} ${t.state}${who ? ` · ${who}` : ""} · ${t.title}`, inner)}`);
   }
   if (!tasks.length) out.push("  No Tasks yet.");
