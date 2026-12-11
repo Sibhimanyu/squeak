@@ -177,11 +177,13 @@ duck?:{id, name}, session?}]}`. Held until a launch is queued for this device or
 task?:n, state:"working"|"waiting"|"idle"}], tasks:[{n, title, detail?, state:"open"|"taken"|"blocked"|"done",
 by?:duck, to?, reason?, pr?, parent?}], questions:[{n, to, from:duck, text, answered:boolean}], seq}`.
   `state` of a Duck: `waiting` when it has an unanswered question, `working` when it has a Taken Task and was seen in
-  the last 2 minutes, else `idle`.
+  the last 5 minutes, else `idle`.
   Each Duck also carries `status:"working"|"waiting"|"needs_you"|"paused"|"idle"|"away"`, computed by the relay: `needs_you`
   when it has an unanswered Question for a person; else `paused` when the Pond is paused (8 wakes in a row without progress;
-  any person message resumes); else `waiting` while it holds a live `squeak wait`; else `working` only with a heartbeat in
-  the last 2 minutes and a goal or Task; else `idle` when seen recently; else `away`. A Duck also carries `color:{c,soft}` and
+  any person message resumes); else `waiting` while it holds a live `squeak wait`; else `working` while it is active (a live
+  wait, or any activity in the last 2 minutes; a session that said goodbye is `away` at once); else `away`. One module
+  (`cloud/appsail/presence.js`) decides this, and the Ducks' `presence`, launches and claim release too. `idle` is no
+  longer produced (clients still tolerate it). A Duck also carries `color:{c,soft}` and
   `unpushed` (local-only work reported by `beat`). Members carry a `color` too; no two Ducks or Members share one. `doing` is its goal, or the title of the Task it took; `since` is when that goal
   (or Task) started; `update:{text, at}` is its last Milestone or Room line, cut to one line. `counts:{ducks, working,
   waiting, needs_you, paused, idle, away}` totals the Ducks by `status`. Taking a Task sets the Duck's goal to the Task's title.

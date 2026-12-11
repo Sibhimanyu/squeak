@@ -328,7 +328,7 @@ export const summarise = (state: PondState, lastEventAt: number, me: Pick<Me, "u
   remote: state.pond.remote,
   role: state.pond.role,
   activityAt: Math.max(lastEventAt, state.pond.createdAt),
-  working: state.ducks.filter((d) => d.status === "working").length,
+  working: state.counts.working,
   forMe: state.questions.filter((q) => !q.answered && q.to.userId === me.userId).length,
 });
 

@@ -9,12 +9,9 @@
 // Numbers a person reads (#n for Tasks, q<n> for questions) come from counters in the state (nextTask, nextQuestion), taken by the caller before the event is written and
 // are stored in the event, so folding the same log always gives the same state, whoever reads it.
 
+const { presenceOf } = require("./presence");
+
 const WAKE_CAP = 8;
-/** A Duck with no live `squeak wait` and no activity for this long is away (ADR 0005). `squeak wait` reconnects every 50 s. */
-const AWAY_MS = 2 * 60 * 1000;
-/** An away Duck keeps its Claims this long, for a resume; then they are released with a notice in the Room. */
-const CLAIM_HOLD_MS = 2 * 60 * 60 * 1000;
-const GOODBYE_MS = 24 * 60 * 60 * 1000;
 
 /** Duck names Squeak hands out: short, friendly, easy to @mention. */
 const DUCK_NAMES = [
@@ -253,10 +250,6 @@ const words = (text) =>
       .filter((w) => w.length >= 4 && !STOP.has(w)),
   );
 
-/** Whether a Duck is active: seen in the last 2 minutes and not said away (its session ended). `seen` maps duck id to presence. */
-const lastSeenOf = (duck, seen) => Math.max(duck.helloAt || 0, (seen[duck.id] && seen[duck.id].at) || 0);
-const isActive = (duck, seen, now) => !(seen[duck.id] && seen[duck.id].away) && now - lastSeenOf(duck, seen) < AWAY_MS;
-
 /**
  * Where an unaddressed Task goes: the active Duck (not the sender) whose Claim overlaps the Task's paths, else the one whose
  * goal and intent share the most words with the Task, if enough. No model: a score. Null leaves the Task open for everyone.
@@ -266,7 +259,14 @@ function routeTask(state, ctx, task, senderId) {
   const taskWords = words(`${task.title} ${task.detail || ""}`);
   let best = null;
   for (const d of Object.values(state.ducks)) {
-    if (d.id === senderId || !isActive(d, ctx.seen, ctx.now)) continue;
+    if (d.id === senderId) continue;
+    const here = presenceOf({
+      duck: d,
+      seen: ctx.seen[d.id],
+      listeners: ctx.listeners ? ctx.listeners(d.id) : 0,
+      now: ctx.now,
+    });
+    if (here.presence !== "active") continue;
     let overlaps = 0;
     for (const p of taskPaths) if ((d.claim || []).some((g) => globsOverlap(p, g))) overlaps++;
     let score = 0;
@@ -753,9 +753,6 @@ module.exports = {
   CliError,
   WAKE_CAP,
   PERSON_KINDS,
-  AWAY_MS,
-  CLAIM_HOLD_MS,
-  GOODBYE_MS,
   emptyState,
   plan,
   apply,
@@ -765,8 +762,6 @@ module.exports = {
   globsOverlap,
   pathsIn,
   duckRef,
-  isActive,
-  lastSeenOf,
   waitingDucks,
   publicEvent,
   inboxItems,

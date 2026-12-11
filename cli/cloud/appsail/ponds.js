@@ -12,18 +12,8 @@
 // heartbeats stay in memory and ride along on the next write, or are flushed by `flush()` at most once a minute. Waiting
 // (long-poll) is answered from memory: no storage call at all.
 const crypto = require("node:crypto");
-const {
-  CliError,
-  plan,
-  reachesCap,
-  emptyState,
-  apply,
-  pickName,
-  globsOverlap,
-  duckRef,
-  isActive,
-  lastSeenOf,
-} = require("./events");
+const { CliError, plan, reachesCap, emptyState, apply, pickName, globsOverlap, duckRef } = require("./events");
+const { presenceOf } = require("./presence");
 const ev = require("./events");
 const { normEmail, EMAIL_STRICT } = require("./ids");
 const { maskEmail, buildInviteMail } = require("./mail");
@@ -40,8 +30,6 @@ const MAX_MEMBERS = 50;
 const RECENT = 40;
 const CACHE_EVENTS = 400;
 const MISSING_TTL_MS = 60 * 1000;
-/** A Duck seen this recently, or holding a wait, has a live session: a Task for it launches nothing. */
-const LIVE_MS = 5 * 60 * 1000;
 const SESSION_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const PAD = 12;
 
@@ -214,6 +202,18 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     });
   }
 
+  /** The one verdict on a Duck (presence.js): this file only reads the facts and passes them in. */
+  const verdictOf = (P, d, t, { question = false, hasTask = false, paused = false } = {}) =>
+    presenceOf({
+      duck: d,
+      seen: P.seen[d.id],
+      listeners: listening.get(`${P.id}/${d.id}`) || 0,
+      question,
+      paused,
+      hasTask,
+      now: t,
+    });
+
   const touch = (P, duckId, extra) => {
     // Any activity ends "away" (a session that said goodbye and came back).
     const { away: _away, ...before } = P.seen[duckId] || {};
@@ -230,8 +230,8 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
    */
   async function sweep(P) {
     const t = clock();
-    const gone = (d) => t - lastSeenOf(d, P.seen) >= ev.GOODBYE_MS;
-    const stale = (d) => (d.claim || []).length > 0 && t - lastSeenOf(d, P.seen) >= ev.CLAIM_HOLD_MS;
+    const gone = (d) => verdictOf(P, d, t).goodbye;
+    const stale = (d) => verdictOf(P, d, t).claimsStale;
     if (!Object.values(P.core.state.ducks).some((d) => gone(d) || stale(d))) return;
     await mutate(P, (draft, write) => {
       for (const d of Object.values(draft.state.ducks)) {
@@ -867,11 +867,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
 
   // ---- Ducks -----------------------------------------------------------------------------------------------------------
 
-  /** Active: not said away, and either holding a `squeak wait` or seen in the last 2 minutes. */
-  const activeOf = (P, d, t) =>
-    isActive(d, P.seen, t) || (!(P.seen[d.id] || {}).away && (listening.get(`${P.id}/${d.id}`) || 0) > 0);
-
-  function duckView(P, d, t) {
+  function duckView(P, d, t, verdict = verdictOf(P, d, t)) {
     return {
       id: d.id,
       name: d.name,
@@ -879,8 +875,8 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
       ...(d.model ? { model: d.model } : {}),
       ...(d.intent ? { intent: d.intent } : {}),
       owner: d.owner,
-      presence: activeOf(P, d, t) ? "active" : "away",
-      lastSeen: lastSeenOf(d, P.seen),
+      presence: verdict.presence,
+      lastSeen: verdict.lastSeen,
     };
   }
 
@@ -989,7 +985,14 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
         : { userId: user.userId, name: (draft.members[user.userId] || {}).name || displayName(user) };
       const { event, warnings, alloc } = plan(
         draft.state,
-        { now: t, members: draft.members, seen: P.seen, duck, person },
+        {
+          now: t,
+          members: draft.members,
+          seen: P.seen,
+          listeners: (id) => listening.get(`${P.id}/${id}`) || 0,
+          duck,
+          person,
+        },
         body,
       );
       if (alloc === "task") event.task = draft.state.nextTask++;
@@ -1035,10 +1038,6 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
 
   // ---- launches: a Task for a Duck with no live session ----------------------------------------------------------------
 
-  const isLive = (P, duck, t) =>
-    !(P.seen[duck.id] || {}).away &&
-    ((listening.get(`${P.id}/${duck.id}`) || 0) > 0 || t - lastSeenOf(duck, P.seen) < LIVE_MS);
-
   /**
    * A Task given to a Duck (or a person) with no live session queues ONE launch request on a device of that person that is
    * watching and has a clone of the repository. The poster is a Member (open() checked), the target a Member of this Pond.
@@ -1051,7 +1050,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     const userId = e.to.kind === "duck" ? duck && duck.owner.userId : e.to.id;
     if (!userId || !P.core.members[userId]) return;
     const theirs = Object.values(state.ducks).filter((d) => d.owner.userId === userId);
-    if (duck ? isLive(P, duck, t) : theirs.some((d) => isLive(P, d, t))) return;
+    if (duck ? verdictOf(P, duck, t).live : theirs.some((d) => verdictOf(P, d, t).live)) return;
     const devices = launches.watching(userId, P.core.meta.remote);
     if (!devices.length) return;
     const said = (duck && P.seen[duck.id]) || {};
@@ -1186,31 +1185,17 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
       .map((d) => {
         const seen = P.seen[d.id] || {};
         const taken = Object.values(core.state.tasks).find((x) => x.state === "taken" && x.by && x.by.id === d.id);
-        const left = Boolean(seen.away);
-        const live = !left && (listening.get(`${P.id}/${d.id}`) || 0) > 0;
-        const active = activeOf(P, d, t);
-        const busy = active && t - lastSeenOf(d, P.seen) < LIVE_MS;
-        // needs_you: an open Question for a person; paused: the Pond stopped the Ducks until a person speaks; waiting: a
-        // live `squeak wait`; working: real activity in the last 5 minutes (a Task taken is not activity); idle: here but
-        // quiet; away: session closed or not seen.
-        const status =
-          waiting.has(d.id) && (active || live)
-            ? "needs_you"
-            : core.state.paused && (active || live)
-              ? "paused"
-              : live
-                ? "waiting"
-                : busy
-                  ? "working"
-                  : active
-                    ? "idle"
-                    : "away";
+        const verdict = verdictOf(P, d, t, {
+          question: waiting.has(d.id),
+          hasTask: Boolean(taken),
+          paused: core.state.paused === true,
+        });
         const doing = d.goal || (taken && taken.title);
         return {
-          ...duckView(P, d, t),
+          ...duckView(P, d, t, verdict),
           color: ev.colorOf(duckColors.get(d.id)),
           ...(seen.unpushed ? { unpushed: true } : {}),
-          status,
+          status: verdict.status,
           ...(doing ? { doing } : {}),
           ...(doing && d.goal && d.goalAt ? { since: d.goalAt } : {}),
           ...(d.update ? { update: d.update } : {}),
@@ -1219,7 +1204,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
           claim: d.claim || [],
           changed: seen.changed || [],
           ...(taken ? { task: taken.n } : {}),
-          state: waiting.has(d.id) ? "waiting" : taken && busy ? "working" : "idle",
+          state: verdict.state,
         };
       })
       .sort((a, b) => b.lastSeen - a.lastSeen);
