@@ -1,6 +1,6 @@
 import Foundation
 
-// The values of Squeak's own session host (`squeak host`, src/native/server.ts): what it sends and what the Mac sends it.
+// The values of Squeak's own session host (`squeakd host`, src/native/server.ts): what it sends and what the Mac sends it.
 // Values only: no request is made here (the routes are `NativeHostRoutes.swift`, the calls `NativeHostClient*.swift`).
 
 /// A JSON value from the host: message payloads are the agent's own shapes, read by `NativeTranscript`.

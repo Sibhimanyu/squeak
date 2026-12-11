@@ -16,6 +16,7 @@ dist-addon/
 # client-package.json is the only tracked file here (the old guest page is gone; /app/index.html becomes a redirect, #133)
 cloud/catalyst-relay/client/*
 !cloud/catalyst-relay/client/client-package.json
+!cloud/catalyst-relay/client/cli-approve.html
 
 .ship-deps-stamp
 .ship-host-commit

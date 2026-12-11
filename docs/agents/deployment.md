@@ -25,7 +25,7 @@ bundles it; `DaemonManager` installs it to `~/Library/Application Support/squeak
 `current`, health-checks and rolls back). A launch agent whose plist runs a git checkout (this dev loop) is
 detected and left alone: the app never replaces or restarts it. `ship.sh` remains the way to update it.
 
-**The native session host is its own launch agent** (`com.squeak.host`, `squeak host`, KeepAlive always, written and
+**The native session host is its own launch agent** (`com.squeak.host`, `squeakd host`, KeepAlive always, written and
 loaded by `install-squeak-agents.sh` beside the daemon). `ship.sh` restarts it only when `src/native/` changed in what
 it ships _and_ `GET /native/sessions` shows no chat working or waiting (host down counts as safe); otherwise it prints
 "host not restarted: N chats running; rerun with --restart-host when they finish". `--restart-host` forces it. After a

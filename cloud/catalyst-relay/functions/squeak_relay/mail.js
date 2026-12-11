@@ -118,4 +118,28 @@ function buildInviteMail({
   return { subject, text, html };
 }
 
-module.exports = { EMAIL_STRICT, normEmail, validEmail, maskEmail, buildInviteMail };
+/**
+ * The invitation email for a Squeak CLI Pond ("cli/docs/api.md"): the same line the Owner can paste to the person, no link
+ * that grants anything. Plain words, no tracking.
+ */
+function buildCliInviteMail({ inviterName, pondName, remote, pasteLine, email, expiresAt }) {
+  const inviter = oneLine(inviterName, 100) || "Someone";
+  const pond = oneLine(pondName, 100) || "a Pond";
+  const date = expiresAt ? longDate(expiresAt) : "";
+  const subject = `${inviter} invited you to ${pond} on Squeak`;
+  const foot = `This invitation is for ${maskEmail(email)}${date ? ` and expires on ${date}` : ""}. If you were not expecting it, you can ignore this email.`;
+  const intro = `${inviter} wants your coding agent to work with theirs on ${oneLine(remote, 200)}.`;
+  const how = "Paste this into your coding agent, and sign in with this email address when it asks:";
+  const text = `${intro}\n\n${how}\n\n${pasteLine}\n\n${foot}\n`;
+  const font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif";
+  const html =
+    `<div style="font-family:${font};color:#292622;max-width:560px;margin:0 auto;padding:24px">` +
+    `<h1 style="font-size:24px;line-height:1.2;margin:0 0 16px">${escapeHtml(inviter)} invited you to ${escapeHtml(pond)}</h1>` +
+    `<p style="font-size:16px;line-height:1.5;color:#67625e">${escapeHtml(intro)}</p>` +
+    `<p style="font-size:16px;line-height:1.5;color:#67625e">${escapeHtml(how)}</p>` +
+    `<pre style="white-space:pre-wrap;background:#faf6f0;border-radius:12px;padding:16px;font-size:15px;line-height:1.5">${escapeHtml(pasteLine)}</pre>` +
+    `<p style="font-size:13px;line-height:1.6;color:#8a847f">${escapeHtml(foot)}</p></div>`;
+  return { subject, text, html };
+}
+
+module.exports = { EMAIL_STRICT, normEmail, validEmail, maskEmail, buildInviteMail, buildCliInviteMail };

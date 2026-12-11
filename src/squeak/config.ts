@@ -96,7 +96,7 @@ const schema = z.object({
   SQUEAK_CLIQ_WEBHOOK_URL: z.string().optional(),
   /**
    * Two-way Cliq (docs/cliq.md): the Firebase relay the bot's handlers post
-   * to and the secret they sign with, written by `squeak cliq-relay`, and
+   * to and the secret they sign with, written by `squeakd cliq-relay`, and
    * the one Zoho user allowed to act. Needs SQUEAK_REMOTE_PROJECT too on Firebase; not on Catalyst.
    */
   SQUEAK_CLIQ_RELAY_ID: z.string().optional(),
@@ -216,7 +216,7 @@ export function loadSqueakConfig(): SqueakConfig {
   } catch (error) {
     if (error instanceof ZodError) {
       throw new SqueakConfigError(
-        `Squeak's settings are not valid. Check ${envFilePath} (or run \`squeak setup\`): ${error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}`,
+        `Squeak's settings are not valid. Check ${envFilePath} (or run \`squeakd setup\`): ${error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}`,
         envFilePath,
         error,
       );

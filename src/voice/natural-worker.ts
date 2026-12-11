@@ -1,6 +1,6 @@
 /**
  * The Python worker that runs Kokoro-82M (Apache-2.0) through ONNX Runtime. It is written to the support folder by
- * `squeak voice-tts-setup` (so a daemon bundled in the Mac app needs no checkout) and kept alive by `NaturalVoice`.
+ * `squeakd voice-tts-setup` (so a daemon bundled in the Mac app needs no checkout) and kept alive by `NaturalVoice`.
  * One JSON object per line in and out:
  *   in : {"id": 1, "text": "...", "voice": "af_heart", "speed": 1.0, "out": "/tmp/x.wav"}
  *   out: {"id": 1, "ok": true, "ms": 1234}   or   {"id": 1, "ok": false, "error": "..."}

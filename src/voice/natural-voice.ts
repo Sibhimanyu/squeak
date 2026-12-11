@@ -47,7 +47,7 @@ import { DEFAULT_EMOTION, EMOTION_LEVELS, moodFor, type EmotionLevel, type Mood 
 /**
  * A realistic voice for phone calls, made on this Mac: Kokoro-82M, or one of three expressive engines on mlx-audio
  * (voice-engines.ts), running locally (helpers: a Python venv and the model in the engine's own folder of the support
- * directory, put there by `squeak voice-tts-setup`). The Home Assistant add-on can only run
+ * directory, put there by `squeakd voice-tts-setup`). The Home Assistant add-on can only run
  * espeak-ng or Piper on a small box, so the Mac renders the call's words and sends them with the request
  * (relay-protocol.ts `audio`); a Mac that places the call itself plays them directly. On any failure the plain
  * voice speaks, so a call is never lost to a speech problem.

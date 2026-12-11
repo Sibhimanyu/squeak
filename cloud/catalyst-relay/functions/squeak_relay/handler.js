@@ -73,6 +73,8 @@
 //   with header x-squeak-pond-token instead of the relay key: /doc and /list inside that one pond only (guest writes
 //   limited to the scope's kinds in scoped.SCOPES), and POST /pond-stream {name} -> that pond's own Data Streams token pair
 //
+//   /cli/*               the Squeak CLI (cli/docs/api.md): device sign-in, Ponds, invites, Ducks, events; its own token x-squeak-cli (routes-cli.js)
+//
 // Every other request needs header x-squeak-relay equal to RELAY_KEY (the operator's, opens everything; constant-time
 // compare) or a valid x-squeak-mac-key (the one canonical Mac-key header; a Mac key in x-squeak-relay is still accepted,
 // remove after the next relay release); anything else is a bare 401. authenticate(req, route) resolves this once.
@@ -89,10 +91,13 @@ const mailing = require("./mail");
 const { createTenants, HEADER: MAC_HEADER } = require("./tenants");
 const { createCliqLinks } = require("./cliq-links");
 const { createClientGate, UPDATE_MESSAGE } = require("./client-gate");
+const { createCliPonds } = require("./cli-ponds");
+const { createCliSignin } = require("./cli-signin");
 const { isTransient, failureLine } = require("./retry");
 // The route ladder, one file per family (docs/architecture/relay.md): each exports ROUTES, entries { id, stage, match, run }.
 const ROUTE_FAMILIES = [
   require("./routes-account"),
+  require("./routes-cli"),
   require("./routes-invites"),
   require("./routes-people"),
   require("./routes-devices"),
@@ -351,6 +356,15 @@ function createRelay(rawDeps) {
   }
 
   const feed = createFeed(deps.store);
+  const cliPonds = createCliPonds({
+    store: deps.store,
+    feed,
+    now: deps.now,
+    mail: deps.mail,
+    log,
+    random: deps.random,
+  });
+  const cliSignin = createCliSignin({ store: deps.store, scoped, key: deps.key, now: deps.now });
   const live = createLiveNotices(deps.streams, log);
   // Every invitation change wakes the Pond's members channel (the Owner's Mac) and the invitee's own account channel
   // (accounts/<userId>/invites, or `e-<hash>` before the address has an account), per ADR 0005's targeted notices.
@@ -1959,6 +1973,9 @@ function createRelay(rawDeps) {
   /** What the route files may call: the shared helpers and the handlers that stay here (one object, built once per relay). */
   const ctx = {
     deps,
+    now: clock,
+    cliPonds,
+    cliSignin,
     send,
     readJson,
     readForm,

@@ -161,7 +161,7 @@ public struct SetupChecklist: Sendable, Equatable {
             return .init(id: .service, title: title, why: reason, state: .error, required: true,
                          action: .repairService, actionTitle: "Repair")
         case .unavailable:
-            return .init(id: .service, title: title, why: "This build of Squeak carries no background service. Start it with squeak start.",
+            return .init(id: .service, title: title, why: "This build of Squeak carries no background service. Start it with squeakd start.",
                          state: .error, required: true)
         }
     }

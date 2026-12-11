@@ -361,7 +361,7 @@ public struct NaturalEngine: Sendable, Equatable, Decodable, Identifiable, Hasha
     public var defaultVoice: String? { voice ?? voices.first?.id }
 }
 
-/// `natural`: the realistic voice this Mac makes (`squeak voice-tts-setup` installs it); the daemon owns the rules.
+/// `natural`: the realistic voice this Mac makes (`squeakd voice-tts-setup` installs it); the daemon owns the rules.
 /// The daemon always sends `engine`, `emotion`, `speed`, `engines` and `voices` (`naturalView` in src/squeak/app.ts).
 public struct NaturalVoice: Sendable, Equatable, Decodable {
     public var installed: Bool

@@ -14,7 +14,7 @@ anything under `src/`.
 - Never run `npm run build` in the live checkout (`~/conductor/repos/squeak`): it does `rm -rf dist`. Worktrees are fine.
 - Ship (`./scripts/ship.sh`) only when the owner asks, and commit first. A Mac release is only
   `macos/scripts/release-mac.sh <version>`, run by the `mac-release` agent; iPhone is `ios/scripts/release.sh`.
-- Only one process runs the fleet and polls a bot: the daemon under launchd. Never start a second `squeak start`.
+- Only one process runs the fleet and polls a bot: the daemon under launchd. Never start a second `squeakd start`.
 - Hooks run inside other people's agents and must never block (background request, 2 s cap, exit 0).
 - Surfaces decide nothing: every computed field comes from the daemon's `/state`; clients only draw.
 - Control routes are token-gated with no CORS header; keep it that way.

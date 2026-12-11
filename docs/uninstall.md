@@ -1,6 +1,6 @@
 # Uninstalling Squeak
 
-Squeak removes itself completely from one place: `squeak uninstall`. Squeak for Mac
+Squeak removes itself completely from one place: `squeakd uninstall`. Squeak for Mac
 (Settings › About › Uninstall Squeak…) runs the same command and draws its progress, so the
 terminal and the app do exactly the same thing. Nothing is removed silently: `--dry-run` lists
 every step and what it would touch first.
@@ -59,7 +59,7 @@ Every step is safe to repeat: a second run reports each step as skipped and chan
 ## Options
 
 ```
-squeak uninstall [--dry-run] [--keep-data] [--yes] [--json]
+squeakd uninstall [--dry-run] [--keep-data] [--yes] [--json]
 ```
 
 - `--dry-run` changes nothing and prints the plan.
@@ -86,14 +86,14 @@ or CLI-only install has no file and never watches.
   demonstrably working and finding no copy. Otherwise the daemon logs "can't prove it was removed" once
   and does nothing.
 - Three counted misses in a row (about 10 minutes, so an update swap or a re-copy never triggers it) start
-  `squeak uninstall --orphan --yes`, detached. The app launching again rewrites the file and resets the
+  `squeakd uninstall --orphan --yes`, detached. The app launching again rewrites the file and resets the
   count. One run per daemon start; if it cannot start, the next try is 24 hours later.
 - `--orphan` means: keep your settings (`--keep-data`), ask no questions, skip the app step (it is gone),
   and skip the administrator rules, because nobody is there to type a password. When it finishes you get
   one notification, "Squeak was removed", which mentions the remaining rules only if they exist. Conductor
   is handed back first as always, and if that fails nothing else is touched.
 
-To remove the administrator rules afterwards, run `squeak uninstall` (it asks for your password once), or
+To remove the administrator rules afterwards, run `squeakd uninstall` (it asks for your password once), or
 by hand: `sudo rm -f /etc/sudoers.d/squeak /etc/sudoers.d/squeak-fans /etc/sudoers.d/squeak-power
 /Library/PrivilegedHelperTools/com.squeak.fans`.
 
@@ -119,4 +119,4 @@ If a step failed, run the command again first. To do the important parts yoursel
   `security delete-generic-password -s com.squeak.mac -a squeak`.
 - Launch agents: `launchctl bootout gui/$(id -u)/com.squeak.daemon` (and `com.squeak.awake-backstop`),
   then delete `~/Library/LaunchAgents/com.squeak.*.plist`.
-- Hooks: `squeak uninstall-hooks`.
+- Hooks: `squeakd uninstall-hooks`.

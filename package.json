@@ -5,7 +5,7 @@
   "description": "A pager for your coding agents: a native Mac app, an iPhone app and Telegram cards that tell you what needs you and let you answer.",
   "type": "module",
   "bin": {
-    "squeak": "dist/squeak/cli.js"
+    "squeakd": "dist/squeak/cli.js"
   },
   "files": [
     "dist"
@@ -15,13 +15,15 @@
     "build": "rm -rf dist && tsc -p tsconfig.build.json && scripts/addons.sh build",
     "dev": "tsx watch src/squeak/cli.ts start",
     "start": "tsx src/squeak/cli.ts start",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p webapp/tsconfig.json --noEmit && tsc -p webapp/tsconfig.test.json --noEmit && scripts/addons.sh check",
-    "lint": "eslint --no-error-on-unmatched-pattern src/ webapp/ addons/",
-    "format:check": "prettier --check --no-error-on-unmatched-pattern src/ webapp/ cloud/ addons/",
-    "format": "prettier --write --no-error-on-unmatched-pattern src/ webapp/ cloud/ addons/",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p webapp/tsconfig.json --noEmit && tsc -p webapp/tsconfig.test.json --noEmit && tsc -p cli/tsconfig.json --noEmit && tsc -p cli/web/tsconfig.json --noEmit && tsc -p cli/web/tsconfig.test.json --noEmit && scripts/addons.sh check",
+    "lint": "eslint --no-error-on-unmatched-pattern src/ webapp/ addons/ cli/src/ cli/web/",
+    "format:check": "prettier --check --no-error-on-unmatched-pattern src/ webapp/ cloud/ addons/ cli/src/ cli/web/ cli/cloud/",
+    "format": "prettier --write --no-error-on-unmatched-pattern src/ webapp/ cloud/ addons/ cli/src/ cli/web/ cli/cloud/",
     "ci": "bash scripts/check-conflict-markers.sh && npm run typecheck && npm run lint && npm run format:check && npm run test && npm run webapp:test && npm run webapp:build",
     "webapp:build": "node webapp/scripts/build.mjs",
     "webapp:dev": "node webapp/scripts/build.mjs --serve",
+    "cli:web:build": "node cli/web/scripts/build.mjs",
+    "cli:web:dev": "tsx cli/web/scripts/dev.ts",
     "webapp:test": "vitest run webapp src/shared"
   },
   "keywords": [

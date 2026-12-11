@@ -416,6 +416,23 @@ boxKey, at}` (a request older than 10 min is gone); `channels/<macId>/devresults
   key); no pond token touches either. A device request wakes the Mac with the same change notice a PUT would; the Mac
   checks the keys and answers.
 
+## Squeak CLI Ponds (relay 1.11.0)
+
+The Squeak CLI (`cli/`) talks to `/cli/*`; the contract is `cli/docs/api.md` and the reasons are `cli/docs/adr/0001`. These
+are not Squeak for Mac Ponds: no Owner Mac, no sealing, no people tables. Everything is in the relay-owned NoSQL
+partitions `cli/<pondId>`, `cli-user/<userId>`, `cli-invite/<emailHash>`, `cli-remote/<hash>` and `cli-signin`; the Pond's
+history is one log in the change feed (`feed/<pondId>`, so `seq` is the feed's), and Tasks, the Board, questions and
+presence are a fold of that log (`cli-events.js`), cached as a snapshot row that is safe to lose.
+
+- **Token** `ct.<userId>.<expMs>.<emailBase64url>.<mac>`, MAC domain tag `squeak-account-cli`, 90 days, sent as
+  `x-squeak-cli`. An app token, a ticket and a CLI token never verify as each other. `/cli/*` runs before the key stage:
+  it takes no relay key and no Mac key.
+- **Sign-in** is a device flow: `POST /cli/signin` makes a request and an `ABCD-EFGH` code (10 minutes); the person
+  approves on `client/cli-approve.html` with their browser session (`POST /cli/signin/<request>/approve`, cookie only, so
+  AppSail forwards it to the function like `/account/app-token`); the CLI polls and receives the token once.
+- Wrong approval codes: five and the request is deleted. Busy Catalyst answers `503 {error:"busy"}` with `Retry-After`.
+- Invite email goes through the same Catalyst Mail path as app invites (`mail.js`, `buildCliInviteMail`).
+
 ## Account-wide pond membership (relay 1.7.0)
 
 Design and trust argument: docs/ponds.md, "Members are accounts". Three routes, no new secret, no new kind (`devreqs` already

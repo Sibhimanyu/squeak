@@ -1,0 +1,11 @@
+{
+  "name": "squeak_cli_api",
+  "version": "2.0.0",
+  "private": true,
+  "main": "server.js",
+  "dependencies": {
+    "@zcatalyst/auth": "1.0.0",
+    "@zcatalyst/mail": "1.0.0",
+    "@zcatalyst/nosql": "1.0.0"
+  }
+}

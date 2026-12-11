@@ -37,7 +37,7 @@ export interface CliqProbeOptions {
 }
 
 /**
- * `squeak cliq probe`: the live check the owner runs. It reports whether each pasted handler is the current one, posts a
+ * `squeakd cliq probe`: the live check the owner runs. It reports whether each pasted handler is the current one, posts a
  * three-post batch into the "Squeak probe" channel (one of the posts a card with a button), times it, reads the
  * channel's history back to see whether the card really carries its button, then waits for the owner's tap and reports
  * whether it came back. Done means the owner saw the card in Cliq and tapped it. Nothing here runs unless asked: the

@@ -176,6 +176,8 @@ function needsCatalystUser(req) {
   const token = h["x-squeak-account"] !== undefined;
   const key = h["x-squeak-relay"] !== undefined || h["x-squeak-mac-key"] !== undefined;
   if (COOKIE_ONLY.has(route)) return true;
+  // The Squeak CLI sign-in approval reads the person's browser session; every other /cli route carries its own token.
+  if (/^\/cli\/signin\/[A-Za-z0-9_-]{1,80}\/approve$/.test(route)) return true;
   if (
     route === "/me" ||
     route === "/account/macs" ||

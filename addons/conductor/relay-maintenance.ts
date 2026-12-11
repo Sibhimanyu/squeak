@@ -48,7 +48,7 @@ export function conductorMaintenance(context: AddonContext, dbPath: string): voi
   }
 }
 
-/** `squeak uninstall`'s first step: hand Conductor back, with the one Keychain entry Squeak added removed. */
+/** `squeakd uninstall`'s first step: hand Conductor back, with the one Keychain entry Squeak added removed. */
 export function conductorUninstallStep(supportDir: string, home: string = os.homedir()): AddonUninstallStep {
   const dbPath = path.join(home, "Library/Application Support/com.conductor.app/conductor.db");
   const effects = () =>

@@ -1,0 +1,17 @@
+{
+  "deployment": {
+    "name": "squeak_cli",
+    "stack": "node22",
+    "type": "advancedio",
+    "env_variables": {
+      "SQUEAK_CLI_KEY": "REPLACED_AT_DEPLOY",
+      "SQUEAK_CLI_WEB_ORIGIN": "https://squeak-cli.onslate.in",
+      "SQUEAK_CLI_API_URL": "REPLACED_AT_DEPLOY",
+      "SQUEAK_CLI_PUBLIC_URL": "REPLACED_AT_DEPLOY",
+      "SQUEAK_CLI_LOGOUT_URL": "REPLACED_AT_DEPLOY"
+    }
+  },
+  "execution": {
+    "main": "index.js"
+  }
+}

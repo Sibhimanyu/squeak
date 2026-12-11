@@ -89,7 +89,7 @@ describe("the live probe", () => {
   });
 });
 
-describe("squeak cliq probe", () => {
+describe("squeakd cliq probe", () => {
   it("prints the daemon's report as it grows and returns whether it passed", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cliq-probe-cli-"));
     dirs.push(dir);

@@ -177,7 +177,7 @@ export function squeakNameOf(d: {
 
 /**
  * The session host's Room mirrors. Inert by default: a mirror starts only when a Pond is bound to its platform
- * (`squeak cliq-mirror bind <pondId>`), and Cliq's settings are present. Never fails the host's start.
+ * (`squeakd cliq-mirror bind <pondId>`), and Cliq's settings are present. Never fails the host's start.
  */
 export function startRoomMirrors(d: {
   store: NativeStore;

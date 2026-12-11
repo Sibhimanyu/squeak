@@ -358,7 +358,7 @@ export function chooseSpeaker(env: Record<string, string | undefined>): Speaker 
   return plain;
 }
 
-/** `squeak voice-gateway`: runs until stopped. Returns the exit code if it cannot start. */
+/** `squeakd voice-gateway`: runs until stopped. Returns the exit code if it cannot start. */
 export async function runGateway(): Promise<number> {
   let env: Record<string, string | undefined> = fs.existsSync(GATEWAY_OPTIONS)
     ? { ...process.env, ...envFromGatewayOptions(JSON.parse(fs.readFileSync(GATEWAY_OPTIONS, "utf8"))) }

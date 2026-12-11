@@ -23,7 +23,7 @@ import { suggestionPort } from "../mirror/suggestion-port.js";
 import { controlsPort } from "../mirror/task-control-port.js";
 import { startLoopMonitor } from "./loop-monitor.js";
 
-/** `squeak host`: Squeak's own session host. `native.db` (not `squeak.db`, which the daemon's bridge already owns). */
+/** `squeakd host`: Squeak's own session host. `native.db` (not `squeak.db`, which the daemon's bridge already owns). */
 /** The host is its own process: it must read `<supportDir>/flags.json` itself, as the daemon's config load does, or a
  * flag set in the file (not the environment) is on in the daemon and off in the host. */
 export function initHostFlags(supportDir: string): void {
@@ -33,15 +33,15 @@ export function initHostFlags(supportDir: string): void {
 export async function runHost(supportDir: string): Promise<void> {
   initHostFlags(supportDir);
   // Before anything starts an agent or a script: they inherit this PATH.
-  logger.info("squeak host PATH", { from: adoptLoginShellPath() });
+  logger.info("squeakd host PATH", { from: adoptLoginShellPath() });
   startSystemProxy();
   // A host that died hard leaves its `claude`/`codex` children running: end them before starting our own.
   const agentLedger = path.join(supportDir, "host-agents.json");
   try {
     const reaped = await reapOrphanedAgents(agentLedger);
-    if (reaped.length) logger.warn("squeak host reaped orphaned agent processes", { pids: reaped });
+    if (reaped.length) logger.warn("squeakd host reaped orphaned agent processes", { pids: reaped });
   } catch (error) {
-    logger.warn("squeak host could not reap orphaned agents", { error: String(error) });
+    logger.warn("squeakd host could not reap orphaned agents", { error: String(error) });
   }
   setAgentLedger(agentLedger);
   void new ProjectPrefs(supportDir).migrateIcons().catch(() => undefined);
@@ -118,7 +118,7 @@ export async function runHost(supportDir: string): Promise<void> {
   await folderMigration.runNow();
   hostStarted = true;
   const running = await graph.run();
-  logger.info("squeak host listening", { port });
+  logger.info("squeakd host listening", { port });
   // One-time, capped, in the background: old Duck-to-Duck posts get a summary line (resumes at the next start if capped).
   setTimeout(() => {
     void backfillSummaries({
@@ -150,7 +150,7 @@ export async function runHost(supportDir: string): Promise<void> {
   void (async () => {
     for (const project of store.listProjects()) {
       await workspaces.reconcileGoneAsync(project.id).catch((error) => {
-        logger.warn("squeak host could not check streams", { project: project.id, error: String(error) });
+        logger.warn("squeakd host could not check streams", { project: project.id, error: String(error) });
       });
     }
   })();

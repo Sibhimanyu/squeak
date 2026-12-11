@@ -97,7 +97,7 @@ export interface BatchOp {
 /**
  * How much one handler run is given. Deluge caps a run's time and its outgoing calls, and the relay caps the result
  * record, so a batch stays small: eight ops (each one Cliq REST call) and a bounded command. Not measured against Cliq's
- * limits yet: `squeak cliq probe` is what measures, and these numbers are written in docs/cliq.md once it has.
+ * limits yet: `squeakd cliq probe` is what measures, and these numbers are written in docs/cliq.md once it has.
  */
 export const MAX_BATCH_OPS = 8;
 export const MAX_BATCH_BOX_CHARS = 24_000;

@@ -9,11 +9,11 @@ export default tseslint.config(
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ["src/**/*.ts"],
+    files: ["src/**/*.ts", "cli/src/**/*.ts"],
   },
   // webapp/ is TypeScript (tsc checks it); its build script is plain Node.
   {
-    files: ["webapp/scripts/**/*.mjs"],
+    files: ["webapp/scripts/**/*.mjs", "cli/web/scripts/**/*.mjs"],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: "module",
@@ -22,6 +22,6 @@ export default tseslint.config(
     rules: { "no-undef": "error", "no-unused-vars": "error" },
   },
   {
-    ignores: ["dist/", "webapp/dist/", "node_modules/"],
+    ignores: ["dist/", "webapp/dist/", "cli/dist/", "cli/web/dist/", "node_modules/"],
   },
 );

@@ -104,7 +104,7 @@ export function writeCliqRelay(
 }
 
 /**
- * `squeak cliq-relay [--rotate]`: make (or keep) the relay id and signing
+ * `squeakd cliq-relay [--rotate]`: make (or keep) the relay id and signing
  * secret, save them to `.env`, and write the three handlers with them filled
  * in to a private file for pasting into Cliq. The secret is never printed.
  */

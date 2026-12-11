@@ -177,7 +177,7 @@ export interface AddonCommand {
   run(args: string[]): Promise<number | void>;
 }
 
-/** One step of `squeak uninstall` an add-on owns (the conductor add-on hands Conductor's relay settings back). */
+/** One step of `squeakd uninstall` an add-on owns (the conductor add-on hands Conductor's relay settings back). */
 export interface AddonUninstallStep {
   /** `StepId`-like identifier shown in the plan. */
   id: string;

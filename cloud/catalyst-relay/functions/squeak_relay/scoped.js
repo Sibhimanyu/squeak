@@ -81,7 +81,7 @@ const noticeTag = (channelId) =>
 // over its own prefix and fields. The signed-in user's email rides inside (signed), so the relay stores nothing at issue.
 const TICKET_USER = /^[A-Za-z0-9_-]{1,64}$/;
 // One signed shape for two jobs, told apart by prefix and by the domain tag inside the MAC, so neither verifies as the other.
-const KINDS_SIGNED = { al: "squeak-account-link", at: "squeak-account-app" };
+const KINDS_SIGNED = { al: "squeak-account-link", at: "squeak-account-app", ct: "squeak-account-cli" };
 const ticketMac = (key, prefix, userId, exp, emailB64) =>
   crypto
     .createHmac("sha256", String(key))
@@ -127,11 +127,22 @@ function issueAppToken(key, userId, email, nowMs, ttlMs) {
 }
 const verifyAppToken = (key, token, nowMs) => verifySigned("at", key, token, nowMs);
 
+/** A Squeak CLI token (x-squeak-cli): ct.<userId>.<expMs>.<emailBase64url>.<mac>, its own MAC domain tag, 90 days. */
+const CLI_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+function issueCliToken(key, userId, email, nowMs, ttlMs = CLI_TOKEN_TTL_MS) {
+  const r = issueSigned("ct", key, userId, email, nowMs, ttlMs);
+  return r && { token: r.value, expiresAt: r.expiresAt };
+}
+const verifyCliToken = (key, token, nowMs) => verifySigned("ct", key, token, nowMs);
+
 module.exports = {
   issueTicket,
   verifyTicket,
   issueAppToken,
   verifyAppToken,
+  issueCliToken,
+  verifyCliToken,
+  CLI_TOKEN_TTL_MS,
   issue,
   verify,
   pondStreamName,

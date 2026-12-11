@@ -21,7 +21,7 @@ import { HOTSPOT_KEYCHAIN_SERVICE } from "../machine/hotspot.js";
 import { defaultSqueakSupportDir } from "./paths.js";
 
 /**
- * `squeak uninstall`: the one implementation of removing Squeak from a Mac, run by the terminal and by
+ * `squeakd uninstall`: the one implementation of removing Squeak from a Mac, run by the terminal and by
  * Squeak for Mac. Contract: `.context/uninstall-contract.md`. It runs in its own process (never the
  * daemon, which it stops), and every outside effect goes through `UninstallSystem` so a test runs in a
  * temp HOME with no launchd, Keychain, sudo, admin prompt or real host app.
@@ -311,7 +311,7 @@ function hooksStep(sys: UninstallSystem): Step {
 // ---------------------------------------------------------------------------------------------
 // 5. admin
 
-export const ADMIN_SKIPPED_NOTE = "Needs your password: run squeak uninstall to remove the administrator rules.";
+export const ADMIN_SKIPPED_NOTE = "Needs your password: run squeakd uninstall to remove the administrator rules.";
 
 function adminStep(sys: UninstallSystem, skip = false): Step {
   const items = sys.adminPaths.filter(exists);
@@ -590,7 +590,7 @@ export const ORPHAN_NOTIFY_BODY =
   "Squeak was moved to the Trash, so its background service is cleaned up. Your settings were kept.";
 export const ORPHAN_NOTIFY_ADMIN = " Administrator rules remain: see docs/uninstall.md.";
 
-const USAGE = "Usage: squeak uninstall [--dry-run] [--keep-data] [--yes] [--json] [--orphan]";
+const USAGE = "Usage: squeakd uninstall [--dry-run] [--keep-data] [--yes] [--json] [--orphan]";
 
 function humanPlan(steps: PlanStep[], skippedAdmin = false): string[] {
   const lines: string[] = ["Squeak will be removed from this Mac:"];

@@ -99,7 +99,7 @@ export interface CliqChannelDependencies {
    * and the Room mirror agree on which piece is current. Absent: nothing is tracked (a test).
    */
   contract?: Pick<HandlerContract, "observe"> | null;
-  /** The live probe's ear (`squeak cliq probe`): its own tap is consumed here, never acted on. */
+  /** The live probe's ear (`squeakd cliq probe`): its own tap is consumed here, never acted on. */
   probe?: { observe(record: CliqInboxRecord): boolean } | null;
   /** The user's notification settings for Cliq. Absent: every push goes, as before. */
   notify?: NotifyFilter | null;
