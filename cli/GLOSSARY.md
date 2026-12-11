@@ -80,3 +80,21 @@ _Avoid_: Daemon, agent runner, autopilot
 One start of an agent session by Watch for one Task, with one fixed prompt that points at the Pond. It resumes the Duck's
 own session when one is known. Shown in the Room as a Squeak notice.
 _Avoid_: Dispatch, spawn, run
+
+**Daemon**:
+The one always-on Squeak process on a person's computer. It sees the agent sessions there, keeps the single connection to
+Squeak, and runs Hosted Ducks (ADR 0005).
+_Avoid_: Watcher, service, agent runner
+
+**Hosted Duck**:
+A Duck whose session the Daemon runs, so it wakes at once and can be watched, chatted with and approved from the web. It
+still calls `squeak` like any agent.
+_Avoid_: Cloud Duck, bot, background agent
+
+**Terminal Duck**:
+A Duck that is a person's own agent session in a terminal. It looks the same in the Pond as a Hosted Duck.
+_Avoid_: Local Duck, manual Duck
+
+**Handoff**:
+Moving one session between a terminal and the Daemon (`squeak open`, `squeak host`). One owner at a time.
+_Avoid_: Takeover, transfer
