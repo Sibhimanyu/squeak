@@ -46,6 +46,8 @@ export interface Ctx {
   spawnInstall?: (c: Ctx) => Promise<void>;
   /** Run the global install and wait (`squeak update`). */
   installNow?: () => Promise<{ ok: boolean; text: string }>;
+  /** Puts text on the system clipboard; true when it worked. Only the real bin sets it, so a test never touches a clipboard. */
+  copy?: (text: string) => Promise<boolean>;
   /** Starts agents and talks to launchd for `squeak watch`. */
   launcher: Launcher;
   /** The program the LaunchAgent runs: node and the squeak script. */
@@ -85,6 +87,32 @@ function readStdin(): Promise<string> {
     process.stdin.on("end", () => (clearTimeout(timer), resolve(text)));
     process.stdin.on("error", () => (clearTimeout(timer), resolve("")));
   });
+}
+
+/** The system clipboard, by whatever tool the machine has (pbcopy, wl-copy, xclip, xsel, clip). False when there is none. */
+export function copyToClipboard(text: string): Promise<boolean> {
+  const tools: Array<[string, string[]]> =
+    process.platform === "darwin"
+      ? [["pbcopy", []]]
+      : process.platform === "win32"
+        ? [["clip", []]]
+        : [
+            ["wl-copy", []],
+            ["xclip", ["-selection", "clipboard"]],
+            ["xsel", ["--clipboard", "--input"]],
+          ];
+  const attempt = (i: number): Promise<boolean> => {
+    const tool = tools[i];
+    if (!tool) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const child = spawn(tool[0], tool[1], { stdio: ["pipe", "ignore", "ignore"] });
+      child.on("error", () => resolve(attempt(i + 1)));
+      child.on("close", (code) => resolve(code === 0 ? true : attempt(i + 1)));
+      child.stdin.on("error", () => undefined);
+      child.stdin.end(text);
+    });
+  };
+  return attempt(0);
 }
 
 function openInBrowser(url: string): void {

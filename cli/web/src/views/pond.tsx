@@ -192,6 +192,13 @@ function Crew({
             <h1>{data.pond.name}</h1>
             <div class="mono remote">{data.pond.remote}</div>
             <p class="counts">{countText(data.state.counts)}</p>
+            {data.state.cliq && data.state.cliq.state !== "setting_up" && (
+              <p class="cliq-note" role="status">
+                {data.state.cliq.state === "paused"
+                  ? `Cliq mirror to #${data.state.cliq.channel} is paused`
+                  : `Mirrored to Cliq #${data.state.cliq.channel}`}
+              </p>
+            )}
           </div>
           <InviteButton api={api} data={data} onChanged={reload} onEnded={onEnded} />
         </div>

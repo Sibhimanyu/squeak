@@ -38,6 +38,8 @@ export class Person {
   onSleep: (() => Promise<void>) | undefined;
   readonly progress: string[] = [];
   readonly launcher = new FakeLauncher();
+  /** What the last `copy` put on this person's (fake) clipboard. */
+  clipboard = "";
   /** Ends a long-running command (`watch`). */
   signal: AbortSignal | undefined;
   private pendingUrl: string | undefined;
@@ -56,6 +58,7 @@ export class Person {
       SQUEAK_GH: "/nonexistent/gh",
       SQUEAK_GH_DIRS: "",
       SQUEAK_PREFLIGHT: "0",
+      SQUEAK_CLIQ_WAIT_SECONDS: "1",
       ...harnessEnv,
     };
   }
@@ -96,6 +99,10 @@ export class Person {
       },
       progress: (t) => void this.progress.push(t),
       launcher: this.launcher,
+      copy: async (text: string) => {
+        this.clipboard = text;
+        return true;
+      },
       ...(this.signal ? { signal: this.signal } : {}),
       platform: "darwin",
       selfPaths: () => ({ node: "/usr/bin/node", script: "/opt/squeak/bin.js" }),

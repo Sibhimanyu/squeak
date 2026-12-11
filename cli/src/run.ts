@@ -6,6 +6,7 @@ import { guide } from "./commands/guide.js";
 import type { Out } from "./types.js";
 import { github, login, logout, whoami } from "./commands/account.js";
 import { access } from "./commands/access.js";
+import { cliq } from "./commands/cliq.js";
 import { clearLogin } from "./config.js";
 import { check, claim, board, goal, status, unclaim } from "./commands/board.js";
 import { bye, byeHook, hello, helloHook, who } from "./commands/duck.js";
@@ -57,6 +58,7 @@ const COMMANDS: Record<string, (a: Args, c: Ctx) => Promise<Out>> = {
   view,
   watch,
   setup,
+  cliq,
   guide,
   update,
 };

@@ -204,8 +204,50 @@ const TABLE = [
     "GET",
     new RegExp(`^/cli/ponds/(${ID})/state$`),
     true,
-    async (x, c, user, m) => ({ status: 200, body: await x.ponds.stateOf(m[1], user, c.duck) }),
+    async (x, c, user, m) => ({
+      status: 200,
+      body: { ...(await x.ponds.stateOf(m[1], user, c.duck)), ...(await x.cliq.stateField(m[1])) },
+    }),
     true,
+  ],
+  [
+    "GET",
+    new RegExp(`^/cli/ponds/(${ID})/cliq$`),
+    true,
+    async (x, c, user, m) => {
+      const wait = waitMs(c.url.searchParams);
+      return { status: 200, body: wait > 0 ? await x.cliq.check(m[1], user, wait) : await x.cliq.status(m[1], user) };
+    },
+  ],
+  [
+    "GET",
+    new RegExp(`^/cli/ponds/(${ID})/cliq/handlers$`),
+    true,
+    async (x, _c, user, m) => ({ status: 200, body: await x.cliq.handlers(m[1], user) }),
+  ],
+  [
+    "POST",
+    new RegExp(`^/cli/ponds/(${ID})/cliq/bot$`),
+    true,
+    async (x, c, user, m) => ({ status: 200, body: await x.cliq.setBot(m[1], user, await c.body()) }),
+  ],
+  [
+    "POST",
+    new RegExp(`^/cli/ponds/(${ID})/cliq/key$`),
+    true,
+    async (x, c, user, m) => ({ status: 200, body: await x.cliq.setKey(m[1], user, await c.body()) }),
+  ],
+  [
+    "POST",
+    new RegExp(`^/cli/ponds/(${ID})/cliq/channel$`),
+    true,
+    async (x, c, user, m) => ({ status: 200, body: await x.cliq.setChannel(m[1], user, await c.body()) }),
+  ],
+  [
+    "DELETE",
+    new RegExp(`^/cli/ponds/(${ID})/cliq$`),
+    true,
+    async (x, _c, user, m) => ({ status: 200, body: await x.cliq.disconnect(m[1], user) }),
   ],
   [
     "GET",

@@ -4,6 +4,8 @@
 // the login function makes (it owns the browser's Catalyst session; this server owns everything else).
 const { createCliPonds } = require("./ponds");
 const { createCliSignin } = require("./signin");
+const { createCliqMirror } = require("./cliq");
+const { duckPng } = require("./cliq-avatar");
 const scoped = require("./scoped");
 const { runCli, isBrowserRoute } = require("./routes");
 const { CliError } = require("./events");
@@ -53,6 +55,9 @@ const readJson = async (req, max) => parseJson(await readBody(req, max));
  *   webOrigins?: ["https://..."],   // CORS only, when this server answers it (cors: true)
  *   cors?: boolean,                 // default false: the platform answers CORS from the project's Authorized Domains
  *   approveBase?: string | () => string,   // the login function's public URL: the sign-in link's origin
+ *   apiUrl?: string | () => string,  // this server's own public URL: where the Cliq handlers send their records
+ *   cliqFetch?: fetch,               // how Squeak calls Cliq's bot webhook (a test passes a fake Cliq)
+ *   cliqTune?: {...},                // timeouts and backoff of the Cliq mirror (tests shorten them)
  *   maxStorageCalls?: 8, now?, random?, log?
  * }
  * The returned handler also has flush() (presence into the state items; call about once a minute) and close() (frees waiters).
@@ -65,6 +70,16 @@ function createCliBackend(deps) {
   const webOrigins = (deps.webOrigins || []).map((o) => String(o).replace(/\/+$/, ""));
   const ponds = createCliPonds({ store, now: deps.now, mail: deps.mail, log, random: deps.random });
   const signin = createCliSignin({ scoped, key: deps.key, now: deps.now });
+  const cliq = createCliqMirror({
+    ponds,
+    store,
+    key: deps.key,
+    now: deps.now,
+    fetch: deps.cliqFetch,
+    publicBase: () => String(typeof deps.apiUrl === "function" ? deps.apiUrl() : deps.apiUrl || "").replace(/\/+$/, ""),
+    log,
+    tune: deps.cliqTune,
+  });
   const approveBase = () =>
     String(typeof deps.approveBase === "function" ? deps.approveBase() : deps.approveBase || "").replace(/\/+$/, "");
   const x = {
@@ -72,6 +87,7 @@ function createCliBackend(deps) {
     NO_STORE,
     signin,
     ponds,
+    cliq,
     scoped,
     key: deps.key,
     now,
@@ -126,6 +142,23 @@ function createCliBackend(deps) {
     return send(c.res, 200, { userId: t.userId, email: t.email, name }, NO_STORE);
   }
 
+  /** The pasted Cliq handlers' calls (signed by the Pond's own secret, not a token) and the Ducks' pictures. */
+  async function cliqHttp(c) {
+    const { req, res, route, method } = c;
+    let m = /^\/cliq\/in\/([A-Za-z0-9_-]{1,80})$/.exec(route);
+    if (m && method === "POST") {
+      const r = await cliq.ingest(m[1], await readBody(req, 64 * 1024));
+      return send(res, r.status, r.body, NO_STORE);
+    }
+    m = /^\/cliq\/duck\/([0-9a-f]{6})\.png$/.exec(route);
+    if (m && method === "GET") {
+      const png = duckPng(m[1]);
+      res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "public, max-age=86400" });
+      return res.end(png);
+    }
+    return send(res, 404, { error: "not_found", message: "There is no such page." }, NO_STORE);
+  }
+
   const storeProblem = (res, e) =>
     isStoreMissing(e)
       ? send(
@@ -177,6 +210,7 @@ function createCliBackend(deps) {
       }
       if (route === "/health" && method === "GET") return await health(c);
       if (route.startsWith("/internal/")) return await internal(c);
+      if (route.startsWith("/cliq/")) return await cliqHttp(c);
       if (route === "/me" && method === "GET") return await me(c);
       if ((await runCli(x, c)) !== null) return;
       return send(res, 404, { error: "not_found", message: "There is no such page." }, NO_STORE);
@@ -188,7 +222,11 @@ function createCliBackend(deps) {
     }
   };
   handle.flush = (opts) => ponds.flush(opts);
-  handle.close = () => ponds.close();
+  handle.tick = () => cliq.tick().catch((e) => log("cliq tick failed", String((e && e.message) || e).slice(0, 200)));
+  handle.close = () => {
+    cliq.close();
+    ponds.close();
+  };
   return handle;
 }
 

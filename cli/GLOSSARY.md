@@ -76,6 +76,11 @@ their Duck, or to them, and no session is running. Squeak only starts the sessio
 any other (ADR 0004).
 _Avoid_: Daemon, agent runner, autopilot
 
+**Cliq mirror**:
+A Pond's Room mirrored two ways into one Zoho Cliq channel, set up by the Owner (`squeak cliq connect`) and run by the backend.
+Each Duck shows in Cliq with its own name and picture; the Room stays the source of truth (ADR 0006).
+_Avoid_: Cliq integration, Cliq bridge, sync
+
 **Launch**:
 One start of an agent session by Watch for one Task, with one fixed prompt that points at the Pond. It resumes the Duck's
 own session when one is known. Shown in the Room as a Squeak notice.

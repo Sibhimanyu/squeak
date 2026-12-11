@@ -88,6 +88,21 @@ describe("Home", () => {
   });
 });
 
+describe("a Pond mirrored to Cliq", () => {
+  const page = (state: PondState) =>
+    mount(<PondPage api={fakeApi(state)} me={me} id="pd1" tab="board" onEnded={() => {}} />);
+  it("says which channel the Room is mirrored to, and nothing when it is not", async () => {
+    const base = stateOf([["a/**"], ["b/**"]]);
+    expect((await page(base)).textContent).not.toContain("Cliq");
+    const live = await page({ ...base, cliq: { channel: "squeak-payments", state: "live" } });
+    expect(live.querySelector(".cliq-note")?.textContent).toBe("Mirrored to Cliq #squeak-payments");
+  });
+  it("says so when the mirror is paused", async () => {
+    const el = await page({ ...stateOf([["a/**"], ["b/**"]]), cliq: { channel: "c1", state: "paused", reason: "x" } });
+    expect(el.querySelector(".cliq-note")?.textContent).toBe("Cliq mirror to #c1 is paused");
+  });
+});
+
 describe("a Pond's Board", () => {
   const page = (state: PondState) =>
     mount(<PondPage api={fakeApi(state)} me={me} id="pd1" tab="board" onEnded={() => {}} />);

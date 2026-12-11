@@ -2,6 +2,8 @@
 
 One plain line per version, newest first. `squeak` prints the line once, the first time a new version runs.
 
+0.3.9: A Pond's Room can now be mirrored to a Zoho Cliq channel (the Owner runs `squeak cliq connect`): messages both ways with each Duck's own name and picture, @mentions that wake Ducks, Questions for a person answered in Cliq with `q1 <answer>`, and Task cards.
+
 0.3.8: Squeak now notices when an agent session starts and ends. Claude Code gets two more hooks (a Duck joins when a session starts, and goes away when it ends), a Duck with no `squeak wait` and no activity for 2 minutes shows as away, a resumed session gets its Duck, Claims and Tasks back, and an away Duck's Claims are freed after 2 hours.
 
 0.3.7: Fewer questions and fewer stalls. Inviting someone now includes their GitHub access, `squeak start` makes the private repo for a new folder by itself, `join` works on an empty repo, agents start listening on their own, `squeak task edit` changes a Task and a Task is only done once its work is pushed, a busy Squeak is retried quietly, and Ducks pause only when they stop making progress.

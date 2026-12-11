@@ -181,7 +181,18 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
       if (P.events.length > CACHE_EVENTS) P.events.splice(0, P.events.length - CACHE_EVENTS);
     }
     wake(P);
+    if (events.length) for (const fn of commitListeners) notify(fn, P.id, events);
   }
+
+  /** Called after every stored write that carries events, with the Pond's id and the events: the Cliq mirror's cue. */
+  const commitListeners = new Set();
+  const notify = (fn, id, events) => {
+    try {
+      fn(id, events);
+    } catch (e) {
+      log("commit listener failed", String((e && e.message) || e).slice(0, 200));
+    }
+  };
 
   /**
    * One change to a Pond, one at a time per Pond. `fn(draft, write)` edits a copy and calls `write(doc)` for each event
@@ -966,7 +977,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
   // ---- events and reading ------------------------------------------------------------------------------------------------
 
   /** `asPerson`: the browser's own post (no Duck): written as the person, `person:true`, a few kinds only. */
-  async function postEvent(pondId, user, duckId, body, asPerson = false) {
+  async function postEvent(pondId, user, duckId, body, asPerson = false, via = undefined) {
     if (!duckId && !asPerson) throw err(400, "bad_request", "Say hello first: this call has to come from a Duck.");
     const { P } = await open(pondId, user, { duckId });
     const posted = await mutate(P, (draft, write) => {
@@ -983,6 +994,8 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
       );
       if (alloc === "task") event.task = draft.state.nextTask++;
       if (alloc === "question") event.question = draft.state.nextQuestion++;
+      // Where a person's line came from outside Squeak (the Cliq mirror): kept on the event so it is never mirrored back.
+      if (via) event.via = via;
       const wasPaused = draft.state.paused;
       const cap = reachesCap(draft.state, event);
       const stored = write(event);
@@ -1272,6 +1285,23 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     }
   }
 
+  /** The Pond as the Cliq mirror reads it: meta, Members, the folded state. Null when there is no such Pond. Read-only. */
+  async function mirrorView(pondId) {
+    const P = await loadPond(pondId);
+    return P ? { meta: P.core.meta, members: P.core.members, state: P.core.state } : null;
+  }
+
+  /** The Pond's events after `after`, oldest first (the mirror's cursor reads). */
+  async function mirrorEvents(pondId, after, limit = 200) {
+    const P = await loadPond(pondId);
+    return P ? eventsAfter(P, after, limit) : [];
+  }
+
+  function onCommit(fn) {
+    commitListeners.add(fn);
+    return () => commitListeners.delete(fn);
+  }
+
   function close() {
     closed = true;
     launches.close();
@@ -1310,6 +1340,9 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     launchResult,
     nameOf,
     rememberName,
+    mirrorView,
+    mirrorEvents,
+    onCommit,
     flush,
     close,
     hash,

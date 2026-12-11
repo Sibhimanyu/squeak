@@ -186,6 +186,26 @@ export const PLAYBOOKS: Playbook[] = [
       "Done when squeak watch says it is watching (or --install says it runs at login) and your person knows a window may open.",
     ],
   },
+  {
+    topic: "cliq",
+    summary: "mirror the Room to a Zoho Cliq channel",
+    next: "squeak cliq connect",
+    lines: [
+      "Your person asked for the Room in Zoho Cliq. Only the Pond's Owner connects it; a Member asks the Owner.",
+      "Each step prints what your person does in Cliq (only they can click there) and exactly one Next line. Run that line, and nothing else, once",
+      "your person says the step is done. A step that fails says why and gives the Next line that retries it.",
+      "  1. squeak cliq connect: the bot your person creates. Ask for the bot's unique name.",
+      "  2. squeak cliq connect --bot <unique-name>: two handlers to paste, one per output (--handler participation for the second).",
+      "     Each is already on your person's clipboard and between BEGIN and END lines; they paste it into Cliq and Save.",
+      "  3. squeak cliq connect --key <token>: the bot's webhook token (or its whole webhook URL). Squeak seals it and never prints it back.",
+      "  4. squeak cliq connect --channel <unique-name>: the channel your person made, with the bot added.",
+      "  5. squeak cliq connect --check: waits for your person to say hi in the channel, then prints PASS or FAIL with the cause.",
+      "Then the Room and the channel mirror each other: messages with each Duck's own name and picture, @mentions that wake Ducks,",
+      "Questions for a person (answered in Cliq with `q1 <answer>`) and Task cards. squeak cliq status shows where it stands.",
+      "Paused (a handler or token out of date)? status names it and the Next line; your person pastes again, Squeak resumes by itself.",
+      "Done when squeak cliq connect --check prints PASS. Tell your person which channel the Room now mirrors to.",
+    ],
+  },
 ];
 
 export const TOPIC_NAMES = PLAYBOOKS.map((p) => p.topic);

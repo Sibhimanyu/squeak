@@ -91,6 +91,7 @@ const appCfg = {
     SQUEAK_CLI_KEY: key,
     SQUEAK_CLI_WEB_ORIGIN: process.env.SQUEAK_CLI_WEB_ORIGIN,
     SQUEAK_CLI_SIGNIN_URL: process.env.SQUEAK_CLI_PUBLIC_URL,
+    SQUEAK_CLI_API_URL: process.env.SQUEAK_CLI_API_URL,
     ...(mailFrom ? { SQUEAK_MAIL_FROM: mailFrom } : {}),
   },
   catalyst_auth: false,

@@ -198,6 +198,27 @@ by?:duck, to?, reason?, pr?, parent?}], questions:[{n, to, from:duck, text, answ
 - Waiting: `squeak inbox --wait N` is `inbox?wait=` requests of at most 50 s each (one request per 50 s while idle), asking
   again from the same `after` until an item arrives or N seconds pass. There is no other live channel.
 
+## Cliq mirror (ADR 0006; `cli/docs/cliq.md`)
+
+Routes under `/cli/ponds/<id>/cliq` take a CLI token; every one but the status read is the Owner's (`not_owner` 403). A view is
+`{connected, step: "bot"|"handlers"|"channel"|"hi"|"live", state: "not_connected"|"setting_up"|"live"|"paused", reason?, bot?,
+host?, channel?, keySet?, test?:{out, in, error?, who?}, counts?:{waiting, sent, unsure, failed, dropped}}`. A token, a secret
+or a record is never in any answer except the handlers' own code.
+
+- `GET .../cliq` → the view (any Member; plus `owner`). `?wait=<s>` (the Owner's, at most 50) holds until the hi round trip has an answer.
+- `POST .../cliq/bot {bot, host?}` → view plus `handlers:{incoming, participation}`: the Deluge to paste, with this Pond's
+  signing secret and ingest URL baked in. A second call regenerates it. `host` is `cliq.zoho.<tld>`.
+- `GET .../cliq/handlers` → the same, again.
+- `POST .../cliq/key {key?}` → view plus `ping: "ok"|"refused"|"no_answer"|"stale"|"unreachable"`. `key` is the bot's webhook
+  token or its whole webhook URL; with none, the stored one is tried again. Sends a signed `ping` and waits for the ack.
+- `POST .../cliq/channel {channel}` → view; the channel's unique name. Starts the cursor at the Pond's current `seq` and posts the test line.
+- `DELETE .../cliq` → the view of nothing; the token, secret and queue are gone.
+- `GET .../state` carries `cliq:{channel, state, reason?}` once a channel is linked.
+- Public, signed by the Pond's own secret and not by a token: `POST /cliq/in/<pondId>` takes the pasted handlers' records
+  `{box, sig}` (`kind: "ack"` with `cmdid, ok, error, v`, or `"msg"` with `channel, userid, email, name, text, msgid, cut, v`;
+  `401` when the signature is wrong, `200` for everything else); `GET /cliq/duck/<rrggbb>.png` is a Duck's picture.
+- A Room event posted from Cliq carries `via:"cliq"` so it is never mirrored back.
+
 ## A person in a browser (the CLI's web app, `cli/web/`)
 
 A signed-in person in a browser reads a Pond and posts as themselves. They are not a Duck: no hello, no heartbeat, no inbox.

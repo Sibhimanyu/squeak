@@ -138,6 +138,7 @@ const handle = createCliBackend({
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean),
+  apiUrl: set(process.env.SQUEAK_CLI_API_URL),
   // Catalyst answers CORS from the project's Authorized Domains; a second header from here would make the browser refuse.
   // Set SQUEAK_CLI_CORS=1 only if the gateway turns out not to answer the preflight for AppSail.
   cors: process.env.SQUEAK_CLI_CORS === "1",
@@ -159,6 +160,9 @@ server.keepAliveTimeout = 65 * 1000;
 
 const flushTimer = setInterval(() => void handle.flush({ everyMs: FLUSH_EVERY_MS }), FLUSH_EVERY_MS);
 flushTimer.unref();
+// The Cliq mirror's catch-up: due retries, a ping while a handler is out of date, a missed event.
+const cliqTimer = setInterval(() => void handle.tick(), 5 * 1000);
+cliqTimer.unref();
 
 process.on("SIGTERM", () => {
   handle.close();

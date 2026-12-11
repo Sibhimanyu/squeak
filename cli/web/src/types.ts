@@ -111,6 +111,8 @@ export interface PondState {
   seq: number;
   /** The relay paused the Ducks after wakes with no progress; any person message resumes them. */
   paused?: boolean;
+  /** The Room is mirrored to a Cliq channel (the backend words the state; this only draws it). */
+  cliq?: { channel: string; state: "live" | "paused" | "setting_up"; reason?: string };
 }
 /** One event of the Pond's log. Kind-specific fields are optional; `person` is true when a person said it. */
 export interface PondEvent {

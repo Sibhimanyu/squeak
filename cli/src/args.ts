@@ -22,6 +22,8 @@ const BOOLEAN = new Set([
   "create",
   "yes",
   "no-hook",
+  "check",
+  "test",
 ]);
 
 export function parseArgs(argv: string[]): Args {

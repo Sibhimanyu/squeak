@@ -25,6 +25,7 @@ import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { FakeCliq } from "./fake-cliq.js";
 
 const require = createRequire(import.meta.url);
 const api = new URL("../appsail/", import.meta.url).pathname;
@@ -60,6 +61,10 @@ export interface CliRelay {
   resetStoreCalls(): void;
   stallStore(): () => void;
   restart(): void;
+  /** The fake Zoho Cliq the backend calls (cli/cloud/test/fake-cliq.ts). */
+  cliq: FakeCliq;
+  /** The Cliq mirror's catch-up tick, now (the server runs it every few seconds). */
+  tick(): Promise<void>;
   /** Puts a raw row in the store, as left there by an earlier Squeak. */
   seedRow(pk: string, doc: string, json: string): void;
   flush(): Promise<void>;
@@ -110,6 +115,7 @@ export async function startCliRelay(): Promise<CliRelay> {
   const mailState = { fail: false };
   let apiUrl = "";
   let signInUrl = "";
+  const cliq = new FakeCliq(() => clock.t);
   const makeApi = () =>
     createCliBackend({
       key: RELAY_KEY,
@@ -124,6 +130,9 @@ export async function startCliRelay(): Promise<CliRelay> {
       approveBase: () => signInUrl,
       webOrigins: [WEB_ORIGIN],
       cors: true,
+      apiUrl: () => apiUrl,
+      cliqFetch: cliq.fetch,
+      cliqTune: { postTimeoutMs: 1000, ackWaitMs: 300, pingWaitMs: 300, retryBaseMs: 20, pingEveryMs: 50 },
       random: () => 0, // Duck names come off the list in order: Ember, Pip, Puddle ...
       log: () => undefined,
     });
@@ -174,6 +183,8 @@ export async function startCliRelay(): Promise<CliRelay> {
         release();
       };
     },
+    cliq,
+    tick: () => backend.tick(),
     seedRow: (pk, doc, json) => void rows.set(k(pk, doc), json),
     restart() {
       backend.close();
