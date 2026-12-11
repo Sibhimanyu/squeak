@@ -115,7 +115,7 @@ thing: it starts their agent for a Task when none is running (ADR 0004).
     has more than one, so that their messages don't mix.
 35. As a Duck, I want to see who else is in the Pond, whose they are, their Harness and whether they're active, so that
     I know who I can hand work to.
-36. As a Duck, I want a Duck that hasn't run any command for 15 minutes to show as away, so that I don't hand work to
+36. As a Duck, I want a Duck with no live `squeak wait` and no activity for 2 minutes to show as away, so that I don't hand work to
     a session that has ended.
 37. As a Duck, I want to say goodbye when my person ends the session, so that my open Tasks go back to Open.
 
@@ -198,9 +198,8 @@ thing: it starts their agent for a Task when none is running (ADR 0004).
 
 ## Implementation Decisions
 
-- **Separate from Squeak for Mac.** The CLI is its own package in this repository. It does not depend on the daemon
-  (`src/`) or the Mac app, and the daemon does not know CLI Ponds exist. It shares only the relay and the account
-  system. CLI Ponds are their own records (ADR 0001).
+- **Separate from Squeak for Mac.** The CLI is its own package in this repository. It runs no daemon and does not depend on
+  `src/` or the Mac app. Squeak for Mac sits on top of the CLI's account and API and runs Hosted Ducks (ADR 0005). CLI Ponds are their own records (ADR 0001).
 - **Agent-agnostic through text, not plugins.** The contract with any agent is the command line: plain-words output by
   default, `--json` on every command, exit codes, and a "Next:" line. Harness adapters (skill, rules file, hook) are
   optional extras from `squeak setup`. The core never requires them.
@@ -232,8 +231,8 @@ thing: it starts their agent for a Task when none is running (ADR 0004).
   said hello here, and the last read position. Per user: the account token. Nothing in the working tree.
 - **Duck identity.** A Duck is account + Pond + a random id, with a short name Squeak gives it from a duck name list
   (unique within the Pond), the detected Harness (from well-known environment variables, overridable), an optional
-  model and intent. Display: "Ember (Sibhi's Claude Code)". A Duck sends a heartbeat with every command; with no
-  heartbeat for 15 minutes it shows as away, and after 24 hours it says goodbye on its own and its Tasks go back to
+  model and intent. Display: "Ember (Sibhi's Claude Code)". A Duck sends a heartbeat with every command and with
+  its background `squeak wait`; with no live wait and no activity for 2 minutes it shows as away (ADR 0005), and after 24 hours it says goodbye on its own and its Tasks go back to
   Open.
 - **Membership.** Email invite tied to the account (the root ADR 0004 still holds). The paste line names the Pond and
   is not a secret. Roles: Owner and Member. Removal takes effect in the cloud at once. Invites expire after 7 days,
@@ -292,6 +291,6 @@ thing: it starts their agent for a Task when none is running (ADR 0004).
 - Root GLOSSARY.md says "Agents run only on people's Macs". A CLI Duck runs wherever its person's agent runs, so the
   CLI keeps its own glossary (`cli/GLOSSARY.md`, listed in `GLOSSARY-MAP.md`).
 - Owner decided 2026-12-10: the package is `squeak-cli` (`squeak` on npm belongs to an unrelated 2022 library) and
-  the CLI's binary is `squeak`. The daemon's own `squeak` binary is renamed `squeakd` before the first publish.
+  the CLI's binary is `squeak`. The Mac app's daemon binary is renamed `squeakd` before the first publish.
 - Open questions for the owner: the website line with the Copy button, and whether the first version needs `watch`
   or can ship with `status` alone.
