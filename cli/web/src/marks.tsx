@@ -68,7 +68,18 @@ const hash = (key: string): number => {
   for (const c of key) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return h;
 };
+/** The colours the relay assigned in this Pond, by member id and Duck id; the hash below is only the fallback before a Pond has loaded. */
+const assigned = new Map<string, { c: string; soft: string }>();
+export function setCrewColours(state: {
+  members: { userId: string; color?: { c: string; soft: string } }[];
+  ducks: { id: string; color?: { c: string; soft: string } }[];
+}): void {
+  for (const m of state.members) if (m.color) assigned.set(m.userId, m.color);
+  for (const d of state.ducks) if (d.color) assigned.set(d.id, d.color);
+}
 export const crewStyle = (key: string): Record<string, string> => {
+  const given = assigned.get(key);
+  if (given) return { "--c": given.c, "--soft": given.soft };
   const p = CREW[hash(key) % CREW.length]!;
   return { "--c": p.c, "--soft": p.soft };
 };

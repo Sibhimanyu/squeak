@@ -86,6 +86,21 @@ const TABLE = [
     }),
   ],
   [
+    "GET",
+    new RegExp(`^/cli/ponds/(${ID})/invitee$`),
+    true,
+    async (x, c, user, m) => ({
+      status: 200,
+      body: await x.ponds.inviteeGithub(m[1], user, c.url.searchParams.get("email") || ""),
+    }),
+  ],
+  [
+    "GET",
+    new RegExp(`^/cli/ponds/(${ID})/access-requests$`),
+    true,
+    async (x, _c, user, m) => ({ status: 200, body: await x.ponds.accessRequests(m[1], user) }),
+  ],
+  [
     "POST",
     new RegExp(`^/cli/ponds/(${ID})/access-request$`),
     true,

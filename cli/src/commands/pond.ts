@@ -24,6 +24,7 @@ import { autoSetup } from "../setup.js";
 import type { Out, Pond, PondState } from "../types.js";
 import { sayHello } from "./duck.js";
 import { preflight, rerunLine } from "../preflight.js";
+import { listen } from "../listen.js";
 
 const roleName = (r: string): string => (r === "owner" ? "Owner" : "Member");
 
@@ -109,7 +110,8 @@ export async function start(a: Args, c: Ctx): Promise<Out> {
   lines.push(...auto.lines);
   const hint = auto.more;
   if (hint.length) data["setup"] = "squeak setup";
-  return { data, lines, next: made ? "squeak invite <email>" : "squeak board", more: hint };
+  const l = listen(c, made ? "squeak invite <email>" : "squeak board");
+  return { data, lines: [...lines, ...l.lines], next: l.next, more: [...l.more, ...hint] };
 }
 
 /**
@@ -130,6 +132,24 @@ async function waitForRepoAccess(
       `This machine isn't signed in to GitHub, so Git can't open ${remote}.`,
       `${githubSigninSteps(access)}\n${haveClone}`,
       "github_signin_needed",
+      false,
+      again,
+    );
+  }
+  if (access.state === "network") {
+    throw new CliError(
+      `Squeak couldn't reach GitHub to open ${remote} (${access.detail}).`,
+      "This is the network, not access or sign-in. Run the same line again in a minute.",
+      "github_unreachable",
+      false,
+      again,
+    );
+  }
+  if (access.state === "git_auth") {
+    throw new CliError(
+      `Git can't sign in to GitHub for ${remote}, although gh is signed in (${access.detail}).`,
+      "Run `gh auth status`: if it shows another GitHub account than your person's, tell them; otherwise run `gh auth setup-git` and the same line again.",
+      "git_auth_failed",
       false,
       again,
     );
@@ -217,6 +237,10 @@ export async function join(a: Args, c: Ctx): Promise<Out> {
     pond = joined;
     if (access.state === "ok" && access.accepted)
       lines.push(`Accepted GitHub's invitation to ${githubRepoOf(remote)}.`);
+    if (access.state === "ok" && access.wired)
+      lines.push("Connected Git to your GitHub sign-in (gh auth setup-git), so clone and push work.");
+    if (access.state === "ok" && access.empty)
+      lines.push(`${githubRepoOf(remote) ?? remote} has no commits yet; Squeak clones it empty and carries on.`);
     if (access.state !== "ok") waiting = await waitForRepoAccess(c, api, access, pond, remote);
   } else {
     pond = (await callPlain<{ pond: Pond }>(api, "POST", `/cli/ponds/${encodeURIComponent(target)}/join`, {})).pond;
@@ -259,7 +283,8 @@ export async function join(a: Args, c: Ctx): Promise<Out> {
   lines.push(...auto.lines);
   const hint = auto.more;
   if (hint.length) data["setup"] = "squeak setup";
-  return { data, lines, next: `${cdNote}squeak board`, more: hint };
+  const l = listen(inner, `${cdNote}squeak board`, cdNote);
+  return { data, lines: [...lines, ...l.lines], next: l.next, more: [...l.more, ...hint] };
 }
 
 export async function invite(a: Args, c: Ctx): Promise<Out> {
@@ -282,29 +307,45 @@ export async function invite(a: Args, c: Ctx): Promise<Out> {
   const github = flag(a, "github")?.replace(/^@/, "");
   const extra: string[] = [];
   let visibility: "public" | "private" | "unknown" = "unknown";
+  let granted: string | undefined;
   if (repo) {
     visibility = await repoVisibility(c, remote);
-    if (github) {
-      const put = await gh(c, ["api", "-X", "PUT", `repos/${repo}/collaborators/${github}`, "-f", "permission=push"]);
-      if (!put.ok) {
+    // Inviting someone is already the decision to let them in: when their GitHub login is known (--github, or the one
+    // they linked to their Squeak account), access is given now, with no question to anyone.
+    let login = github;
+    let fromAccount = false;
+    if (!login && visibility !== "public") {
+      const known = await s
+        .call<{ github?: string }>("GET", `/cli/ponds/${s.pond().id}/invitee?email=${encodeURIComponent(email)}`)
+        .catch(() => ({}) as { github?: string });
+      login = known.github;
+      fromAccount = Boolean(login);
+    }
+    if (login) {
+      const put = await gh(c, ["api", "-X", "PUT", `repos/${repo}/collaborators/${login}`, "-f", "permission=push"]);
+      if (put.ok) {
+        granted = login;
+        extra.push(
+          `Gave @${login} access to ${repo}${fromAccount ? " (the GitHub account linked to that email)" : ""}: GitHub emails them an invitation, and Squeak accepts it for them when they join.`,
+        );
+      } else if (!fromAccount) {
         throw new CliError(
           put.missing
-            ? `Can't give @${github} access: GitHub's CLI (gh) isn't installed here.`
-            : `GitHub wouldn't give @${github} access to ${repo}${put.err ? `: ${put.err.split("\n").pop()}` : "."}`,
+            ? `Can't give @${login} access: GitHub's CLI (gh) isn't installed here.`
+            : `GitHub wouldn't give @${login} access to ${repo}${put.err ? `: ${put.err.split("\n").pop()}` : "."}`,
           put.missing
-            ? "Have your person install it (`brew install gh` or https://cli.github.com) and sign in with `! gh auth login`. Nothing was invited."
+            ? "Run `squeak github setup`, have your person type `! gh auth login`, then invite again. Nothing was invited."
             : "Check the username, and that your person can add collaborators to the repository. Nothing was invited.",
           "github_access_failed",
         );
+      } else {
+        extra.push(
+          `Couldn't give @${login} access to ${repo} just now${put.err ? ` (${put.err.split("\n").pop()})` : ""}. Their request is granted automatically on your next squeak command once they join; \`squeak access give @${login}\` does it by hand.`,
+        );
       }
-      extra.push(`Gave @${github} access to ${repo}: GitHub emails them an invitation to accept.`);
-    } else if (visibility === "private") {
+    } else if (visibility !== "public") {
       extra.push(
-        `${repo} is private on GitHub. ${email} needs access to join. Ask your person for their GitHub username, then run \`squeak invite ${email} --github <login>\`.`,
-      );
-    } else if (visibility === "unknown") {
-      extra.push(
-        `Squeak couldn't check whether ${repo} is private (GitHub's CLI is missing or not signed in). ${email} may need access to the repository to join.`,
+        `${repo} is ${visibility === "private" ? "private" : "possibly private"}. Your invite includes access: when ${email} joins and asks, your next squeak command gives them push access on its own. Nothing to ask your person.`,
       );
     }
   }
@@ -312,14 +353,14 @@ export async function invite(a: Args, c: Ctx): Promise<Out> {
     invite: { email: string; expiresAt: number | string };
     pasteLine: string;
     mailed?: boolean;
-  }>("POST", `/cli/ponds/${s.pond().id}/invites`, { email, ...(github ? { githubLogin: github } : {}) });
+  }>("POST", `/cli/ponds/${s.pond().id}/invites`, { email, ...(granted ? { githubLogin: granted } : {}) });
   return {
     data: {
       invite: r.invite,
       pasteLine: r.pasteLine,
       mailed: r.mailed === true,
       ...(repo ? { repo: { name: repo, visibility } } : {}),
-      ...(github ? { githubLogin: github } : {}),
+      ...(granted ? { githubLogin: granted } : {}),
     },
     lines: [
       r.mailed

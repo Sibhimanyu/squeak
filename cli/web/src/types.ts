@@ -12,6 +12,7 @@ export interface Member {
   name: string;
   email: string;
   role: "owner" | "member";
+  color?: CrewColour;
   /** The GitHub login they linked, when they did. */
   github?: string;
   /** "none" until the repository can be opened ("ok"); absent when Squeak doesn't know. */
@@ -35,18 +36,28 @@ export interface DuckRef {
 }
 export type DuckState = "working" | "waiting" | "idle";
 /** What a Duck is doing, computed by the relay: the page only draws it. */
-export type DuckStatus = "working" | "waiting" | "needs_you" | "away";
+export type DuckStatus = "working" | "waiting" | "needs_you" | "paused" | "idle" | "away";
+/** A colour the relay gave a Member or a Duck: no two in a Pond share one. Surfaces only draw it. */
+export interface CrewColour {
+  c: string;
+  soft: string;
+}
 export interface DuckCounts {
   ducks: number;
   working: number;
   waiting: number;
   needs_you: number;
+  paused?: number;
+  idle?: number;
   away: number;
 }
 export interface BoardDuck extends DuckRef {
   model?: string;
   intent?: string;
   presence: "active" | "away";
+  color?: CrewColour;
+  /** Work that exists only on the Duck's computer: uncommitted or not pushed. */
+  unpushed?: boolean;
   lastSeen: number;
   goal?: string;
   branch?: string;
@@ -78,6 +89,7 @@ export interface Task {
   to?: TaskRef;
   reason?: string;
   pr?: string;
+  branch?: string;
   parent?: number;
 }
 export interface Question {
@@ -95,6 +107,8 @@ export interface PondState {
   tasks: Task[];
   questions: Question[];
   seq: number;
+  /** The relay paused the Ducks after wakes with no progress; any person message resumes them. */
+  paused?: boolean;
 }
 /** One event of the Pond's log. Kind-specific fields are optional; `person` is true when a person said it. */
 export interface PondEvent {
@@ -114,6 +128,7 @@ export interface PondEvent {
   reason?: string;
   summary?: string;
   pr?: string;
+  branch?: string;
   what?: string;
   paths?: string[];
   auto?: boolean;

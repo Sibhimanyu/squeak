@@ -35,6 +35,7 @@ export interface TaskRec {
   to?: DuckRef | string;
   reason?: string;
   pr?: string;
+  branch?: string;
   parent?: number;
 }
 

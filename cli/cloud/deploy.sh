@@ -19,6 +19,8 @@
 set -euo pipefail
 
 SRC="$(cd "$(dirname "$0")" && pwd)"
+. "$SRC/deploy-guard.sh"
+(cd "$SRC" && deploy_guard) || exit 1
 SUPPORT="${SQUEAK_SUPPORT_DIR:-$HOME/Library/Application Support/squeak}"
 TARGET="$SRC/target.json"
 PROJECT_ID="${SQUEAK_CATALYST_PROJECT_ID:-$(node -p "require('$TARGET').projectId")}"

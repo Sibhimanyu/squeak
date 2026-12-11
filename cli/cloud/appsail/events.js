@@ -57,6 +57,103 @@ const DUCK_NAMES = [
   "Willow",
 ];
 
+/**
+ * The Pond's colours: dark enough to read on Paper (all above 4.5:1), none in the duck's yellow band. Members and Ducks each
+ * take the first colour no one else in the Pond of their kind holds; surfaces only draw `colorOf(index)`.
+ */
+const PALETTE = [
+  "#C8366B",
+  "#13877B",
+  "#6B5BD6",
+  "#2A6FB8",
+  "#C8532B",
+  "#3F8F3F",
+  "#8E3FA8",
+  "#0F7C9A",
+  "#B3403F",
+  "#4A55B8",
+  "#A33D8C",
+  "#2F6B4F",
+  "#6D4C2F",
+  "#5F6B7A",
+];
+
+/** Rotates a hex colour's hue by `deg` (past the palette's end: the same colours, shifted, never a repeat). */
+function shiftHue(hex, deg) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = ((n >> 16) & 255) / 255;
+  const g = ((n >> 8) & 255) / 255;
+  const b = (n & 255) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  let h = 0;
+  let s = 0;
+  if (d) {
+    s = d / (1 - Math.abs(2 * l - 1));
+    h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h *= 60;
+  }
+  h = (((h + deg) % 360) + 360) % 360;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  const [rr, gg, bb] =
+    h < 60
+      ? [c, x, 0]
+      : h < 120
+        ? [x, c, 0]
+        : h < 180
+          ? [0, c, x]
+          : h < 240
+            ? [0, x, c]
+            : h < 300
+              ? [x, 0, c]
+              : [c, 0, x];
+  const hx = (v) =>
+    Math.round((v + m) * 255)
+      .toString(16)
+      .padStart(2, "0");
+  return `#${hx(rr)}${hx(gg)}${hx(bb)}`.toUpperCase();
+}
+
+/** The colour at an index: `{ c, soft }` (the colour and its 12% tint on white). Past the palette, a deterministic hue shift. */
+function colorOf(index) {
+  const base = PALETTE[index % PALETTE.length];
+  const round = Math.floor(index / PALETTE.length);
+  const c = round ? shiftHue(base, 23 * round) : base;
+  const n = parseInt(c.slice(1), 16);
+  const mix = (v) =>
+    Math.round(v * 0.12 + 255 * 0.88)
+      .toString(16)
+      .padStart(2, "0");
+  return { c, soft: `#${mix((n >> 16) & 255)}${mix((n >> 8) & 255)}${mix(n & 255)}`.toUpperCase() };
+}
+
+/** The first colour index not in `used` (a Set of numbers). */
+function freeColor(used) {
+  let i = 0;
+  while (used.has(i)) i++;
+  return i;
+}
+
+/**
+ * Colour indices for `items` (`{ key, color?, order }`): the ones that have one keep it; the rest, oldest first, take the first free.
+ * Returns Map(key -> index). Pure, so every reader sees the same colours.
+ */
+function assignColors(items) {
+  const used = new Set(items.filter((i) => Number.isInteger(i.color)).map((i) => i.color));
+  const out = new Map();
+  for (const i of items) if (Number.isInteger(i.color)) out.set(i.key, i.color);
+  for (const i of [...items].filter((x) => !Number.isInteger(x.color)).sort((a, b) => a.order - b.order)) {
+    const c = freeColor(used);
+    used.add(c);
+    out.set(i.key, c);
+  }
+  return out;
+}
+
 /** What a person in a browser may post (cli/docs/api.md, "A person in a browser"). */
 const PERSON_KINDS = ["say", "answer", "task.add", "task.give"];
 
@@ -320,6 +417,19 @@ function plan(state, ctx, input) {
       wakes = true;
       break;
     }
+    case "task.edit": {
+      const t = taskOf(state, input.task);
+      if (t.state === "done") throw bad(`Task #${t.n} is already done.`);
+      ev.task = t.n;
+      const title = optText(input.title, 200);
+      const detail = optText(input.detail, 4000);
+      if (!title && !detail) throw bad("Give the new text for the Task.");
+      if (title) ev.title = title;
+      if (detail) ev.detail = detail;
+      // Whoever holds it, and whoever it was given to, learns the words changed; nobody is woken by it.
+      if (t.by && t.by.id !== duck.id) notify({ duck: t.by.id, why: "task" });
+      break;
+    }
     case "task.take": {
       const t = taskOf(state, input.task);
       if (t.state === "done") throw bad(`Task #${t.n} is already done.`);
@@ -353,6 +463,8 @@ function plan(state, ctx, input) {
       if (summary) ev.summary = summary;
       const pr = optText(input.pr, 500);
       if (pr) ev.pr = pr;
+      const branch = optText(input.branch, 200);
+      if (branch) ev.branch = branch;
       ev.milestone = true;
       if (t.createdBy && t.createdBy.id !== duck.id) notify({ duck: t.createdBy.id, why: "task" });
       break;
@@ -422,9 +534,17 @@ function plan(state, ctx, input) {
   return { event: ev, warnings, alloc };
 }
 
+/**
+ * Work moving: a Task taken or finished, a claim, a pull request or note. The wake cap exists to stop Ducks chattering at each
+ * other, so only wakes with no progress between them count.
+ */
+function isProgress(ev) {
+  return ["task.take", "task.done", "claim", "milestone"].includes(ev.kind);
+}
+
 /** Whether, after `event`, the wake cap is reached and the relay must write the `paused` event. */
 function reachesCap(state, event) {
-  if (event.person || state.paused || !event.wakes) return false;
+  if (event.person || isProgress(event) || state.paused || !event.wakes) return false;
   return state.streak + 1 >= WAKE_CAP;
 }
 
@@ -442,6 +562,7 @@ function apply(state, ev) {
         ...(ev.model ? { model: ev.model } : {}),
         ...(ev.intent ? { intent: ev.intent } : {}),
         helloAt: ev.at,
+        ...(Number.isInteger(ev.color) ? { color: ev.color } : {}),
         claim: [],
       };
       break;
@@ -511,7 +632,34 @@ function apply(state, ev) {
         task.by = ev.duck;
         delete task.reason;
         if (ev.pr) task.pr = ev.pr;
+        if (ev.branch) task.branch = ev.branch;
         if (ev.summary) task.summary = ev.summary;
+        // Finished work leaves the Board: its claim goes, and the goal moves to what the Duck still holds, or clears.
+        const finisher = state.ducks[ev.duck.id];
+        if (finisher) {
+          const next = Object.values(state.tasks).find(
+            (x) => x.n !== task.n && x.state === "taken" && x.by && x.by.id === finisher.id,
+          );
+          if (!next) finisher.claim = [];
+          if (finisher.goal === task.title || (!next && finisher.goal)) {
+            if (next) {
+              finisher.goal = next.title;
+              finisher.goalAt = ev.at;
+            } else {
+              delete finisher.goal;
+              delete finisher.goalAt;
+            }
+          }
+        }
+      }
+      break;
+    case "task.edit":
+      if (task && task.state !== "done") {
+        const before = task.title;
+        if (ev.title) task.title = ev.title;
+        if (ev.detail) task.detail = ev.detail;
+        const holder = task.by && state.ducks[task.by.id];
+        if (ev.title && holder && holder.goal === before) holder.goal = ev.title;
       }
       break;
     case "claim":
@@ -548,7 +696,8 @@ function apply(state, ev) {
   if (ev.person) {
     state.streak = 0;
     state.paused = false;
-  } else if (ev.wakes) state.streak += 1;
+  } else if (isProgress(ev)) state.streak = 0;
+  else if (ev.wakes) state.streak += 1;
 }
 
 /** A Duck's latest update: its last Milestone or Room line, kept to one line, with when. */
@@ -594,6 +743,10 @@ function inboxItems(events, duck) {
 }
 
 module.exports = {
+  PALETTE,
+  colorOf,
+  freeColor,
+  assignColors,
   CliError,
   WAKE_CAP,
   PERSON_KINDS,

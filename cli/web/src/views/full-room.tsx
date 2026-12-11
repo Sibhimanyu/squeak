@@ -109,7 +109,7 @@ export function FullRoom({
                 </div>
                 {mine.map((d) => (
                   <div class="fr-duck" key={d.id}>
-                    <DuckGlyph uid={m.userId} small />
+                    <DuckGlyph uid={d.id} small />
                     <div>
                       <span>
                         <b>{d.name}</b> <span class="muted">{harnessLabel(d.harness)}</span>

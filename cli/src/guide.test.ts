@@ -63,7 +63,7 @@ describe("the Guide", () => {
     const r = await run(["guide", "waiting"], w.ctx(w.home));
     expect(r.exitCode).toBe(0);
     expect(r.stdout).toContain("squeak inbox --wait 60");
-    expect(r.stdout).toContain("8 Ducks");
+    expect(r.stdout).toContain("8 wakes in a row");
   });
 
   it("lists the topics when none is named, and when the name is unknown", async () => {

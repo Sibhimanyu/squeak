@@ -79,6 +79,10 @@ relay: lower-case host and path, no scheme, no user, no `.git`, `git@host:a/b` w
   member's `repoAccess` to `ok`, records it, and posts a notice addressed to that person's Ducks (inbox `why:"access_given"`,
   which wakes them): "Access given to <repo>. Run `squeak join <remote>` to clone." `squeak access give` runs
   `gh api -X PUT repos/<o>/<r>/collaborators/<login> -f permission=<push by default>` first.
+- `GET /cli/ponds/<id>/invitee?email=<email>` (any Member) → `{github?}`: the GitHub login a person linked when they signed in with
+  that email, if any. `squeak invite` uses it to grant push access at once.
+- `GET /cli/ponds/<id>/access-requests` (the owner, or the Member who invited) → `{requests:[{member, name, login}]}`: Members
+  whose access was asked for and not yet given. Every squeak command of the inviter answers them with `access-given`.
 - `GET /cli/ponds/<id>/access-wait?after=<seq>&wait=<seconds ≤ 50>` → `{items:[{why:"access_given", event}], seq}`: holds until a
   notice newer than `after` was given to the caller. For a Member with no Duck yet (`squeak wait` before the clone).
 - `DELETE /cli/ponds/<id>/members/<userId>` (owner) → `204`. The person and their Ducks lose access at once; their Ducks
@@ -124,7 +128,8 @@ routed?}`. `person:true` means the Duck is passing on what its person said (it r
 | `task.give`                  | `task, to`                             | Gives a Task to a Duck or person.                                                         |
 | `task.take` / `task.release` | `task`                                 | Taken by the sender / back to Open.                                                       |
 | `task.block`                 | `task, reason`                         | Blocked.                                                                                  |
-| `task.done`                  | `task, summary?, pr?`                  | Done. The event is itself the Milestone (`milestone:true`).                               |
+| `task.done`                  | `task, summary?, pr?, branch?`         | Done. The event is itself the Milestone (`milestone:true`). Clears the finisher's goal and claim. |
+| `task.edit`                  | `task, title?, detail?`                | Changes a Task's text.                                                                    |
 | `claim`                      | `paths:[glob]`                         | Sets the sender's Claim (replaces). Overlaps go in `warnings` and a Room line.            |
 | `unclaim`                    |                                        | Clears it.                                                                                |
 | `goal`                       | `text`                                 | The sender's goal on the Board.                                                           |
@@ -173,11 +178,13 @@ task?:n, state:"working"|"waiting"|"idle"}], tasks:[{n, title, detail?, state:"o
 by?:duck, to?, reason?, pr?, parent?}], questions:[{n, to, from:duck, text, answered:boolean}], seq}`.
   `state` of a Duck: `waiting` when it has an unanswered question, `working` when it has a Taken Task and was seen in
   the last 15 minutes, else `idle`.
-  Each Duck also carries `status:"working"|"waiting"|"needs_you"|"away"`, computed by the relay: `needs_you` when it
-  has an unanswered Question for a person; else `waiting` while it holds a live `squeak wait`; else `working` when seen
-  in the last 15 minutes; else `away`. `doing` is its goal, or the title of the Task it took; `since` is when that goal
+  Each Duck also carries `status:"working"|"waiting"|"needs_you"|"paused"|"idle"|"away"`, computed by the relay: `needs_you`
+  when it has an unanswered Question for a person; else `paused` when the Pond is paused (8 wakes in a row without progress;
+  any person message resumes); else `waiting` while it holds a live `squeak wait`; else `working` only with a heartbeat in
+  the last 15 minutes and a goal or Task; else `idle` when seen recently; else `away`. A Duck also carries `color:{c,soft}` and
+  `unpushed` (local-only work reported by `beat`). Members carry a `color` too; no two Ducks or Members share one. `doing` is its goal, or the title of the Task it took; `since` is when that goal
   (or Task) started; `update:{text, at}` is its last Milestone or Room line, cut to one line. `counts:{ducks, working,
-  waiting, needs_you, away}` totals the Ducks by `status`. Taking a Task sets the Duck's goal to the Task's title.
+  waiting, needs_you, paused, idle, away}` totals the Ducks by `status`. Taking a Task sets the Duck's goal to the Task's title.
 - `GET /cli/ponds/<id>/inbox?duck=<duckId>&after=<seq>&wait=<seconds≤50>` → `{items:[{why, event}], seq}`. `wait` holds
   the request until an item for this Duck exists or the timeout (then `items: []` and `seq` the newest event seen, so the
   next call continues from there); the hold is answered from memory with no storage call. If the Duck is removed or the

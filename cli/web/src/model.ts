@@ -43,6 +43,8 @@ export const STATUS_LABEL: Record<DuckStatus, string> = {
   working: "Working",
   waiting: "Waiting",
   needs_you: "Needs you",
+  paused: "Paused \u2014 say anything to resume",
+  idle: "Idle",
   away: "Away",
 };
 
@@ -53,6 +55,8 @@ export function countText(c: DuckCounts): string {
   if (c.working) parts.push(`${c.working} working`);
   if (c.waiting) parts.push(`${c.waiting} waiting`);
   if (c.needs_you) parts.push(`${c.needs_you} ${c.needs_you === 1 ? "needs" : "need"} you`);
+  if (c.paused) parts.push(`${c.paused} paused`);
+  if (c.idle) parts.push(`${c.idle} idle`);
   if (c.away) parts.push(`${c.away} away`);
   return parts.join(" · ");
 }
@@ -68,7 +72,7 @@ export const span = (from: number, now: number): string => {
 
 /** Needs you first, then working, waiting, away; within one, the relay's order (most recently seen first). Stable. */
 export function boardOrder(ducks: BoardDuck[]): BoardDuck[] {
-  const rank: Record<DuckStatus, number> = { needs_you: 0, working: 1, waiting: 2, away: 3 };
+  const rank: Record<DuckStatus, number> = { needs_you: 0, paused: 1, working: 2, waiting: 3, idle: 4, away: 5 };
   return ducks
     .map((d, i) => ({ d, i }))
     .sort((a, b) => rank[a.d.status] - rank[b.d.status] || a.i - b.i)
@@ -110,7 +114,7 @@ const who = (e: PondEvent, me: Pick<Me, "userId">): { label: string; mine: boole
       label: duckLabel(e.duck, me),
       mine: e.duck.owner.userId === me.userId,
       person: false,
-      uid: e.duck.owner.userId,
+      uid: e.duck.id,
     };
   const m = e.member;
   return { label: m ? m.name : "Someone", mine: !!m && m.userId === me.userId, person: true, uid: m?.userId ?? "" };
@@ -171,7 +175,7 @@ export function roomItems(events: PondEvent[], me: Pick<Me, "userId">, questions
           type: "milestone",
           who: w.label,
           title: `Task #${e.task} done`,
-          text: e.summary ?? "",
+          text: [e.summary, e.branch ? `On branch ${e.branch}.` : ""].filter(Boolean).join(" "),
           ...(e.pr ? { pr: e.pr } : {}),
         });
         break;
@@ -196,7 +200,7 @@ export function roomItems(events: PondEvent[], me: Pick<Me, "userId">, questions
         out.push({ ...base, type: "note", text: `${e.member?.name ?? "Someone"} joined the Pond` });
         break;
       case "paused":
-        out.push({ ...base, type: "note", text: "Ducks paused, waiting for a person" });
+        out.push({ ...base, type: "note", text: "Ducks paused \u2014 say anything to resume" });
         break;
       case "task.add":
         out.push({

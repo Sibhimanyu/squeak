@@ -3,9 +3,10 @@ import type { Ctx } from "../context.js";
 import { CliError } from "../errors.js";
 import { duckLabel, eventLine, OVERLAP_NEXT, taskNumber, warningLine, who } from "../render.js";
 import { openSession } from "../session.js";
+import { workState } from "../git.js";
 import type { Out, PondState, TaskRec } from "../types.js";
 
-const SUBCOMMANDS = "add, give, take, release, block, done, split, list";
+const SUBCOMMANDS = "add, give, take, edit, release, block, done, split, list";
 
 function paths(a: Args): string[] | undefined {
   const p = flag(a, "paths");
@@ -19,7 +20,10 @@ function paths(a: Args): string[] | undefined {
 
 function taskLine(t: TaskRec): string {
   const holder = t.by ? ` (${duckLabel(t.by)})` : t.to ? ` (given to ${who(t.to)})` : "";
-  const extra = t.state === "blocked" && t.reason ? ` - ${t.reason}` : t.pr ? ` ${t.pr}` : "";
+  const extra =
+    t.state === "blocked" && t.reason
+      ? ` - ${t.reason}`
+      : `${t.branch ? ` [branch ${t.branch}]` : ""}${t.pr ? ` ${t.pr}` : ""}`;
   return `#${t.n} ${t.state}${holder}: ${t.title}${extra}`;
 }
 
@@ -101,12 +105,47 @@ export async function task(a: Args, c: Ctx): Promise<Out> {
       if (!reason) return usage('squeak task block 3 "Waiting on the schema change"');
       return done("task.block", { task: taskNumber(rest[0]), reason }, "squeak inbox --wait 60");
     }
+    case "edit": {
+      const n = taskNumber(rest[0]);
+      const title = rest.slice(1).join(" ").trim();
+      const detail = flag(a, "detail");
+      if (!title && !detail) return usage('squeak task edit 3 "The new title" --detail "The new detail"');
+      return done(
+        "task.edit",
+        { task: n, ...(title ? { title } : {}), ...(detail ? { detail } : {}) },
+        "squeak task list",
+      );
+    }
     case "done": {
+      const n = taskNumber(rest[0]);
+      const w = await workState(c);
+      // Done means the work is on the remote, on a branch a teammate can open: committed, then pushed.
+      if (w.hasRemote) {
+        const files = w.dirty.slice(0, 5).join(", ") + (w.dirty.length > 5 ? `, and ${w.dirty.length - 5} more` : "");
+        if (w.dirty.length || !w.hasCommits) {
+          throw new CliError(
+            `Task #${n} isn't done yet: ${w.dirty.length ? `${w.dirty.length} file${w.dirty.length === 1 ? " isn't" : "s aren't"} committed (${files})` : "nothing is committed"}.`,
+            "Done means committed and pushed to a branch your teammate can open. Commit and push, then run the same `squeak task done` again.",
+            "work_not_pushed",
+            false,
+            'git add -A && git commit -m "<what you built>" && git push -u origin HEAD',
+          );
+        }
+        if (w.unpushed || !w.branch) {
+          throw new CliError(
+            `Task #${n} isn't done yet: ${w.branch ? `branch ${w.branch} isn't pushed` : "HEAD is not on a branch"}.`,
+            "Done means committed and pushed to a branch your teammate can open. Push, then run the same `squeak task done` again.",
+            "work_not_pushed",
+            false,
+            w.branch ? "git push -u origin HEAD" : "git switch -c <branch> && git push -u origin HEAD",
+          );
+        }
+      }
       const summary = flag(a, "summary");
       const pr = flag(a, "pr");
       return done(
         "task.done",
-        { task: taskNumber(rest[0]), ...(summary ? { summary } : {}), ...(pr ? { pr } : {}) },
+        { task: n, ...(summary ? { summary } : {}), ...(pr ? { pr } : {}), ...(w.branch ? { branch: w.branch } : {}) },
         "squeak inbox; before you stop: squeak guide end",
       );
     }

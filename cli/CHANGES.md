@@ -2,6 +2,8 @@
 
 One plain line per version, newest first. `squeak` prints the line once, the first time a new version runs.
 
+0.3.7: Fewer questions and fewer stalls. Inviting someone now includes their GitHub access, `squeak start` makes the private repo for a new folder by itself, `join` works on an empty repo, agents start listening on their own, `squeak task edit` changes a Task and a Task is only done once its work is pushed, a busy Squeak is retried quietly, and Ducks pause only when they stop making progress.
+
 0.3.6: `squeak start` and `join` now check GitHub setup for you (install gh, sign in, make a private repo for a new folder with `--create`), and Claude Code gets the Inbox hook automatically.
 
 0.3.5: The Pond page shows how many Ducks are working or waiting and what each is doing now (goal or Task, how long, latest update); `squeak hello` asks for a goal, and taking a Task sets it.

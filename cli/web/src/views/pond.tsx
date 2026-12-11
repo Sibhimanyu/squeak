@@ -36,7 +36,7 @@ import { Tasks } from "./tasks.js";
 import { InviteButton } from "./people.js";
 import { PinnedQuestion } from "./answer.js";
 import { CopyLine } from "./copy.js";
-import { Avatar, DuckGlyph, StateMark, crewStyle } from "../marks.js";
+import { Avatar, DuckGlyph, StateMark, crewStyle, setCrewColours } from "../marks.js";
 
 /** The relay holds the events request open this long (seconds) until something new arrives: one request per wait, not one per 4 s. */
 const HOLD_SECONDS = 50;
@@ -110,6 +110,7 @@ export function PondPage({
       next = { ...next, pond: detail.value.pond, members: detail.value.members, invites: detail.value.invites };
     if (next && next !== live.current.data) {
       live.current.data = next;
+      setCrewColours({ members: [...next.state.members, ...next.members], ducks: next.state.ducks });
       setData(next);
     }
     setProblem(null);
@@ -195,6 +196,11 @@ function Crew({
           <InviteButton api={api} data={data} onChanged={reload} onEnded={onEnded} />
         </div>
       </div>
+      {data.state.paused && (
+        <p class="paused-note" role="status">
+          Ducks paused &mdash; say anything to resume. Write in the Room and they carry on.
+        </p>
+      )}
       <div class="layout">
         <div class="crew-col">
           {narrow &&
@@ -268,7 +274,7 @@ function Crew({
                     return (
                       <article class="duckcard" key={d.id}>
                         <div class="t">
-                          <DuckGlyph uid={p.userId} />
+                          <DuckGlyph uid={d.id} />
                           <b>{d.name}</b>
                           <span class="muted">{harnessLabel(d.harness)}</span>
                           <span class="slot">
@@ -307,6 +313,7 @@ function Crew({
                           </a>
                         )}
                         {d.status === "away" && <p class="muted small">Seen {ago(d.lastSeen, now)}</p>}
+                        {d.unpushed && <p class="muted small">Not pushed yet: this work is only on their computer.</p>}
                       </article>
                     );
                   })}

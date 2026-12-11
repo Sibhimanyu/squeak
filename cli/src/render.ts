@@ -52,7 +52,9 @@ export function eventLine(e: EventRec): string {
     case "task.block":
       return `${by} blocked Task #${str(n)}: ${str(e["reason"])}`;
     case "task.done":
-      return `${by} finished Task #${str(n)}${e["summary"] ? `: ${str(e["summary"])}` : "."}${e["pr"] ? ` ${str(e["pr"])}` : ""}`;
+      return `${by} finished Task #${str(n)}${e["summary"] ? `: ${str(e["summary"])}` : "."}${e["branch"] ? ` On branch ${str(e["branch"])}.` : ""}${e["pr"] ? ` ${str(e["pr"])}` : ""}`;
+    case "task.edit":
+      return `${by} edited Task #${str(n)}${e["title"] ? `: ${str(e["title"])}` : "."}`;
     case "claim":
       return `${by} claimed ${((e["paths"] as string[] | undefined) ?? []).join(", ")}.`;
     case "unclaim":

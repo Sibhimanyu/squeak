@@ -1,6 +1,6 @@
 {
   "name": "squeak-cli",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "description": "Squeak for any coding agent: a shared Room, Board and Tasks for the agents working on one Git repository.",
   "type": "module",
   "bin": {

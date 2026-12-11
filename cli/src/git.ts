@@ -65,6 +65,8 @@ async function remoteOf(c: Ctx, cwd: string): Promise<string | undefined> {
 export interface Snapshot {
   branch?: string;
   changed: string[];
+  /** Work that exists only on this computer: uncommitted, or committed but not pushed. */
+  unpushed: boolean;
 }
 
 /** The branch and the files changed against the default branch (committed and not), for the heartbeat. */
@@ -85,7 +87,9 @@ export async function snapshot(c: Ctx): Promise<Snapshot> {
     }
   }
   const changed = [...files].sort().slice(0, 200);
-  return branch ? { branch, changed } : { changed };
+  const w = await workState(c);
+  const unpushed = w.hasRemote && (w.dirty.length > 0 || w.unpushed);
+  return branch ? { branch, changed, unpushed } : { changed, unpushed };
 }
 
 async function defaultBranchRef(c: Ctx): Promise<string | undefined> {
@@ -102,37 +106,88 @@ export async function cloneRemote(c: Ctx, remote: string, into: string): Promise
   const base = c.env["SQUEAK_GIT_BASE"] ?? "https://";
   const result = await git(c, ["clone", `${base}${remote}.git`, into]);
   if (!result.ok) {
+    const kind = classifyGit(result.err);
     throw new CliError(
       `Git couldn't clone ${remote}${result.err ? `: ${result.err.split("\n").pop()}` : "."}`,
-      "Ask the Owner for access to the repository, then run the same line again. Already cloned it? Run `squeak join` inside that folder.",
+      kind === "network"
+        ? "The network failed, not the access. Run the same line again in a minute."
+        : "Run `squeak join` again; it checks access and sign-in and says which is missing. Already cloned it? Run `squeak join` inside that folder.",
       "clone_failed",
     );
   }
 }
 
+/** What a failed Git call to GitHub means, read from what Git said. */
+export type GitFailure = "auth" | "not_found" | "network" | "other";
+
+export function classifyGit(err: string): GitFailure {
+  if (
+    /could not resolve host|unable to access.*(timed out|resolve|connect)|failed to connect|network is unreachable|connection (timed out|refused|reset)|operation timed out|ssl/i.test(
+      err,
+    )
+  )
+    return "network";
+  if (
+    /authentication failed|could not read (username|password)|terminal prompts disabled|invalid username or password|permission denied|\b403\b/i.test(
+      err,
+    )
+  )
+    return "auth";
+  if (/not found|does not appear to be a git repository|\b404\b/i.test(err)) return "not_found";
+  return "other";
+}
+
+const lastLine = (text: string): string => text.split("\n").filter(Boolean).pop() ?? "";
+
 /** Where `squeak github setup` puts a `gh` it downloaded: no admin rights, no PATH change. */
 export const localGhPath = (c: Ctx): string =>
   join(configDir(c), "bin", process.platform === "win32" ? "gh.exe" : "gh");
 
+/** Folders a `gh` may live in when it isn't on the PATH of an agent's shell. `SQUEAK_GH_DIRS` (colon-separated) replaces them. */
+function ghDirs(c: Ctx): string[] {
+  const named = c.env["SQUEAK_GH_DIRS"];
+  if (named !== undefined) return named.split(":").filter(Boolean);
+  const home = c.env["HOME"] ?? "";
+  return [
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "/usr/bin",
+    "/opt/local/bin",
+    "/usr/local/gh/bin",
+    ...(home ? [join(home, ".local", "bin"), join(home, "bin")] : []),
+  ];
+}
+
+/** Every place a `gh` may be, best first: the PATH, Squeak's own copy, then the usual folders. */
+function ghCandidates(c: Ctx): string[] {
+  const bin = process.platform === "win32" ? "gh.exe" : "gh";
+  const found = ghDirs(c)
+    .map((d) => join(d, bin))
+    .filter((p) => existsSync(p));
+  return ["gh", ...(existsSync(localGhPath(c)) ? [localGhPath(c)] : []), ...found];
+}
+
 /**
  * Run GitHub's `gh`. Never throws; a missing `gh` is `missing`. `SQUEAK_GH` names another binary (a test, a wrapper).
- * Without it: `gh` on the PATH, else the copy Squeak downloaded into its own folder.
+ * Without it: `gh` on the PATH, else the copy Squeak installed in its own folder, else the usual install folders.
  */
 export async function gh(c: Ctx, args: string[]): Promise<GitResult & { missing: boolean }> {
   const named = c.env["SQUEAK_GH"];
   if (named) return runGh(named, c, args);
-  const r = await runGh("gh", c, args);
-  if (r.missing && existsSync(localGhPath(c))) return runGh(localGhPath(c), c, args);
-  return r;
+  let last: GitResult & { missing: boolean } = { ok: false, out: "", err: "", missing: true };
+  for (const bin of ghCandidates(c)) {
+    last = await runGh(bin, c, args);
+    if (!last.missing) return last;
+  }
+  return last;
 }
 
-/** What the person types to run `gh` themselves (`! gh auth login`): plain `gh`, or the full path of Squeak's own copy. */
+/** What the person types to run `gh` themselves (`! gh auth login`): plain `gh`, or the full path of the copy Squeak found. */
 export async function ghTypeable(c: Ctx): Promise<string> {
   const named = c.env["SQUEAK_GH"];
   if (named) return named;
-  if ((await runGh("gh", c, ["--version"])).missing && existsSync(localGhPath(c))) {
-    const p = localGhPath(c);
-    return /\s/.test(p) ? `"${p}"` : p;
+  for (const bin of ghCandidates(c)) {
+    if (!(await runGh(bin, c, ["--version"])).missing) return bin === "gh" || !/\s/.test(bin) ? bin : `"${bin}"`;
   }
   return "gh";
 }
@@ -162,27 +217,48 @@ export function githubRepoOf(remote: string): string | undefined {
 
 /** What stands between this person and the repository, found out before cloning. */
 export type RepoAccess =
-  | { state: "ok"; accepted?: boolean }
-  | { state: "signin"; ghMissing: boolean; gitOnly: boolean }
+  | { state: "ok"; accepted?: boolean; wired?: boolean; empty?: boolean }
+  | { state: "signin"; ghMissing: boolean }
+  | { state: "git_auth"; detail: string }
+  | { state: "network"; detail: string }
   | { state: "no_access"; login: string };
 
+/**
+ * Looks at the repository the way Git will (`ls-remote`, which also works on a repository with no commits yet), and when that
+ * fails says which of five things is wrong: no gh or GitHub sign-in, Git not using gh's sign-in (fixed here, then looked at
+ * again), the network, or no access for this GitHub login. A pending GitHub invitation is accepted on the way.
+ */
 export async function checkRepoAccess(c: Ctx, remote: string): Promise<RepoAccess> {
   const repo = githubRepoOf(remote);
   if (!repo) return { state: "ok" }; // another host: let the clone say what is wrong
   const base = c.env["SQUEAK_GIT_BASE"] ?? "https://";
-  if ((await git(c, ["ls-remote", "--exit-code", `${base}${remote}.git`, "HEAD"])).ok) return { state: "ok" };
+  const probe = () => git(c, ["ls-remote", `${base}${remote}.git`]);
+  let r = await probe();
+  if (r.ok) return { state: "ok", ...(r.out ? {} : { empty: true }) };
+  if (classifyGit(r.err) === "network") return { state: "network", detail: lastLine(r.err) };
   const who = await gh(c, ["api", "user", "-q", ".login"]);
-  if (who.missing) return { state: "signin", ghMissing: true, gitOnly: false };
-  if (!who.ok || !who.out) return { state: "signin", ghMissing: false, gitOnly: false };
+  if (who.missing) return { state: "signin", ghMissing: true };
+  if (!who.ok || !who.out) return { state: "signin", ghMissing: false };
   // Access may be given but waiting for the person to accept GitHub's invitation: accept it, then look again.
   if (await acceptRepoInvitation(c, repo)) {
-    if ((await git(c, ["ls-remote", "--exit-code", `${base}${remote}.git`, "HEAD"])).ok)
-      return { state: "ok", accepted: true };
+    r = await probe();
+    if (r.ok) return { state: "ok", accepted: true, ...(r.out ? {} : { empty: true }) };
   }
-  // gh can see the repository but git can't: git is not using gh's sign-in.
-  if ((await gh(c, ["repo", "view", repo, "--json", "name"])).ok)
-    return { state: "signin", ghMissing: false, gitOnly: true };
+  // gh can see the repository but git can't: git is not using gh's sign-in. Connect them, then look again.
+  if ((await gh(c, ["repo", "view", repo, "--json", "name"])).ok) {
+    await gh(c, ["auth", "setup-git"]);
+    r = await probe();
+    if (r.ok) return { state: "ok", wired: true, ...(r.out ? {} : { empty: true }) };
+    return { state: "git_auth", detail: lastLine(r.err) };
+  }
   return { state: "no_access", login: who.out.split("\n")[0] as string };
+}
+
+/** Makes Git use gh's sign-in for github.com (`gh auth setup-git`) when it doesn't yet. True when it just did. */
+export async function wireGitToGh(c: Ctx): Promise<boolean> {
+  const set = await git(c, ["config", "--get-all", "credential.https://github.com.helper"]);
+  if (set.ok && /\bgh\b/.test(set.out)) return false;
+  return (await gh(c, ["auth", "setup-git"])).ok;
 }
 
 /** Accepts a pending GitHub invitation to `repo` (`owner/name`) with the person's own `gh`. True when one was accepted. */
@@ -199,18 +275,14 @@ export async function acceptRepoInvitation(c: Ctx, repo: string): Promise<boolea
 }
 
 /** The steps for a person with no GitHub sign-in, as one paragraph the agent can follow. */
-export function githubSigninSteps(access: { ghMissing: boolean; gitOnly: boolean }): string {
-  const install =
-    process.platform === "darwin" ? "`brew install gh` (or https://cli.github.com)" : "https://cli.github.com";
-  if (access.gitOnly) {
-    return "GitHub CLI is signed in but Git isn't using it. Run `gh auth setup-git`, then run `squeak join` again.";
-  }
+export function githubSigninSteps(access: { ghMissing: boolean }): string {
   return [
-    access.ghMissing ? `1. Have your person install GitHub's CLI: ${install}.` : "1. GitHub's CLI (gh) is installed.",
+    access.ghMissing
+      ? "1. Run `squeak github setup`: it installs GitHub's CLI (gh) by itself."
+      : "1. GitHub's CLI (gh) is installed.",
     "2. Have your person sign in: tell them to type `! gh auth login` in this chat (it is interactive, so you can't run it).",
     "   No GitHub account yet? They create one at https://github.com/signup first.",
-    "3. If `gh auth status` says signed in but Git still can't clone, run `gh auth setup-git`.",
-    "4. Run `squeak join` again.",
+    "3. Run `squeak join` again.",
   ].join("\n");
 }
 
@@ -226,4 +298,37 @@ export async function repoVisibility(c: Ctx, remote: string): Promise<"public" |
   } catch {
     return "unknown";
   }
+}
+
+export interface WorkState {
+  branch?: string;
+  /** Changed or new files not yet committed (the agent's own .claude/ folder aside). */
+  dirty: string[];
+  hasRemote: boolean;
+  hasCommits: boolean;
+  /** The branch is not on the remote yet, or has commits the remote lacks. */
+  unpushed: boolean;
+}
+
+/** Whether this folder's work is safely on the remote: committed, on a branch, pushed. Reads local refs only. */
+export async function workState(c: Ctx): Promise<WorkState> {
+  const repo = await findRepo(c);
+  const head = await git(c, ["symbolic-ref", "--short", "-q", "HEAD"]);
+  const branch = head.ok && head.out ? head.out : undefined;
+  const hasCommits = (await git(c, ["rev-parse", "--verify", "--quiet", "HEAD"])).ok;
+  const status = await git(c, ["status", "--porcelain", "--untracked-files=all"]);
+  const dirty = status.ok
+    ? status.out
+        .split("\n")
+        .map((l) => l.slice(3).split(" -> ").pop()?.replace(/^"|"$/g, "") ?? "")
+        .filter((p) => p && !p.startsWith(".claude/"))
+    : [];
+  let unpushed = false;
+  if (hasCommits && branch) {
+    const up = await git(c, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
+    const remoteRef = up.ok && up.out ? up.out : `origin/${branch}`;
+    if (!(await git(c, ["rev-parse", "--verify", "--quiet", remoteRef])).ok) unpushed = true;
+    else unpushed = (Number((await git(c, ["rev-list", "--count", `${remoteRef}..HEAD`])).out) || 0) > 0;
+  }
+  return { ...(branch ? { branch } : {}), dirty, hasRemote: Boolean(repo?.remote), hasCommits, unpushed };
 }

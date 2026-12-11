@@ -75,7 +75,7 @@ describe("joining a repository the person can't open", () => {
     const r = await priya.run(empty, "join", "acme/payments");
     expect(r.exitCode).toBe(1);
     expect(r.stdout).toContain("isn't signed in to GitHub");
-    expect(r.stdout).toContain("install GitHub's CLI");
+    expect(r.stdout).toContain("squeak github setup");
     expect(r.stdout).toContain("type `! gh auth login` in this chat");
     expect(r.stdout).toContain("https://github.com/signup");
     const j = JSON.parse((await priya.run(empty, "join", "acme/payments", "--json")).stdout);
@@ -98,23 +98,48 @@ describe("joining a repository the person can't open", () => {
     const inbox = await sibhi.json(s, "inbox");
     const notices = inbox.items.filter((i: { why: string }) => i.why === "access");
     expect(notices).toHaveLength(1);
-    expect(notices[0].event.text).toBe(
-      'Priya (priya@acme.com) can\'t open acme/payments on GitHub. GitHub username: @priya-gh. Ask your person: "Priya (@priya-gh) needs access to acme/payments. Give push access?" If yes, run `squeak access give @priya-gh`.',
-    );
-    expect(inbox.next).toContain("squeak guide access");
+    expect(notices[0].event.text).toContain("can't open acme/payments on GitHub yet. GitHub username: @priya-gh.");
+    expect(notices[0].event.text).toContain("Your person already chose to invite them");
+    expect(notices[0].event.text).not.toContain("Ask your person");
+    // giving access failed here (no gh), so the Inbox names the command, and says there is nothing to ask
+    expect(inbox.next).toContain("squeak access give @priya-gh; your invite already says yes");
   });
 
-  it("wakes the inviter's idle Duck with what to ask and which command to run", async () => {
+  it("gives an invited Member access on the inviter's next command of any kind, without asking anyone", async () => {
     const { sibhi, priya, s, empty } = await invited(() => fakeGh({ login: "priya-gh" }).path);
-    const waiting = sibhi.run(s, "wait");
-    await new Promise((resolve) => setTimeout(resolve, 150));
     await priya.run(empty, "join", "acme/payments");
-    const r = await waiting;
+    const sibhiGh = fakeGh({});
+    sibhi.env["SQUEAK_GH"] = sibhiGh.path;
+    const r = await sibhi.run(s, "board");
+    expect(r.stdout).toContain("Gave Priya (@priya-gh) push access to acme/payments, as part of your invite.");
+    expect(sibhiGh.calls()).toContain("api -X PUT repos/acme/payments/collaborators/priya-gh -f permission=push");
+    const members = (await sibhi.json(s, "who")).members as { name: string; repoAccess?: string }[];
+    expect(members.find((m) => m.name === "Priya")?.repoAccess).toBe("ok");
+    expect(sibhiGh.calls().match(/PUT/g)).toHaveLength(1); // not again on the next command
+    await sibhi.run(s, "board");
+    expect(sibhiGh.calls().match(/PUT/g)).toHaveLength(1);
+  });
+
+  it("joins an empty repository: clones it, makes the Duck, and carries on", async () => {
+    const { priya, empty, mirror } = await invited(() => fakeGh({ login: "priya-gh" }).path);
+    const bare = join(mirror, "github.com", "acme", "payments.git");
+    sh(mirror, "init", "-q", "--bare", "-b", "main", bare);
+    const r = await priya.run(priya.home, "join", "acme/payments");
     expect(r.exitCode).toBe(0);
-    expect(r.stdout).toContain("Squeak: Priya (priya@acme.com) can't open acme/payments on GitHub.");
-    expect(r.stdout).toContain(
-      "Next: ask your person (see the notice), on yes run squeak access give @priya-gh, then run squeak wait again",
-    );
+    expect(r.stdout).toContain("has no commits yet; Squeak clones it empty and carries on.");
+    expect(r.stdout).toContain("Cloned github.com/acme/payments");
+    expect(r.stdout).toMatch(/You're .* in Pond/);
+    expect(r.stdout).not.toContain("isn't signed in to GitHub");
+    expect(empty).toBeTruthy();
+  });
+
+  it("names the network when GitHub can't be reached, not a missing sign-in", async () => {
+    const { priya, empty } = await invited(() => fakeGh({ login: "priya-gh" }).path);
+    priya.env["SQUEAK_GIT_BASE"] = "https://unreachable.invalid/";
+    const r = await priya.run(empty, "join", "acme/payments");
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout).toMatch(/couldn't reach GitHub|isn't reachable/);
+    expect(r.stdout).not.toContain("isn't signed in");
   });
 
   it("wakes the invitee when access is given, and join accepts GitHub's invitation and clones", async () => {
@@ -168,13 +193,25 @@ describe("inviting to a private repository", () => {
     return { sibhi, s };
   }
 
-  it("says the repository is private and what to ask, and still sends the invite", async () => {
+  it("says access comes with the invite, asks nobody, and still sends it", async () => {
     const { sibhi, s } = await owner(fakeGh({ visibility: "PRIVATE" }).path);
     const r = await sibhi.run(s, "invite", "priya@acme.com");
-    expect(r.stdout).toContain(
-      "acme/payments is private on GitHub. priya@acme.com needs access to join. Ask your person for their GitHub username, then run `squeak invite priya@acme.com --github <login>`.",
-    );
+    expect(r.stdout).toContain("acme/payments is private.");
+    expect(r.stdout).toContain("Your invite includes access");
+    expect(r.stdout).toContain("Nothing to ask your person.");
     expect(r.stdout).toContain("Invite emailed to priya@acme.com");
+  });
+
+  it("gives push access in the same step when the invitee linked their GitHub login to their Squeak account", async () => {
+    const priya = new Person(relay, "Priya", "priya@acme.com", priyaHarness);
+    priya.env["SQUEAK_GH"] = fakeGh({ login: "priya-gh" }).path;
+    await priya.run(priya.checkout(), "login");
+    const gh = fakeGh({ visibility: "PRIVATE" });
+    const { sibhi, s } = await owner(gh.path);
+    const r = await sibhi.run(s, "invite", "priya@acme.com");
+    expect(gh.calls()).toContain("api -X PUT repos/acme/payments/collaborators/priya-gh -f permission=push");
+    expect(r.stdout).toContain("Gave @priya-gh access to acme/payments (the GitHub account linked to that email)");
+    expect(r.stdout).not.toContain("Ask your person");
   });
 
   it("gives the invitee repository access when told their GitHub username", async () => {
@@ -189,7 +226,7 @@ describe("inviting to a private repository", () => {
   it("says plainly when it can't tell whether the repository is private", async () => {
     const { sibhi, s } = await owner("/nonexistent/gh");
     const r = await sibhi.run(s, "invite", "priya@acme.com");
-    expect(r.stdout).toContain("priya@acme.com may need access to the repository to join.");
+    expect(r.stdout).toContain("Your invite includes access");
     expect(r.stdout).toContain("Invite emailed to priya@acme.com");
   });
 });

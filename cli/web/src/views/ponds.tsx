@@ -2,7 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { Api } from "../api.js";
 import { PASTE_LINE, ago, askedOf, countText, pondOrder, summarise, type PondSummary } from "../model.js";
 import type { Me, Pond, PondState, Question } from "../types.js";
-import { Avatar, DuckGlyph, StateMark, Triangle, pondColour } from "../marks.js";
+import { Avatar, DuckGlyph, StateMark, Triangle, pondColour, setCrewColours } from "../marks.js";
 import { AnswerBox } from "./answer.js";
 import { CopyLine } from "./copy.js";
 
@@ -33,6 +33,7 @@ async function summaries(api: Api, ponds: Pond[], me: Me): Promise<Row[] | "unau
           };
         const last = await api.events(p.id, Math.max(0, st.value.seq - 1), 1);
         const at = last.status === "ok" ? (last.value.events.at(-1)?.at ?? 0) : 0;
+        setCrewColours(st.value);
         return { s: summarise(st.value, at, me), state: st.value };
       }),
     );
@@ -99,7 +100,7 @@ export function PondsList({ api, me, onEnded }: { api: Api; me: Me; onEnded: () 
             <div class="ask" key={`${pond.id}-${q.n}`}>
               <div class="who">
                 <Triangle />
-                <DuckGlyph uid={q.from.owner.userId} small />
+                <DuckGlyph uid={q.from.id} small />
                 <span>
                   <b>{q.from.name}</b> in <a href={`#/ponds/${pond.id}/board`}>{pond.name}</a> is waiting for you
                 </span>
@@ -130,7 +131,7 @@ export function PondsList({ api, me, onEnded }: { api: Api; me: Me; onEnded: () 
                   {state && <p class="counts">{countText(state.counts)}</p>}
                   {working.map((d) => (
                     <div class="wrow" key={d.id}>
-                      <DuckGlyph uid={d.owner.userId} small />
+                      <DuckGlyph uid={d.id} small />
                       <span>
                         <b>{d.name}</b> {d.doing ?? d.intent ?? ""}
                       </span>

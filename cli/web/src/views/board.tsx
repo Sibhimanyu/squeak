@@ -17,9 +17,9 @@ export function Board({ data }: { data: PondData }) {
               { d: o.b, p: o.pathB },
             ].map(({ d, p }) => (
               <span class="side" key={d.id}>
-                <DuckGlyph uid={d.owner.userId} small />
+                <DuckGlyph uid={d.id} small />
                 <b>{d.name}</b>
-                <span class="claim" style={crewStyle(d.owner.userId)}>
+                <span class="claim" style={crewStyle(d.id)}>
                   {p}
                 </span>
               </span>

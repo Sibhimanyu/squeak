@@ -4,6 +4,7 @@ import { accountOf, linkGithub, signedInLine } from "./account.js";
 import { loadDevice, sessionIdOf } from "../device.js";
 import { detectHarness, normaliseHarness } from "../harness.js";
 import { autoSetup } from "../setup.js";
+import { listen } from "../listen.js";
 import { duckLabel, ownerName } from "../render.js";
 import { openSession, type Session } from "../session.js";
 import type { Duck, Out, PondState } from "../types.js";
@@ -51,11 +52,13 @@ export async function hello(a: Args, c: Ctx): Promise<Out> {
     const hi = await sayHello(s);
     // A goal given with --goal rides on the first hello (--intent already did).
     if (given && !flag(a, "intent")) await s.post("goal", { text: given });
+    const l = listen(c, given ? (hi.next ?? "squeak board") : GOAL_NEXT, "");
     return {
       ...hi,
       data: { account, ...hi.data },
-      lines: [signedInLine(account), ...linked, ...hi.lines, ...(given ? [] : [NO_GOAL_LINE])],
-      next: given ? (hi.next ?? "squeak board") : GOAL_NEXT,
+      lines: [signedInLine(account), ...linked, ...hi.lines, ...(given ? [] : [NO_GOAL_LINE]), ...l.lines],
+      next: l.next,
+      more: l.more,
     };
   }
   let hasGoal = Boolean(given);
@@ -65,6 +68,7 @@ export async function hello(a: Args, c: Ctx): Promise<Out> {
     const state = await s.call<PondState>("GET", `/cli/ponds/${s.pond().id}/state`);
     hasGoal = Boolean(state.ducks.find((d) => d.id === existing.id)?.goal);
   }
+  const l = listen(c, hasGoal ? "squeak board" : GOAL_NEXT);
   return {
     data: { account, duck: existing, pond: s.pond() },
     lines: [
@@ -72,8 +76,10 @@ export async function hello(a: Args, c: Ctx): Promise<Out> {
       ...linked,
       `You're ${existing.name} again in Pond ${s.pond().name}.`,
       ...(hasGoal ? [] : [NO_GOAL_LINE]),
+      ...l.lines,
     ],
-    next: hasGoal ? "squeak board" : GOAL_NEXT,
+    next: l.next,
+    more: l.more,
   };
 }
 

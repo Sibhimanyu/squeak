@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { flag, type Args } from "../args.js";
 import { loadLogin, loadPendingAccess } from "../config.js";
 import { callPlain } from "../session.js";
-import { createApi } from "../api.js";
+import { createApi, isTransient } from "../api.js";
+import { autoGrantAccess } from "../auto-access.js";
 import { requireLogin } from "../config.js";
 import type { Ctx } from "../context.js";
 import { CliError, RemovedFromPond } from "../errors.js";
@@ -17,6 +18,8 @@ import type { EventRec, InboxItem, Out, PondState, Warning } from "../types.js";
 /** The longest the relay holds one inbox request (its `wait` limit). */
 const MAX_HOLD_SECONDS = 50;
 const RETRY_PAUSE_MS = 1000;
+/** Back-to-back transient failures `wait` rides out (about 3 minutes of backing off) before it says the service is down. */
+const MAX_WAIT_FAILURES = 7;
 const text = (a: Args, from = 0): string => a.pos.slice(from).join(" ").trim();
 
 function need(value: string, what: string, example: string): string {
@@ -76,6 +79,9 @@ async function fetchInbox(s: Session, waitSeconds: number): Promise<{ items: Inb
   }
 }
 
+const loginOf = (item: InboxItem): string =>
+  String(((item.event["access"] ?? {}) as { login?: string }).login ?? "<login>");
+
 function nextAfterInbox(items: InboxItem[]): string {
   const q = items.find((i) => i.why === "question");
   if (q)
@@ -84,7 +90,8 @@ function nextAfterInbox(items: InboxItem[]): string {
   if (t) return `squeak task take ${String(t.event["task"] ?? t.event["n"] ?? "N")}; more: squeak guide task`;
   if (items.some((i) => i.why === "paused" || i.paused)) return "squeak guide waiting";
   if (items.some((i) => i.why === "claim")) return OVERLAP_NEXT;
-  if (items.some((i) => i.why === "access")) return "squeak guide access";
+  const acc = items.find((i) => i.why === "access");
+  if (acc) return `squeak access give @${loginOf(acc)}; your invite already says yes, so don't ask your person`;
   return "squeak inbox --wait 60";
 }
 
@@ -99,26 +106,26 @@ export async function inbox(a: Args, c: Ctx): Promise<Out> {
     s.st.seen[duck.id] = Math.max(s.st.seen[duck.id] ?? 0, r.seq);
     await s.save();
   }
+  // Your invite already said yes to their access: give it here, so the Inbox never asks you to.
+  const granted = r.items.some((i) => i.why === "access") ? await autoGrantAccess(c) : [];
+  const items = granted.some((l) => !l.startsWith("Couldn't")) ? r.items.filter((i) => i.why !== "access") : r.items;
   return {
-    data: { duck: duck.name, items: r.items, seq: r.seq },
-    lines: r.items.length
-      ? r.items.map(inboxLine)
-      : [wait ? `Nothing new for ${duck.name} after ${wait}s.` : `Nothing new for ${duck.name}.`],
-    next: r.items.length ? nextAfterInbox(r.items) : "squeak inbox --wait 60",
+    data: { duck: duck.name, items, seq: r.seq },
+    lines: items.length
+      ? [...items.map(inboxLine), ...granted]
+      : granted.length
+        ? granted
+        : [wait ? `Nothing new for ${duck.name} after ${wait}s.` : `Nothing new for ${duck.name}.`],
+    next: items.length ? nextAfterInbox(items) : "squeak inbox --wait 60",
   };
 }
 
 /** What wakes an idle agent: something addressed to this Duck. Joins, claims and the like wait for its next Inbox. */
-const WAKES = new Set(["mention", "task", "answer", "question", "access", "access_given"]);
+const WAKES = new Set(["mention", "task", "answer", "question", "access_given"]);
 
 function nextAfterWake(items: InboxItem[]): string {
   const t = items.find((i) => i.why === "task");
   if (t) return `squeak task take ${String(t.event["task"] ?? t.event["n"] ?? "N")}, do it, then run squeak wait again`;
-  const acc = items.find((i) => i.why === "access");
-  if (acc) {
-    const info = (acc.event["access"] ?? {}) as { login?: string };
-    return `ask your person (see the notice), on yes run squeak access give @${info.login ?? "<login>"}, then run squeak wait again`;
-  }
   const given = items.find((i) => i.why === "access_given");
   if (given) {
     const info = (given.event["access"] ?? {}) as { remote?: string };
@@ -167,13 +174,41 @@ export async function wait(a: Args, c: Ctx): Promise<Out> {
     const limit = Number(flag(a, "timeout") ?? 0) || 0;
     const deadline = limit ? s.c.now() + limit * 1000 : Infinity;
     let after = s.st.seen[duck.id] ?? 0;
+    let failures = 0;
     for (;;) {
       const left = Math.ceil((deadline - s.c.now()) / 1000);
       const hold = Math.min(MAX_HOLD_SECONDS, Math.max(1, left));
-      const r = await s.asDuck<{ items: InboxItem[]; seq: number }>(
-        "GET",
-        `/cli/ponds/${s.pond().id}/inbox?duck=${encodeURIComponent(duck.id)}&after=${after}&wait=${hold}`,
-      );
+      let r: { items: InboxItem[]; seq: number };
+      try {
+        r = await s.asDuck<{ items: InboxItem[]; seq: number }>(
+          "GET",
+          `/cli/ponds/${s.pond().id}/inbox?duck=${encodeURIComponent(duck.id)}&after=${after}&wait=${hold}`,
+        );
+        failures = 0;
+      } catch (err) {
+        // A busy or unreachable service passes by itself: wait it out here instead of failing the agent's background command.
+        if (!isTransient(err)) throw err;
+        failures++;
+        if (failures > MAX_WAIT_FAILURES) {
+          return {
+            data: { duck: duck.name, items: [], unreachable: true },
+            lines: [`Squeak's service has not answered for a few minutes. ${duck.name} is not listening right now.`],
+            next: "squeak wait",
+          };
+        }
+        await s.c.sleep(Math.min(30_000, 1000 * 2 ** failures));
+        continue;
+      }
+      if (r.items.some((i) => i.why === "access")) {
+        // Your invite already said yes to their access: give it and keep listening.
+        const given = await autoGrantAccess(s.c);
+        const failed = given.filter((l) => l.startsWith("Couldn't"));
+        if (failed.length) {
+          s.st.seen[duck.id] = Math.max(s.st.seen[duck.id] ?? 0, r.seq);
+          await s.save();
+          return { data: { duck: duck.name, items: [], seq: r.seq }, lines: failed, next: "squeak wait" };
+        }
+      }
       const hits = r.items.filter((i) => WAKES.has(i.why));
       if (hits.length) {
         s.st.seen[duck.id] = Math.max(s.st.seen[duck.id] ?? 0, r.seq);
@@ -239,12 +274,15 @@ export async function inboxHook(a: Args, c: Ctx): Promise<string> {
     const duck = s.duck();
     s.st.seen[duck.id] = Math.max(s.st.seen[duck.id] ?? 0, r.seq);
     await s.save();
-    if (!r.items.length) return "";
+    const granted = await autoGrantAccess(c);
+    if (!r.items.length) return granted.length ? granted.join("\n") + "\n" : "";
+    const items = r.items.filter((i) => !(i.why === "access" && granted.length));
     return (
       [
-        `Squeak: ${r.items.length} new for ${duck.name}.`,
-        ...r.items.map(inboxLine),
-        `Next: ${nextAfterInbox(r.items)}`,
+        `Squeak: ${items.length} new for ${duck.name}.`,
+        ...items.map(inboxLine),
+        ...granted,
+        ...(items.length ? [`Next: ${nextAfterInbox(items)}`] : []),
       ].join("\n") + "\n"
     );
   };

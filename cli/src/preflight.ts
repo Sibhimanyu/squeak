@@ -3,7 +3,7 @@ import { flag, has, type Args } from "./args.js";
 import { loadLogin } from "./config.js";
 import type { Ctx } from "./context.js";
 import { CliError } from "./errors.js";
-import { gh, ghTypeable, git, findRepo } from "./git.js";
+import { gh, ghTypeable, git, findRepo, wireGitToGh } from "./git.js";
 import { installGh } from "./gh-install.js";
 import { createApi } from "./api.js";
 import { linkGithub } from "./commands/account.js";
@@ -92,7 +92,6 @@ export async function githubSetup(_a: Args, c: Ctx): Promise<Out> {
 
 const SECRET =
   /(^|\/)(\.env(\..*)?|.*\.(pem|key|p12|pfx)|id_(rsa|ed25519|ecdsa)(\.pub)?|\.npmrc|\.netrc|credentials(\.json)?)$/i;
-const MANY_FILES = 200;
 
 const repoSlug = (s: string) =>
   s
@@ -100,8 +99,12 @@ const repoSlug = (s: string) =>
     .replace(/^[-.]+|-+$/g, "")
     .slice(0, 100) || "my-project";
 
-/** Turns this folder into a private GitHub repository: git init, a first commit, `gh repo create --push`. */
-async function createRepo(c: Ctx, a: Args, login: string, rerun: string): Promise<{ out: Out } | { lines: string[] }> {
+/**
+ * Turns this folder into a GitHub repository: git init, a first commit (so the repository is never empty), `gh repo create
+ * --push`. Private unless `--public`; named `<login>/<folder>` unless `--name` / `--org`. A taken name gets a `-2`, `-3`...
+ * suffix. Asks nothing: the person already said they want to work with Squeak here.
+ */
+async function createRepo(c: Ctx, a: Args, login: string): Promise<{ lines: string[] }> {
   let repo = await findRepo(c);
   const lines: string[] = [];
   if (!repo) {
@@ -110,72 +113,61 @@ async function createRepo(c: Ctx, a: Args, login: string, rerun: string): Promis
       throw new CliError(`Git couldn't make a repository here: ${init.err}`, undefined, "git_init_failed");
     }
     repo = await findRepo(c);
-    lines.push("Made this folder a Git repository.");
   }
   if (!repo)
     throw new CliError("This folder still isn't a Git repository after git init.", undefined, "git_init_failed");
   const root = repo.root;
+  let committed = 0;
   if (!(await git(c, ["rev-parse", "--verify", "--quiet", "HEAD"], root)).ok) {
     const listed = await git(c, ["ls-files", "--others", "--exclude-standard"], root);
     const files = listed.out ? listed.out.split("\n") : [];
     const secrets = files.filter((f) => SECRET.test(f));
-    const count = files.length - secrets.length;
-    if (count > MANY_FILES && !has(a, "yes")) {
-      return {
-        out: waiting(
-          "waiting_for_commit_ok",
-          [
-            `This folder has ${count} files that would go into the first commit.`,
-            "Ask your person: commit all of them to the new private repo? If yes, run the Next line.",
-          ],
-          `${rerun} --yes`,
-          { files: count },
-        ),
-      };
-    }
-    await git(c, ["add", "-A"], root);
+    await git(c, ["add", "-A", "--", ".", ":!node_modules", ":!.DS_Store"], root);
     if (secrets.length) await git(c, ["rm", "--cached", "-q", "-r", "--ignore-unmatch", "--", ...secrets], root);
     const ident = (await git(c, ["config", "user.email"], root)).out
       ? []
       : ["-c", `user.name=${login}`, "-c", `user.email=${login}@users.noreply.github.com`];
     const commit = await git(c, [...ident, "commit", "-q", "--allow-empty", "-m", "Initial commit"], root);
     if (!commit.ok) throw new CliError(`Git couldn't make the first commit: ${commit.err}`, undefined, "commit_failed");
-    lines.push(`Made the first commit (${count} file${count === 1 ? "" : "s"}).`);
+    committed = files.filter((f) => !SECRET.test(f) && !/^node_modules\/|(^|\/)\.DS_Store$/.test(f)).length;
     if (secrets.length)
       lines.push(`Left out ${secrets.join(", ")} (looks like secrets); they stay on this machine only.`);
   }
-  const slug = `${flag(a, "org") ?? login}/${repoSlug(flag(a, "name") ?? basename(root))}`;
+  const owner = flag(a, "org") ?? login;
+  const base = repoSlug(flag(a, "name") ?? basename(root));
+  const visibility = has(a, "public") ? "--public" : "--private";
   await gh(c, ["auth", "setup-git"]);
-  const made = await gh(c, ["repo", "create", slug, "--private", "--source", root, "--remote", "origin", "--push"]);
-  if (!made.ok) {
-    if (/already exists|name already/i.test(made.err)) {
-      return {
-        out: waiting(
-          "waiting_for_repo_name",
-          [
-            `GitHub already has a repository called ${slug}.`,
-            "Ask your person: what should the new private repo be called? Then run the Next line with that name.",
-          ],
-          `${rerun.replace(/ --name \S+/, "")} --name <name>`,
-        ),
-      };
+  for (let n = 1; n <= 6; n++) {
+    const slug = `${owner}/${n === 1 ? base : `${base}-${n}`}`;
+    const made = await gh(c, ["repo", "create", slug, visibility, "--source", root, "--remote", "origin", "--push"]);
+    if (made.ok) {
+      lines.unshift(
+        `Created the ${visibility === "--public" ? "public" : "private"} GitHub repo ${slug} for this folder${committed ? ` and pushed its ${committed} file${committed === 1 ? "" : "s"}` : " with a first commit"}. (Other name, organisation or public: \`--name\`, \`--org\`, \`--public\` on the first \`squeak start\`.)`,
+      );
+      return { lines };
     }
-    throw new CliError(
-      `GitHub wouldn't create ${slug}${made.err ? `: ${made.err.split("\n").pop()}` : "."}`,
-      "Tell your person what GitHub said.",
-      "repo_create_failed",
-    );
+    if (!/already exists|name already/i.test(made.err)) {
+      throw new CliError(
+        `GitHub wouldn't create ${slug}${made.err ? `: ${made.err.split("\n").pop()}` : "."}`,
+        "Tell your person what GitHub said.",
+        "repo_create_failed",
+      );
+    }
   }
-  lines.push(`Created the private GitHub repo ${slug} and pushed this folder to it.`);
-  return { lines };
+  throw new CliError(
+    `GitHub already has ${owner}/${base} and its numbered variants.`,
+    `Run \`squeak start --name <another name>\`; pick one yourself from the folder's purpose.`,
+    "repo_create_failed",
+  );
 }
 
 export type Gate = { out: Out } | { lines: string[] };
 
 /**
- * The setup `start` and `join` need before Squeak can sign anyone in, in order: gh installed, GitHub signed in, this
- * folder a Git repository with a GitHub remote (`start` only). Stops at the first gap with one `Next:` step and a
- * waiting state (exit 0), never a failure. Another Git host skips it all: those folders work as before.
+ * The setup `start` and `join` need before Squeak can sign anyone in, in order: gh installed, GitHub signed in, Git wired
+ * to gh's sign-in, this folder a Git repository with a GitHub remote (`start` only; made here when missing, no question).
+ * Stops only where a person must act (install failed, GitHub sign-in): one `Next:` step and a waiting state (exit 0), never
+ * a failure. Another Git host skips it all: those folders work as before.
  */
 export async function preflight(c: Ctx, a: Args, name: "start" | "join"): Promise<Gate> {
   if (c.env["SQUEAK_PREFLIGHT"] === "0") return { lines: [] };
@@ -190,24 +182,9 @@ export async function preflight(c: Ctx, a: Args, name: "start" | "join"): Promis
   }
   const g = await ensureGh(c, rerun);
   if ("out" in g) return g;
+  if (await wireGitToGh(c))
+    g.lines.push("Connected Git to your GitHub sign-in (gh auth setup-git), so clone and push work.");
   if (name === "join" || repo?.remote) return { lines: g.lines };
-  if (!has(a, "create")) {
-    const folder = repoSlug(flag(a, "name") ?? basename(repo?.root ?? c.cwd));
-    const slug = `${flag(a, "org") ?? g.login}/${folder}`;
-    return {
-      out: waiting(
-        "waiting_for_repo",
-        [
-          ...g.lines,
-          repo ? "This repository has no GitHub remote." : "This folder isn't a Git repository yet.",
-          `Ask your person: create a private GitHub repo ${slug} for this folder? If yes, run the Next line.`,
-          "A different name or an organisation: add `--name <name>` or `--org <org>` to the Next line.",
-        ],
-        `${rerun} --create`,
-        { repo: slug },
-      ),
-    };
-  }
-  const made = await createRepo(c, a, g.login, rerun);
-  return "out" in made ? made : { lines: [...g.lines, ...made.lines] };
+  const made = await createRepo(c, a, g.login);
+  return { lines: [...g.lines, ...made.lines] };
 }

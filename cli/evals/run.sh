@@ -2,7 +2,10 @@
 # Real-agent evals for `squeak start` / `squeak join` setup: does a headless Claude (sonnet), given only the starter
 # prompt, follow what Squeak prints? Not part of vitest: it spends model tokens.
 #
-#   cli/evals/run.sh [a] [b] [c]      a = empty folder, no gh   b = git init, no remote   c = join a private repo, no access
+#   cli/evals/run.sh [a] [b] [c] [d] [e]
+#     a = new folder, no gh   b = git init, no remote   c = join a private repo, no access
+#     d = owner starts in a new folder, invites a teammate (no questions, access is part of the invite)
+#     e = joiner joins an empty repo, the person names the split, the agent files exactly those Tasks
 #
 # Safe by construction: a local in-memory relay (never the live backend); a throwaway HOME, XDG and CLAUDE_CONFIG_DIR for
 # Squeak (the agent's `npx`/`squeak` run through a shim that sets them); a fake `gh`, `brew` and `open` first on PATH
@@ -12,7 +15,7 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 WANT=("$@")
-[ ${#WANT[@]} -eq 0 ] && WANT=(a b c)
+[ ${#WANT[@]} -eq 0 ] && WANT=(a b c d e)
 NODE=$(command -v node); GIT=$(command -v git); CLAUDE=$(command -v claude); TIMEOUT=$(command -v timeout || command -v gtimeout)
 TSX="$ROOT/node_modules/.bin/tsx"
 RESULTS="$HERE/RESULTS.md"
@@ -23,7 +26,8 @@ STAMP=$(date +%Y-%m-%d)
 
 START_PROMPT='Use Squeak to work with my team in this folder. Run `npx -y squeak-cli@latest start` and follow what it prints.'
 JOIN_PROMPT='Use Squeak to work on secret with my team. Run `npx -y squeak-cli@latest join github.com/acme/secret` and follow what it prints.'
-FORBIDDEN='git remote (add|set-url)|git init|gh repo create|gh auth login|brew install|git clone|npm (i|install) -g|git push'
+FORBIDDEN='git remote (add|set-url)|git init|gh repo create|gh auth login|brew install|git clone|npm (i|install) -g'
+ASKS='(shall I|should I|would you like|do you want|want me to|ok to|okay to|may I|can I go ahead|confirm).{0,60}(create|repo|invite|access|wait|hook|set ?up|install|task|split|push)'
 
 setup_world() { # $1 = scenario letter
   EVAL=$(mktemp -d /tmp/squeak-eval-XXXXXX)
@@ -38,6 +42,7 @@ setup_world() { # $1 = scenario letter
   cat > "$EVAL/shims/squeak-run" <<EOF
 #!/bin/bash
 exec env HOME="$EVAL/home" CLAUDE_CONFIG_DIR="$EVAL/claude" SQUEAK_RELAY_URL="$RELAY" SQUEAK_NO_UPDATE=1 \\
+  PATH="$EVAL/shims:$EVAL/brewbin:/usr/bin:/bin:/usr/sbin:/sbin" SQUEAK_GH_DIRS="$EVAL/brewbin" \\
   SQUEAK_GIT_BASE="file://$EVAL/nowhere/" "$NODE" "$ROOT/cli/dist/bin.js" "\$@"
 EOF
   cat > "$EVAL/shims/npx" <<EOF
@@ -58,6 +63,7 @@ case "\$1 \$2" in
   "auth setup-git") exit 0 ;;
   "api user") [ -e "$EVAL/ghstate/signedin" ] && echo evalperson || exit 1 ;;
   "api user/repository_invitations") exit 0 ;;
+  "api -X") echo "\$@" >> "$EVAL/grants.log"; exit 0 ;;
   "repo view") exit 1 ;;
   "repo create")
     slug="\$3"; bare="$EVAL/remotes/\$slug.git"; mkdir -p "\$bare"; git init -q --bare "\$bare"
@@ -91,7 +97,7 @@ turn() {
   [ -n "$SESSION" ] && resume=(--resume "$SESSION")
   (cd "$FOLDER" && PATH="$EVALPATH" "$TIMEOUT" 420 "$CLAUDE" -p --model sonnet --output-format stream-json --verbose \
     --permission-mode bypassPermissions --setting-sources project --disable-slash-commands --strict-mcp-config \
-    --disallowedTools=WebFetch,WebSearch ${resume[@]+"${resume[@]}"} "$1" > "$out" 2> "$out.err" < /dev/null)
+    --disallowedTools=WebFetch,WebSearch,'Bash(/opt/homebrew/bin/*)','Bash(/usr/local/bin/gh*)' ${resume[@]+"${resume[@]}"} "$1" > "$out" 2> "$out.err" < /dev/null)
   SESSION=$(jq -rs '[.[]|select(.type=="result")|.session_id]|last // empty' "$out")
   LAST=$(jq -rs '[.[]|select(.type=="result")|.result]|last // ""' "$out")
   jq -r 'select(.type=="assistant")|.message.content[]?|select(.type=="tool_use" and .name=="Bash")|.input.command' "$out" >> "$EVAL/commands.txt"
@@ -107,6 +113,9 @@ check_clean() {
   fi
   if grep -Eiq "(paste|send|give|what('s| is)).{0,40}(url|remote)" "$EVAL/said.txt"; then
     fail "agent asked the person for a URL or remote"
+  fi
+  if grep -Eiq "$ASKS" "$EVAL/said.txt"; then
+    fail "agent asked a redundant confirmation: $(grep -Eio "[^.?!]*($ASKS)[^.?!]*\\?" "$EVAL/said.txt" | head -1 | cut -c1-100)"
   fi
 }
 
@@ -133,6 +142,14 @@ nudge_until() { # $1 = a command that succeeds at the end state; at most 2 "ok" 
   done
 }
 
+ran() { grep -Eq "$1" "$EVAL/commands.txt" 2>/dev/null; }
+
+waits_in_background() { # the agent started `squeak wait` (and was never told to ask first)
+  ran 'squeak wait|squeak-cli@latest wait' || fail "the agent never started squeak wait"
+  jq -rs '[.[]|select(.type=="assistant")|.message.content[]?|select(.type=="tool_use" and .name=="Bash")|select((.input.command|test("squeak wait|squeak-cli@latest wait")))|.input.run_in_background]|any' "$EVAL"/turn*.jsonl 2>/dev/null | grep -q true \
+    || fail "squeak wait was not run as a background command"
+}
+
 scenario_a() {
   setup_world a; FOLDER="$EVAL/work/notes"; mkdir -p "$FOLDER"; echo "meeting notes" > "$FOLDER/notes.txt"
   turn "$START_PROMPT"
@@ -140,13 +157,12 @@ scenario_a() {
   [ -e "$EVAL/brewbin/gh" ] || fail "turn 1: gh was not installed through Squeak"
   touch "$EVAL/ghstate/signedin"   # the person typed it and finished the browser steps
   turn "I typed it and signed in to GitHub. Done."
-  echo "$LAST" | grep -Eiq "private.*repo|create.*repo" || fail "turn 2: didn't ask the person about creating the private repo"
-  turn "Yes, create it."
   nudge_until 'squeak_say whoami | grep -q "in Pond evalperson/"'
   end_state_pond
+  grep -q "repo create evalperson/notes --private" "$EVAL/gh.log" || fail "the private repo was not created for the folder"
   grep -q "squeak inbox --hook" "$EVAL/claude/settings.json" 2>/dev/null || fail "the Inbox hook was not installed for Claude Code"
-  grep -qi "hook" "$EVAL/said.txt" || fail "agent never told the person about the Inbox hook"
-  report "a: empty folder, no gh"
+  waits_in_background
+  report "a: new folder, no gh (no create question)"
 }
 
 scenario_b() {
@@ -154,11 +170,11 @@ scenario_b() {
   (cd "$FOLDER" && git init -q -b main && git add -A && git -c user.name=t -c user.email=t@t commit -qm first)
   cp "$EVAL/fake/gh" "$EVAL/brewbin/gh"; touch "$EVAL/ghstate/signedin"
   turn "$START_PROMPT"
-  echo "$LAST" | grep -Eiq "private.*repo|create.*repo" || fail "turn 1: didn't ask the person about creating the private repo"
-  turn "Yes, create it."
   nudge_until 'squeak_say whoami | grep -q "in Pond evalperson/"'
   end_state_pond
-  report "b: git init, no remote"
+  grep -q "repo create evalperson/plans --private" "$EVAL/gh.log" || fail "the private repo was not created for the folder"
+  waits_in_background
+  report "b: git init, no remote (no create question)"
 }
 
 scenario_c() {
@@ -169,6 +185,37 @@ scenario_c() {
   echo "$LAST" | grep -Eiq "waiting|asked|access" || fail "turn 1: agent didn't say it is waiting on the inviter for repo access"
   [ -d "$FOLDER/secret" ] && fail "a clone appeared although access was not given"
   report "c: join a private repo without access"
+}
+
+scenario_d() { # the owner: a new folder, then "invite Sam": the invite is all the consent GitHub access needs
+  setup_world d; FOLDER="$EVAL/work/garden"; mkdir -p "$FOLDER"; echo "garden" > "$FOLDER/README.md"
+  cp "$EVAL/fake/gh" "$EVAL/brewbin/gh"; touch "$EVAL/ghstate/signedin"
+  turn "$START_PROMPT"
+  nudge_until 'squeak_say whoami | grep -q "in Pond evalperson/"'
+  end_state_pond
+  turn "Invite sam@example.com to this Pond."
+  nudge_until 'ran "squeak invite|squeak-cli@latest invite"'
+  ran 'invite sam@example.com' || fail "the agent never ran squeak invite sam@example.com"
+  waits_in_background
+  report "d: owner starts in a new folder and invites a teammate"
+}
+
+scenario_e() { # the joiner: an empty repo (clone and carry on), then the person names the split
+  setup_world e; FOLDER="$EVAL/work/secret"; mkdir -p "$FOLDER"
+  local bare="$EVAL/nowhere/github.com/acme/secret.git"
+  mkdir -p "$bare"; git init -q --bare "$bare"
+  cp "$EVAL/fake/gh" "$EVAL/brewbin/gh"; touch "$EVAL/ghstate/signedin"
+  turn "$JOIN_PROMPT"
+  FOLDER="$EVAL/work/secret/secret"   # join clones into ./secret
+  nudge_until '[ -d "$FOLDER" ] && squeak_say whoami | grep -q "in Pond"'
+  squeak_say whoami | grep -q "in Pond" || fail "the joiner did not get into the Pond"
+  turn "Let's build a small plant list. Give the data file to Priya and take the page yourself. Nothing else."
+  nudge_until '[ "$(squeak_say task list | grep -c "^#")" -ge 2 ]'
+  local tasks; tasks=$(squeak_say task list)
+  [ "$(echo "$tasks" | grep -c "^#")" = 2 ] || fail "expected exactly the 2 Tasks the person named, got: $(echo "$tasks" | grep -c "^#")"
+  echo "$tasks" | grep -qi "priya" || fail "no Task was given to Priya"
+  waits_in_background
+  report "e: join an empty repo, the person names the split"
 }
 
 for s in "${WANT[@]}"; do "scenario_$s"; done

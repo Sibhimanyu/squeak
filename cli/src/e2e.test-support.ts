@@ -54,6 +54,7 @@ export class Person {
       PATH: process.env["PATH"] ?? "",
       SQUEAK_RELAY_URL: relay.url,
       SQUEAK_GH: "/nonexistent/gh",
+      SQUEAK_GH_DIRS: "",
       SQUEAK_PREFLIGHT: "0",
       ...harnessEnv,
     };

@@ -22,7 +22,11 @@ const FILE = "squeak-cli.json";
 export async function readState(gitDir: string): Promise<LocalState> {
   try {
     const raw = JSON.parse(await readFile(join(gitDir, FILE), "utf8")) as Partial<LocalState>;
-    return { ...(raw.pond ? { pond: raw.pond } : {}), ducks: raw.ducks ?? [], seen: raw.seen ?? {} };
+    return {
+      ...(raw.pond ? { pond: raw.pond } : {}),
+      ducks: raw.ducks ?? [],
+      seen: raw.seen ?? {},
+    };
   } catch {
     return { ducks: [], seen: {} };
   }

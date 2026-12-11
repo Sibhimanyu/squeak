@@ -1,7 +1,8 @@
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startCliRelay, type CliRelay } from "../cloud/test/cli-fixture.js";
-import { Person, priyaHarness, sibhiHarness } from "./e2e.test-support.js";
-import { cleanupWorlds } from "./world.test-support.js";
+import { Person, priyaHarness, sibhiHarness, writeFile } from "./e2e.test-support.js";
+import { cleanupWorlds, sh } from "./world.test-support.js";
 
 let relay: CliRelay;
 beforeEach(async () => {
@@ -139,6 +140,19 @@ describe("Tasks", () => {
     expect(list.tasks[0]).toMatchObject({ n: 1, state: "blocked", reason: "Waiting on the design tokens" });
 
     await priya.run(p, "task", "take", "1");
+    // Done means committed and pushed: uncommitted work, then unpushed work, are refused with the step to take.
+    writeFile(join(p, "button.ts"), "export {};\n");
+    const dirty = await priya.run(p, "task", "done", "1", "--summary", "Button shipped");
+    expect(dirty.exitCode).toBe(1);
+    expect(dirty.stdout).toContain("1 file isn't committed (button.ts)");
+    expect(dirty.stdout).toContain("Next: git add -A && git commit");
+    sh(p, "add", "-A");
+    sh(p, "commit", "-q", "-m", "button");
+    const unpushed = await priya.run(p, "task", "done", "1", "--summary", "Button shipped");
+    expect(unpushed.exitCode).toBe(1);
+    expect(unpushed.stdout).toContain("branch main isn't pushed");
+    expect(unpushed.stdout).toContain("Next: git push -u origin HEAD");
+    sh(p, "update-ref", "refs/remotes/origin/main", "HEAD"); // what a push does to the local record of the remote
     const done = await priya.run(
       p,
       "task",
@@ -152,6 +166,7 @@ describe("Tasks", () => {
     expect(done.stdout).toContain("Button shipped");
     list = await sibhi.json(s, "task", "list", "--state", "done");
     expect(list.tasks[0].pr).toBe("https://github.com/acme/payments/pull/7");
+    expect(list.tasks[0].branch).toBe("main");
 
     const heard = await sibhi.run(s, "inbox");
     expect(heard.stdout).toContain(`${pip} (Priya's Codex) finished Task #1`);

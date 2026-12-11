@@ -46,7 +46,7 @@ export interface World {
 export function makeWorld(extraEnv: Record<string, string> = {}, fetchImpl?: typeof fetch): World {
   const home = tmp("home");
   mkdirSync(join(home, ".config"), { recursive: true });
-  const env: Record<string, string> = { HOME: home, PATH: process.env["PATH"] ?? "", ...extraEnv };
+  const env: Record<string, string> = { HOME: home, PATH: process.env["PATH"] ?? "", SQUEAK_GH_DIRS: "", ...extraEnv };
   const output: string[] = [];
   let clock = 1_800_000_000_000;
   return {

@@ -68,18 +68,15 @@ describe("start preflight", () => {
     expect(signin).toContain("Ask your person: type `! " + gh.path + " auth login`");
     expect(signin).toContain("Next: squeak start");
 
+    // Signed in: a new folder gets its private repo at once. No question, no flag.
     gh.signIn();
-    const notRepo = await go();
-    expect(notRepo).toContain(`Ask your person: create a private GitHub repo evalperson/${folder.split("/").pop()}`);
-    expect(notRepo).toContain("Next: squeak start --create");
-
-    sh(folder, "init", "-q", "-b", "main");
-    const noRemote = await go();
-    expect(noRemote).toContain("no GitHub remote");
-    expect(noRemote).toContain("Next: squeak start --create");
+    const r = await run(["start"], w.ctx(folder, { ghInstall: nothing }));
+    expect(r.stdout).not.toContain("Ask your person: create");
+    expect(gh.calls()).toContain(`repo create evalperson/${folder.split("/").pop()} --private`);
+    expect(sh(folder, "rev-list", "--count", "HEAD")).toBe("1");
   });
 
-  it("--create makes the repository, leaves secrets out, creates it private on GitHub, then starts the Pond", async () => {
+  it("starting in a new folder makes the repository, leaves secrets out, creates it private on GitHub, then starts the Pond", async () => {
     const gh = fakeGh();
     gh.signIn();
     const sibhi = new Person(relay, "Sibhi", "sibhi@acme.com", sibhiHarness);
@@ -90,7 +87,7 @@ describe("start preflight", () => {
     writeFileSync(join(folder, "a.txt"), "hello\n");
     writeFileSync(join(folder, ".env"), "TOKEN=1\n");
 
-    const r = await sibhi.run(folder, "start", "--create");
+    const r = await sibhi.run(folder, "start");
     expect(r.exitCode).toBe(0);
     expect(gh.calls()).toContain("repo create evalperson/notes --private --source");
     const said = sibhi.progress.join("");

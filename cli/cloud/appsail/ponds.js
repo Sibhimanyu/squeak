@@ -251,7 +251,15 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     createdAt: meta.createdAt,
   });
   /** A Member as every surface sees them: GitHub login when linked, and `repoAccess` ("ok" or "none") once Squeak knows. */
-  const memberView = (m, remote) => ({
+  /** Every Member, each with a colour no other Member holds. */
+  const membersView = (core) => {
+    const colors = ev.assignColors(
+      Object.values(core.members).map((m) => ({ key: m.userId, color: m.color, order: m.at || 0 })),
+    );
+    return Object.values(core.members).map((m) => memberView(m, core.meta.remote, ev.colorOf(colors.get(m.userId))));
+  };
+  const memberView = (m, remote, color) => ({
+    ...(color ? { color } : {}),
     userId: m.userId,
     name: m.name,
     email: m.email,
@@ -294,6 +302,10 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     if (value !== "" && !login) throw err(400, "bad_request", "That is not a GitHub username.");
     const had = (await userDoc(user.userId)) || { name: displayName(user), email: user.email, ponds: {} };
     const changed = (had.github || "") !== login;
+    // The linked login, findable by email: an Owner inviting this address can give GitHub access in the same step.
+    const ek = `email/${normEmail(user.email)}`;
+    const known = await docs.get(ek, "e");
+    if (((known && known.github) || "") !== login) await docs.save(ek, "e", login ? { github: login } : {});
     if (changed) {
       if (login) had.github = login;
       else delete had.github;
@@ -418,6 +430,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
             name: displayName(user),
             email: user.email,
             role: "owner",
+            color: 0,
             at: t,
             ...(github ? { github } : {}),
           },
@@ -440,7 +453,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     const { me, core } = await open(pondId, user, { withState: false });
     return {
       pond: pondView(core.meta, me.role),
-      members: Object.values(core.members).map((m) => memberView(m, core.meta.remote)),
+      members: membersView(core),
       ...(me.role === "owner" ? { invites: liveInvites(core, clock()) } : {}),
     };
   }
@@ -506,6 +519,35 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
       }
     }
     return { invite: { email, expiresAt: doc.expiresAt }, pasteLine, mailed };
+  }
+
+  /** The GitHub login the person behind this email linked to their Squeak account, if any: the Owner inviting them can give access in the same step. */
+  async function inviteeGithub(pondId, user, email) {
+    const { me } = await open(pondId, user, { withState: false });
+    if (me.role !== "owner") throw notOwner();
+    const known = (await docs.get(`email/${normEmail(email)}`, "e")) || {};
+    const github = githubLoginOf(known.github);
+    return github ? { github } : {};
+  }
+
+  /**
+   * Members whose GitHub access this caller owes them: they asked (can't open the repository), have a linked login, and were
+   * invited by the caller (or the caller is the Owner). The caller's CLI gives it, because the invite already said yes.
+   */
+  async function accessRequests(pondId, user) {
+    const { core } = await open(pondId, user, { withState: false });
+    const me = core.members[user.userId];
+    const requests = Object.values(core.members)
+      .filter(
+        (m) =>
+          m.role !== "owner" &&
+          m.repoAccess === "none" &&
+          m.github &&
+          !m.accessGiven &&
+          (me.role === "owner" || (m.invitedBy && m.invitedBy.userId === user.userId)),
+      )
+      .map((m) => ({ userId: m.userId, name: m.name, login: m.github }));
+    return { requests };
   }
 
   async function listPondInvites(pondId, user) {
@@ -609,9 +651,9 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
           notice: true,
           person: false,
           text:
-            `${name} (${normEmail(user.email)}) can't open ${repo} on GitHub. GitHub username: @${login}. ` +
-            `Ask your person: "${name} (@${login}) needs access to ${repo}. Give push access?" ` +
-            `If yes, run \`squeak access give @${login}\`.`,
+            `${name} (${normEmail(user.email)}) can't open ${repo} on GitHub yet. GitHub username: @${login}. ` +
+            `Your person already chose to invite them, which includes access to ${repo}: Squeak gives @${login} push access on your next squeak command, no question to your person. ` +
+            `Not given yet? Run \`squeak access give @${login}\` now.`,
           access: { login, repo, member: name },
           mentions: [],
           wakes: false,
@@ -692,7 +734,11 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
       throw err(403, "invite_required", "You need an invite from the Pond's Owner to join.");
     }
     const github = ((await userDoc(user.userId)) || {}).github;
+    const taken = ev.assignColors(
+      Object.values(P.core.members).map((m) => ({ key: m.userId, color: m.color, order: m.at || 0 })),
+    );
     const member = {
+      color: ev.freeColor(new Set(taken.values())),
       userId: user.userId,
       name: displayName(user),
       email: user.email,
@@ -822,9 +868,15 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
         name: pickName(draft.state, random),
         owner: { userId: user.userId, name: me.name },
       };
+      // A colour no other Duck here holds, kept for as long as this Duck is present.
+      const held = ev.assignColors(
+        Object.values(draft.state.ducks).map((d) => ({ key: d.id, color: d.color, order: d.helloAt || 0 })),
+      );
+      const color = ev.freeColor(new Set(held.values()));
       write({
         at: clock(),
         kind: "hello",
+        color,
         duck: duckRef({ ...duck, harness }),
         person: false,
         harness,
@@ -854,6 +906,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
   async function beat(pondId, user, duckId, body) {
     const { P, duck } = await open(pondId, user, { duckId });
     const extra = {};
+    if (typeof body.unpushed === "boolean") extra.unpushed = body.unpushed;
     if (typeof body.branch === "string") extra.branch = body.branch.trim().slice(0, 200);
     if (Array.isArray(body.changed))
       extra.changed = body.changed
@@ -1065,19 +1118,36 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     const { P, me, core } = await open(pondId, user, { duckId });
     const t = clock();
     const waiting = ev.waitingDucks(core.state);
+    const duckColors = ev.assignColors(
+      Object.values(core.state.ducks).map((d) => ({ key: d.id, color: d.color, order: d.helloAt || 0 })),
+    );
     const ducks = Object.values(core.state.ducks)
       .map((d) => {
         const seen = P.seen[d.id] || {};
         const taken = Object.values(core.state.tasks).find((x) => x.state === "taken" && x.by && x.by.id === d.id);
         const live = (listening.get(`${P.id}/${d.id}`) || 0) > 0;
         const active = isActive(d, P.seen, t);
-        // working: seen lately and not parked; waiting: a live `squeak wait`; needs_you: an open Question for a
-        // person; away: session closed or not seen.
+        const busy = t - lastSeenOf(d, P.seen) < LIVE_MS;
+        // needs_you: an open Question for a person; paused: the Pond stopped the Ducks until a person speaks; waiting: a
+        // live `squeak wait`; working: real activity in the last 5 minutes (a Task taken is not activity); idle: here but
+        // quiet; away: session closed or not seen.
         const status =
-          waiting.has(d.id) && (active || live) ? "needs_you" : live ? "waiting" : active ? "working" : "away";
+          waiting.has(d.id) && (active || live)
+            ? "needs_you"
+            : core.state.paused && (active || live)
+              ? "paused"
+              : live
+                ? "waiting"
+                : busy
+                  ? "working"
+                  : active
+                    ? "idle"
+                    : "away";
         const doing = d.goal || (taken && taken.title);
         return {
           ...duckView(P, d, t),
+          color: ev.colorOf(duckColors.get(d.id)),
+          ...(seen.unpushed ? { unpushed: true } : {}),
           status,
           ...(doing ? { doing } : {}),
           ...(doing && d.goal && d.goalAt ? { since: d.goalAt } : {}),
@@ -1087,18 +1157,18 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
           claim: d.claim || [],
           changed: seen.changed || [],
           ...(taken ? { task: taken.n } : {}),
-          state: waiting.has(d.id) ? "waiting" : taken && isActive(d, P.seen, t) ? "working" : "idle",
+          state: waiting.has(d.id) ? "waiting" : taken && busy ? "working" : "idle",
         };
       })
       .sort((a, b) => b.lastSeen - a.lastSeen);
     const tasks = Object.values(core.state.tasks)
       .sort((a, b) => a.n - b.n)
       .map(({ createdBy: _c, paths: _p, ...task }) => task);
-    const counts = { ducks: ducks.length, working: 0, waiting: 0, needs_you: 0, away: 0 };
+    const counts = { ducks: ducks.length, working: 0, waiting: 0, needs_you: 0, paused: 0, idle: 0, away: 0 };
     for (const d of ducks) counts[d.status] += 1;
     return {
       pond: pondView(core.meta, me.role),
-      members: Object.values(core.members).map((m) => memberView(m, core.meta.remote)),
+      members: membersView(core),
       ducks,
       counts,
       tasks,
@@ -1106,6 +1176,7 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
         .sort((a, b) => a.n - b.n)
         .map((q) => ({ n: q.n, to: q.to, from: q.from, text: q.text, answered: q.answered })),
       seq: core.state.seq,
+      paused: core.state.paused === true,
     };
   }
 
@@ -1163,6 +1234,8 @@ function createCliPonds({ store, now, mail, log = () => {}, random = Math.random
     cancelInvite,
     myInvites,
     accessRequest,
+    accessRequests,
+    inviteeGithub,
     accessGiven,
     accessWait,
     setGithub,

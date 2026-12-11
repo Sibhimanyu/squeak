@@ -419,7 +419,7 @@ describe("what each Duck is doing", () => {
     const t = await team();
     let s = await look(t);
     expect([byName(s, t.ember.name).status, byName(s, t.pip.name).status]).toEqual(["working", "working"]);
-    expect(s.counts).toEqual({ ducks: 2, working: 2, waiting: 0, needs_you: 0, away: 0 });
+    expect(s.counts).toEqual({ ducks: 2, working: 2, waiting: 0, needs_you: 0, paused: 0, idle: 0, away: 0 });
 
     relay.advance(20 * 60 * 1000);
     s = await look(t);
@@ -708,5 +708,75 @@ describe("CORS", () => {
       const r = await preflight(path, method);
       expect(r.headers.get("access-control-allow-origin"), `${method} ${path}`).toBeNull();
     }
+  });
+});
+
+describe("what the Board says is true", () => {
+  const duckOf = (state: any, name: string) => state.ducks.find((d: any) => d.name === name);
+  const ping = async (t: Awaited<ReturnType<typeof team>>, n: number) => {
+    for (let i = 1; i <= n; i++)
+      await t.ev(i % 2 ? "s" : "p", { kind: "say", text: `ping @${i % 2 ? "Pip" : t.ember.name} ${i}` });
+  };
+
+  it("shows Ducks as paused while the Pond is paused, and wakes with progress in between do not count toward it", async () => {
+    const t = await team();
+    // seven wakes, then a Task taken: progress, so the count starts again
+    await ping(t, 7);
+    const added = await t.ev("s", { kind: "task.add", title: "Do the thing" });
+    await t.ev("p", { kind: "task.take", task: added.json.event.task });
+    const next = await t.ev("s", { kind: "say", text: "ping @Pip again" });
+    expect(next.json.warnings).toEqual([]);
+    expect((await t.state()).paused).toBe(false);
+
+    // without progress the Pond pauses, and every present Duck says so instead of "working"
+    await ping(t, 8);
+    const s = await t.state();
+    expect(s.paused).toBe(true);
+    expect(s.ducks.map((d: any) => d.status)).toEqual(["paused", "paused"]);
+    expect(s.counts.paused).toBe(2);
+    // a person's word resumes them
+    await t.ev("s", { kind: "say", text: "carry on", person: true });
+    expect((await t.state()).paused).toBe(false);
+  });
+
+  it("is idle, not working, when a Duck took a Task but nothing has been heard from it for a while", async () => {
+    const t = await team();
+    const added = await t.ev("s", { kind: "task.add", title: "Build it" });
+    await t.ev("s", { kind: "task.take", task: added.json.event.task });
+    const look = async () => (await call(t.sibhi, "GET", `${t.p}/state`)).json;
+    expect(duckOf(await look(), t.ember.name).status).toBe("working");
+    relay.advance(10 * 60 * 1000);
+    expect(duckOf(await look(), t.ember.name)).toMatchObject({ status: "idle", state: "idle" });
+  });
+
+  it("clears a Duck's claim and goal when its Task is done, so a finished Task leaves no overlap behind", async () => {
+    const t = await team();
+    const added = await t.ev("s", { kind: "task.add", title: "Build a gardening app" });
+    await t.ev("s", { kind: "task.take", task: added.json.event.task });
+    await t.ev("s", { kind: "claim", paths: ["index.html", "app.js"] });
+    expect(duckOf(await t.state(), t.ember.name)).toMatchObject({
+      goal: "Build a gardening app",
+      claim: ["index.html", "app.js"],
+    });
+    await t.ev("s", { kind: "task.done", task: added.json.event.task, summary: "built", branch: "main" });
+    const after = duckOf(await t.state(), t.ember.name);
+    expect(after.claim).toEqual([]);
+    expect(after.goal).toBeUndefined();
+    expect((await t.ev("p", { kind: "claim", paths: ["index.html"] })).json.warnings).toEqual([]);
+  });
+
+  it("gives every Duck in a Pond a colour no other Duck has, and every Member too, kept while they stay", async () => {
+    const t = await team();
+    for (let i = 0; i < 16; i++) await call(t.priya, "POST", `${t.p}/ducks`, { harness: "codex" });
+    const s = await t.state();
+    expect(s.ducks).toHaveLength(18);
+    const colours = s.ducks.map((d: any) => d.color.c);
+    expect(new Set(colours).size).toBe(colours.length);
+    const people = s.members.map((m: any) => m.color.c);
+    expect(new Set(people).size).toBe(people.length);
+    const again = await t.state();
+    expect(again.ducks.find((d: any) => d.id === t.ember.id).color).toEqual(
+      s.ducks.find((d: any) => d.id === t.ember.id).color,
+    );
   });
 });

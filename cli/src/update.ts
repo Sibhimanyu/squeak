@@ -95,15 +95,67 @@ async function fetchLatest(c: Ctx): Promise<string | undefined> {
   }
 }
 
-/** The real background install: detached, no prompts, output to a log in the config dir. */
+type Npm = (spec: string) => Promise<{ ok: boolean; text: string }>;
+
+/** The version published just before the newest, from npm's version list (any order); undefined when there is none. */
+export function previousVersion(versions: string[]): string | undefined {
+  const stable = versions.filter((v) => /^\d+\.\d+\.\d+$/.test(v)).sort((a, b) => (isNewer(a, b) ? 1 : -1));
+  return stable.length >= 2 ? stable[stable.length - 2] : undefined;
+}
+
+/**
+ * A just-published version can be listed by the registry before its package file is served (npm answers 404 for a few minutes).
+ * Installs `latest`; when that fails, installs the version before it, so a new release never leaves a person without Squeak.
+ */
+export async function installWithFallback(
+  npm: Npm,
+  listVersions: () => Promise<string[]>,
+): Promise<{ ok: boolean; text: string; version: string }> {
+  const first = await npm("squeak-cli@latest");
+  if (first.ok) return { ...first, version: "latest" };
+  const previous = previousVersion(await listVersions().catch(() => []));
+  if (!previous) return { ...first, version: "latest" };
+  const second = await npm(`squeak-cli@${previous}`);
+  return { ...second, version: previous };
+}
+
+const npmRun = (args: string[]): Promise<{ ok: boolean; text: string }> =>
+  new Promise((resolve) => {
+    execFile(
+      "npm",
+      args,
+      { shell: process.platform === "win32", timeout: 120_000, maxBuffer: 8 << 20 },
+      (err, stdout, stderr) => resolve({ ok: !err, text: String(err ? stderr || err.message : stdout).trim() }),
+    );
+  });
+
+const npmInstall: Npm = (spec) => npmRun(["i", "-g", spec, "--no-audit", "--no-fund"]);
+
+const npmVersions = async (): Promise<string[]> => {
+  const r = await npmRun(["view", "squeak-cli", "versions", "--json"]);
+  return r.ok ? (JSON.parse(r.text) as string[]) : [];
+};
+
+/** The real background install: detached, no prompts, output to a log in the config dir. Falls back to the previous version on a 404. */
 export async function spawnInstall(c: Ctx): Promise<void> {
   try {
     await mkdir(configDir(c), { recursive: true });
     const log = await open(join(configDir(c), "update.log"), "a");
-    const child = spawn("npm", ["i", "-g", "squeak-cli@latest", "--no-audit", "--no-fund"], {
+    const script = `
+      const { execFileSync } = require("node:child_process");
+      const win = process.platform === "win32";
+      const npm = (a) => { try { execFileSync("npm", a, { stdio: "inherit", shell: win }); return true; } catch { return false; } };
+      if (!npm(["i", "-g", "squeak-cli@latest", "--no-audit", "--no-fund"])) {
+        try {
+          const v = JSON.parse(execFileSync("npm", ["view", "squeak-cli", "versions", "--json"], { shell: win }).toString())
+            .filter((x) => /^\\d+\\.\\d+\\.\\d+$/.test(x));
+          v.sort((a, b) => { const p = a.split(".").map(Number), q = b.split(".").map(Number); return p[0] - q[0] || p[1] - q[1] || p[2] - q[2]; });
+          if (v.length >= 2) npm(["i", "-g", "squeak-cli@" + v[v.length - 2], "--no-audit", "--no-fund"]);
+        } catch {}
+      }`;
+    const child = spawn(process.execPath, ["-e", script], {
       stdio: ["ignore", log.fd, log.fd],
       detached: true,
-      shell: process.platform === "win32",
     });
     child.on("error", () => {});
     child.unref();
@@ -115,14 +167,7 @@ export async function spawnInstall(c: Ctx): Promise<void> {
 
 /** The real foreground install for `squeak update`. */
 export function installNow(): Promise<{ ok: boolean; text: string }> {
-  return new Promise((resolve) => {
-    execFile(
-      "npm",
-      ["i", "-g", "squeak-cli@latest", "--no-audit", "--no-fund"],
-      { shell: process.platform === "win32", timeout: 120_000 },
-      (err, stdout, stderr) => resolve({ ok: !err, text: String(err ? stderr || err.message : stdout).trim() }),
-    );
-  });
+  return installWithFallback(npmInstall, npmVersions);
 }
 
 /**

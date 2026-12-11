@@ -14,6 +14,7 @@ import { answer, ask, inbox, inboxHook, milestone, room, say, wait } from "./com
 import { task } from "./commands/tasks.js";
 import { housekeeping, update } from "./update.js";
 import { setup } from "./setup.js";
+import { autoGrantAccess } from "./auto-access.js";
 import { VERSION } from "./version.js";
 import { view } from "./view.js";
 import { watch } from "./commands/watch.js";
@@ -64,7 +65,31 @@ function guideOut(): Out {
   return { data: { guide: GUIDE_LINES.join("\n") }, lines: GUIDE_LINES, next: GUIDE_NEXT };
 }
 
-async function finish(out: Out, a: Args, c: Ctx): Promise<Result> {
+const NO_GRANT = new Set(["login", "logout", "guide", "setup", "update", "view", "watch"]);
+
+/** Gives GitHub access to Members the caller invited and who asked (see auto-access.ts), within 4 s of wall-clock time. */
+async function grantsOf(name: string, c: Ctx): Promise<string[]> {
+  if (NO_GRANT.has(name)) return [];
+  let timer: NodeJS.Timeout | undefined;
+  const cap = new Promise<string[]>((resolve) => {
+    timer = setTimeout(() => resolve([]), 4000);
+  });
+  try {
+    return await Promise.race([autoGrantAccess(c), cap]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function finish(out: Out, a: Args, c: Ctx, name = ""): Promise<Result> {
+  const granted = await grantsOf(name, c);
+  if (granted.length) {
+    out = {
+      ...out,
+      data: { ...out.data, accessGiven: granted },
+      lines: a.json ? out.lines : [...out.lines, ...granted],
+    };
+  }
   const h = await housekeeping(c);
   if (h.updated) out = { ...out, data: { ...out.data, updated: h.updated } };
   if (!a.json && h.lines.length) out = { ...out, lines: [...out.lines, ...h.lines] };
@@ -102,14 +127,14 @@ export async function run(argv: string[], ctx: Partial<Ctx> = {}): Promise<Resul
     }
     if (a.flags["help"] === true) return { stdout: render(guideOut(), a.json), exitCode: 0 };
     try {
-      return finish(await command({ ...a, pos: rest }, c), a, c);
+      return finish(await command({ ...a, pos: rest }, c), a, c, name);
     } catch (err) {
       if (!(err instanceof ExpiredSignIn) || name === "login") throw err;
       // The relay no longer accepts the stored sign-in: sign in again, then redo what was asked.
       await clearLogin(c);
       const again = await login({ ...a, pos: [], flags: { ...a.flags } }, c);
       if ((again.data as { state?: string }).state === "waiting_for_signin") return renderOut(again, a.json);
-      return finish(await command({ ...a, pos: rest }, c), a, c);
+      return finish(await command({ ...a, pos: rest }, c), a, c, name);
     }
   } catch (err) {
     if (name === "inbox" && a.flags["hook"] === true) return { stdout: "", exitCode: 0 };
